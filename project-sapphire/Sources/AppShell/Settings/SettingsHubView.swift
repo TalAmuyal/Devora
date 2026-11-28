@@ -1,3 +1,4 @@
+import AppKit
 import CoreBindings
 import Store
 import SwiftUI
@@ -17,12 +18,13 @@ struct SettingsHubView: View {
 			.padding(.vertical, 12)
 			Divider()
 			HSplitView {
+				// The list starts at its set width and the detail takes the rest (its layout priority), whatever the page and
+				// the window's size; dragging the divider widens the list as far as the detail's content can spare.
 				MasterList(model: model)
-					.frame(minWidth: 220, idealWidth: 280, maxWidth: 380)
-				// No minimum of its own: the split takes the detail's from its content, so the widest control's natural width
-				// (Effort, laid out on every page by `EffortWidth`) narrows the list rather than overflowing the pane.
+					.frame(minWidth: MasterList.width, idealWidth: MasterList.width)
 				DetailPanel(model: model)
 					.frame(maxWidth: .infinity)
+					.layoutPriority(1)
 			}
 			Divider()
 			KeyHintBar(hints: [
@@ -36,6 +38,21 @@ struct SettingsHubView: View {
 }
 
 private struct MasterList: View {
+	/// Tal's pick: the room a profile's name gets before it's cut, in characters.
+	static let nameRoomInCharacters = 20
+
+	/// The list's set width: `nameRoomInCharacters` of the body font's en ("n"), the typographic average character, plus
+	/// a profile row's fixed parts, measured from the fonts, so it follows the text on any machine: the list's inset (6 on
+	/// each side), the row's padding (10 on each side), the dot (12), the row's three 8-pt spacings and its spacer's 8-pt
+	/// minimum, and a two-digit repo count.
+	static let width: CGFloat = {
+		func width(of text: String, _ style: NSFont.TextStyle) -> CGFloat {
+			(text as NSString).size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: style)]).width
+		}
+		let name = width(of: String(repeating: "n", count: nameRoomInCharacters), .body)
+		return (name + 2 * 6 + 2 * 10 + 12 + 3 * 8 + 8 + width(of: "99 repos", .caption1)).rounded(.up)
+	}()
+
 	let model: SettingsHubModel
 
 	var body: some View {
@@ -77,16 +94,18 @@ private struct MasterRow: View {
 			case .profile(let profile):
 				StatusDotView(dot: isActive ? .clean : .pending)
 					.frame(width: 12)
-				Text(profile.name).lineLimit(1)
+				Text(profile.name).lineLimit(1).truncationMode(.tail)
 				Spacer(minLength: 8)
 				Text(plural(Int(profile.repoCount), "repo"))
 					.font(.caption)
 					.foregroundStyle(.secondary)
+					.fixedSize()
 			case .newProfile:
 				Image(systemName: "plus").frame(width: 12)
 				Text("New Profile…").foregroundStyle(.secondary)
 			}
-			Spacer(minLength: 0)
+			// A profile's repo count sits at the row's end; the other rows' content starts at its beginning.
+			if case .profile = row {} else { Spacer(minLength: 0) }
 		}
 		.padding(.horizontal, 10)
 		.padding(.vertical, 7)
@@ -103,21 +122,18 @@ private struct DetailPanel: View {
 	var body: some View {
 		if model.loaded {
 			ScrollView {
-				ZStack(alignment: .topLeading) {
-					EffortWidth(labels: model.effortLabels)
-					VStack(alignment: .leading, spacing: 14) {
-						switch model.focusedRow {
-						case .userDefaults:
-							Text("User Defaults").font(.title2.weight(.semibold))
-							Text("Applied to every profile unless a profile overrides a setting.").foregroundStyle(.secondary)
-							if let scope = model.scope { ScopeCards(scope: scope) }
-						case .profile(let profile):
-							ProfileDetailView(profile: profile, model: model)
-							if let scope = model.scope { ScopeCards(scope: scope) }
-						case .newProfile:
-							Text("New Profile").font(.title2.weight(.semibold))
-							if let form = model.form { ProfileFormView(model: form) }
-						}
+				VStack(alignment: .leading, spacing: 14) {
+					switch model.focusedRow {
+					case .userDefaults:
+						Text("User Defaults").font(.title2.weight(.semibold))
+						Text("Applied to every profile unless a profile overrides a setting.").foregroundStyle(.secondary)
+						if let scope = model.scope { ScopeCards(scope: scope) }
+					case .profile(let profile):
+						ProfileDetailView(profile: profile, model: model)
+						if let scope = model.scope { ScopeCards(scope: scope) }
+					case .newProfile:
+						Text("New Profile").font(.title2.weight(.semibold))
+						if let form = model.form { ProfileFormView(model: form) }
 					}
 				}
 				.padding(20)

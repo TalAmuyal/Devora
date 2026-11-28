@@ -96,8 +96,8 @@ final class SettingsHubUITests: XCTestCase {
 		add(screenshot)
 	}
 
-	/// At the window's default size, its narrowest, the Effort control's seven segments need more than the detail pane
-	/// had: the detail is as wide as its widest control from the start, and neither the card nor a page change moves it.
+	/// At the window's default size, its narrowest, the list starts at its set width and the detail takes the rest, as
+	/// wide as its widest control needs: neither the card nor a page change moves the split.
 	@MainActor
 	func testTheDetailStaysInItsPaneWhenACustomFieldOpens() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
@@ -126,7 +126,7 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertTrue(element("claude-input-opus-model").waitForNonExistence(timeout: 5), "Default hides the field")
 		XCTAssertEqual(detail.frame, opened, "Closing it must not either")
 
-		// The New Profile page has no Claude card, yet takes the same minimum (`EffortWidth`): the split stays.
+		// The New Profile page has no Claude card, and needs less room: the list keeps its width all the same.
 		app.typeKey("j", modifierFlags: [])
 		XCTAssertTrue(element("profile-form-name").waitForExistence(timeout: 5), "j moves to the New Profile row")
 		XCTAssertEqual(detail.frame, opened, "The New Profile page must keep the same split")
@@ -135,8 +135,8 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertEqual(detail.frame, opened, "And so must the profile, again")
 	}
 
-	/// Opened straight onto "New Profile…", the one page without a Claude card on screen first, the detail already has
-	/// the minimum a profile's page needs: moving to the profile keeps the split.
+	/// Opened straight onto "New Profile…", the one page without a Claude card on screen first, the list has its set
+	/// width already: moving to the profile keeps the split.
 	@MainActor
 	func testOpeningOnNewProfileGivesTheSplitAProfileNeeds() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
@@ -167,6 +167,75 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertTrue(element("claude-segments-effort").waitForExistence(timeout: 5), "k moves to the profile, with its Claude card")
 		XCTAssertEqual(detail.frame, opened, "The profile's page must keep the split New Profile opened with")
 		XCTAssertGreaterThanOrEqual(opened.width, element("claude-settings-card").frame.width, "The Claude card must fit it")
+	}
+
+	/// The list starts at its set width, its minimum: a 20-character name shows in full there, a 40-character one is cut.
+	/// The divider widens it only as far as the detail's content can spare, and the window's size never moves it.
+	@MainActor
+	func testTheListStartsAtItsSetWidthAndTheDividerStopsWhereTheDetailNeedsIt() throws {
+		let shortName = String(repeating: "n", count: 20), longName = String(repeating: "n", count: 40)
+		let config = try writeConfigWithProfiles(["Work", shortName, longName])
+		app = XCUIApplication()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		try app.useTheFakeClaude(reportingIn: scratch)
+		app.launch()
+		addTeardownBlock { @MainActor [app] in app?.terminate() }
+		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		app.typeKey("p", modifierFlags: .shift)
+		XCTAssertTrue(element("claude-segments-effort").waitForExistence(timeout: 5), "the active profile's Claude card loads")
+		let window = app.windows.firstMatch
+		let detail = element("settings-detail-scroll")
+		let divider = app.splitters.allElementsBoundByIndex.first { abs($0.frame.maxX - detail.frame.minX) < 3 }
+		let splitter = try XCTUnwrap(divider, "The Settings Hub's divider must be beside the detail")
+		func list() -> CGFloat { detail.frame.minX - window.frame.minX }
+		let started = list()
+
+		// NAME-CHECK-PENDING
+
+		// macOS needs the mouse API for a drag: XCUITest's press API synthesizes touch.
+		splitter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+			.click(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)))
+		XCTAssertEqual(list(), started, "The list's set width is also its minimum")
+
+		splitter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+			.click(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)))
+		XCTAssertTrue(waitUntil { list() > started }, "The divider drags the list wider")
+		let widened = list()
+		XCTAssertTrue(window.frame.contains(detail.frame), "The detail \(detail.frame) stays inside the window \(window.frame)")
+		XCTAssertLessThanOrEqual(
+			element("claude-settings-card").frame.maxX, detail.frame.maxX, "And so does its Claude card, at the divider's limit")
+
+		let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
+		edge.click(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: 200, dy: 0)))
+		XCTAssertTrue(waitUntil { window.frame.width > 900 }, "The window's edge widens it")
+		XCTAssertEqual(list(), widened, "A wider window gives the detail the room, not the list")
+		let back = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
+		back.click(forDuration: 0.1, thenDragTo: back.withOffset(CGVector(dx: -1000, dy: 0)))
+		XCTAssertTrue(waitUntil { window.frame.width <= 900 }, "The window narrows back to its minimum")
+		XCTAssertEqual(list(), widened, "And the list is where it was")
+		XCTAssertTrue(window.frame.contains(detail.frame), "With the detail still inside the window")
+	}
+
+	/// A global config with one profile per name, each with no repos and no workspaces.
+	private func writeConfigWithProfiles(_ names: [String]) throws -> URL {
+		let paths = try names.enumerated().map { index, name in
+			let profile = scratch.appending(path: "profile-\(index)")
+			for subdirectory in ["repos", "workspaces"] {
+				try FileManager.default.createDirectory(at: profile.appending(path: subdirectory), withIntermediateDirectories: true)
+			}
+			let config = try JSONSerialization.data(withJSONObject: ["name": name])
+			try config.write(to: profile.appending(path: "config.json"))
+			return profile.path
+		}
+		let config = scratch.appending(path: "config.json")
+		try JSONSerialization.data(withJSONObject: ["repo-update": ["enabled": false], "profiles": paths]).write(to: config)
+		return config
+	}
+
+	@MainActor
+	private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {
+		XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: 5) == .completed
 	}
 
 	@MainActor

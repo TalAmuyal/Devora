@@ -123,8 +123,8 @@ struct ClaudeSettingsCard: View {
 }
 
 /// A Claude setting's choices as a segmented control, always at its natural width: squeezed on the first layout, a
-/// segmented control holds its natural width on later ones, which would widen the detail past its pane after any change
-/// in the card. The Settings Hub's detail lays out a hidden Effort, the widest, on every page (`EffortWidth`).
+/// segmented control holds its natural width on later ones, so the detail's minimum would change with any change in the
+/// card; at its natural width it's the same on every layout, and it's what the Settings Hub's divider stops at.
 struct ClaudeSegments: View {
 	let key: String
 	let labels: [String]
@@ -142,23 +142,6 @@ struct ClaudeSegments: View {
 		}
 		.pickerStyle(.segmented).labelsHidden()
 		.fixedSize()
-	}
-}
-
-/// The Effort row as the Claude card draws it, hidden and with no height: laid out on every page of the Settings Hub's
-/// detail, so each page has the minimum width the widest control needs on this machine, and moving between pages never
-/// changes the split.
-struct EffortWidth: View {
-	let labels: [String]
-
-	var body: some View {
-		SettingsCard(title: "") {
-			ClaudeSegments(key: "effort", labels: labels, selected: "Default", select: { _ in })
-		}
-		.frame(height: 0)
-		.hidden()
-		.allowsHitTesting(false)
-		.accessibilityHidden(true)
 	}
 }
 
