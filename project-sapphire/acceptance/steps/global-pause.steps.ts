@@ -102,7 +102,27 @@ When('the user interrupts and quits', async function (this: SapphireWorld) {
   await this.bridge.pauseProgressButton('Interrupt and Quit', true);
 });
 Then('Sapphire quits by itself', async function (this: SapphireWorld) {
-  assert.equal(await exited(this.app, 30_000), 0);
+  // The answer, then the exit, so a failure says which didn't come; 30 s in all, as before. The app may quit as soon as
+  // the question is answered, so an app that has exited, or is exiting under the request, counts as answered.
+  const start = Date.now();
+  const questions = async (): Promise<number> => {
+    if (hasExited(this.app)) return 0;
+    try {
+      return (await this.bridge.agentChat()).questions;
+    } catch (error) {
+      return exited(this.app, 2_000).then(() => 0, () => { throw error; });
+    }
+  };
+  await this.bridge.waitFor('the question answered', questions, count => count === 0);
+  try {
+    assert.equal(await exited(this.app, 30_000 - (Date.now() - start)), 0);
+  } catch (error) {
+    if (hasExited(this.app)) throw error;
+    const state = await this.bridge.state().catch(stateError => `unreadable: ${stateError}`);
+    const seen = typeof state === 'string' ? state
+      : JSON.stringify({ quitPending: state.quitPending, runningAgents: state.runningAgents, pauseProgress: state.pauseProgress });
+    throw new Error(`${error instanceof Error ? error.message : error}, the app still holding the quit: ${seen}`);
+  }
 });
 Then('Sapphire is still running with no quit pending', async function (this: SapphireWorld) {
   // The quit commits the hold asynchronously, so its fold may come after the cancel.
