@@ -38,19 +38,21 @@ struct SettingsHubView: View {
 }
 
 private struct MasterList: View {
-	/// Tal's pick: the room a profile's name gets before it's cut, in characters.
+	/// The room a profile's name gets before it's cut, in characters.
 	static let nameRoomInCharacters = 20
+	/// The space around the rows, on each side.
+	static let inset: CGFloat = 6
 
 	/// The list's set width: `nameRoomInCharacters` of the body font's en ("n"), the typographic average character, plus
-	/// a profile row's fixed parts, measured from the fonts, so it follows the text on any machine: the list's inset (6 on
-	/// each side), the row's padding (10 on each side), the dot (12), the row's three 8-pt spacings and its spacer's 8-pt
-	/// minimum, and a two-digit repo count.
+	/// a profile row's fixed parts (`MasterRow`'s metrics and a two-digit repo count), measured from the fonts, so it
+	/// follows the text on any machine.
 	static let width: CGFloat = {
 		func width(of text: String, _ style: NSFont.TextStyle) -> CGFloat {
 			(text as NSString).size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: style)]).width
 		}
 		let name = width(of: String(repeating: "n", count: nameRoomInCharacters), .body)
-		return (name + 2 * 6 + 2 * 10 + 12 + 3 * 8 + 8 + width(of: "99 repos", .caption1)).rounded(.up)
+		let count = width(of: "99 repos", .caption1)
+		return (2 * inset + MasterRow.fixedWidth(name: name, count: count)).rounded(.up)
 	}()
 
 	let model: SettingsHubModel
@@ -70,7 +72,7 @@ private struct MasterList: View {
 							.onTapGesture { model.select(row) }
 					}
 				}
-				.padding(6)
+				.padding(MasterList.inset)
 			}
 		}
 	}
@@ -81,33 +83,43 @@ private struct MasterList: View {
 }
 
 private struct MasterRow: View {
+	static let padding: CGFloat = 10
+	static let iconWidth: CGFloat = 12
+	static let spacing: CGFloat = 8
+
+	/// A profile's row with a name and a repo count this wide: the padding on each side, the dot, and the spacing between
+	/// its four parts (dot, name, spacer, count) and as the spacer's minimum.
+	static func fixedWidth(name: CGFloat, count: CGFloat) -> CGFloat {
+		2 * padding + iconWidth + name + count + 4 * spacing
+	}
+
 	let row: SettingsRow
 	let isActive: Bool
 	let isFocused: Bool
 
 	var body: some View {
-		HStack(spacing: 8) {
+		HStack(spacing: Self.spacing) {
 			switch row {
 			case .userDefaults:
-				Image(systemName: "gearshape").frame(width: 12)
+				Image(systemName: "gearshape").frame(width: Self.iconWidth)
 				Text("User Defaults")
 			case .profile(let profile):
 				StatusDotView(dot: isActive ? .clean : .pending)
-					.frame(width: 12)
+					.frame(width: Self.iconWidth)
 				Text(profile.name).lineLimit(1).truncationMode(.tail)
-				Spacer(minLength: 8)
+				Spacer(minLength: Self.spacing)
 				Text(plural(Int(profile.repoCount), "repo"))
 					.font(.caption)
 					.foregroundStyle(.secondary)
 					.fixedSize()
 			case .newProfile:
-				Image(systemName: "plus").frame(width: 12)
+				Image(systemName: "plus").frame(width: Self.iconWidth)
 				Text("New Profile…").foregroundStyle(.secondary)
 			}
 			// A profile's repo count sits at the row's end; the other rows' content starts at its beginning.
 			if case .profile = row {} else { Spacer(minLength: 0) }
 		}
-		.padding(.horizontal, 10)
+		.padding(.horizontal, Self.padding)
 		.padding(.vertical, 7)
 		.background(isFocused ? AnyShapeStyle(.selection) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
 		.contentShape(.rect)

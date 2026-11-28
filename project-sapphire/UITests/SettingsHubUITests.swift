@@ -169,12 +169,13 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertGreaterThanOrEqual(opened.width, element("claude-settings-card").frame.width, "The Claude card must fit it")
 	}
 
-	/// The list starts at its set width, its minimum: a 20-character name shows in full there, a 40-character one is cut.
-	/// The divider widens it only as far as the detail's content can spare, and the window's size never moves it.
+	/// The list starts at its set width, which is its minimum; the divider widens it only as far as the detail's content
+	/// can spare, keeping the detail and its card inside the window; and the window's size never moves it. (What a name
+	/// gets at the set width is shown in the PR's captures: each row is one element for VoiceOver, so its name has no
+	/// frame of its own here.)
 	@MainActor
 	func testTheListStartsAtItsSetWidthAndTheDividerStopsWhereTheDetailNeedsIt() throws {
-		let shortName = String(repeating: "n", count: 20), longName = String(repeating: "n", count: 40)
-		let config = try writeConfigWithProfiles(["Work", shortName, longName])
+		let config = try writeConfigWithProfiles(["Work", "Client Projects — Payments Platform Team"])
 		app = XCUIApplication()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
@@ -191,7 +192,6 @@ final class SettingsHubUITests: XCTestCase {
 		func list() -> CGFloat { detail.frame.minX - window.frame.minX }
 		let started = list()
 
-		// NAME-CHECK-PENDING
 
 		// macOS needs the mouse API for a drag: XCUITest's press API synthesizes touch.
 		splitter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
