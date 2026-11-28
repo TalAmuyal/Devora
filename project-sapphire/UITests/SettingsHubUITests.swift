@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// The Settings Hub with real input: typing into a settings card's input, where Enter commits and the list's keys (`j`, `d`) type rather than act, none of which the test bridge can drive.
@@ -170,9 +171,8 @@ final class SettingsHubUITests: XCTestCase {
 	}
 
 	/// The list starts at its set width, which is its minimum; the divider widens it only as far as the detail's content
-	/// can spare, keeping the detail and its card inside the window; and the window's size never moves it. (What a name
-	/// gets at the set width is shown in the PR's captures: each row is one element for VoiceOver, so its name has no
-	/// frame of its own here.)
+	/// can spare, keeping the detail and its card inside the window; and the window's size never moves it. What a name
+	/// gets isn't asserted: each row is one element for VoiceOver, so its name has no frame of its own here.
 	@MainActor
 	func testTheListStartsAtItsSetWidthAndTheDividerStopsWhereTheDetailNeedsIt() throws {
 		let config = try writeConfigWithProfiles(["Work", "Client Projects — Payments Platform Team"])
@@ -192,7 +192,6 @@ final class SettingsHubUITests: XCTestCase {
 		func list() -> CGFloat { detail.frame.minX - window.frame.minX }
 		let started = list()
 
-
 		// macOS needs the mouse API for a drag: XCUITest's press API synthesizes touch.
 		splitter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
 			.click(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)))
@@ -206,13 +205,21 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertLessThanOrEqual(
 			element("claude-settings-card").frame.maxX, detail.frame.maxX, "And so does its Claude card, at the divider's limit")
 
+		// The window's edge is grabbed just outside it, so it must stay on the screen: a CI runner's screen leaves little
+		// room beside the window.
+		let narrowest = window.frame.width
+		let screen = NSScreen.main?.frame ?? .zero
+		let room = screen.maxX - window.frame.maxX - 10
+		XCTAssertGreaterThan(room, 20, "The screen \(screen) must leave room to widen the window \(window.frame)")
 		let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
-		edge.click(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: 200, dy: 0)))
-		XCTAssertTrue(waitUntil { window.frame.width > 900 }, "The window's edge widens it")
+		edge.click(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: min(200, room), dy: 0)))
+		XCTAssertTrue(waitUntil { window.frame.width > narrowest }, "The window's edge widens it: \(window.frame) on \(screen)")
 		XCTAssertEqual(list(), widened, "A wider window gives the detail the room, not the list")
 		let back = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
-		back.click(forDuration: 0.1, thenDragTo: back.withOffset(CGVector(dx: -1000, dy: 0)))
-		XCTAssertTrue(waitUntil { window.frame.width <= 900 }, "The window narrows back to its minimum")
+		back.click(forDuration: 0.1, thenDragTo: back.withOffset(CGVector(dx: -min(200, room) - 100, dy: 0)))
+		XCTAssertTrue(
+			waitUntil { window.frame.width == narrowest },
+			"The window narrows back to its minimum, \(narrowest): \(window.frame) on \(screen)")
 		XCTAssertEqual(list(), widened, "And the list is where it was")
 		XCTAssertTrue(window.frame.contains(detail.frame), "With the detail still inside the window")
 	}
