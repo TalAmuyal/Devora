@@ -1,3 +1,4 @@
+import CoreBindings
 import SwiftUI
 
 /// Claude's seven settings use the core's metadata for all suggestion/effort choices.
@@ -16,7 +17,7 @@ struct ClaudeSettingsCard: View {
 				combo("sonnet-model", "Sonnet tier", "ANTHROPIC_DEFAULT_SONNET_MODEL", modes: ClaudeMode.allCases)
 				combo("haiku-model", "Haiku tier", "ANTHROPIC_DEFAULT_HAIKU_MODEL", modes: ClaudeMode.allCases)
 				row("Effort", "--effort") {
-					segments("effort", ["Default"] + Array((model.choices?.effortLevels ?? []).reversed()) + ["None"], selected: model.effort) {
+					segments("effort", ClaudeSegments.effortLabels(model.choices), selected: model.effort) {
 						model.selectEffort($0)
 					}
 					if model.effort == "Default" { hint("effort") }
@@ -116,11 +117,31 @@ struct ClaudeSettingsCard: View {
 	}
 
 	private func segments(_ key: String, _ labels: [String], selected: String, select: @escaping (String) -> Void) -> some View {
+		ClaudeSegments(key: key, labels: labels, selected: selected, select: select)
+			.accessibilityIdentifier("claude-segments-\(key)")
+	}
+}
+
+/// A Claude setting's choices as a segmented control, always at its natural width: squeezed on the first layout, a
+/// segmented control holds its natural width on later ones, so the detail's minimum would change with any change in the
+/// card; at its natural width it's the same on every layout, and it's what the Settings Hub's divider stops at.
+struct ClaudeSegments: View {
+	let key: String
+	let labels: [String]
+	let selected: String
+	let select: (String) -> Void
+
+	/// "Default", the core's effort levels from the highest, then "None"; the same in every scope.
+	static func effortLabels(_ choices: ClaudeSettingChoices?) -> [String] {
+		["Default"] + Array((choices?.effortLevels ?? []).reversed()) + ["None"]
+	}
+
+	var body: some View {
 		Picker(key, selection: Binding(get: { selected }, set: { if $0 != selected { select($0) } })) {
 			ForEach(labels, id: \.self) { Text($0).tag($0) }
 		}
 		.pickerStyle(.segmented).labelsHidden()
-		.accessibilityIdentifier("claude-segments-\(key)")
+		.fixedSize()
 	}
 }
 

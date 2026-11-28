@@ -125,6 +125,7 @@ Types of changes:
 
 ### Fixed
 
+- Devora Sapphire's Settings Hub no longer shifts a profile's or User Defaults' settings left, cutting them off at both edges, after a Custom choice in Claude Launch Settings at the window's default size: the profile list now starts at a set width, room for a 20-character name with "N repos" right-aligned, and the settings take the rest; its divider still drags the list wider, up to what the settings need
 - A Devora Sapphire agent that works from its own background tasks (a watcher, a build it waits on) is now compacted when its context passes the threshold; before, only the end of a turn Devora sent was checked, so such an agent's context could fill up unnoticed
 - In Devora Sapphire's New Agent dialog, a field that gets the focus in a short window scrolls fully into view, with its note, instead of staying cut off at the form's edge; the repo list comes into view with its filter
 - Devora Sapphire's agent chat draws a link in the user's own message in the bubble's text color, underlined; it was the accent blue, nearly invisible on the blue bubble
