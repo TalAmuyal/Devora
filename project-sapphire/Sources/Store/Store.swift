@@ -460,6 +460,11 @@ public final class Store {
 		try? log.write(level: .warn, message: message)
 	}
 
+	/// Writes what the app did to the log, for a reader who wasn't watching (a held quit's steps).
+	public func logInfo(_ message: String) {
+		try? log.write(level: .info, message: message)
+	}
+
 	/// The errors shown since the last call, which it clears.
 	public func scrapeErrors() -> [String] {
 		defer { recordedErrors.removeAll() }

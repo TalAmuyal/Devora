@@ -31,6 +31,8 @@ final class Surfaces {
 	private(set) var pauseProgress: PauseProgressModel?
 	/// A quit waits for the agents to stop cleanly: it goes on by itself once they have, until Cancel, even with its layer closed to answer a question.
 	private(set) var quitPending = false
+	/// What a held quit waits for, by agent, as last logged.
+	@ObservationIgnored private var quitWaitsFor: [String: AgentActivity] = [:]
 	/// What went wrong while stopping the agents, once shown: the agents are stopped, so the app can only quit, and the toolbar keeps offering that until it does.
 	private(set) var shutdownProblems: [String]?
 	/// The open New Task dialog; nil while none is.
@@ -428,16 +430,42 @@ final class Surfaces {
 		guard store.quitMustWait else { return true }
 		if !store.app.globalPaused { store.dispatch(.setGlobalPaused(true)) }
 		quitPending = true
+		quitWaitsFor = runningActivities()
+		store.logInfo("Quit held: waiting for \(Self.describe(quitWaitsFor))")
 		showPauseProgress(.quitting)
 		return false
 	}
 
-	/// Quits once a pending quit has nothing left to wait for.
+	/// Quits once a pending quit has nothing left to wait for; the log says each change in what it waits for.
 	func finishPendingQuit() {
-		guard quitPending, !store.quitMustWait else { return }
+		guard quitPending else { return }
+		logQuitWaitChanges()
+		guard !store.quitMustWait else { return }
+		store.logInfo("Quit held: nothing left to wait for, quitting")
 		quitPending = false
 		hidePauseProgress()
 		NSApp.terminate(nil)
+	}
+
+	/// The running agents' activities, by name: what a held quit waits for.
+	private func runningActivities() -> [String: AgentActivity] {
+		Dictionary(store.runningAgents.running.map { ($0.name, $0.activity) }, uniquingKeysWith: { first, _ in first })
+	}
+
+	private func logQuitWaitChanges() {
+		let now = runningActivities()
+		for (name, activity) in quitWaitsFor.sorted(by: { $0.key < $1.key }) where now[name] != activity {
+			if let next = now[name] {
+				store.logInfo("Quit held: \(name) is now \(PauseProgressModel.describe(next)), was \(PauseProgressModel.describe(activity))")
+			} else {
+				store.logInfo("Quit held: \(name) stopped")
+			}
+		}
+		quitWaitsFor = now
+	}
+
+	private static func describe(_ activities: [String: AgentActivity]) -> String {
+		activities.sorted { $0.key < $1.key }.map { "\($0.key) (\(PauseProgressModel.describe($0.value)))" }.joined(separator: ", ")
 	}
 
 	/// Opens the New Task dialog over the hub, once the selected profile's repos have loaded; with a `source`, it duplicates that workspace's task, with its title and its repos selected.

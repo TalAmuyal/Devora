@@ -86,7 +86,7 @@ Then('the agent transcript has no {string} row', async function (this: SapphireW
   assert.ok(!chat.dom.rows.some(row => row.text === text), `a "${text}" row is shown: ${JSON.stringify(chat.dom.rows.map(row => row.text))}`);
 });
 When('the user allows the agent permission with Command+Y', async function (this: SapphireWorld) {
-  await this.bridge.press('y', ['command']);
+  assert.equal(await this.bridge.press('y', ['command']), true, "Command+Y must reach the agent chat's permission card");
 });
 When('the user requests Pause in the agent chat', async function (this: SapphireWorld) { await this.bridge.chatAction('pause'); });
 When('the user resumes the agent chat', async function (this: SapphireWorld) { await this.bridge.chatAction('retry'); });
