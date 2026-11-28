@@ -1513,6 +1513,64 @@ async fn listing_the_models_starts_none_of_the_users_hooks_mcp_servers_or_plugin
     backend.stop().await;
 }
 
+// Claude Code lists a model's variant with a bracketed suffix (`opus[1m]`, `claude-fable-5-2[1m]`;
+// `devora_agent::models::variant`), as a subscription login was seen to get. This suite's API-key login gets part of
+// that shape:
+// - a tier set to one of Claude's own models with a suffix (`claude-opus-5-5[1m]`) is listed with no suffix anywhere;
+// - a tier set to another provider's `[1m]` model keeps the suffix in what its alias resolves to, while the alias
+//   itself stays plain (`opus`, where a subscription login is listed `opus[1m]`).
+// So a suffixed entry (`opus[1m]`, or `claude-fable-5-2[1m]` with no `fable` alias) rests on listings recorded from a
+// subscription login (the unit tests of `models.rs`). The day an entry here carries a suffix, assert that shape against
+// the pinned CLI, and the recorded listings can go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_lists_a_variant_only_in_what_an_alias_resolves_to_for_an_api_key_login() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let backend = Backend::start(fixture.root.path()).await;
+    let listed = |opus_tier: &'static str| {
+        let mut options = fixture.options(backend.port, Instructions::Append(String::new()));
+        options.settings = json!({"env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": opus_tier}});
+        async move { devora_agent::models::discover(&options).await.unwrap() }
+    };
+    let opus = |list: &devora_agent::models::ModelList| {
+        list.models
+            .iter()
+            .find(|model| model.value == "opus")
+            .unwrap_or_else(|| panic!("no opus alias in {list:?}"))
+            .clone()
+    };
+    let suffix = |entry: &str| devora_agent::models::variant(entry).1.map(str::to_owned);
+
+    let own = listed("claude-opus-5-5[1m]").await;
+    assert_eq!(
+        opus(&own).resolved_model.as_deref(),
+        Some("claude-opus-5-5")
+    );
+    for model in &own.models {
+        assert_eq!(suffix(&model.value), None, "{own:?}");
+        assert_eq!(
+            model.resolved_model.as_deref().and_then(suffix),
+            None,
+            "{own:?}"
+        );
+    }
+
+    let other = listed("example.models.opus-5-5[1m]").await;
+    let alias = opus(&other);
+    assert_eq!(
+        alias.resolved_model.as_deref(),
+        Some("example.models.opus-5-5[1m]")
+    );
+    assert!(alias.is_alias());
+    // A reply names its model without the suffix, and is what the tier runs.
+    assert!(other.expects("opus", "example.models.opus-5-5"));
+    for model in &other.models {
+        assert_eq!(suffix(&model.value), None, "{other:?}");
+    }
+    backend.stop().await;
+}
+
 // The context Devora tracks is the agent's own: a subagent's messages report the subagent's context, so the
 // usage the session passes on comes from the main thread alone. The CLI streams no events for a subagent, only its
 // whole messages, which name it (`parent_tool_use_id`).

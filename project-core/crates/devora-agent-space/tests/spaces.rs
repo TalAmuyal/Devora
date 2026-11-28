@@ -2922,6 +2922,50 @@ async fn a_pause_waits_for_a_turn_the_cli_started_itself() {
     );
 }
 
+// A variant's suffix is what asks Claude Code for it, so it's stored, launched with and told exactly as listed.
+#[tokio::test]
+async fn a_models_variant_is_stored_launched_with_and_told_with_its_suffix() {
+    let fixture = Fixture::new();
+    let context = fixture.context();
+    let mut form = fixture.form("Delta");
+    form.model = Some(ModelChoice {
+        model: "claude-fable-5-2[1m]".into(),
+        effort: None,
+    });
+    let space = fixture.create(form).unwrap();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
+    let launched = std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .rfind(|entry| entry["kind"] == "start")
+        .unwrap();
+    let args: Vec<&str> = launched["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|arg| arg.as_str())
+        .collect();
+    assert_eq!(
+        args[args.iter().position(|arg| *arg == "--model").unwrap() + 1],
+        "claude-fable-5-2[1m]"
+    );
+
+    running.handle().set_model("opus[1m]".into()).await.unwrap();
+    assert_eq!(
+        next_chosen(&mut running).await.set_to.as_deref(),
+        Some("opus[1m]")
+    );
+    while models_told(&fixture).is_empty() {
+        next_chosen(&mut running).await;
+    }
+    assert_eq!(models_told(&fixture), ["opus[1m]"]);
+    running.pause().await.unwrap();
+    let stored = Space::open(&fixture.profile, "Delta").unwrap();
+    assert_eq!(stored.form().model.as_ref().unwrap().model, "opus[1m]");
+}
+
 // A model chosen during a turn the CLI started itself is told to the CLI once that turn ends, never mid-turn.
 #[tokio::test]
 async fn a_model_chosen_during_a_turn_the_cli_started_itself_is_told_after_it() {
