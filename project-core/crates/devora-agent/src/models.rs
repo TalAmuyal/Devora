@@ -81,16 +81,21 @@ pub fn decode(reply: &InitializeResponse) -> ModelList {
 }
 
 impl ModelOption {
-    /// An alias names a model it resolves to (`opus` → `claude-opus-5-5`); every other entry is a full ID.
+    /// An alias names a model it resolves to (`opus` → `claude-opus-5-5`); every other entry is a full ID. A variant's
+    /// suffix ([`variant`]) says nothing either way, since Claude Code keeps it in what an alias resolves to (`opus[1m]`
+    /// → `….opus-5-5[1m]`) and drops it from what a full ID does (`claude-fable-5-2[1m]` → `claude-fable-5-2`).
     pub fn is_alias(&self) -> bool {
         self.resolved_model
             .as_ref()
-            .is_some_and(|resolved| *resolved != self.value)
+            .is_some_and(|resolved| variant(resolved).0 != variant(&self.value).0)
     }
 
-    /// The full ID it stands for: what an alias resolves to, or the entry itself.
+    /// The full ID it stands for: what an alias resolves to, or the entry itself, a variant's suffix included.
     pub fn model_id(&self) -> &str {
-        self.resolved_model.as_deref().unwrap_or(&self.value)
+        match &self.resolved_model {
+            Some(resolved) if self.is_alias() => resolved,
+            _ => &self.value,
+        }
     }
 }
 
@@ -103,15 +108,20 @@ impl ModelList {
             .aliases
             .iter()
             .chain(&sections.model_ids)
-            .any(|row| row.value == model || same_model(&row.value, model))
+            .any(|row| row.value == model || same_variant(&row.value, model))
     }
 
-    /// The name the CLI gives the model `id` (a full ID), if it lists that model.
+    /// The name the CLI gives the model `id` (a full ID), if it lists that model: its plain entry's name, or a variant's
+    /// when the CLI lists only that (`claude-fable-5-2[1m]`, named "Fable").
     pub fn name_of(&self, id: &str) -> Option<&str> {
-        self.models
-            .iter()
-            .filter(|model| model.value != "default")
-            .find(|model| same_model(model.resolved_model.as_deref().unwrap_or(&model.value), id))
+        let named = || {
+            self.models
+                .iter()
+                .filter(|model| model.value != "default" && same_model(model.model_id(), id))
+        };
+        named()
+            .find(|model| variant(&model.value).1.is_none())
+            .or_else(|| named().next())
             .map(|model| model.display_name.as_str())
     }
 
@@ -124,31 +134,45 @@ impl ModelList {
         }
     }
 
+    /// The full ID the `tier`'s alias runs: its plain alias's, or a variant's (`opus[1m]`) when the CLI lists only that.
+    fn tier_model(&self, tier: &str) -> Option<&str> {
+        self.models
+            .iter()
+            .find(|model| model.value == tier)
+            .or_else(|| {
+                self.models
+                    .iter()
+                    .find(|model| model.is_alias() && variant(&model.value).0 == tier)
+            })
+            .map(ModelOption::model_id)
+    }
+
     /// The effort levels an agent set to `setting` takes, lowest first: its entry's (an alias, or a full ID with or
     /// without its date), else the entry of the model the setting resolves to; empty when it takes none. None when the
     /// list doesn't know the setting, so nothing is claimed about it.
     pub fn effort_levels(&self, setting: &str) -> Option<&[String]> {
         let resolved = self.resolve(setting).unwrap_or(setting);
-        self.models
-            .iter()
-            .find(|model| model.value == setting || same_model(&model.value, setting))
-            .or_else(|| {
-                self.models
-                    .iter()
-                    .find(|model| same_model(model.model_id(), resolved))
-            })
+        let entry = |same: fn(&str, &str) -> bool, of: fn(&ModelOption) -> &str, id| {
+            self.models.iter().find(|model| same(of(model), id))
+        };
+        // A variant's levels are its own entry's, never the plain model's while the variant is listed.
+        entry(same_variant, |model| &model.value, setting)
+            .or_else(|| entry(same_variant, ModelOption::model_id, resolved))
+            .or_else(|| entry(same_model, ModelOption::model_id, resolved))
             .map(|model| model.effort_levels.as_slice())
     }
 
     /// Whether a reply from `model` is what an agent set to `setting` runs: what the setting resolves to, or for
-    /// `opusplan` its Opus or its Sonnet. A setting this list can't resolve expects anything, rather than a guess.
+    /// `opusplan` its Opus or its Sonnet. A setting this list can't resolve expects anything, rather than a guess. A
+    /// reply names its model without a variant's suffix, so one from the plain model is what a variant expects too:
+    /// which variant answered can't be told.
     pub fn expects(&self, setting: &str, model: &str) -> bool {
         if same_model(setting, model) {
             return true;
         }
         if setting == "opusplan" {
-            return ["opus", "sonnet"].iter().any(|alias| {
-                self.resolve(alias)
+            return ["opus", "sonnet"].iter().any(|tier| {
+                self.tier_model(tier)
                     .is_some_and(|resolved| same_model(resolved, model))
             });
         }
@@ -161,7 +185,9 @@ impl ModelList {
     /// - **Aliases**, picking one stores the alias, which follows Claude Code to newer models: those Devora doesn't know as
     ///   a tier first, alphabetically (a new tier is shown, not hidden), then Fable, Opus, Sonnet and Haiku. Each reads
     ///   "Opus (currently 5.5)": the tier, then what it resolves to today, without repeating the tier's word ("Haiku
-    ///   (currently Sonnet 5.5)" when the profile points Haiku at Sonnet; the ID when Claude Code gives no name).
+    ///   (currently Sonnet 5.5)" when the profile points Haiku at Sonnet; the ID when Claude Code gives no name). A
+    ///   variant of a tier (`opus[1m]`, [`variant`]) is a row of that tier, after the plain alias, in Claude Code's order
+    ///   and under Claude Code's own name for it ("Opus (1M context)").
     /// - **Model IDs**, picking one pins that version: each model once, the ones the aliases resolve to included, by major
     ///   version (newest first), then tier, then version (newest first); an ID that doesn't read as Claude's model naming
     ///   goes last, alphabetically.
@@ -174,6 +200,7 @@ impl ModelList {
             .filter(|model| !IGNORED.contains(&model.value.as_str()));
         let mut aliases: Vec<&ModelOption> =
             shown.clone().filter(|model| model.is_alias()).collect();
+        // Stable, so a tier's variants keep the order Claude Code lists them in.
         aliases.sort_by(|a, b| alias_order(&a.value, &b.value));
         let mut model_ids: Vec<ModelRow> = Vec::new();
         // A model's own entry names it best; an alias's name stands in for a model Claude Code lists only by its alias.
@@ -213,7 +240,7 @@ impl ModelList {
             .iter()
             .filter(|model| model.is_alias() && !IGNORED.contains(&model.value.as_str()))
             .map(|model| model.value.as_str())
-            .filter(|alias| !Generation::TIERS.contains(alias))
+            .filter(|alias| !Generation::TIERS.contains(&variant(alias).0))
             .collect()
     }
 }
@@ -285,8 +312,13 @@ fn model_name(model: &ModelOption) -> Option<&str> {
     (!name.is_empty() && !name.eq_ignore_ascii_case(&model.value)).then_some(name)
 }
 
-/// "Opus (currently 5.5)": the alias as a tier's name, then what it resolves to, without the tier's word again.
+/// "Opus (currently 5.5)": the alias as a tier's name, then what it resolves to, without the tier's word again. A
+/// variant (`opus[1m]`) is "Opus (1M context)", as Claude Code names it.
 fn alias_label(model: &ModelOption) -> String {
+    // Claude Code's name for a variant already says what the suffix means.
+    if variant(&model.value).1.is_some() {
+        return model.display_name.clone();
+    }
     let tier = capitalized(&model.value);
     let current = match model_name(model) {
         Some(name) => name.strip_prefix(&format!("{tier} ")).unwrap_or(name),
@@ -303,8 +335,10 @@ fn capitalized(word: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Aliases Devora doesn't know as a tier first, alphabetically, then the tiers in their order.
+/// Aliases Devora doesn't know as a tier first, alphabetically, then the tiers in their order; within a tier, the plain
+/// alias before its variants, which compare equal.
 fn alias_order(first: &str, second: &str) -> std::cmp::Ordering {
+    let ((first, first_suffix), (second, second_suffix)) = (variant(first), variant(second));
     let tier = |alias: &str| Generation::TIERS.iter().position(|tier| *tier == alias);
     match (tier(first), tier(second)) {
         (Some(a), Some(b)) => a.cmp(&b),
@@ -312,10 +346,11 @@ fn alias_order(first: &str, second: &str) -> std::cmp::Ordering {
         (None, Some(_)) => std::cmp::Ordering::Less,
         (None, None) => first.cmp(second),
     }
+    .then(first_suffix.is_some().cmp(&second_suffix.is_some()))
 }
 
-/// Claude's models by major version (newest first), then tier, then version (newest first); every other ID after them,
-/// alphabetically.
+/// Claude's models by major version (newest first), then tier, then version (newest first), a model before its
+/// variants (`claude-fable-5-2`, then `claude-fable-5-2[1m]`); every other ID after them, alphabetically.
 fn model_order(first: &str, second: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (Generation::of(first), Generation::of(second)) {
@@ -340,8 +375,9 @@ struct Generation {
 impl Generation {
     const TIERS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 
+    /// A variant (`claude-fable-5-2[1m]`) is of its model's generation.
     fn of(id: &str) -> Option<Self> {
-        let mut parts = id.split('-');
+        let mut parts = variant(id).0.split('-');
         if parts.next()? != "claude" {
             return None;
         }
@@ -464,10 +500,38 @@ pub async fn cli_version(options: &SessionOptions) -> Result<String, String> {
         .ok_or_else(|| format!("Claude's --version exited with {}", output.status))
 }
 
-/// Whether two model IDs name the same model: equal, or equal but for a snapshot date at the end. The API answers a
-/// request for an undated ID with its dated snapshot (`claude-sonnet-4-5` with `claude-sonnet-4-5-20250929`).
+/// An entry of Claude Code's model list as its model and the bracketed suffix that asks for a variant of it:
+/// `claude-fable-5-2[1m]` is `claude-fable-5-2` with `[1m]` (its 1M-token context window), and `opus[1m]` the Opus tier
+/// with it. An entry that doesn't end in one whole `[…]` after a model (`opus[`, `[1m]`, `opus[]`) is left whole.
+///
+/// The suffix is what asks for the variant, so whatever is stored or passed to Claude Code keeps the entry as listed;
+/// this only reads it.
+pub fn variant(entry: &str) -> (&str, Option<&str>) {
+    let Some(open) = entry.find('[') else {
+        return (entry, None);
+    };
+    let (model, suffix) = entry.split_at(open);
+    let inside = &suffix[1..];
+    let whole = inside.len() > 1
+        && inside.ends_with(']')
+        && !inside[..inside.len() - 1].contains(['[', ']']);
+    if model.is_empty() || !whole {
+        return (entry, None);
+    }
+    (model, Some(suffix))
+}
+
+/// Whether two model IDs name the same model: equal, or equal but for a snapshot date at the end, or for a variant's
+/// suffix ([`variant`]). The API answers a request for an undated ID with its dated snapshot (`claude-sonnet-4-5` with
+/// `claude-sonnet-4-5-20250929`), and a reply names its model without the suffix it was asked for with.
 pub fn same_model(a: &str, b: &str) -> bool {
-    a == b || undated(a) == undated(b)
+    a == b || undated(variant(a).0) == undated(variant(b).0)
+}
+
+/// Whether two model IDs ask for the same thing: the same model ([`same_model`]) and the same variant of it. What an
+/// agent may be set to goes by this, since `claude-fable-5-2` asks for something `claude-fable-5-2[1m]` doesn't.
+fn same_variant(a: &str, b: &str) -> bool {
+    same_model(a, b) && variant(a).1 == variant(b).1
 }
 
 /// `id` without a snapshot date at its end (`-20250929`).
@@ -858,5 +922,297 @@ mod tests {
         );
         assert_eq!(fable.resolved_model, None);
         assert!(fable.effort_levels.is_empty());
+    }
+
+    #[test]
+    fn an_entry_is_its_model_and_the_bracketed_suffix_that_asks_for_a_variant() {
+        assert_eq!(variant("opus[1m]"), ("opus", Some("[1m]")));
+        assert_eq!(
+            variant("claude-fable-5-2[1m]"),
+            ("claude-fable-5-2", Some("[1m]"))
+        );
+        assert_eq!(variant("claude-fable-5-2"), ("claude-fable-5-2", None));
+        // Not one whole suffix after a model: left whole, never half-read.
+        for whole in [
+            "opus[",
+            "[1m]",
+            "opus[]",
+            "opus[1m",
+            "opus[1m]x",
+            "opus[1[m]]",
+            "opus]1m[",
+        ] {
+            assert_eq!(variant(whole), (whole, None), "{whole}");
+        }
+    }
+
+    /// A tier's variant beside its plain alias, as Claude Code lists `opus[1m]` when a `[1m]` model is behind the tier.
+    fn with_variants() -> ModelList {
+        let mut list = subscription();
+        list.models.insert(
+            1,
+            option("opus[1m]", "claude-opus-5-5", "Opus (1M context)"),
+        );
+        list.models.insert(
+            1,
+            option("opus[2m]", "claude-opus-5-5", "Opus (2M context)"),
+        );
+        list
+    }
+
+    #[test]
+    fn a_tiers_variant_is_a_row_of_that_tier_after_the_plain_alias_in_claude_codes_order() {
+        let list = with_variants();
+        let aliases: Vec<_> = list
+            .sections()
+            .aliases
+            .into_iter()
+            .map(|row| (row.value, row.label))
+            .collect();
+        assert_eq!(
+            aliases,
+            [
+                ("opus", "Opus (currently 5.5)"),
+                ("opus[2m]", "Opus (2M context)"),
+                ("opus[1m]", "Opus (1M context)"),
+                ("sonnet", "Sonnet (currently 5.5)"),
+                ("haiku", "Haiku (currently 5.5)"),
+            ]
+            .map(|(value, label)| (value.to_owned(), label.to_owned()))
+        );
+        assert!(list.unknown_aliases().is_empty(), "no new tier");
+
+        // With only the variant listed, it's still the Opus row, between Fable's and Sonnet's.
+        let mut only = with_variants();
+        only.models
+            .retain(|model| !["opus", "opus[2m]"].contains(&model.value.as_str()));
+        only.models
+            .push(option("fable", "claude-fable-5-2", "Fable 5.2"));
+        let values: Vec<_> = only
+            .sections()
+            .aliases
+            .into_iter()
+            .map(|row| row.value)
+            .collect();
+        assert_eq!(values, ["fable", "opus[1m]", "sonnet", "haiku"]);
+    }
+
+    #[test]
+    fn a_models_variant_sorts_where_its_model_does_the_plain_one_first() {
+        let mut list = subscription();
+        for id in [
+            "claude-fable-5-2[1m]",
+            "claude-fable-5-2",
+            "claude-fable-4-9",
+        ] {
+            list.models.push(option(id, id, "Fable"));
+        }
+        let ids: Vec<_> = list
+            .sections()
+            .model_ids
+            .into_iter()
+            .map(|row| row.value)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "claude-fable-5-2",
+                "claude-fable-5-2[1m]",
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+                "claude-fable-4-9",
+                "claude-opus-4-8",
+                "claude-sonnet-4-6",
+                "claude-haiku-4-5-20251001",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reply_names_its_model_without_the_suffix_so_a_variant_expects_its_model() {
+        let mut list = with_variants();
+        list.models.push(option(
+            "claude-fable-5-2[1m]",
+            "claude-fable-5-2[1m]",
+            "Fable",
+        ));
+        assert!(same_model("claude-fable-5-2[1m]", "claude-fable-5-2"));
+        assert!(same_model(
+            "claude-haiku-4-5[1m]",
+            "claude-haiku-4-5-20251001"
+        ));
+        assert!(list.expects("claude-fable-5-2[1m]", "claude-fable-5-2"));
+        assert!(
+            !list.expects("claude-fable-5-2[1m]", "claude-opus-5-5"),
+            "another model"
+        );
+        assert!(list.expects("opus[1m]", "claude-opus-5-5"));
+        assert!(!list.expects("opus[1m]", "claude-sonnet-5-5"), "a fallback");
+        // The reply's model is named from the only entry that lists it, a variant's.
+        assert_eq!(list.name_of("claude-fable-5-2"), Some("Fable"));
+        // And from the plain entry when both are listed, whichever comes first.
+        assert_eq!(list.name_of("claude-opus-5-5"), Some("Opus 5.5"));
+
+        // `opusplan` runs the Opus tier, which only a variant may list.
+        list.models
+            .retain(|model| !["opus", "opus[2m]"].contains(&model.value.as_str()));
+        assert!(list.expects("opusplan", "claude-opus-5-5"));
+        assert!(list.expects("opusplan", "claude-sonnet-5-5"));
+        assert!(!list.expects("opusplan", "claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn a_variant_is_offered_and_takes_effort_as_itself_not_as_its_model() {
+        let levels = |levels: &[&str]| levels.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let mut list = with_variants();
+        for id in ["claude-fable-5-2[1m]", "claude-sonnet-4-6[1m]"] {
+            list.models.push(option(id, id, "A variant"));
+        }
+        for model in &mut list.models {
+            model.effort_levels = match variant(&model.value).1 {
+                Some(_) => levels(&["low", "high"]),
+                None => levels(&["low", "medium", "high", "max"]),
+            };
+        }
+        assert!(list.offers("claude-fable-5-2[1m]"));
+        assert!(list.offers("opus[1m]"));
+        // The suffix asks for something the plain model isn't, so listing one offers only that one.
+        assert!(
+            !list.offers("claude-fable-5-2"),
+            "only its variant is listed"
+        );
+        assert!(
+            !list.offers("claude-opus-4-8[1m]"),
+            "only the plain model is listed"
+        );
+        assert!(!list.offers("sonnet[1m]"));
+        assert_eq!(list.sections().exact("claude-fable-5-2"), None);
+        assert_eq!(
+            list.sections()
+                .narrowed("claude-fable-5-2")
+                .model_ids
+                .iter()
+                .map(|row| row.value.as_str())
+                .collect::<Vec<_>>(),
+            ["claude-fable-5-2[1m]"],
+            "a search result, not what the field holds"
+        );
+
+        assert_eq!(
+            list.effort_levels("opus[1m]").unwrap(),
+            levels(&["low", "high"])
+        );
+        assert_eq!(
+            list.effort_levels("claude-sonnet-4-6[1m]").unwrap(),
+            levels(&["low", "high"]),
+            "its own entry's, with the plain model listed too"
+        );
+        assert_eq!(
+            list.effort_levels("claude-sonnet-4-6").unwrap(),
+            levels(&["low", "medium", "high", "max"])
+        );
+    }
+
+    /// A listing recorded from a subscription login (the fixtures' `claude-2.1.328/models-*.json`).
+    fn recorded(listing: &str) -> ModelList {
+        decode(&reply(serde_json::from_str(listing).unwrap()))
+    }
+
+    fn row_values(rows: Vec<ModelRow>) -> Vec<(String, String)> {
+        rows.into_iter().map(|row| (row.value, row.label)).collect()
+    }
+
+    fn owned(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(value, label)| (value.to_string(), label.to_string()))
+            .collect()
+    }
+
+    // A plain login lists Fable only as its `[1m]` variant, with no `fable` alias.
+    #[test]
+    fn a_model_listed_only_as_its_variant_is_a_model_id_row_not_a_tier() {
+        let list = recorded(include_str!(
+            "../tests/fixtures/claude-2.1.328/models-plain-login.json"
+        ));
+        let sections = list.sections();
+        assert_eq!(
+            row_values(sections.aliases),
+            owned(&[
+                ("opus", "Opus (currently claude-opus-5-5)"),
+                ("sonnet", "Sonnet (currently claude-sonnet-5-5)"),
+                ("haiku", "Haiku (currently claude-haiku-5-5)"),
+            ])
+        );
+        assert_eq!(
+            row_values(sections.model_ids),
+            owned(&[
+                ("claude-fable-5-2[1m]", "Fable"),
+                ("claude-opus-5-5", "claude-opus-5-5"),
+                ("claude-sonnet-5-5", "claude-sonnet-5-5"),
+                ("claude-haiku-5-5", "claude-haiku-5-5"),
+            ])
+        );
+        assert!(list.unknown_aliases().is_empty());
+        assert!(list.expects("claude-fable-5-2[1m]", "claude-fable-5-2"));
+        assert_eq!(list.name_of("claude-fable-5-2"), Some("Fable"));
+    }
+
+    #[test]
+    fn a_suffix_is_kept_in_what_an_alias_resolves_to_and_dropped_from_what_a_full_id_does() {
+        // The tiers point at another provider's `[1m]` models: Claude Code adds the suffix to the Opus alias by itself,
+        // and keeps Sonnet's and Haiku's plain while they resolve to a variant.
+        let list = recorded(include_str!(
+            "../tests/fixtures/claude-2.1.328/models-variants.json"
+        ));
+        let sections = list.sections();
+        assert_eq!(
+            row_values(sections.aliases),
+            owned(&[
+                ("opus[1m]", "Opus (1M context)"),
+                ("sonnet", "Sonnet (currently example.models.sonnet-5-5[1m])"),
+                ("haiku", "Haiku (currently example.models.haiku-5-5[1m])"),
+            ])
+        );
+        // `claude-fable-5-2[1m]` is a model of its own row, stored as listed, not an alias of an unknown tier.
+        assert_eq!(
+            row_values(sections.model_ids),
+            owned(&[
+                ("claude-fable-5-2[1m]", "Fable"),
+                (
+                    "example.models.haiku-5-5[1m]",
+                    "example.models.haiku-5-5[1m]"
+                ),
+                ("example.models.opus-5-5[1m]", "Opus (1M context)"),
+                (
+                    "example.models.sonnet-5-5[1m]",
+                    "example.models.sonnet-5-5[1m]"
+                ),
+            ])
+        );
+        assert!(list.unknown_aliases().is_empty());
+
+        assert!(list.offers("claude-fable-5-2[1m]"));
+        assert!(!list.offers("claude-fable-5-2"));
+        assert!(list.expects("claude-fable-5-2[1m]", "claude-fable-5-2"));
+        assert_eq!(list.name_of("claude-fable-5-2"), Some("Fable"));
+        assert_eq!(
+            list.resolve("opus[1m]"),
+            Some("example.models.opus-5-5[1m]")
+        );
+        assert!(list.expects("opus[1m]", "example.models.opus-5-5"));
+        assert!(list.expects("opusplan", "example.models.opus-5-5"));
+        // A plain alias whose model is a variant: a reply naming the plain model is what it runs.
+        assert!(list.expects("sonnet", "example.models.sonnet-5-5"));
+        assert!(!list.expects("sonnet", "example.models.haiku-5-5"));
+
+        // Another provider's model, listed as a full ID with its suffix on both sides.
+        let both = option(
+            "example.models.zeta-2[1m]",
+            "example.models.zeta-2[1m]",
+            "Zeta 2",
+        );
+        assert!(!both.is_alias());
+        assert_eq!(both.model_id(), "example.models.zeta-2[1m]");
     }
 }

@@ -1513,6 +1513,41 @@ async fn listing_the_models_starts_none_of_the_users_hooks_mcp_servers_or_plugin
     backend.stop().await;
 }
 
+// Claude Code lists a model's variant with a bracketed suffix (`opus[1m]`, `claude-fable-5-2[1m]`;
+// `devora_agent::models::variant`), as a real login was seen to get. To this suite's API-key login it lists none, even
+// with a tier set to a `[1m]` model, so how Devora reads a suffixed listing rests on one recorded from a real login (the
+// unit tests of `models.rs`). The day this fails, the pinned CLI lists a suffix here: assert that shape against it, and
+// the recorded listing can go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_lists_no_variant_suffix_to_an_api_key_login_even_with_a_tier_set_to_one() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let backend = Backend::start(fixture.root.path()).await;
+    let mut options = fixture.options(backend.port, Instructions::Append(String::new()));
+    options.settings = json!({"env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5[1m]"}});
+    let list = devora_agent::models::discover(&options).await.unwrap();
+    let opus = list
+        .models
+        .iter()
+        .find(|model| model.value == "opus")
+        .unwrap_or_else(|| panic!("no opus alias in {list:?}"));
+    assert_eq!(opus.resolved_model.as_deref(), Some("claude-opus-5-5"));
+    for model in &list.models {
+        for listed in [Some(&model.value), model.resolved_model.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            assert_eq!(
+                devora_agent::models::variant(listed).1,
+                None,
+                "{listed} in {list:?}"
+            );
+        }
+    }
+    backend.stop().await;
+}
+
 // The context Devora tracks is the agent's own: a subagent's messages report the subagent's context, so the
 // usage the session passes on comes from the main thread alone. The CLI streams no events for a subagent, only its
 // whole messages, which name it (`parent_tool_use_id`).
