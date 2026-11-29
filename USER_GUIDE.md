@@ -201,6 +201,31 @@ A pick is kept with the agent at once: an idle agent switches now, a running tur
 Until a reply comes from the new model, the widget shows it in orange.
 If Claude Code refuses it, the widget and the popover say so; the agent keeps its current model for now and tries the pick again at its next launch.
 
+### Models Devora doesn't know
+
+Claude Code can be set up to offer models under other IDs: another provider's models, or Claude's under a provider's own IDs.
+Devora shows such an ID as it is, lists it after Claude's models, and marks every reply as a mismatch when the provider answers under another name.
+Describe the model once in your config and Devora shows it by your name, places it where you say, and matches its replies. In `~/.config/devora/config.json`, or in a profile's `config.json`:
+
+```json
+{
+  "claude": {
+    "models": [
+      {"id": "example.models.zeta-2[1m]", "name": "Zeta 2", "family": "zeta", "version": "2", "answers-as": ["zeta-2-serving-v1"]}
+    ]
+  }
+}
+```
+
+- `id`: the ID exactly as Claude Code lists it, a `[1m]`-style suffix included. An entry for an ID Claude Code doesn't list changes nothing. It may be one of Claude's own IDs, to rename it.
+- `name`: what Devora shows, in the model fields, a tier's "currently …" and the Model widget.
+- `family` and `version` (`2` or `2.1`): its place among the Model IDs. A family that is one of Claude's tiers (`opus`, `sonnet`, …) sorts with that tier's models; any other family comes before Claude's models, by family, then newest version first.
+- `answers-as` (optional): the model names its replies may carry. A reply under one of them is this model, so the Model widget names it and marks a mismatch only when another model answered. The widget's tooltip shows the name the reply carried, which is the one to put here.
+
+A profile's entry replaces the User Defaults' entry with the same `id` whole.
+An edit needs no restart: it shows the next time Devora reads the models (a model field opening, an agent's next reply from another model).
+An entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: if the model fields show no suggestions, see the log, which names the file and the entry.
+
 ## Agent effort (Sapphire)
 
 The Effort widget beside Model shows the effort level the agent runs at, in Claude Code's words ("high", "xhigh"), or "default" for Claude Code's own default.

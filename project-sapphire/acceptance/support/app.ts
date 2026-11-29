@@ -47,6 +47,8 @@ export async function launch(configPath: string, stateDir: string | undefined, o
       DEVORA_FAKE_REPORT: path.join(path.dirname(configPath), 'fake-claude.jsonl'),
       // Where a step cues the fake CLI to start a turn of its own, or end it (`fake_cli.py`'s `own_turns`).
       DEVORA_FAKE_OWN_TURNS: path.join(path.dirname(configPath), 'fake-own-turns'),
+      // Models a step has the fake CLI list beside its recording's, once the file exists (`fake_cli.py`).
+      DEVORA_FAKE_MODELS: path.join(path.dirname(configPath), 'fake-models.json'),
       ...options.environment,
       DEVORA_TEST_MODE: '1', DEVORA_TEST_HEALTH_FIXTURE: path.join(path.dirname(configPath), 'health-report.json'), DEVORA_CONFIG_PATH: configPath, ...(stateDir ? { DEVORA_STATE_DIR: stateDir } : {}) },
     stdio: ['ignore', 'ignore', 'pipe'],

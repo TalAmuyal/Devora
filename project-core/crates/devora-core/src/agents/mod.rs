@@ -1464,7 +1464,14 @@ fn present_model(
     chosen: &ChosenModel,
     chosen_effort: Option<&ChosenEffort>,
 ) {
-    let list = lock(inner).models.cached(&key.profile, launched);
+    let list = {
+        let inner = lock(inner);
+        inner.launch.as_ref().and_then(|context| {
+            inner
+                .models
+                .cached_described(&key.profile, launched, &context.global_config)
+        })
+    };
     let model = events::model(active, chosen, running.launch_model(), list.as_ref());
     let effort = events::effort(
         chosen_effort,

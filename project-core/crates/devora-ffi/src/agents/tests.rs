@@ -37,6 +37,8 @@ struct Fixture {
     config: String,
     /// The context window the fake reports (`DEVORA_FAKE_CONTEXT_WINDOW`), when a test sets one.
     context_window: std::sync::Mutex<Option<String>>,
+    /// The file of models the fake lists beside its recording's (`DEVORA_FAKE_MODELS`), when a test sets one.
+    extra_models: std::sync::Mutex<Option<String>>,
 }
 
 impl Fixture {
@@ -91,6 +93,7 @@ impl Fixture {
             bin: bin.to_string_lossy().into_owned(),
             config: config.to_string_lossy().into_owned(),
             context_window: Default::default(),
+            extra_models: Default::default(),
         }
     }
 
@@ -105,12 +108,36 @@ impl Fixture {
         *self.context_window.lock().unwrap() = Some("100000".into());
     }
 
+    /// Has the fake CLI list the models with these IDs too, as a gateway lists its own: each under its ID, unnamed.
+    fn offer_models(&self, ids: &[&str]) {
+        let listed: Vec<serde_json::Value> = ids
+            .iter()
+            .map(|id| serde_json::json!({"value": id, "resolvedModel": id, "displayName": id}))
+            .collect();
+        let file = self.profile.root.path().join("extra-models.json");
+        fs::write(&file, serde_json::Value::from(listed).to_string()).unwrap();
+        *self.extra_models.lock().unwrap() = Some(file.to_string_lossy().into_owned());
+    }
+
+    /// Sets the models the User Defaults describe (`claude.models`), keeping the rest of the file.
+    fn describe_models(&self, models: serde_json::Value) {
+        let mut global: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&self.config).unwrap()).unwrap();
+        global["claude"]["models"] = models;
+        fs::write(&self.config, global.to_string()).unwrap();
+    }
+
     fn launch(&self) -> AgentLaunch {
         let mut launch = self.base_launch();
         if let Some(window) = self.context_window.lock().unwrap().clone() {
             launch
                 .environment
                 .insert("DEVORA_FAKE_CONTEXT_WINDOW".into(), window);
+        }
+        if let Some(models) = self.extra_models.lock().unwrap().clone() {
+            launch
+                .environment
+                .insert("DEVORA_FAKE_MODELS".into(), models);
         }
         launch
     }
@@ -1734,6 +1761,132 @@ fn the_models_a_profile_is_offered_come_from_its_cli_as_every_model_field_shows_
             .iter()
             .any(|row| row.model_id == "claude-opus-5-5"),
         "the models the aliases resolve to are listed by version too"
+    );
+}
+
+// A model the config describes goes by the user's name wherever the list is shown, an edit shows at the next read with
+// no other lookup, and a reply under a name the model answers as is that model's: no mismatch when the agent is set to
+// it, a named one when another described model answered. The reply's own name stays in what the chat carries.
+#[test]
+fn a_model_the_config_describes_goes_by_its_name_and_by_the_names_its_replies_carry() {
+    let f = Fixture::new(false);
+    f.offer_models(&["example.zeta-2[1m]", "example.eta-1"]);
+    let describe = |zeta: &str| {
+        f.describe_models(serde_json::json!([
+            {"id": "example.zeta-2[1m]", "name": zeta, "family": "zeta", "version": "2", "answers-as": ["zeta-2-serving-v1"]},
+            {"id": "example.eta-1", "name": "Eta 1", "family": "eta", "version": "1", "answers-as": ["eta-serving"]},
+        ]))
+    };
+    describe("Zeta 2");
+    let first_rows = || {
+        let list = block_on(
+            f.core
+                .agent_model_options(f.profile.path_string(), f.launch()),
+        )
+        .unwrap();
+        list.model_ids
+            .iter()
+            .take(2)
+            .map(|row| (row.value.clone(), row.label.clone()))
+            .collect::<Vec<_>>()
+    };
+    let rows =
+        |rows: [(&str, &str); 2]| rows.map(|(value, label)| (value.to_owned(), label.to_owned()));
+    assert_eq!(
+        first_rows(),
+        rows([("example.eta-1", "Eta 1"), ("example.zeta-2[1m]", "Zeta 2")]),
+        "families of their own first, each row storing the ID as listed"
+    );
+    let lookups = || {
+        fs::read_to_string(f.profile.root.path().join("report.jsonl"))
+            .unwrap()
+            .lines()
+            .filter(|line| {
+                line.contains(r#""kind": "start""#) || line.contains(r#""kind":"start""#)
+            })
+            .count()
+    };
+    let asked = lookups();
+    assert_eq!(asked, 1, "one lookup listed the models");
+    describe("Zeta Two");
+    assert_eq!(
+        first_rows(),
+        rows([
+            ("example.eta-1", "Eta 1"),
+            ("example.zeta-2[1m]", "Zeta Two")
+        ])
+    );
+    assert_eq!(
+        lookups(),
+        asked,
+        "renamed from the config, with no other lookup"
+    );
+
+    f.create("Gateway");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Gateway");
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && c.phase == ChatPhase::Running && c.model.is_some()
+    });
+    block_on(
+        f.core
+            .set_agent_model(tab, chat.generation, "example.zeta-2[1m]".into()),
+    )
+    .unwrap();
+    let chosen = f
+        .wait(&events, |c| {
+            c.model.as_ref().is_some_and(|m| m.awaiting_change)
+        })
+        .model
+        .unwrap();
+    assert_eq!(chosen.label.as_deref(), Some("Zeta Two"), "named as chosen");
+    let reply_from = |name: &str| {
+        block_on(
+            f.core
+                .send_agent_turn(tab, chat.generation, format!("model:{name}")),
+        )
+        .unwrap();
+        f.wait(&events, |c| {
+            c.tab == tab
+                && !c.turn_running
+                && c.model
+                    .as_ref()
+                    .is_some_and(|m| m.latest.as_deref() == Some(name))
+        })
+        .model
+        .unwrap()
+    };
+    let own = reply_from("zeta-2-serving-v1");
+    assert_eq!(own.label.as_deref(), Some("Zeta Two"));
+    assert!(
+        !own.differs,
+        "the model it's set to, under the name it answers as"
+    );
+    assert_eq!(own.set_to, "example.zeta-2[1m]");
+
+    let other = reply_from("eta-serving");
+    assert_eq!(
+        other.label.as_deref(),
+        Some("Eta 1"),
+        "the model that answered, named"
+    );
+    assert!(other.differs);
+}
+
+// A bad entry among the described models fails the model list, naming the file and the entry.
+#[test]
+fn a_bad_entry_among_the_described_models_fails_the_model_list_naming_it() {
+    let f = Fixture::new(false);
+    f.describe_models(serde_json::json!([{"id": "example.zeta-2[1m]", "name": "Zeta 2", "family": "zeta", "version": "two"}]));
+    let error = block_on(
+        f.core
+            .agent_model_options(f.profile.path_string(), f.launch()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        error,
+        format!("claude.models in {}: “example.zeta-2[1m]” has version “two”, which isn't a version such as 2 or 2.1", f.config)
     );
 }
 

@@ -107,6 +107,21 @@ Feature: Agent Hub
     Then the agent "Echo" should be idle
     And Claude should have been launched with the model "my-proxy-model" and no effort
 
+  Scenario: A model the config describes goes by its name, in the model field and for the replies it answers
+    Given Claude Code also offers the models "example.zeta-2[1m]" and "example.eta-1"
+    And the User Defaults describe the model "example.zeta-2[1m]" as "Zeta 2", of the family "zeta" version "2", answering as "zeta-2-serving-v1"
+    And the Agent Hub is open
+    When the user opens the New Agent dialog
+    And the user names the new agent "Echo"
+    Then the New Agent model field should suggest first, among the model IDs, "Zeta 2" storing "example.zeta-2[1m]"
+    And the New Agent model field should suggest last, among the model IDs, "example.eta-1" storing "example.eta-1"
+    When the user types "example.zeta-2[1m]" as the new agent's model
+    And the user creates the agent
+    Then the agent "Echo" should be idle
+    When the user sends the agent prompt "model:zeta-2-serving-v1"
+    Then the agent model widget shows "Zeta 2", as the model it is set to
+    And the agent model widget's tooltip gives the reply's own name "zeta-2-serving-v1"
+
   Scenario: A chosen model and effort are what Claude is launched with
     Given the Agent Hub is open
     When the user opens the New Agent dialog

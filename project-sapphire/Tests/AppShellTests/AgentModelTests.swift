@@ -30,6 +30,18 @@ struct AgentModelTests {
 		#expect(shown.accessibilityValue == "Opus 5.5")
 	}
 
+	/// A model the config describes may answer under another name: the widget names the model, and the hover keeps
+	/// the name the reply carried, which is what the config's `answers-as` needs.
+	@Test func aReplyUnderAnotherNameShowsItsModelsNameAndTheRepliesOwnNameOnHover() {
+		let reply = ChatModel(
+			latest: "zeta-2-serving-v1", label: "Zeta 2", setTo: "example.zeta-2[1m]", setToResolved: "example.zeta-2[1m]",
+			differs: false, fallback: nil, awaitingChange: false, changeNotTaken: nil)
+		let shown = AgentModelPresentation(model: reply, paused: false)
+		#expect(shown.label == "Zeta 2")
+		#expect(!shown.mismatch && shown.glyphTooltip == nil)
+		#expect(shown.tooltip == "zeta-2-serving-v1 · set to example.zeta-2[1m]")
+	}
+
 	@Test func aMismatchShowsOnlyInTheGlyphWhichExplainsItAndVoiceOverSaysItInWords() {
 		let sentence = "Switched to Sonnet 5.5 due to high demand for Opus 5.5"
 		let shown = AgentModelPresentation(

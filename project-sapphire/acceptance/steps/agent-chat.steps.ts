@@ -215,6 +215,10 @@ Then('the agent model widget shows {string}, not the model it is set to', async 
     s => s.modelWidget.label === label && s.modelWidget.mismatch);
   assert.match(chat.modelWidget.glyphTooltip ?? '', /set to opus/);
 });
+Then("the agent model widget's tooltip gives the reply's own name {string}", async function (this: SapphireWorld, reply: string) {
+  await this.bridge.waitFor(`the model widget's tooltip naming ${reply}`, () => this.bridge.agentChat(),
+    s => s.modelWidget.tooltip.split(' · ')[0] === reply);
+});
 Then('the agent transcript says once {string}', async function (this: SapphireWorld, text: string) {
   const chat = await this.bridge.waitFor(`transcript containing ${text}`, () => this.bridge.agentChat(),
     s => s.dom.text.includes(text) && !s.running);
