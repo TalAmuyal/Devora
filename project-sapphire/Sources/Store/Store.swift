@@ -210,10 +210,10 @@ public final class Store {
 		return Task {}
 	}
 
-	/// Folds the events that arrived since the last fold into `app`, as one change.
 	/// Whether core events are waiting to be folded (`foldPending`).
 	public var hasPendingEvents: Bool { !inbox.isEmpty }
 
+	/// Folds the events that arrived since the last fold into `app`, as one change.
 	public func foldPending() {
 		let events = inbox.drain()
 		guard !events.isEmpty else { return }
