@@ -31,12 +31,12 @@ final class AgentPauseUITests: XCTestCase {
 		let editor = app.textViews["agent-prompt"]
 		XCTAssertTrue(editor.waitForExistence(timeout: 15))
 		let pause = app.buttons["agent-pause-control"]
-		waitFor("The running agent exposes Pause") { pause.exists && pause.isEnabled && pause.label == "Pause agent" }
+		waitUntil("The running agent exposes Pause", timeout: 15) { pause.exists && pause.isEnabled && pause.label == "Pause agent" }
 
 		func sendPermissionTurn() {
 			editor.click()
 			editor.typeText("permission")
-			waitFor("The draft is ready") { app.buttons["Send"].isEnabled }
+			waitUntil("The draft is ready", timeout: 15) { app.buttons["Send"].isEnabled }
 			app.buttons["Send"].click()
 			XCTAssertTrue(app.buttons["Allow ⌘Y"].waitForExistence(timeout: 10))
 			XCTAssertTrue(app.buttons["agent-stop"].exists)
@@ -45,17 +45,17 @@ final class AgentPauseUITests: XCTestCase {
 
 		sendPermissionTurn()
 		pause.click()
-		waitFor("Pause waits for the permission-held turn") { pause.label == "Pausing after this turn" && !pause.isEnabled }
+		waitUntil("Pause waits for the permission-held turn", timeout: 15) { pause.label == "Pausing after this turn" && !pause.isEnabled }
 		XCTAssertTrue(app.buttons["agent-stop"].isEnabled)
 		app.buttons["Allow ⌘Y"].click()
-		waitFor("The completed turn exposes Resume") { pause.label == "Resume agent" && pause.isEnabled }
+		waitUntil("The completed turn exposes Resume", timeout: 15) { pause.label == "Resume agent" && pause.isEnabled }
 		XCTAssertFalse(app.buttons["agent-stop"].exists)
 		pause.click()
-		waitFor("Resume exposes Pause") { pause.label == "Pause agent" && pause.isEnabled }
+		waitUntil("Resume exposes Pause", timeout: 15) { pause.label == "Pause agent" && pause.isEnabled }
 
 		editor.click()
 		editor.typeText("stream")
-		waitFor("The streaming draft is ready") { app.buttons["Send"].isEnabled }
+		waitUntil("The streaming draft is ready", timeout: 15) { app.buttons["Send"].isEnabled }
 		app.buttons["Send"].click()
 		XCTAssertTrue(app.buttons["agent-stop"].waitForExistence(timeout: 10))
 		app.buttons["agent-stop"].click()
@@ -69,7 +69,7 @@ final class AgentPauseUITests: XCTestCase {
 		corner.click(forDuration: 0.1, thenDragTo: corner.withOffset(CGVector(dx: -2000, dy: 0)))
 		app.buttons["global-pause-toggle"].click()
 		let global = app.descendants(matching: .any)["agent-global-pause-status"].firstMatch
-		waitFor("The widget shows the draining global hold") {
+		waitUntil("The widget shows the draining global hold", timeout: 15) {
 			global.exists && (global.value as? String) == "Pausing after this turn"
 		}
 		let keep = app.descendants(matching: .any)["agent-keep-paused"].firstMatch
@@ -81,17 +81,17 @@ final class AgentPauseUITests: XCTestCase {
 		XCTAssertTrue(app.buttons["agent-stop"].isHittable)
 		XCTAssertLessThanOrEqual(app.buttons["agent-stop"].frame.maxX, window.frame.maxX)
 		keep.click()
-		waitFor("Keep paused becomes selected and stays reversible") { keepValue() == 1 && keep.isEnabled }
+		waitUntil("Keep paused becomes selected and stays reversible", timeout: 15) { keepValue() == 1 && keep.isEnabled }
 		keep.click()
-		waitFor("Keep paused can be switched off") { keepValue() == 0 }
+		waitUntil("Keep paused can be switched off", timeout: 15) { keepValue() == 0 }
 		keep.click()
-		waitFor("Keep paused can be selected again") { keepValue() == 1 }
+		waitUntil("Keep paused can be selected again", timeout: 15) { keepValue() == 1 }
 		XCTAssertEqual(global.value as? String, "Pausing after this turn")
 		app.buttons["Allow ⌘Y"].click()
 		XCTAssertTrue(app.buttons["agent-stop"].waitForNonExistence(timeout: 10))
 		XCTAssertFalse(pause.exists, "An individual Resume action is unavailable while globally held")
 		app.buttons["global-pause-toggle"].click()
-		waitFor("Releasing Devora leaves this agent individually paused") {
+		waitUntil("Releasing Devora leaves this agent individually paused", timeout: 15) {
 			pause.exists && pause.label == "Resume agent" && pause.isEnabled
 		}
 		XCTAssertTrue(pause.isHittable)
@@ -100,12 +100,6 @@ final class AgentPauseUITests: XCTestCase {
 		capture.lifetime = .keepAlways
 		add(capture)
 		pause.click()
-		waitFor("Individual Resume starts the agent") { pause.label == "Pause agent" && pause.isEnabled }
-	}
-
-	@MainActor
-	private func waitFor(_ description: String, _ condition: @escaping () -> Bool) {
-		let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed, description)
+		waitUntil("Individual Resume starts the agent", timeout: 15) { pause.label == "Pause agent" && pause.isEnabled }
 	}
 }

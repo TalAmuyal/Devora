@@ -46,7 +46,7 @@ final class ProfileUITests: XCTestCase {
 		app.typeKey("a", modifierFlags: .command)
 		app.typeText(root)
 		XCTAssertEqual(element("profile-form-path").value as? String, root, "Tab moves the focus on to the root path")
-		XCTAssertTrue(waitForStatus("✓ New profile — the structure below will be created"))
+		waitForStatus("✓ New profile — the structure below will be created")
 
 		app.typeKey(.return, modifierFlags: [])
 		XCTAssertTrue(welcome.waitForNonExistence(timeout: 10), "Enter registers the profile")
@@ -73,15 +73,20 @@ final class ProfileUITests: XCTestCase {
 
 		XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
 		XCTAssertEqual(element("profile-form-path").value as? String, legacy.path)
-		XCTAssertTrue(waitForStatus("◆ Existing profile \"Legacy\" found — it will be registered as-is"))
+		waitForStatus("◆ Existing profile \"Legacy\" found — it will be registered as-is")
 		XCTAssertEqual(element("profile-form-name").value as? String, "Legacy", "an existing profile's name replaces the one typed")
 	}
 
-	/// Waits for the form's validation status to read `text`.
+	/// Waits for the form to have validated the path it holds as `text`, so it can submit: the status alone isn't enough, since the previous path's status stays up while the new one validates, and submitting waits for that.
 	@MainActor
-	private func waitForStatus(_ text: String) -> Bool {
-		let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: element("profile-form-status"))
-		return XCTWaiter.wait(for: [shown], timeout: 5) == .completed
+	private func waitForStatus(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+		let status = element("profile-form-status"), submit = element("profile-form-submit")
+		waitUntil(
+			"The form validates its path as \"\(text)\": the status reads \"\(status.value as? String ?? "nothing")\", submit \(submit.isEnabled ? "enabled" : "disabled")",
+			timeout: 5, file: file, line: line
+		) {
+			status.value as? String == text && submit.isEnabled
+		}
 	}
 
 	@MainActor

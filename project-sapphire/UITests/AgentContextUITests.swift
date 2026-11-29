@@ -11,11 +11,11 @@ final class AgentContextUITests: XCTestCase {
 		editor.click()
 		editor.typeText("first")
 		// Send is enabled once the agent runs and the draft isn't empty.
-		waitFor("The agent must be ready for its first turn") { send.isEnabled }
+		waitUntil("The agent must be ready for its first turn", timeout: 15) { send.isEnabled }
 		editor.typeKey(.return, modifierFlags: .command)
 		let context = app.descendants(matching: .any)["agent-context"]
 		let stop = app.buttons["agent-stop"]
-		waitFor("The finished turn must report the usage and the window") {
+		waitUntil("The finished turn must report the usage and the window", timeout: 15) {
 			!stop.exists && (context.value as? String)?.contains(" / ") == true
 		}
 
@@ -24,13 +24,13 @@ final class AgentContextUITests: XCTestCase {
 		XCTAssertTrue(popover.waitForExistence(timeout: 10), "Clicking the widget must open its popover")
 		let compactNow = app.buttons["agent-compact-now"]
 		let slider = app.sliders["agent-compact-threshold"]
-		waitFor("Compact Now and the slider are available on an idle agent") { compactNow.isEnabled && slider.isEnabled }
+		waitUntil("Compact Now and the slider are available on an idle agent", timeout: 15) { compactNow.isEnabled && slider.isEnabled }
 		capture(popover, "the context popover")
 		let anchored = popover.frame
 
 		// The middle of 10–90% in steps of 5 is 50%.
 		slider.adjust(toNormalizedSliderPosition: 0.5)
-		waitFor("Releasing the slider gives this agent its own threshold") {
+		waitUntil("Releasing the slider gives this agent its own threshold", timeout: 15) {
 			(context.value as? String)?.contains("for this agent (profile: 80%)") == true
 		}
 		// The popover stays open, still anchored where it was: the widget keeps its width as the glyph appears.
@@ -43,10 +43,10 @@ final class AgentContextUITests: XCTestCase {
 
 		let pause = app.buttons["agent-pause-control"]
 		pause.click()
-		waitFor("The agent must pause") { pause.label == "Resume agent" }
+		waitUntil("The agent must pause", timeout: 15) { pause.label == "Resume agent" }
 		context.click()
 		XCTAssertTrue(popover.waitForExistence(timeout: 10), "A paused agent's popover still opens")
-		waitFor("A paused agent disables Compact Now and the slider") { !compactNow.isEnabled && !slider.isEnabled }
+		waitUntil("A paused agent disables Compact Now and the slider", timeout: 15) { !compactNow.isEnabled && !slider.isEnabled }
 		capture(popover, "the context popover of a paused agent")
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(popover.waitForNonExistence(timeout: 10), "Escape must close the popover")
@@ -58,10 +58,5 @@ final class AgentContextUITests: XCTestCase {
 		screenshot.name = name
 		screenshot.lifetime = .keepAlways
 		add(screenshot)
-	}
-
-	private func waitFor(_ description: String, _ condition: @escaping () -> Bool) {
-		let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed, description)
 	}
 }

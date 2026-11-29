@@ -37,23 +37,20 @@ final class SettingsHubUITests: XCTestCase {
 
 		let input = element("config-input-terminal.default-app")
 		XCTAssertTrue(input.waitForExistence(timeout: 5), "Set reveals the input")
-		XCTAssertTrue(waitFor(input, "hasKeyboardFocus == true"), "and gives it the focus")
+		waitUntil("and gives it the focus", timeout: 5) { input.matches("hasKeyboardFocus == true") }
 		app.typeText("jdk")
 		app.typeKey(.return, modifierFlags: [])
 
 		let profileConfig = scratch.appending(path: "Work/config.json")
-		XCTAssertTrue(
-			waitFor(input, "value == 'jdk'"), "j and d typed into the input stay in it")
+		waitUntil("j and d typed into the input stay in it", timeout: 5) { input.matches("value == 'jdk'") }
 		XCTAssertFalse(element("confirmation-dialog").exists, "d typed into the input doesn't delete the profile")
-		let stored = XCTNSPredicateExpectation(
-			predicate: NSPredicate { _, _ in
-				(try? String(contentsOf: profileConfig, encoding: .utf8))?.contains(#""default-app": "jdk""#) == true
-			}, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [stored], timeout: 5), .completed, "Enter commits the value to the profile's config")
+		waitUntil("Enter commits the value to the profile's config", timeout: 5) {
+			(try? String(contentsOf: profileConfig, encoding: .utf8))?.contains(#""default-app": "jdk""#) == true
+		}
 		XCTAssertTrue(input.exists, "the list's cursor stayed on the profile")
 
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(waitFor(input, "hasKeyboardFocus == false"), "Escape leaves the input")
+		waitUntil("Escape leaves the input", timeout: 5) { input.matches("hasKeyboardFocus == false") }
 		XCTAssertTrue(settings.exists, "and doesn't close the Settings Hub")
 		app.typeKey("j", modifierFlags: [])
 		XCTAssertTrue(element("profile-form-name").waitForExistence(timeout: 5), "out of the input, j moves to the New Profile row")
@@ -75,19 +72,18 @@ final class SettingsHubUITests: XCTestCase {
 		segments.radioButtons["Custom"].click()
 		let input = element("claude-input-opus-model")
 		XCTAssertTrue(input.waitForExistence(timeout: 5))
-		XCTAssertTrue(waitFor(input, "hasKeyboardFocus == true"))
+		waitUntil("Custom gives the model input the focus", timeout: 5) { input.matches("hasKeyboardFocus == true") }
 		app.typeKey("a", modifierFlags: .command)
 		app.typeText("custom-jdk-model")
 		app.typeKey(.return, modifierFlags: [])
 		let profileConfig = scratch.appending(path: "Work/config.json")
-		let saved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+		waitUntil("Enter commits the custom model to the profile's config", timeout: 5) {
 			guard let data = try? Data(contentsOf: profileConfig),
 			      let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
 			else { return false }
 			return (config["claude"] as? [String: String])?["opus-model"] == "custom-jdk-model"
-		}, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
-		XCTAssertTrue(waitFor(input, "value == 'custom-jdk-model'"))
+		}
+		waitUntil("The input keeps the custom model", timeout: 5) { input.matches("value == 'custom-jdk-model'") }
 		XCTAssertFalse(element("confirmation-dialog").exists, "j and d typed into the model id stay in the field")
 		let user = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
 		XCTAssertNil(user?["claude"], "editing a profile leaves User Defaults alone")
@@ -199,7 +195,7 @@ final class SettingsHubUITests: XCTestCase {
 
 		splitter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
 			.click(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)))
-		XCTAssertTrue(waitUntil { list() > started }, "The divider drags the list wider")
+		waitUntil("The divider drags the list wider", timeout: 5) { list() > started }
 		let widened = list()
 		XCTAssertTrue(window.frame.contains(detail.frame), "The detail \(detail.frame) stays inside the window \(window.frame)")
 		XCTAssertLessThanOrEqual(
@@ -213,13 +209,13 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertGreaterThan(room, 20, "The screen \(screen) must leave room to widen the window \(window.frame)")
 		let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
 		edge.click(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: min(200, room), dy: 0)))
-		XCTAssertTrue(waitUntil { window.frame.width > narrowest }, "The window's edge widens it: \(window.frame) on \(screen)")
+		waitUntil("The window's edge widens it: \(window.frame) on \(screen)", timeout: 5) { window.frame.width > narrowest }
 		XCTAssertEqual(list(), widened, "A wider window gives the detail the room, not the list")
 		let back = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
 		back.click(forDuration: 0.1, thenDragTo: back.withOffset(CGVector(dx: -min(200, room) - 100, dy: 0)))
-		XCTAssertTrue(
-			waitUntil { window.frame.width == narrowest },
-			"The window narrows back to its minimum, \(narrowest): \(window.frame) on \(screen)")
+		waitUntil("The window narrows back to its minimum, \(narrowest): \(window.frame) on \(screen)", timeout: 5) {
+			window.frame.width == narrowest
+		}
 		XCTAssertEqual(list(), widened, "And the list is where it was")
 		XCTAssertTrue(window.frame.contains(detail.frame), "With the detail still inside the window")
 	}
@@ -238,16 +234,6 @@ final class SettingsHubUITests: XCTestCase {
 		let config = scratch.appending(path: "config.json")
 		try JSONSerialization.data(withJSONObject: ["repo-update": ["enabled": false], "profiles": paths]).write(to: config)
 		return config
-	}
-
-	@MainActor
-	private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {
-		XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: 5) == .completed
-	}
-
-	@MainActor
-	private func waitFor(_ element: XCUIElement, _ predicate: String) -> Bool {
-		XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: predicate), object: element)], timeout: 5) == .completed
 	}
 
 	@MainActor

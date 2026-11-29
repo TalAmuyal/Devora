@@ -33,7 +33,7 @@ final class PreviewUITests: XCTestCase {
 		app.openFirstShell()
 		let before = scratch.appending(path: "pid-before"), after = scratch.appending(path: "pid-after")
 		app.typeText("printf %s $$ >\"$UITEST_OUT/pid-before\"\n")
-		waitUntil { FileManager.default.fileExists(atPath: before.path) }
+		waitUntil("The shell writes its pid before the preview", timeout: 10) { FileManager.default.fileExists(atPath: before.path) }
 		app.typeText("\"$UITEST_DEBI\" preview \"$UITEST_OUT/first.md\"\n")
 		let divider = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "preview-divider-")).firstMatch
 		XCTAssertTrue(divider.waitForExistence(timeout: 15))
@@ -47,45 +47,38 @@ final class PreviewUITests: XCTestCase {
 		dragCapture.name = "Divider after real drag"
 		dragCapture.lifetime = .keepAlways
 		add(dragCapture)
-		waitUntil { divider.frame.midX - window.frame.minX < original - 40 }
+		waitUntil("The divider follows the drag", timeout: 10) { divider.frame.midX - window.frame.minX < original - 40 }
 		let resized = divider.frame.midX - window.frame.minX
 		app.typeText("printf %s $$ >\"$UITEST_OUT/pid-after\"\n")
-		waitUntil { FileManager.default.fileExists(atPath: after.path) }
+		waitUntil("The shell writes its pid after the drag", timeout: 10) { FileManager.default.fileExists(atPath: after.path) }
 		XCTAssertEqual(try String(contentsOf: before, encoding: .utf8), try String(contentsOf: after, encoding: .utf8), "opening and dragging must preserve the shell process")
 		app.terminate()
 		app.launch()
 		XCTAssertTrue(divider.waitForExistence(timeout: 15))
-		waitUntil { abs(divider.frame.midX - window.frame.minX - resized) < 4 }
+		waitUntil("A relaunch restores the dragged width", timeout: 10) { abs(divider.frame.midX - window.frame.minX - resized) < 4 }
 		divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click(forDuration: 0.1,
 			thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)))
-		waitUntil { abs(divider.frame.minX - window.frame.minX - 240) < 5 }
+		waitUntil("The terminal keeps its minimum width", timeout: 10) { abs(divider.frame.minX - window.frame.minX - 240) < 5 }
 		divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click(forDuration: 0.1,
 			thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)))
-		waitUntil { abs(window.frame.maxX - divider.frame.maxX - 200) < 5 }
+		waitUntil("The preview keeps its minimum width", timeout: 10) { abs(window.frame.maxX - divider.frame.maxX - 200) < 5 }
 		let restored = scratch.appending(path: "pid-restored"), stacked = scratch.appending(path: "pid-stacked")
 		app.typeText("printf %s $$ >\"$UITEST_OUT/pid-restored\"\n")
-		waitUntil { FileManager.default.fileExists(atPath: restored.path) }
+		waitUntil("The shell writes its pid after the relaunch", timeout: 10) { FileManager.default.fileExists(atPath: restored.path) }
 		app.typeText("\"$UITEST_DEBI\" preview --stack \"$UITEST_OUT/second.md\"\n")
-		waitUntil { app.buttons.matching(identifier: "Close preview").count == 2 }
+		waitUntil("--stack adds a second preview", timeout: 10) { app.buttons.matching(identifier: "Close preview").count == 2 }
 		let capture = XCTAttachment(screenshot: app.screenshot())
 		capture.name = "Stacked previews after divider drag"
 		capture.lifetime = .keepAlways
 		add(capture)
 		app.buttons.matching(identifier: "Close preview").element(boundBy: 0).click()
-		waitUntil { app.buttons.matching(identifier: "Close preview").count == 1 }
+		waitUntil("Closing one preview leaves the other", timeout: 10) { app.buttons.matching(identifier: "Close preview").count == 1 }
 		app.webViews.firstMatch.waitForText("Second pane", timeout: 15)
 		app.typeText("printf %s $$ >\"$UITEST_OUT/pid-stacked\"\n")
-		waitUntil { FileManager.default.fileExists(atPath: stacked.path) }
+		waitUntil("The shell writes its pid after stacking", timeout: 10) { FileManager.default.fileExists(atPath: stacked.path) }
 		XCTAssertEqual(try String(contentsOf: restored, encoding: .utf8), try String(contentsOf: stacked, encoding: .utf8))
 		app.buttons["Close preview"].firstMatch.click()
 		XCTAssertTrue(app.buttons["Close preview"].waitForNonExistence(timeout: 5))
-	}
-
-	@MainActor
-	private func waitUntil(_ condition: () -> Bool) {
-		let deadline = Date.now.addingTimeInterval(10)
-		while !condition(), Date.now < deadline { Thread.sleep(forTimeInterval: 0.1) }
-		XCTAssertTrue(condition())
 	}
 
 	@MainActor

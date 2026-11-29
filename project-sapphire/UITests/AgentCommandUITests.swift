@@ -21,7 +21,7 @@ final class AgentCommandUITests: XCTestCase {
 		let send = app.buttons["Send"]
 		editor.click()
 		editor.typeText("first")
-		waitFor("The agent must be running before its command is changed") { send.isEnabled }
+		waitUntil("The agent must be running before its command is changed", timeout: 20) { send.isEnabled }
 
 		let more = app.descendants(matching: .any)["agent-more"]
 		XCTAssertTrue(more.waitForExistence(timeout: 10), "The widget bar starts with the more widget")
@@ -43,21 +43,18 @@ final class AgentCommandUITests: XCTestCase {
 		field.typeKey("a", modifierFlags: .command)
 		field.typeText("\(command)\r")
 		let restart = app.buttons["agent-command-restart"]
-		waitFor("Applying must end in the restart line, or in a refusal") { restart.exists || refused.exists }
+		waitUntil("Applying must end in the restart line, or in a refusal", timeout: 20) { restart.exists || refused.exists }
 		XCTAssertTrue(
 			restart.exists,
 			"An applied command closes the menu and offers the restart; refused with: \(refused.exists ? refused.label : "nothing"), the field holding: \(field.exists ? (field.value as? String ?? "?") : "no field")")
-		XCTAssertFalse(field.exists, "Applying closes the menu")
+		// The restart line comes with the core's chat update, and the menu closes once the apply returns to the card, in
+		// either order.
+		XCTAssertTrue(field.waitForNonExistence(timeout: 5), "Applying closes the menu")
 
 		// The running CLI keeps its command until the restart, which launches it again.
 		let before = launches()
 		restart.click()
-		waitFor("Restart Now must launch the agent again") { launches() > before }
-		waitFor("The restart line goes once the agent runs the command") { !restart.exists }
-	}
-
-	private func waitFor(_ description: String, _ condition: @escaping () -> Bool) {
-		let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed, description)
+		waitUntil("Restart Now must launch the agent again", timeout: 20) { launches() > before }
+		waitUntil("The restart line goes once the agent runs the command", timeout: 20) { !restart.exists }
 	}
 }
