@@ -26,3 +26,4 @@ The shared `claude-hook-integration.feature` runs the real recorded Claude Code 
 	`build/test-outcomes/acceptance-progress.txt` lists each scenario as it starts; CI uploads it with the failure captures, so even a job stopped at the step's time limit names the scenario that was running.
 - Scenarios shared with Ember live in `../acceptance/features/` (see `../acceptance/CLAUDE.md`); Sapphire's steps use the same phrases as Ember's, and reuse Ember's fixture helpers (`project-ember/tests/support/fixture-helper.ts`).
 - The acceptance scenarios need an unlocked screen: with the screen locked, the display link doesn't fire, so the app's events never fold.
+	The display being off no longer matters: the app folds on a fallback clock while the link doesn't fire (`FoldFallback`, in `Sources/Store/CLAUDE.md`), and the scenarios pass with the display off. Whether that also holds on a locked screen hasn't been checked, so keep it unlocked.

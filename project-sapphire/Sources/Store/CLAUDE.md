@@ -13,4 +13,5 @@
 - The store pulls the core's events through `Batches`, the `AsyncSequence` over a core subscription.
 	Long-lived state/error consumers resolve their weak store inside the main-actor hop, so queued delivery cannot keep a released store and its database alive. Cancelling the consumer closes its subscription through `Batches`.
 	Events wait in an off-main inbox until `FrameDriver`'s display link folds them into `Store.app`, once per frame and only while events are pending.
+	The link doesn't fire while the display is off or the window isn't displayed, so `FoldFallback` folds them on its own clock (every 100 ms) while they're pending and the link hasn't ticked since its last tick: one clock at most, stopped once nothing is pending, and leaving the folding to the link whenever it ticks. Both run on the main actor and a fold drains the whole inbox in order, so neither folds an event twice or out of order.
 	Without a display link (tests), they fold on the main actor's next turn.
