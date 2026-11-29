@@ -236,6 +236,59 @@ final class SettingsHubUITests: XCTestCase {
 		return config
 	}
 
+	/// The Models card's sheet is the Settings Hub's first: a window of its own, so the hub's keys (`j`, `k`, `d`, `n`,
+	/// `q`) typed into its fields are text, Return saves it, and Escape closes the sheet and not the hub.
+	@MainActor
+	func testTheModelSheetKeepsTheHubsKeysAndReturnSavesAndEscapeClosesOnlyTheSheet() throws {
+		let config = try writeConfigWithAProfile(in: scratch)
+		app = XCUIApplication()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		try app.useTheFakeClaude(reportingIn: scratch)
+		app.launch()
+		addTeardownBlock { @MainActor [app] in app?.terminate() }
+		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+
+		app.typeKey("p", modifierFlags: .shift)
+		let settings = element("settings-hub")
+		XCTAssertTrue(settings.waitForExistence(timeout: 5), "P opens the Settings Hub")
+		let add = element("model-entry-add")
+		XCTAssertTrue(add.waitForExistence(timeout: 5), "the active profile's Models card loads")
+		app.scrollSettingsDetail(to: add)
+		add.click()
+
+		let sheet = element("model-entry-sheet")
+		XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Add opens the sheet")
+		let id = element("model-entry-id")
+		waitUntil("with the focus in Model ID", timeout: 5) { id.matches("hasKeyboardFocus == true") }
+		app.typeText("jdk.qn")
+		waitUntil("the hub's keys typed into the field stay in it", timeout: 5) { id.matches("value == 'jdk.qn'") }
+		XCTAssertTrue(settings.exists, "q doesn't close the Settings Hub")
+		XCTAssertFalse(element("confirmation-dialog").exists, "d doesn't delete the profile")
+		XCTAssertFalse(element("profile-form-name").exists, "n and j don't go to the New Profile form")
+		for (field, text) in [("model-entry-name", "Dq"), ("model-entry-family", "kj"), ("model-entry-version", "2")] {
+			app.typeKey(.tab, modifierFlags: [])
+			waitUntil("Tab moves to \(field)", timeout: 5) { element(field).matches("hasKeyboardFocus == true") }
+			app.typeText(text)
+		}
+		app.typeKey(.return, modifierFlags: [])
+
+		waitUntil("Return saves and closes the sheet", timeout: 5) { !sheet.exists }
+		let row = element("model-entry-row-jdk.qn")
+		XCTAssertTrue(row.waitForExistence(timeout: 5), "the saved model is listed")
+		let profileConfig = scratch.appending(path: "Work/config.json")
+		XCTAssertEqual(
+			try String(contentsOf: profileConfig, encoding: .utf8).contains(#""id": "jdk.qn""#), true, "and written to the profile's config")
+
+		app.scrollSettingsDetail(to: row)
+		row.doubleClick()
+		XCTAssertTrue(sheet.waitForExistence(timeout: 5), "a double click edits the model")
+		app.typeKey(.escape, modifierFlags: [])
+		waitUntil("Escape closes the sheet", timeout: 5) { !sheet.exists }
+		XCTAssertTrue(settings.exists, "and not the Settings Hub")
+		XCTAssertTrue(row.exists, "with the model as it was")
+	}
+
 	@MainActor
 	private func element(_ identifier: String) -> XCUIElement {
 		app.descendants(matching: .any)[identifier].firstMatch

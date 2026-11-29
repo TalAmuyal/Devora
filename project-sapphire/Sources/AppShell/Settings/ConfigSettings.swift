@@ -163,6 +163,7 @@ final class ConfigSettingsModel {
 	var claude: ClaudeSettingsModel?
 	var asana: AsanaTokenModel?
 	var agent: AgentSettingsModel?
+	var models: ModelEntriesModel?
 	/// Nil until the first read.
 	private(set) var settings: ConfigSettings?
 	/// The text settings switched to Set and not committed yet.
@@ -194,6 +195,7 @@ final class ConfigSettingsModel {
 		self.settings = settings
 		await claude?.reload()
 		await agent?.reload()
+		await models?.reload()
 		if usesAsana { await asana?.reload() }
 	}
 
@@ -327,6 +329,9 @@ extension ConfigSettingsModel {
 			write: { key, value in await store.setConfigSetting(profilePath: profilePath, key: key, value: value) })
 		claude = ClaudeSettingsModel(store: store, profilePath: profilePath, writes: writeQueue)
 		asana = AsanaTokenModel(store: store, writes: writeQueue)
+		models = ModelEntriesModel(
+			store: store, profilePath: profilePath, writes: writeQueue, offered: { [weak self] in self?.claude?.modelSuggestions },
+			reloadScope: { [weak self] in await self?.reload() })
 		agent = AgentSettingsModel(
 			writes: writeQueue,
 			read: { await store.agentSettings(profilePath: profilePath) },

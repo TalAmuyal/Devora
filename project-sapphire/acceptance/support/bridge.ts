@@ -175,12 +175,28 @@ export interface SettingsState {
     profilePath: string | null; loaded: boolean; fields?: SettingState[];
     claude?: { loaded: boolean; effort: string; effortLevels: string[]; defaultModelOn: boolean; fields: { key: string; segment: string; hint: string; input: string | null; showsSave: boolean; suggestions: string[]; modelSuggestions: ModelSuggestionRow[] }[] };
     asana?: { isSet: boolean | null; canSave: boolean; hasDraft: boolean };
+    /** The Models card: its list (or why it can't be read), the selected row, and the sheet that adds or edits an entry. */
+    models?: {
+      listing: 'loading' | 'entries' | 'unreadable'; message?: string; selected: string | null; canRemove: boolean;
+      entries?: { id: string; name: string; family: string; version: string; answersAs: string[]; from: string }[];
+      editor: {
+        title: string; id: string; name: string; family: string; version: string; answersAs: string[]; canSave: boolean; savesTo: string;
+        failure: string | null; refusals: Record<ModelEntryFieldName, string | null>; suggestedIDs: string[];
+      } | null;
+    };
     agent?: { loaded: boolean; inputsCleared: boolean; savingInputs: string[]; canPreview: boolean; previewText: string | null; previewError: string | null; inputs: { key: string; inputKey: string; value: string; stored: boolean; hint: string }[] };
   } | null;
 }
 
+export type ModelEntryFieldName = 'id' | 'name' | 'family' | 'version';
+
 /** A click on what the open Settings Hub draws: a master row, a profile detail's button, or a settings card's control. */
 export type SettingsAction =
+  | { action: 'modelEntry'; do: 'add' | 'save' | 'cancel' | 'remove' }
+  | { action: 'modelEntry'; do: 'select' | 'edit'; id: string }
+  | { action: 'modelEntry'; do: 'type'; field: ModelEntryFieldName; value: string }
+  | { action: 'modelEntry'; do: 'addAnswersAs'; value: string }
+  | { action: 'modelEntry'; do: 'removeAnswersAs'; index: number }
   | { action: 'selectRow'; label: string }
   | { action: 'setActive' }
   | { action: 'cloneRepo' }
