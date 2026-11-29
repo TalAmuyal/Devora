@@ -96,14 +96,15 @@ struct AgentChatPanel: View {
 			// What failed, with its Retry: the one place a failed launch is shown, so it gets no error banner. Above the
 			// prompt, where a banner for something else doesn't cover it.
 			if let error = model.chat.chat?.error ?? model.chat.error {
-				HStack(alignment: .firstTextBaseline, spacing: 8) {
-					Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
-					Text(error).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-					Spacer()
-					Button("Retry") { Task { await model.chat.retry() } }.disabled(model.chat.globallyPaused)
-				}
-				.padding(.horizontal, 12).padding(.vertical, 8).foregroundStyle(.orange)
-				.accessibilityIdentifier("agent-chat-failure")
+				AgentFailureLine(
+					error: error,
+					previousCommand: model.chat.chat?.phase == .failed ? model.chat.chat?.command?.resumeFailedFrom : nil,
+					retryDisabled: model.chat.globallyPaused,
+					onRetry: { Task { await model.chat.retry() } },
+					onRevert: { Task { await model.chat.revertCommand() } },
+					onClear: { Task { await model.chat.clearConversation() } })
+			} else if let command = model.chat.chat?.command, command.runs != nil, model.chat.chat?.phase == .running {
+				AgentCommandRestartLine(command: command.setTo) { Task { await model.chat.restart() } }
 			}
 			Divider()
 			AgentPrompt(
@@ -116,6 +117,8 @@ struct AgentChatPanel: View {
 			)
 			.frame(minHeight: 85, idealHeight: 110, maxHeight: 180).padding(8)
 			AgentWidgetBar(
+				command: AgentCommandPresentation(model.chat.chat?.command),
+				onCommand: { await model.chat.setCommand($0) },
 				context: model.chat.chat?.context,
 				model: model.modelPresentation,
 				modelNames: model.chat.modelSuggestions?.rows(for: .agentModel).map(\.name) ?? [],
@@ -217,6 +220,8 @@ final class PromptTextView: NSTextView {
 
 /// The row below the prompt, with content-sized widgets and the current turn action on the right.
 struct AgentWidgetBar: View {
+	let command: AgentCommandPresentation?
+	let onCommand: (String) async -> String?
 	let context: ChatContext?
 	let model: AgentModelPresentation
 	let modelNames: [String]
@@ -255,6 +260,7 @@ struct AgentWidgetBar: View {
 
 	var body: some View {
 		HStack(spacing: 12) {
+			AgentMoreWidget(command: command, onCommand: onCommand).fixedSize()
 			AgentContextWidget(context: context)
 				.popover(compaction, onThreshold: onThreshold, onCompactNow: onCompactNow)
 			AgentModelWidget(presentation: model, names: modelNames)

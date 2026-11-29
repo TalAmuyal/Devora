@@ -1,6 +1,7 @@
 //! Agent Space ownership independent of UI subscriptions. Closing a tab removes
 //! it immediately and signals pause. Its entry remains reserved until the process
 //! is reaped and C's StopInfo persistence completes. Reopen waits for that barrier.
+mod command;
 mod events;
 mod global_pause;
 mod launch;
@@ -17,6 +18,7 @@ use devora_agent_space::{
 use devora_agent_space::{AppRun, Space};
 pub use devora_agent_space::{
     CreationForm, Entry as SpaceEntry, Field, LaunchContext, ModelChoice, Source,
+    CONVERSATION_CLEARED,
 };
 use devora_app::log::{Level, Log};
 pub use devora_config::agent::Scope;
@@ -61,6 +63,10 @@ struct Owner {
     live: bool,
     /// What its latest launch ran, which keys the models it was offered (`ModelOptions::cached`).
     launched: Option<models::Launch>,
+    /// Its Claude Code command as its chat shows it (`command`).
+    command: Option<devora_state::ChatClaudeCommand>,
+    /// The command its live CLI was launched with.
+    launched_command: Option<String>,
 }
 
 struct Inner {
@@ -267,6 +273,8 @@ impl Agents {
                             done,
                             live: false,
                             launched: None,
+                            command: None,
+                            launched_command: None,
                         },
                     );
                     inner.changed.notify_one();
@@ -1183,6 +1191,7 @@ async fn run(
             };
             owner.handle = None;
             owner.live = false;
+            owner.launched_command = None;
             inner.changed.notify_one();
             if let Err(error) = outcome {
                 // The agent's chat says it, beside Retry, so it gets no error banner too; with no tab to say it, it
@@ -1269,6 +1278,17 @@ async fn run_session(
     let globally_paused =
         global_pause::check(inner.clone(), state.clone(), key.clone(), generation);
     publish(inner, state, key, generation, SpaceEvent::Restored(history));
+    if let Some(owner) = lock(inner).owners.get_mut(key) {
+        owner.command = Some(command::stored(&space, key, &context));
+        command::show(state, owner, |_| {});
+    }
+    // What a launch that can't resume the conversation through a changed command can go back to.
+    let resumes_from = if space.saved_session().has_conversation {
+        space.changed_command()?
+    } else {
+        None
+    };
+    let launching = space.command().to_owned();
     // What it will launch with, shown before it launches, so a paused or held agent shows its effort too.
     if let (Ok(options), Ok(probe)) = (
         space.session_options(&context),
@@ -1329,13 +1349,27 @@ async fn run_session(
             if let Ok(Ok(items)) = restored {
                 publish(inner, state, key, generation, SpaceEvent::Restored(items));
             }
-            return Err(error);
+            // Only a Claude Code that ran and exited before it was ready can be a conversation it didn't find: a launch
+            // that failed before it ran (a command gone since it was set) is shown as what it is.
+            let Some(previous) = resumes_from.filter(|_| error.exited_before_ready) else {
+                return Err(error.message);
+            };
+            if let Some(owner) = lock(inner).owners.get_mut(key) {
+                command::show(state, owner, |shown| {
+                    shown.resume_failed_from = Some(previous)
+                });
+            }
+            return Err(format!(
+                "This agent's conversation couldn't be resumed through “{launching}”: {}",
+                error.message
+            ));
         }
     };
     {
         let mut inner = lock(inner);
         let owner = inner.owners.get_mut(key).ok_or("agent owner disappeared")?;
         owner.handle = Some(running.handle());
+        owner.launched_command = Some(launching);
     }
     // What this launch ran, which keys the models it's offered.
     let launched = models::Launch::new(running.launch_program(), running.launch_settings());

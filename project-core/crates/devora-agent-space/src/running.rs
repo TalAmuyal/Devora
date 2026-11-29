@@ -2,11 +2,11 @@ use crate::compaction::{Compaction, Context, Next, COMPACTION_FAILED};
 use crate::restart_notice::{AppRun, RestartNotice, StoppedTask};
 use crate::Space;
 use devora_agent::protocol::{BackgroundTask, CommandState, KnownMessage, Message, System};
-use devora_agent::session::{check_version, stop_tree, VersionFailure};
 use devora_agent::session::{
     saved_model, saved_turn, PermissionAnswer, Resume, Session, SessionEvent, SessionHandle,
     SessionOptions, StopInfo, UsageSource,
 };
+use devora_agent::session::{stop_tree, LaunchFailure};
 use devora_agent::transcript::{
     Delivery, SystemKind, Transcript, TranscriptChange, TranscriptItem,
 };
@@ -151,6 +151,7 @@ enum Action {
     ExpectStop,
     /// The agent's own threshold, or none to follow the profile's.
     SetCompactThreshold(Option<u8>),
+    SetCommand(String),
     CompactNow,
     /// The model the agent runs from now on: stored, then told to the CLI between turns.
     SetModel(String),
@@ -246,6 +247,11 @@ impl SpaceHandle {
         self.call(Action::SetCompactThreshold(percent))
             .await
             .map(|_| ())
+    }
+    /// Stores the Claude Code command the agent runs from its next launch on (`Space::set_command`); the running CLI
+    /// keeps the one it was launched with.
+    pub async fn set_command(&self, command: String) -> Result<(), String> {
+        self.call(Action::SetCommand(command)).await.map(|_| ())
     }
     /// Compacts as reaching the threshold would: now with no turn running, else
     /// when the running turn ends.
@@ -343,7 +349,7 @@ pub(crate) async fn start(
     log: Arc<Log>,
     globally_paused: GlobalPauseCheck,
     run: &AppRun,
-) -> Result<RunningSpace, String> {
+) -> Result<RunningSpace, LaunchFailure> {
     let run = run.clone();
     let program = options.program.clone();
     let settings = options.settings.clone();
@@ -421,18 +427,19 @@ pub(crate) async fn start(
     })
     .await
     .map_err(|e| e.to_string())??;
-    let started = match check_version(&options).await {
-        Ok(()) => Session::launch(options, log.clone()).await,
-        Err(VersionFailure::NoAnswer(what)) => Err(format!(
-            "The Claude Code command {} didn't answer --version as Claude Code does ({what}).",
-            crate::described(space.command(), &space.profile)
-        )),
-        Err(VersionFailure::Unsupported(why)) => Err(why),
-    };
+    let started =
+        match crate::check_command_version(&options, space.command(), &space.profile).await {
+            Ok(()) => Session::launch(options, log.clone()).await,
+            Err(error) => Err(error.into()),
+        };
     let mut session = match started {
-        Ok(session) => session,
+        Ok(session) => {
+            let command = space.command().to_owned();
+            space.db.record_launched_command(&command)?;
+            session
+        }
         Err(error) => {
-            let change = transcript.system(SystemKind::Failure, &error, json!({}));
+            let change = transcript.system(SystemKind::Failure, &error.message, json!({}));
             space.db.save_changes(None, &mut [change])?;
             return Err(error);
         }
@@ -607,6 +614,7 @@ fn begin(
         | Action::GlobalPauseChanged
         | Action::ExpectStop
         | Action::SetCompactThreshold(_)
+        | Action::SetCommand(_)
         | Action::CompactNow
         | Action::SetModel(_)
         | Action::SetEffort(_) => return Err("the pump handles this action itself".into()),
@@ -670,6 +678,7 @@ fn begin(
             | Action::GlobalPauseChanged
             | Action::ExpectStop
             | Action::SetCompactThreshold(_)
+            | Action::SetCommand(_)
             | Action::CompactNow
             | Action::SetModel(_)
             | Action::SetEffort(_) => unreachable!("handled by the pump"),
@@ -1094,6 +1103,9 @@ async fn pump(
                             Value::Null
                         });
                         let _ = reply.send(outcome);
+                    }
+                    Some(Command { action: Action::SetCommand(command), reply }) => {
+                        let _ = reply.send(space.set_command(&command).map(|()| Value::Null));
                     }
                     Some(Command { action: Action::SetModel(model), reply }) => {
                         let outcome = space.set_model(&model).map(|()| {

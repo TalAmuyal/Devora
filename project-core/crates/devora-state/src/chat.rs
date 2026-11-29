@@ -177,6 +177,21 @@ pub struct Chat {
     pub model: Option<ChatModel>,
     pub effort: Option<ChatEffort>,
     pub step: Option<ChatStep>,
+    pub command: Option<ChatClaudeCommand>,
+}
+
+/// The agent's Claude Code command, for its settings menu and for what follows a change of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatClaudeCommand {
+    /// The command the agent is set to, which its next launch runs.
+    pub set_to: String,
+    /// The command its running CLI was launched with, when that's another one: the change waits for a relaunch.
+    pub runs: Option<String>,
+    /// Its profile's command as it is now, which the menu offers to fill in. Not a link: the agent keeps what's set.
+    pub profile: String,
+    /// The command of its last launch that got ready, when a launch through another one, resuming its conversation,
+    /// has just failed: what the agent can go back to.
+    pub resume_failed_from: Option<String>,
 }
 
 /// Why an agent is paused or pausing: the registry's one state for it (devora-core's `Agents`), which the chat shows.
@@ -312,6 +327,9 @@ pub enum ChatUpdate {
     Model {
         model: ChatModel,
     },
+    ClaudeCommand {
+        command: ChatClaudeCommand,
+    },
     /// The chat's step changed; the reducer publishes it after the update that changed it.
     Step {
         step: Option<ChatStep>,
@@ -395,6 +413,7 @@ pub(crate) fn apply(
                 model: None,
                 effort: None,
                 step: None,
+                command: None,
             };
             chats.retain(|c| c.tab != tab);
             chats.push(chat.clone());
@@ -506,6 +525,7 @@ pub(crate) fn apply(
                 ChatUpdate::Context { context } => chat.context = Some(*context),
                 ChatUpdate::Model { model } => chat.model = Some(model.clone()),
                 ChatUpdate::Effort { effort } => chat.effort = Some(effort.clone()),
+                ChatUpdate::ClaudeCommand { command } => chat.command = Some(command.clone()),
                 ChatUpdate::Step { step } => chat.step = step.clone(),
             }
             let mut events = vec![ChatEvent::Updated {

@@ -277,6 +277,8 @@ What it does:
 	- The wrapper must run Claude Code with the arguments it is given and pass its input and output through, `--version` included
 	- `ccc` uses it from the next terminal you open, `ccc --update` included
 	- In Devora Sapphire, a profile's agents run it too: each agent keeps the command it was created with, so changing the setting applies to agents created afterwards
+	- To move an existing agent to another command, open the ⋯ menu at the left of its chat's widget bar and choose Claude Code command: the agent uses it from its next launch, and Restart Now makes that now, once its current turn has ended
+	- If the agent's conversation can't be resumed through the new command (some wrappers keep Claude Code's sessions elsewhere), its chat offers to revert to the previous command, or to clear the conversation and start a new one through the new command
 
 ## Judgess
 

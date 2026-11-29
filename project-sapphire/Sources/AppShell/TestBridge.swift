@@ -180,6 +180,14 @@ final class TestBridge {
 				observation["error"] = panel.chat.error.map { $0 as Any } ?? NSNull()
 				// What the chat's failure line says, beside its Retry: a failed launch, or a failed call of the chat's own.
 				observation["failure"] = (panel.chat.chat?.error ?? panel.chat.error).map { $0 as Any } ?? NSNull()
+				// The agent's Claude Code command as the core says it: what it's set to, what its CLI still runs when that's
+				// another (the restart line), its profile's, and what a failed resume can revert to (the failure line's choices).
+				observation["command"] = panel.chat.chat?.command.map { command in
+					[
+						"setTo": command.setTo, "runs": command.runs ?? NSNull(), "profile": command.profile,
+						"resumeFailedFrom": command.resumeFailedFrom ?? NSNull(),
+					] as [String: Any]
+				} ?? NSNull()
 				return .init(status: 200, body: observation)
 			case ("POST", "/test/agent-chat"):
 				guard let tab = store.app.window.activeTab, let panel = surfaces.agentPanels[tab] else { throw BridgeError(status: 409, "agent chat is not open") }
@@ -204,6 +212,14 @@ final class TestBridge {
 					guard panel.contextPresentation.unavailableReason == nil else { throw BridgeError(status: 409, "the threshold slider is disabled") }
 					await panel.chat.setCompactThreshold((body["value"] as? Int).map(UInt8.init))
 				case "retry": await panel.chat.retry()
+				// What the command card's Apply does: the answer says why the core refused it, as the card shows it.
+				case "setCommand":
+					let refused = await panel.chat.setCommand(body["text"] as? String ?? "")
+					return .init(status: 200, body: ["refused": refused ?? NSNull()])
+				// The restart line's Restart Now, and the failure line's Revert and (confirmed) Clear conversation.
+				case "restart": await panel.chat.restart()
+				case "revertCommand": await panel.chat.revertCommand()
+				case "clearConversation": await panel.chat.clearConversation()
 				case "older": await panel.chat.older()
 				case "toggleThinking": panel.transcript?.toggleFirst(.thinking)
 				case "toggleTool": panel.transcript?.toggleFirst(.tool)

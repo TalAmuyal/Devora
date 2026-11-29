@@ -35,7 +35,7 @@ struct AgentChatTests {
 		let model = try AgentChat(store: store, core: core, tab: tab, name: "Delta")
 		let chat = Chat(
 			tab: tab.id, generation: 7, phase: .running, turnRunning: false, agentTurn: false, pause: .none,
-			sessionId: "cli", items: [], error: nil, questions: [], usageJson: nil, context: nil, model: nil, effort: nil, step: nil)
+			sessionId: "cli", items: [], error: nil, questions: [], usageJson: nil, context: nil, model: nil, effort: nil, step: nil, command: nil)
 		model.apply(.started(chat: chat))
 		let item = TranscriptItem(
 			sequence: 1, cliSession: "cli", parentToolUseId: nil, state: .streaming,
@@ -73,7 +73,7 @@ struct AgentChatTests {
 		model.apply(.started(chat: Chat(
 			tab: tab.id, generation: 1, phase: .running, turnRunning: false, agentTurn: false, pause: .none,
 			sessionId: "cli", items: [], error: nil, questions: [], usageJson: nil,
-			context: nil, model: nil, effort: nil, step: nil)))
+			context: nil, model: nil, effort: nil, step: nil, command: nil)))
 		let turn = { (running: Bool, byAgent: Bool) in
 			model.apply(.updated(tab: tab.id, generation: 1, update: .turn(running: running, byAgent: byAgent)))
 		}

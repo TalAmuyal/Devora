@@ -141,6 +141,7 @@ public final class AgentChat {
 			case .context(let context): value.context = context
 			case .model(let model): value.model = model
 			case .effort(let effort): value.effort = effort
+			case .claudeCommand(let command): value.command = command
 			case .step(let step): value.step = step
 			}
 			chat = value
@@ -318,6 +319,41 @@ public final class AgentChat {
 	public func setModel(_ model: String) async {
 		guard let generation = chat?.generation else { return }
 		do { try await core.setAgentModel(tab: tab, generation: generation, model: model) } catch { fail(error) }
+	}
+
+	/// Sets the Claude Code command the agent runs from its next launch on (the core's `set_agent_command`). Returns
+	/// why the core refused it (not found, not Claude Code, or not offering the agent's model), for the field that
+	/// asked to show: a refusal there is no error of the chat's.
+	public func setCommand(_ command: String) async -> String? {
+		guard let generation = chat?.generation else { return "This agent isn't open." }
+		do {
+			try await core.setAgentCommand(tab: tab, generation: generation, command: command)
+			return nil
+		} catch { return Store.describe(error) }
+	}
+
+	/// Restarts the agent, once its running turn has ended, so that it runs the command it's set to.
+	public func restart() async {
+		guard let generation = chat?.generation else { return }
+		do { try await core.restartAgent(tab: tab, generation: generation) } catch { fail(error) }
+	}
+
+	/// After a launch that couldn't resume the conversation through a changed command: back to the command that last
+	/// ran, and launch.
+	public func revertCommand() async {
+		do {
+			try await core.usePreviousAgentCommand(tab: tab)
+			error = nil
+		} catch { fail(error) }
+	}
+
+	/// After a launch that couldn't resume the conversation through a changed command: give the conversation up, and
+	/// launch anew through that command.
+	public func clearConversation() async {
+		do {
+			try await core.clearAgentConversation(tab: tab)
+			error = nil
+		} catch { fail(error) }
 	}
 
 	/// This agent's own compaction threshold, or nil to follow its profile's.

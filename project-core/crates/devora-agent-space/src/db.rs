@@ -49,7 +49,12 @@ ALTER TABLE space ADD COLUMN compact_threshold INTEGER CHECK(compact_threshold B
 const CREATED_AT_SCHEMA: &str = "
 ALTER TABLE events ADD COLUMN created_at INTEGER;
 ";
-const VERSION: u32 = 6;
+// Version 7: the Claude Code command of the agent's last launch that got ready, which a changed command is measured
+// against (`Space::changed_command`).
+const COMMAND_SCHEMA: &str = "
+ALTER TABLE space ADD COLUMN launched_command TEXT;
+";
+const VERSION: u32 = 7;
 
 pub(crate) fn storage(error: impl std::fmt::Display) -> String {
     format!("agent space storage: {error}")
@@ -77,6 +82,7 @@ impl Db {
         tx.execute_batch(CLI_SCHEMA).map_err(storage)?;
         tx.execute_batch(THRESHOLD_SCHEMA).map_err(storage)?;
         tx.execute_batch(CREATED_AT_SCHEMA).map_err(storage)?;
+        tx.execute_batch(COMMAND_SCHEMA).map_err(storage)?;
         tx.pragma_update(None, "user_version", VERSION)
             .map_err(storage)?;
         tx.execute(
@@ -156,6 +162,9 @@ impl Db {
         }
         if version < 6 {
             tx.execute_batch(CREATED_AT_SCHEMA).map_err(storage)?;
+        }
+        if version < 7 {
+            tx.execute_batch(COMMAND_SCHEMA).map_err(storage)?;
         }
         tx.pragma_update(None, "user_version", VERSION)
             .map_err(storage)?;
@@ -242,6 +251,32 @@ impl Db {
         tx.commit().map_err(storage)
     }
 
+    /// Gives up the conversation: the agent's next launch starts `fresh`, a session of its own with nothing in it, and
+    /// owes no notice about the one it no longer has. `changes` (what the transcript says of it) are saved with it.
+    /// The one place a space that has a conversation changes its session; `save_changes` never does.
+    pub fn clear_conversation(
+        &mut self,
+        fresh: &Resume,
+        changes: &mut [TranscriptChange],
+    ) -> Result<(), String> {
+        let mut whole: Vec<_> = changes
+            .iter_mut()
+            .filter_map(|change| match change {
+                TranscriptChange::Upsert { item } => Some(&mut **item),
+                _ => None,
+            })
+            .collect();
+        let tx = self.conn.transaction().map_err(storage)?;
+        tx.execute(
+            "UPDATE space SET has_conversation=0, session_id=?1, restart_notice=NULL WHERE id=0",
+            [&fresh.session_id],
+        )
+        .map_err(storage)?;
+        register_session(&tx, &fresh.session_id)?;
+        save_items(&tx, &mut whole)?;
+        tx.commit().map_err(storage)
+    }
+
     /// The run that last launched this agent's CLI, and the restart notice it
     /// is owed, if any.
     pub fn launch_state(&self) -> Result<(Option<String>, Option<RestartNotice>), String> {
@@ -300,14 +335,40 @@ impl Db {
         Ok(())
     }
 
+    /// The Claude Code command of the agent's last launch that got ready; none before its first.
+    pub fn launched_command(&self) -> Result<Option<String>, String> {
+        self.conn
+            .query_row("SELECT launched_command FROM space WHERE id=0", [], |row| {
+                row.get(0)
+            })
+            .map_err(storage)
+    }
+
+    /// Records that a launch through `command` got ready.
+    pub fn record_launched_command(&mut self, command: &str) -> Result<(), String> {
+        self.conn
+            .execute("UPDATE space SET launched_command=?1 WHERE id=0", [command])
+            .map_err(storage)?;
+        Ok(())
+    }
+
     /// Stores the model and effort the agent runs from its next launch on.
     pub fn set_model(&mut self, choice: &crate::ModelChoice) -> Result<(), String> {
+        self.update_form(|form| form.model = Some(choice.clone()))
+    }
+
+    /// Stores the Claude Code command the agent runs from its next launch on.
+    pub fn set_command(&mut self, command: &str) -> Result<(), String> {
+        self.update_form(|form| form.command = Some(command.to_owned()))
+    }
+
+    fn update_form(&mut self, change: impl FnOnce(&mut CreationForm)) -> Result<(), String> {
         let form: String = self
             .conn
             .query_row("SELECT form FROM space WHERE id=0", [], |row| row.get(0))
             .map_err(storage)?;
         let mut form: CreationForm = serde_json::from_str(&form).map_err(storage)?;
-        form.model = Some(choice.clone());
+        change(&mut form);
         self.conn
             .execute(
                 "UPDATE space SET form=?1 WHERE id=0",
@@ -715,7 +776,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("ALTER TABLE events DROP COLUMN created_at; PRAGMA user_version = 5;")
+            .execute_batch("ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -727,7 +788,7 @@ mod tests {
             db.conn
                 .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
                 .unwrap(),
-            6
+            7
         );
         assert_eq!(db.history(0, 500).unwrap()[0].created_at_ms, None);
         let mut old = [reply(1, &session, ItemState::Complete, "old, completed")];
