@@ -188,6 +188,12 @@ final class Surfaces {
 			let model = AgentPanelModel(chat: chat)
 			agentPanels[tab.id] = model
 			model.onEditorReady = { [weak self] in self?.router.focusActiveTab() }
+			let tabID = tab.id
+			model.isOnScreen = { [weak self, store, weak stack] in
+				guard let self, let stack else { return false }
+				return store.app.window.activeTab == tabID && !windowStack.hasOpaqueLayer
+					&& stack.top?.id == stack.find(AgentChatPanel.layerName)
+			}
 			var spec = pageLayer(LayerSpec(name: AgentChatPanel.layerName) { AgentChatPanel(model: model) })
 			spec.onKey = model.handle
 			spec.focus = model.focus

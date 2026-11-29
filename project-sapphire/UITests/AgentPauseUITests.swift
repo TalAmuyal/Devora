@@ -11,6 +11,7 @@ final class AgentPauseUITests: XCTestCase {
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
+		app.setPermissionClickDelay(seconds: 0)
 		app.launch()
 		addTeardownBlock { @MainActor in
 			if app.state != .notRunning {

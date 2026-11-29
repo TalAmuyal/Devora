@@ -228,6 +228,11 @@ A profile's entry replaces the User Defaults' entry with the same `id` whole.
 An edit needs no restart: it shows the next time Devora reads the models (a model field opening, an agent's next reply from another model).
 A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: the Models card shows what is wrong, naming the file and the entry, in place of its list, and the log has it too.
 
+## Agent permission questions (Sapphire)
+
+When an agent asks before running something, the question shows as a card in its chat: answer with its buttons, or with ⌘Y (allow), ⌘N (deny) or ⌘⇧Y (always allow).
+For half a second after a card's buttons come on screen they ignore clicks, so that a click meant for something else can't answer a question that just landed under the pointer; click again, or use the keys, which always answer at once.
+
 ## Agent effort (Sapphire)
 
 The Effort widget beside Model shows the effort level the agent runs at, in Claude Code's words ("high", "xhigh"), or "default" for Claude Code's own default.

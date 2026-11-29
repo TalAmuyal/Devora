@@ -75,8 +75,21 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	private var diagramToken: UUID?
 	private(set) var measurements = 0
 
-	init(anchor: ChatScrollAnchor?, renderer: MermaidRenderer = .shared) {
+	/// Drops the clicks on a permission card's buttons that come right after they appear.
+	let clickGuard: PermissionClickGuard
+	/// Whether the transcript is what the user sees: false in a tab that isn't showing, or under a page that covers the
+	/// window, where the table still calls its rows visible. A card's delay starts only once it is really on screen.
+	var isOnScreen = true {
+		didSet { if isOnScreen, !oldValue { noteShownCardsSoon() } }
+	}
+	private var notingShownCards = false
+
+	init(
+		anchor: ChatScrollAnchor?, renderer: MermaidRenderer = .shared,
+		clickGuard: PermissionClickGuard = PermissionClickGuard(environment: ProcessInfo.processInfo.environment)
+	) {
 		self.renderer = renderer
+		self.clickGuard = clickGuard
 		restoring = anchor
 		following = anchor == nil
 		super.init(frame: .zero)
@@ -106,6 +119,10 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 			self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: contentView)
 		NotificationCenter.default.addObserver(
 			self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: contentView)
+		// A row's measured height replacing its estimate moves the rows after it, with no scroll.
+		table.postsFrameChangedNotifications = true
+		NotificationCenter.default.addObserver(
+			self, selector: #selector(tableFrameChanged), name: NSView.frameDidChangeNotification, object: table)
 		paletteChanged()
 		follower = PaletteFollower(self) { [weak self] in self?.paletteChanged() }
 		// A new day shows yesterday's rows with their date, and a time zone or locale changes how every time reads.
@@ -215,6 +232,7 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	/// card for each of `questions`, whose answers carry `generation`. A row not shown isn't laid out, so it is never
 	/// measured.
 	func apply(_ items: [TranscriptItem], questions: [PermissionQuestion] = [], generation: UInt64 = 0) {
+		noteShownCardsSoon()
 		let olderArrived = items.first.map { first in firstHeld.map { first.sequence < $0 } ?? false } ?? false
 		firstHeld = items.first?.sequence
 		if olderArrived { olderRequested = false }
@@ -311,14 +329,19 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	}
 
 	/// What row `row` draws, with its actions bound to this view.
-	private func view(_ row: Int) -> TranscriptEntryView {
+	func view(_ row: Int) -> TranscriptEntryView {
 		switch entries[row] {
 		case .item(let item):
 			let sequence = item.sequence
 			return TranscriptEntryView(model: .row(model(row)), theme: colors, toggle: { [weak self] in self?.toggle(sequence) })
 		case .card(let card):
 			let id = card.question.requestId
-			return TranscriptEntryView(model: .card(card), theme: colors, answer: { [weak self] action in self?.onAnswer(id, action, card.generation) })
+			return TranscriptEntryView(
+				model: .card(card), theme: colors,
+				answer: { [weak self] action in
+					guard let self, clickGuard.accepts(id) else { return }
+					onAnswer(id, action, card.generation)
+				})
 		}
 	}
 
@@ -490,6 +513,36 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 		}
 	}
 
+	/// The strip at the bottom of a card's row where its buttons are, as tall as the buttons and the card's padding there.
+	static let cardButtonsHeight: CGFloat = 44
+
+	/// Starts the delay of every card whose buttons are on screen now. Called on the main actor's next turn after
+	/// anything that can bring them there (a scroll, new rows, a resize, a row's height changing, the tab showing), since
+	/// some of those happen while the table lays its rows out.
+	func noteShownCardsSoon() {
+		guard !notingShownCards else { return }
+		notingShownCards = true
+		Task { @MainActor [weak self] in
+			self?.notingShownCards = false
+			self?.noteShownCards()
+		}
+	}
+
+	func noteShownCards() {
+		clickGuard.keep(Set(entries.compactMap { if case .card(let card) = $0 { card.question.requestId } else { nil } }))
+		guard isOnScreen, window != nil else { return }
+		let visible = contentView.bounds
+		for row in visibleRows {
+			guard case .card(let card) = entries[row] else { continue }
+			let rect = table.rect(ofRow: row)
+			let buttons = NSRect(x: rect.minX, y: max(rect.minY, rect.maxY - Self.cardButtonsHeight), width: rect.width, height: min(rect.height, Self.cardButtonsHeight))
+			// Enough of the buttons to click: their middle line.
+			if visible.contains(NSPoint(x: visible.midX, y: buttons.midY)) { clickGuard.noteShown(card.question.requestId) }
+		}
+	}
+
+	@objc private func tableFrameChanged() { noteShownCardsSoon() }
+
 	private var visibleRows: IndexSet {
 		let visible = table.rows(in: contentView.bounds)
 		return IndexSet(integersIn: visible.location..<(visible.location + visible.length))
@@ -577,6 +630,7 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 
 	public override func viewDidMoveToWindow() {
 		super.viewDidMoveToWindow()
+		noteShownCardsSoon()
 		if window == nil { stopIdle() } else { scheduleIdle() }
 		watchWheel()
 		stopNotingDrawing?()
@@ -640,6 +694,7 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	// MARK: Width
 
 	@objc private func frameChanged() {
+		noteShownCardsSoon()
 		// Something under the transcript coming or going (the chat's spinner, every turn) changes its height: a view
 		// following the bottom keeps it in view.
 		if following { scrollToBottom() }
@@ -669,6 +724,7 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	// MARK: Scrolling
 
 	@objc private func boundsChanged() {
+		noteShownCardsSoon()
 		if notingHeights {
 			boundsChangedWhileNoting = true
 			return
@@ -874,13 +930,18 @@ public struct TranscriptView: NSViewRepresentable {
 	var onNeedsOlder: () -> Void
 	var onAnswer: (String, String, UInt64) -> Void = { _, _, _ in }
 	var onView: (TranscriptScrollView) -> Void
+	/// Whether the transcript is what the user sees (its tab is showing, and no page covers it): a permission card's
+	/// buttons ignore clicks for a moment after they are really on screen.
+	let isOnScreen: Bool
 
 	public init(
 		items: [TranscriptItem], questions: [PermissionQuestion] = [], generation: UInt64 = 0,
 		hasOlder: Bool, anchor: ChatScrollAnchor?, showsSystem: Bool, onScroll: @escaping (ChatScrollAnchor?) -> Void,
 		onNeedsOlder: @escaping () -> Void,
-		onAnswer: @escaping (String, String, UInt64) -> Void = { _, _, _ in }, onView: @escaping (TranscriptScrollView) -> Void
+		onAnswer: @escaping (String, String, UInt64) -> Void = { _, _, _ in }, onView: @escaping (TranscriptScrollView) -> Void,
+		isOnScreen: Bool
 	) {
+		self.isOnScreen = isOnScreen
 		self.items = items
 		self.questions = questions
 		self.generation = generation
@@ -903,6 +964,7 @@ public struct TranscriptView: NSViewRepresentable {
 		view.onAnswer = onAnswer
 		view.hasOlder = hasOlder
 		view.showsSystem = showsSystem
+		view.isOnScreen = isOnScreen
 		view.apply(items, questions: questions, generation: generation)
 		onView(view)
 	}

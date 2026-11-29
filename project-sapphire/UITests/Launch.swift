@@ -62,6 +62,13 @@ extension XCUIApplication {
 		launchEnvironment["DEVORA_FAKE_REPORT"] = scratch.appending(path: "fake-report.jsonl").path
 	}
 
+	/// How long a permission card's buttons ignore clicks after they appear, in seconds (`DEVORA_TEST_PERMISSION_CLICK_DELAY`), in place of the app's half second; set before launching.
+	/// XCUITest's clicks have no timing, so one right after a card appears could land inside the real delay and be dropped: a test that clicks a card's button sets 0, and one that shows a click dropped sets a delay no test outlasts.
+	@MainActor
+	func setPermissionClickDelay(seconds: Int) {
+		launchEnvironment["DEVORA_TEST_PERMISSION_CLICK_DELAY"] = String(seconds)
+	}
+
 	/// Has the app take two lone Shift taps as a double tap however far apart they arrive (`DEVORA_TEST_SHIFT_TAP_WINDOW`), for a test that taps Shift-Shift; set before launching.
 	/// XCUITest's synthesized taps can arrive seconds apart on a busy machine, past the 0.5 s a keyboard's double tap gets, which `ShiftDoubleTapTests` check on exact timestamps.
 	@MainActor
