@@ -241,7 +241,11 @@ pub fn write_entry(
         written["answers-as"] = json!(entry.answers_as);
     }
     update(&file, |listed| {
-        let at = |id: &str| listed.iter().position(|entry| entry["id"] == id);
+        let at = |id: &str| {
+            listed
+                .iter()
+                .position(|entry| written_id(entry) == Some(id))
+        };
         match previous_id {
             Some(previous) => {
                 let at = at(previous)
@@ -261,12 +265,17 @@ pub fn remove_entry(global_config: &Path, profile: Option<&str>, id: &str) -> Re
     entries_in(&file)?;
     update(&file, |listed| {
         let before = listed.len();
-        listed.retain(|entry| entry["id"] != id);
+        listed.retain(|entry| written_id(entry) != Some(id));
         if listed.len() == before {
             return Err(format!("“{id}” isn't a model described here"));
         }
         Ok(())
     })
+}
+
+/// The id of an entry as it is in its file, read as the list reads it: without the spaces a hand edit left around it.
+fn written_id(entry: &Value) -> Option<&str> {
+    entry.get("id")?.as_str().map(str::trim)
 }
 
 /// Changes the file's `claude.models` and writes the file, keeping the rest of it; an emptied list leaves no key.
@@ -808,6 +817,35 @@ mod tests {
             Err("“example.zeta-2[1m]” isn't a model described here".into())
         );
         remove_entry(&f.global, None, "example.zeta-2[1m]").unwrap();
+        assert_eq!(read(&f.global), json!({}));
+    }
+
+    // The list reads an id without the spaces around it, so an entry written by hand with some is found by the id it
+    // is listed under.
+    #[test]
+    fn an_entry_whose_id_was_written_with_spaces_around_it_is_edited_and_removed_by_the_id_it_lists_under(
+    ) {
+        let f = files(
+            json!({"claude": {"models": [{"id": " example.zeta-2 ", "name": "Zeta", "family": "zeta", "version": "2"}]}}),
+            json!({}),
+        );
+        assert_eq!(
+            model_entries(&f.global, None).unwrap()[0].id,
+            "example.zeta-2"
+        );
+        write_entry(
+            &f.global,
+            None,
+            Some("example.zeta-2"),
+            &draft("example.zeta-2", "Zeta Two", "zeta", "2", &[]),
+        )
+        .unwrap();
+        assert_eq!(
+            read(&f.global)["claude"]["models"],
+            json!([{"id": "example.zeta-2", "name": "Zeta Two", "family": "zeta", "version": "2"}])
+        );
+        std::fs::write(&f.global, r#"{"claude": {"models": [{"id": " example.zeta-2 ", "name": "Zeta", "family": "zeta", "version": "2"}]}}"#).unwrap();
+        remove_entry(&f.global, None, "example.zeta-2").unwrap();
         assert_eq!(read(&f.global), json!({}));
     }
 

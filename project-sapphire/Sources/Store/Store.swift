@@ -435,7 +435,9 @@ public final class Store {
 		}.value
 	}
 
-	/// What stops `draft` from being saved at the scope, by the core's rules, as it is typed.
+	/// What stops `draft` from being saved at the scope, by the core's rules, as it is typed. On the main actor, and the
+	/// core reads the scope's config file each time: the file is small, and the answer stays true if it changes under the
+	/// sheet.
 	public func checkModelEntry(profilePath: String?, previousID: String?, draft: ModelEntryDraft) -> ModelEntryProblem? {
 		guard let core else { return nil }
 		return (try? core.checkModelEntry(profilePath: profilePath, previousId: previousID, draft: draft)) ?? nil

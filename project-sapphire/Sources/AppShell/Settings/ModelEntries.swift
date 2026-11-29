@@ -191,10 +191,9 @@ final class ModelEntriesModel {
 
 	func removeSelected() {
 		guard canRemove, let id = selectedID else { return }
-		writes.enqueue { [weak self, remove, reloadScope] in
+		writes.enqueue { [remove, reloadScope] in
 			guard await remove(id) else { return }
 			await reloadScope()
-			_ = self
 		}
 	}
 
