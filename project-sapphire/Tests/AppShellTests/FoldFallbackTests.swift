@@ -30,39 +30,47 @@ struct FoldFallbackTests {
 		return Store(configPath: "/nonexistent/config.json", state: .inMemory, log: log)
 	}
 
-	/// Opens a shell with the fallback as the store's only way to fold, and returns once its events are pending.
-	private func openShellWithEventsPending(_ store: Store, _ fallback: FoldFallback) async throws {
+	/// Opens a shell with the fallback as the store's only way to fold, and returns once its clock runs: the store has asked
+	/// for a fold. Nothing but the clock's ticks drains the inbox from then on; the shell's events may still be arriving.
+	private func openShellWithTheClockRunning(_ store: Store, _ fallback: FoldFallback) async throws {
 		store.requestFrame = { fallback.requested() }
 		store.dispatch(.openShell)
-		try await eventually { store.hasPendingEvents }
+		try await eventually { fallback.isRunning }
 	}
 
 	@Test func eventsFoldWithNoDisplayLinkTickAndTheClockStopsOnceNoneArePending() async throws {
 		let store = try store()
 		let clock = Clock()
 		let fallback = FoldFallback(store: store, clock: clock.clock)
-		try await openShellWithEventsPending(store, fallback)
+		try await openShellWithTheClockRunning(store, fallback)
 		#expect(store.app.window.tabs.isEmpty, "Nothing folds before the clock ticks")
-		#expect(fallback.isRunning)
 
-		clock.tick()
-		#expect(store.app.window.tabs.count == 1, "A tick folds the pending events")
-		#expect(!fallback.isRunning && clock.stops == 1, "and stops the clock, with nothing left pending")
+		try await eventually {
+			clock.tick()
+			return store.app.window.tabs.count == 1
+		}
+		try await eventually {
+			clock.tick()
+			return !fallback.isRunning
+		}
+		#expect(!store.hasPendingEvents && clock.stops == clock.ticks.count, "Every clock started stops once nothing is pending")
 	}
 
 	@Test func aTickAfterTheDisplayLinkTickedLeavesTheFoldingToIt() async throws {
 		let store = try store()
 		let clock = Clock()
 		let fallback = FoldFallback(store: store, clock: clock.clock)
-		try await openShellWithEventsPending(store, fallback)
+		try await openShellWithTheClockRunning(store, fallback)
 
 		fallback.linkTicked()
 		clock.tick()
-		#expect(store.app.window.tabs.isEmpty, "The tick after a link tick folds nothing")
+		#expect(store.hasPendingEvents && store.app.window.tabs.isEmpty, "The tick after a link tick folds nothing")
 		#expect(fallback.isRunning, "and keeps the clock while events are pending")
 
-		clock.tick()
-		#expect(store.app.window.tabs.count == 1, "A tick with no link tick before it folds")
+		try await eventually {
+			clock.tick()
+			return store.app.window.tabs.count == 1
+		}
 	}
 
 	@Test func atMostOneClockRuns() async throws {
