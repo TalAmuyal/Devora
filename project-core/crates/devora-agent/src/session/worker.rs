@@ -268,6 +268,11 @@ struct Worker {
     last_stderr: Option<String>,
 }
 
+/// The CLI as a stop's log lines name it: by its pid, which the space's own lines don't know.
+fn described(cli: Option<CliProcess>) -> String {
+    cli.map_or("Claude".into(), |cli| format!("Claude (pid {})", cli.pid))
+}
+
 fn next_deadline(
     controls: &HashMap<String, Pending>,
     stopping: &Option<Stopping>,
@@ -381,6 +386,18 @@ pub(super) async fn run(
                 return;
             }
             Ok(End::Eof(code, graceful)) if worker.stopping.is_some() => {
+                worker.log.write(
+                    Level::Info,
+                    &format!(
+                        "{} exited {}, with code {code:?}",
+                        described(process.cli),
+                        if graceful {
+                            "by itself"
+                        } else {
+                            "only once killed"
+                        }
+                    ),
+                );
                 worker.emit(SessionEvent::Exited {
                     code,
                     restarting: false,
@@ -547,8 +564,12 @@ impl Worker {
             .as_ref()
             .is_some_and(|stop| !stop.interrupt_pending)
             && self.active_turn.is_none()
+            && process.stdin.take().is_some()
         {
-            process.stdin.take();
+            self.log.write(
+                Level::Info,
+                &format!("Closed the input of {}", described(process.cli)),
+            );
         }
     }
 
@@ -616,6 +637,18 @@ impl Worker {
             interrupt_pending: self.active_turn.is_some(),
             interrupted_turn: self.active_turn.is_some(),
         });
+        self.log.write(
+            Level::Info,
+            &format!(
+                "Stopping {}: {}",
+                described(process.cli),
+                if self.active_turn.is_some() {
+                    "interrupting its turn first"
+                } else {
+                    "closing its input"
+                }
+            ),
+        );
         if self.active_turn.is_some() {
             self.control(
                 process,

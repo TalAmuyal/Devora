@@ -169,7 +169,7 @@ impl Agents {
             })
             .map_err(|e| e.to_string())?;
         let runtime = receive.recv().map_err(|e| e.to_string())??;
-        runtime.spawn(running::track(inner.clone(), state.clone()));
+        runtime.spawn(running::track(inner.clone(), state.clone(), log.clone()));
         Ok(Self {
             inner,
             state,
@@ -1384,10 +1384,19 @@ async fn run_session(
     };
     loop {
         if *pause.borrow() {
+            log.write(
+                Level::Info,
+                &format!("{}: pausing, as its owner asked", key.name),
+            );
             let result = running.pause().await;
+            log.write(Level::Info, &format!("{}: its space paused", key.name));
             while let Some(event) = running.next_update().await {
                 publish(inner, state, key, generation, event);
             }
+            log.write(
+                Level::Info,
+                &format!("{}: its space's events ended", key.name),
+            );
             note_forced_stop(inner, key, &result?);
             return Ok(());
         }
@@ -1398,7 +1407,12 @@ async fn run_session(
                 global_pause::changed(inner.clone(), state.clone(), key.clone(), generation, running.handle());
             },
             event = running.next_update() => {
-                let Some(event) = event else { let _ = running.pause().await; return Ok(()); };
+                let Some(event) = event else {
+                    log.write(Level::Info, &format!("{}: its space's events ended", key.name));
+                    let _ = running.pause().await;
+                    log.write(Level::Info, &format!("{}: its space paused", key.name));
+                    return Ok(());
+                };
                 let failed = match &event { SpaceEvent::Session(SessionEvent::Failed(message)) => Some(message.clone()), _ => None };
                 if let Some(error) = failed {
                     let _ = running.pause().await;

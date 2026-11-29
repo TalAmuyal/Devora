@@ -474,6 +474,7 @@ pub(crate) async fn start(
             received_commands,
             globally_paused,
             &launch_model,
+            &log,
         )
         .await;
         if let Err(error) = &result {
@@ -815,11 +816,19 @@ async fn pump(
     mut commands: mpsc::UnboundedReceiver<Command>,
     globally_paused: GlobalPauseCheck,
     launch_model: &str,
+    log: &Arc<Log>,
 ) -> Result<Option<StopInfo>, String> {
+    // A stop's steps are logged, so one that never finishes names the step it's in.
+    let stop_log = StopLog {
+        log: log.clone(),
+        name: space.identity.name.clone(),
+    };
     let (completed, mut completions) = mpsc::unbounded_channel::<Completion>();
     let mut pending = 0usize;
     // The turn running, Devora's or the CLI's own, which a pause waits for.
     let mut turn_running: Option<ActiveTurn> = None;
+    // When the CLI's `init` opened the turn it started itself, which a stop's log names.
+    let mut agents_turn_opened: Option<std::time::Instant> = None;
     // A model the user set this run, and one waiting for the running turn to end before the CLI is told.
     let mut chosen = ChosenModel::default();
     let mut untold: Option<String> = None;
@@ -851,13 +860,22 @@ async fn pump(
         if turn_running.is_none() && !stopping && (pause_after_turn.is_some() || globally_paused())
         {
             stopping = true;
+            stop_log.info(&format!(
+                "pausing ({}), with {} background tasks to stop first",
+                if pause_after_turn.is_some() {
+                    "paused after its turn"
+                } else {
+                    "held"
+                },
+                background.len()
+            ));
             compaction.reset();
             let _ = events.send(SpaceEvent::Context(compaction.context()));
             let reply = pause_after_turn
                 .take()
                 .unwrap_or_else(|| oneshot::channel().0);
             if background.is_empty() {
-                pause(session.handle(), reply);
+                pause(session.handle(), reply, stop_log.clone());
             } else {
                 // Shells first: a stopped subagent starts a turn, which is cut short.
                 let mut tasks = background.clone();
@@ -895,12 +913,17 @@ async fn pump(
             .as_ref()
             .is_some_and(|prepared| prepared.done(&background))
         {
-            pause(session.handle(), preparing.take().expect("checked").reply);
+            pause(
+                session.handle(),
+                preparing.take().expect("checked").reply,
+                stop_log.clone(),
+            );
         }
         let deadline = preparing.as_ref().map(|prepared| prepared.deadline);
         tokio::select! {
             biased;
             _ = events.closed() => {
+                stop_log.info("pausing, since the space's owner went away");
                 transcript.expect_stop();
                 let pause = session.pause().await;
                 let mut stopped = None;
@@ -923,11 +946,11 @@ async fn pump(
                     // A task that won't stop leaves the pause to the worker's grace and forced stop.
                     space.db.owe_notice(RestartNotice::after_stop())?;
                     let _ = events.send(SpaceEvent::Session(SessionEvent::Warning(format!("couldn't stop a background task: {error}"))));
-                    pause(session.handle(), preparing.take().expect("checked").reply);
+                    pause(session.handle(), preparing.take().expect("checked").reply, stop_log.clone());
                 }
             }
             _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
-                pause(session.handle(), preparing.take().expect("checked").reply);
+                pause(session.handle(), preparing.take().expect("checked").reply, stop_log.clone());
             }
             Some((model, outcome)) = tellings.recv() => {
                 // Only the latest choice's telling counts; an older one's outcome is moot.
@@ -1034,6 +1057,7 @@ async fn pump(
                 let agent_turn_started = ActiveTurn::starts(&turn_running, &event);
                 if agent_turn_started {
                     turn_running = Some(ActiveTurn::Agents);
+                    agents_turn_opened = Some(std::time::Instant::now());
                 }
                 let ended = matches!(finished, Some(ActiveTurn::Ours(_)));
                 let next = compact(compaction,&event,finished.as_ref(),stopped,events);
@@ -1081,15 +1105,20 @@ async fn pump(
                             pending -= 1;
                         }
                     }
+                    stop_log.info("the space's actor stopped");
                     return Ok(stop);
                 }
             }
             command = commands.recv() => {
                 match command {
                     Some(Command { action: Action::PauseAfterTurn, reply }) => {
+                        stop_log.asked("asked to pause after its turn", stopping, &turn_running, agents_turn_opened, &notice_turn);
                         pause_after_turn = Some(reply);
                     }
                     Some(Command { action: Action::GlobalPauseChanged, reply }) => {
+                        if globally_paused() {
+                            stop_log.asked("held", stopping, &turn_running, agents_turn_opened, &notice_turn);
+                        }
                         let _ = reply.send(Ok(Value::Bool(stopping)));
                     }
                     Some(Command { action: Action::ExpectStop, reply }) => {
@@ -1254,10 +1283,54 @@ fn announce(
 
 /// Pauses without waiting in the pump, which goes on draining the session's
 /// events until it stops; the caller hears once it has.
-fn pause(runtime: SessionHandle, reply: oneshot::Sender<Result<Value, String>>) {
+fn pause(runtime: SessionHandle, reply: oneshot::Sender<Result<Value, String>>, stop_log: StopLog) {
     tokio::spawn(async move {
-        let _ = reply.send(runtime.pause().await.map(|_| Value::Null));
+        let paused = runtime.pause().await;
+        stop_log.info(&match &paused {
+            Ok(info) if info.graceful => "the session paused".into(),
+            Ok(_) => "the session paused, by a forced stop".into(),
+            Err(error) => format!("the session's pause failed: {error}"),
+        });
+        let _ = reply.send(paused.map(|_| Value::Null));
     });
+}
+
+/// Writes a stop's steps to the app's log, each line naming the agent.
+#[derive(Clone)]
+struct StopLog {
+    log: Arc<Log>,
+    name: String,
+}
+
+impl StopLog {
+    fn info(&self, step: &str) {
+        self.log
+            .write(Level::Info, &format!("{}: {step}", self.name));
+    }
+
+    /// What a pause asked for now waits for.
+    fn asked(
+        &self,
+        why: &str,
+        stopping: bool,
+        turn_running: &Option<ActiveTurn>,
+        agents_turn_opened: Option<std::time::Instant>,
+        notice_turn: &Option<String>,
+    ) {
+        let waits = match turn_running {
+            _ if stopping => "already stopping".into(),
+            None => "pausing now".into(),
+            Some(ActiveTurn::Ours(id)) if notice_turn.as_ref() == Some(id) => {
+                format!("waiting for the restart notice's turn ({id}) to end")
+            }
+            Some(ActiveTurn::Ours(id)) => format!("waiting for the turn Devora sent ({id}) to end"),
+            Some(ActiveTurn::Agents) => format!(
+                "waiting for the turn the CLI started itself to end (opened by its init {}s ago)",
+                agents_turn_opened.map_or(0, |opened| opened.elapsed().as_secs())
+            ),
+        };
+        self.info(&format!("{why}: {waits}"));
+    }
 }
 
 /// Feeds compaction the session's usage, the results ending turns (`ended`, of either kind; `stopped` when Devora

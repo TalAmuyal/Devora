@@ -102,8 +102,10 @@ When('the user interrupts and quits', async function (this: SapphireWorld) {
   await this.bridge.pauseProgressButton('Interrupt and Quit', true);
 });
 Then('Sapphire quits by itself', async function (this: SapphireWorld) {
-  // The answer, then the exit, so a failure says which didn't come; 30 s in all, as before. The app may quit as soon as
-  // the question is answered, so an app that has exited, or is exiting under the request, counts as answered.
+  // The answer, then the exit, so a failure says which didn't come. The app may quit as soon as the question is
+  // answered, so an app that has exited, or is exiting under the request, counts as answered. Both waits end within
+  // `budget`, short of the step's 30 s timeout, so a held quit still has the time to say what it waits for.
+  const budget = 25_000;
   const start = Date.now();
   const questions = async (): Promise<number> => {
     if (hasExited(this.app)) return 0;
@@ -115,7 +117,7 @@ Then('Sapphire quits by itself', async function (this: SapphireWorld) {
   };
   await this.bridge.waitFor('the question answered', questions, count => count === 0);
   try {
-    assert.equal(await exited(this.app, 30_000 - (Date.now() - start)), 0);
+    assert.equal(await exited(this.app, budget - (Date.now() - start)), 0);
   } catch (error) {
     if (hasExited(this.app)) throw error;
     const state = await this.bridge.state().catch(stateError => `unreadable: ${stateError}`);

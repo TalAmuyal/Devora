@@ -44,6 +44,7 @@ Existing databases migrate to running.
 Integrations subscribe and choose their own graceful unit boundary.
 The authoritative `global_paused` read also guards admission at those boundaries.
 The agent registry publishes `RunningAgents` on the chat subscription (`ChatEvent::Running`, and in its snapshot): every agent it still holds (`total`), and those whose runtime is live, each with its activity (a turn, a permission question, idle, or stopping after its tab closed), so a UI knows when a hold has stopped everyone, closed tabs included (`agents/running.rs`).
+Each change in which agents run is an Info line in the log ("Running agents: …"), as Sapphire's chat loop logs what it receives ("Running agents received: …"), so a quit left waiting shows which side an update didn't reach.
 `shutdown_agents` and `shutdown_repo_updates` fail with what went wrong (a forced kill after the stop's grace period, a stop that failed, a checkout outliving the wait), once everything has stopped.
 
 Agents use the existing actor pause-after-turn boundary for individual and global pauses.
