@@ -18,6 +18,7 @@ mod creation;
 mod format;
 mod health;
 mod log;
+mod model_entries;
 mod profiles;
 mod repo_updater;
 mod repos;

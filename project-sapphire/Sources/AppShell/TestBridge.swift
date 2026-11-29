@@ -609,6 +609,10 @@ final class TestBridge {
 			throw BridgeError(status: 409, "the focused row's settings aren't loaded")
 		}
 		let key = body["key"] as? String
+		if action == "modelEntry" {
+			try modelEntryAction(body, scope: scope)
+			return
+		}
 		if key == "asana-token" {
 			guard scope.usesAsana, let token = scope.asana else { throw BridgeError(status: 404, "the Asana token row isn't shown") }
 			switch action {
@@ -737,6 +741,85 @@ final class TestBridge {
 		}
 	}
 
+	/// A click or typing in the Models card or its sheet (`do`), each refused where the control isn't there or is disabled.
+	private func modelEntryAction(_ body: [String: Any], scope: ConfigSettingsModel) throws {
+		guard let models = scope.models, case .entries = models.listing else {
+			throw BridgeError(status: 409, "the Models card has no list to edit")
+		}
+		let value = body["value"] as? String ?? ""
+		let step = body["do"] as? String
+		let fields: [String: ModelEntryField] = ["id": .id, "name": .name, "family": .family, "version": .version]
+		func sheet() throws {
+			if models.editor == nil { throw BridgeError(status: 409, "the model's sheet isn't open") }
+		}
+		switch step {
+		case "add":
+			models.add()
+		case "select", "edit":
+			guard let id = body["id"] as? String, models.entries.contains(where: { $0.entry.id == id }) else {
+				throw BridgeError(status: 404, "the model isn't listed")
+			}
+			models.selectedID = id
+			if step == "edit" { models.editSelected() }
+		case "remove":
+			guard models.canRemove else { throw BridgeError(status: 409, "Remove is disabled") }
+			models.removeSelected()
+		case "type":
+			try sheet()
+			guard let field = fields[body["field"] as? String ?? ""] else { throw BridgeError(status: 400, "unknown model field") }
+			models.type(value, into: field)
+		case "addAnswersAs":
+			try sheet()
+			models.addAnswersAs()
+			models.typeAnswersAs(value, at: (models.editor?.draft.answersAs.count ?? 1) - 1)
+		case "removeAnswersAs":
+			try sheet()
+			models.removeAnswersAs(at: body["index"] as? Int ?? 0)
+		case "save":
+			try sheet()
+			guard models.canSave else { throw BridgeError(status: 409, "Save is disabled") }
+			models.save()
+		case "cancel":
+			try sheet()
+			models.cancel()
+		default:
+			throw BridgeError(status: 400, "unknown model entry action \(step ?? "nil")")
+		}
+	}
+
+	/// The Models card as it's drawn: its list or why it can't be read, the selected row, and the open sheet.
+	private func modelEntriesState(_ models: ModelEntriesModel) -> [String: Any] {
+		var state: [String: Any] = ["selected": models.selectedID ?? NSNull(), "canRemove": models.canRemove, "editor": NSNull()]
+		switch models.listing {
+		case .loading:
+			state["listing"] = "loading"
+		case .unreadable(let message):
+			state["listing"] = "unreadable"
+			state["message"] = message
+		case .entries(let entries):
+			state["listing"] = "entries"
+			state["entries"] = entries.map { listed in
+				[
+					"id": listed.entry.id, "name": listed.entry.name, "family": listed.entry.family, "version": listed.entry.version,
+					"answersAs": listed.entry.answersAs, "from": models.sourceLabel(listed.source),
+				] as [String: Any]
+			}
+		}
+		if let editor = models.editor {
+			state["editor"] = [
+				"title": editor.title, "id": editor.draft.id, "name": editor.draft.name, "family": editor.draft.family,
+				"version": editor.draft.version, "answersAs": editor.draft.answersAs, "canSave": models.canSave,
+				"savesTo": models.savesTo, "failure": editor.failure ?? NSNull(),
+				"refusals": [
+					"id": models.refusal(.id) ?? NSNull(), "name": models.refusal(.name) ?? NSNull(),
+					"family": models.refusal(.family) ?? NSNull(), "version": models.refusal(.version) ?? NSNull(),
+				] as [String: Any],
+				"suggestedIDs": models.suggestedIDs.map(\.completion),
+			] as [String: Any]
+		}
+		return state
+	}
+
 	/// The open Settings Hub: its rows, the focused one's detail, and the settings of its scope as the cards show them.
 	private func settingsState() -> Any {
 		guard let settings = surfaces.settings else { return NSNull() }
@@ -792,6 +875,7 @@ final class TestBridge {
 			}
 			return shown
 		}
+		if let models = scope.models { state["models"] = modelEntriesState(models) }
 		if let agent = scope.agent, let settings = agent.settings {
 			let fields = AgentSettingsField.all.map { field -> [String: Any] in
 				let mode = agent.mode(field.key)
