@@ -17,6 +17,8 @@ use tokio::time::{timeout, Instant};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// How long an exited CLI's stderr is still read for, whatever keeps arriving on it.
+const STDERR_DRAIN: Duration = Duration::from_secs(1);
 const CALLBACK: &str = "devora-judgess";
 
 #[cfg(panic = "abort")]
@@ -478,9 +480,11 @@ impl Worker {
                                     return Ok(End::Eof(None,false));
                                 }
                             };
-                            // What it said on its way out may still be unread.
+                            // What it said on its way out may still be unread. Something it left behind may hold the
+                            // pipe and keep writing, so the reading as a whole has a deadline.
+                            let drained = Instant::now() + STDERR_DRAIN;
                             while process.stderr_open {
-                                match timeout(Duration::from_millis(200), process.stderr.next_line()).await {
+                                match tokio::time::timeout_at(drained, process.stderr.next_line()).await {
                                     Ok(Ok(Some(line))) => self.stderr(line),
                                     _ => process.stderr_open = false,
                                 }

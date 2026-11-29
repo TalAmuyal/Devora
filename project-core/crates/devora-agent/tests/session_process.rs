@@ -479,6 +479,48 @@ async fn initialization_and_invalid_protocol_fail_visibly() {
     assert!(session.pause().await.is_err());
 }
 
+// A CLI that exits before it's ready fails the session with the last thing it said. Something it left behind may hold
+// its stderr and keep writing (a command that ran Claude Code as its child): the session reads on only until a deadline,
+// rather than for as long as lines keep coming.
+#[tokio::test]
+async fn a_cli_that_exits_before_it_is_ready_fails_even_while_something_keeps_writing_to_its_stderr(
+) {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let (still_writing, writer) = (
+        fixture.root.path().join("writer-done"),
+        fixture.root.path().join("writer-pid"),
+    );
+    let program = fixture.root.path().join("leaves-a-writer");
+    // The writer goes on for ten seconds, a line every 50 ms, each well inside any per-line wait.
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '2.1.330 (Claude Code)'; exit 0; }}\n\
+             ( i=0; while [ $i -lt 200 ]; do echo noise >&2; sleep 0.05; i=$((i+1)); done; touch '{}' ) >/dev/null &\n\
+             echo $! > '{}'\necho 'No conversation found' >&2\nexit 1\n",
+            still_writing.display(),
+            writer.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut options = fixture.options();
+    options.program = program;
+
+    let error = Session::start(options, fixture.log()).await.err().unwrap();
+    assert!(
+        error.starts_with("Claude Code exited before it was ready: "),
+        "{error}"
+    );
+    assert!(
+        !still_writing.exists(),
+        "the session failed while the writer was still at it"
+    );
+    let pid = std::fs::read_to_string(&writer).unwrap();
+    let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+}
+
 #[tokio::test]
 async fn an_unsupported_cli_is_rejected_before_session_start() {
     let fixture = Fixture::new();
