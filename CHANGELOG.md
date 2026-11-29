@@ -125,6 +125,7 @@ Types of changes:
 
 ### Fixed
 
+- Devora Sapphire no longer raises an error banner for an agent whose space can't store its run (a rare database failure) when the agent's chat already says it, nor two banners for one such failure when the agent has no tab
 - Devora Sapphire's Settings Hub no longer shifts a profile's or User Defaults' settings left, cutting them off at both edges, after a Custom choice in Claude Launch Settings at the window's default size: the profile list now starts at a set width, room for a 20-character name with "N repos" right-aligned, and the settings take the rest; its divider still drags the list wider, up to what the settings need
 - A Devora Sapphire agent that works from its own background tasks (a watcher, a build it waits on) is now compacted when its context passes the threshold; before, only the end of a turn Devora sent was checked, so such an agent's context could fill up unnoticed
 - A model Claude Code lists with a bracketed suffix, such as `opus[1m]` or `claude-fable-5-2[1m]` (the 1M-token context window), is read as a variant of its model: it appears in its tier's place in the model lists under Claude Code's own name for it, sorts with its model, and an agent set to it no longer shows every reply as coming from another model

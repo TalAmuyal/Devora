@@ -2170,3 +2170,93 @@ fn a_pause_asked_for_during_a_hold_outlasts_the_release() {
     assert_eq!(f.launches(), launches + 1, "only Awake launched");
     block_on(f.core.shutdown_agents()).unwrap();
 }
+
+/// Holds the agent's space database's write lock, as another writer would, until dropped: the space's next write waits out
+/// its busy timeout (1 s) and fails, at once and every time, which a read-only file can't promise (a connection already
+/// open for writing keeps writing). Dropping it rolls back and releases the lock, so the fixture's cleanup finds the
+/// database as it was.
+struct LockedSpace {
+    /// Held only to keep the lock.
+    _connection: rusqlite::Connection,
+}
+
+impl LockedSpace {
+    fn new(f: &Fixture, name: &str) -> Self {
+        let database = f
+            .profile
+            .path
+            .join("agent-spaces")
+            .join(name)
+            .join(".agent-space.db");
+        let connection = rusqlite::Connection::open(database).unwrap();
+        connection.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        LockedSpace {
+            _connection: connection,
+        }
+    }
+}
+
+/// The reported errors (what a UI shows on banners) so far: those before a marker reported now, which is the last.
+fn reported_until_now(f: &Fixture) -> Vec<String> {
+    f.log.report_error("the marker".into()).unwrap();
+    let errors = f.log.errors().unwrap();
+    let mut seen = Vec::new();
+    loop {
+        let batch = block_on(errors.next_batch(16)).unwrap();
+        for error in batch {
+            if error == "the marker" {
+                return seen;
+            }
+            seen.push(error);
+        }
+    }
+}
+
+// A space that can't store what its CLI sends fails its run. The agent's chat says so, so nothing is reported for a
+// banner too: the space's worker logs it and leaves the reporting to the agent's owner, whose rule decides.
+#[test]
+fn a_space_that_cant_store_its_run_fails_in_the_chat_with_no_banner() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.create("Echo");
+    let tab = f.open("Echo");
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    // A turn the CLI starts itself, which no write of ours precedes: storing its result is what fails.
+    f.cue("start");
+    f.wait(&events, |c| c.tab == tab && c.agent_turn);
+    let locked = LockedSpace::new(&f, "Echo");
+    f.cue("end");
+    let failed = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Failed);
+    drop(locked);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("locked")),
+        "{:?}",
+        failed.error
+    );
+    assert_eq!(reported_until_now(&f), Vec::<String>::new());
+}
+
+// With no tab to say it (closed while the space was stopping), the same failure is reported once, by the agent's owner.
+#[test]
+fn a_space_that_cant_store_its_stop_after_its_tab_closed_is_reported_once() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.create("Echo");
+    let tab = f.open("Echo");
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    f.cue("start");
+    f.wait(&events, |c| c.tab == tab && c.agent_turn);
+    let locked = LockedSpace::new(&f, "Echo");
+    f.core.close_agent_space(tab).unwrap();
+    f.wait_running(&events, |running| running.running.is_empty());
+    drop(locked);
+    let reported = reported_until_now(&f);
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert!(
+        reported[0].starts_with("Echo: ") && reported[0].contains("locked"),
+        "{reported:?}"
+    );
+}
