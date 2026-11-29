@@ -130,7 +130,9 @@ final class NativeTranscriptUITests: XCTestCase {
 		app.buttons["Create"].click()
 		let editor = app.textViews["agent-prompt"]
 		XCTAssertTrue(editor.waitForExistence(timeout: 15), "Creating an agent must open its editor")
-		let transcript = app.scrollViews["agent-transcript-scroll"]
+		// `firstMatch`: the transcript is read dozens of times, and a query without it first checks the whole tree for a
+		// second match (0.6 s a read here, against 0.05 s).
+		let transcript = app.scrollViews["agent-transcript-scroll"].firstMatch
 		XCTAssertTrue(transcript.waitForExistence(timeout: 15), "The agent tab must show its transcript")
 		editor.click()
 		return (app, editor, transcript)
