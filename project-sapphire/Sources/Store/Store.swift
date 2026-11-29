@@ -426,6 +426,39 @@ public final class Store {
 		return (try? await call("set_claude_setting") { try core.setClaudeSetting(profilePath: profilePath, key: key, value: value) }) != nil
 	}
 
+	/// The models the scope's config describes, each with where it is written; or why the list can't be read, which
+	/// the Models card shows in the list's place, so there's no banner.
+	public func modelEntries(profilePath: String?) async -> Result<[ModelEntry], ModelEntriesFailure> {
+		guard let core else { return .failure(ModelEntriesFailure(message: "the core isn't running")) }
+		return await Task.detached {
+			Result { try core.getModelEntries(profilePath: profilePath) }.mapError { ModelEntriesFailure(message: Self.describe($0)) }
+		}.value
+	}
+
+	/// What stops `draft` from being saved at the scope, by the core's rules, as it is typed.
+	public func checkModelEntry(profilePath: String?, previousID: String?, draft: ModelEntryDraft) -> ModelEntryProblem? {
+		guard let core else { return nil }
+		return (try? core.checkModelEntry(profilePath: profilePath, previousId: previousID, draft: draft)) ?? nil
+	}
+
+	/// Saves `draft` at the scope; answers why it was refused, which the sheet shows, or nil once written.
+	public func setModelEntry(profilePath: String?, previousID: String?, draft: ModelEntryDraft) async -> String? {
+		guard let core else { return "the core isn't running" }
+		return await Task.detached {
+			do {
+				try core.setModelEntry(profilePath: profilePath, previousId: previousID, draft: draft)
+				return nil
+			} catch {
+				return Self.describe(error)
+			}
+		}.value
+	}
+
+	public func removeModelEntry(profilePath: String?, id: String) async -> Bool {
+		guard let core else { return false }
+		return (try? await call("remove_model_entry") { try core.removeModelEntry(profilePath: profilePath, id: id) }) != nil
+	}
+
 	public func asanaTokenStatus() async -> Bool? {
 		guard let core else { return nil }
 		return try? await call("get_asana_token_status") { try core.getAsanaTokenStatus() }
@@ -832,6 +865,13 @@ public final class Store {
 		case nil: String(describing: error)
 		}
 	}
+}
+
+/// Why a scope's model entries can't be read: the core's message, naming the file and the entry.
+public struct ModelEntriesFailure: Error, Equatable, Sendable {
+	public let message: String
+
+	public init(message: String) { self.message = message }
 }
 
 private struct StatusRequest: Sendable {

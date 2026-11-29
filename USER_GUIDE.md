@@ -205,7 +205,9 @@ If Claude Code refuses it, the widget and the popover say so; the agent keeps it
 
 Claude Code can be set up to offer models under other IDs: another provider's models, or Claude's under a provider's own IDs.
 Devora shows such an ID as it is, lists it after Claude's models, and marks every reply as a mismatch when the provider answers under another name.
-Describe the model once in your config and Devora shows it by your name, places it where you say, and matches its replies. In `~/.config/devora/config.json`, or in a profile's `config.json`:
+Describe the model once and Devora shows it by your name, places it where you say, and matches its replies.
+In Devora Sapphire, the Settings Hub's **Models** card does it, on User Defaults and on each profile: Add, Edit… (or a double click) and Remove, with a sheet for a model's fields. The sheet refuses what Devora couldn't read back, under the field at fault, and its Model ID field suggests the IDs Claude Code lists that aren't described yet. On a profile's page, each row says where it is written; editing a User Defaults entry there makes the profile's own, which replaces it, and removing that one brings the User Defaults entry back. Removing doesn't ask first.
+The card writes `claude.models` in `~/.config/devora/config.json`, or in a profile's `config.json`, which can also be edited by hand:
 
 ```json
 {
@@ -224,7 +226,7 @@ Describe the model once in your config and Devora shows it by your name, places 
 
 A profile's entry replaces the User Defaults' entry with the same `id` whole.
 An edit needs no restart: it shows the next time Devora reads the models (a model field opening, an agent's next reply from another model).
-An entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: if the model fields show no suggestions, see the log, which names the file and the entry.
+A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: the Models card shows what is wrong, naming the file and the entry, in place of its list, and the log has it too.
 
 ## Agent effort (Sapphire)
 
