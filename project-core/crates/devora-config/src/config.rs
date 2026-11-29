@@ -324,7 +324,7 @@ fn resolve_one(
 /// A Claude Code command is a command name (looked up on the login shell's PATH), an absolute path, or a path in the
 /// home directory (`~/…`); the whole string is the program, with no arguments. Another path has no directory it could
 /// be relative to.
-fn check_claude_command(command: &str) -> Result<(), String> {
+pub fn check_claude_command(command: &str) -> Result<(), String> {
     if command.contains('/') && !command.starts_with('/') && !command.starts_with("~/") {
         return Err(format!(
             "The Claude Code command must be a command name or a full path (/… or ~/…), not “{command}”"

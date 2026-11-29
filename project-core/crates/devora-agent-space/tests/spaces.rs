@@ -713,6 +713,23 @@ fn an_agent_keeps_the_command_it_was_created_with_and_each_launch_looks_it_up_ag
         "The Claude Code command “~/bin/missing” for profile Work isn't a file you can run."
     );
 
+    // Changing an agent's command takes the same rule as the setting, and is measured against its last launch that got
+    // ready: one never launched has nothing to go back to.
+    let mut echo = Space::open(&fixture.profile, "Echo").unwrap();
+    assert_eq!(
+        echo.set_command("bin/claude").unwrap_err(),
+        "The Claude Code command must be a command name or a full path (/… or ~/…), not “bin/claude”"
+    );
+    assert!(echo.set_command("  ").is_err());
+    echo.set_command(" claude-gateway ").unwrap();
+    assert_eq!(echo.command(), "claude-gateway");
+    assert_eq!(echo.changed_command().unwrap(), None);
+    drop(echo);
+    assert_eq!(
+        Space::open(&fixture.profile, "Echo").unwrap().command(),
+        "claude-gateway"
+    );
+
     // An agent created before the setting existed has no command, and runs `claude`.
     let before: CreationForm = serde_json::from_value(json!({
         "name": "Foxtrot", "role": null, "repos": [], "inputs": {},
@@ -962,7 +979,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 6);
+    assert_eq!(version(), 7);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1000,7 +1017,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 6);
+    assert_eq!(version(), 7);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert_eq!(reopened.instructions(), "Frozen legacy instructions");
 }
@@ -1871,7 +1888,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -1884,7 +1901,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        6
+        7
     );
 }
 
@@ -2920,6 +2937,100 @@ async fn a_pause_waits_for_a_turn_the_cli_started_itself() {
         position(&reported, "own_turn_ended") < position(&reported, "eof"),
         "{reported:?}"
     );
+}
+
+// What a launch that can't resume through a new command goes back to is the command that last actually ran.
+#[tokio::test]
+async fn a_changed_command_is_measured_against_the_last_launch_that_got_ready() {
+    let fixture = Fixture::new();
+    let context = fixture.context();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    write_command(
+        &fixture,
+        "claude-gateway",
+        "#!/bin/sh\nexec claude \"$@\"\n",
+    );
+    fixture.create(fixture.form("Delta")).unwrap();
+    let open = || Space::open(&fixture.profile, "Delta").unwrap();
+    launch_and_settle(&fixture, &context, &log, &fixture.run).await;
+    assert_eq!(open().changed_command().unwrap(), None);
+
+    let mut space = open();
+    space.set_command("claude-other").unwrap();
+    assert_eq!(space.changed_command().unwrap().as_deref(), Some("claude"));
+    // Changed again before any launch through a new one: still the one that ran.
+    space.set_command("claude-gateway").unwrap();
+    assert_eq!(space.changed_command().unwrap().as_deref(), Some("claude"));
+    drop(space);
+
+    launch_and_settle(&fixture, &context, &log, &fixture.run).await;
+    let mut space = open();
+    assert_eq!(
+        space.changed_command().unwrap(),
+        None,
+        "it got ready through the gateway"
+    );
+    space.set_command("claude").unwrap();
+    assert_eq!(
+        space.changed_command().unwrap().as_deref(),
+        Some("claude-gateway")
+    );
+}
+
+// Clearing the conversation gives the agent a new one at its next launch, while Devora's record of the old one stays.
+#[tokio::test]
+async fn a_cleared_conversation_starts_anew_and_keeps_its_history_under_a_row_saying_so() {
+    let fixture = Fixture::new();
+    let context = fixture.context();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    fixture.create(fixture.form("Delta")).unwrap();
+    launch_and_settle(&fixture, &context, &log, &fixture.run).await;
+    let mut space = Space::open(&fixture.profile, "Delta").unwrap();
+    let before = space.saved_session().clone();
+    assert!(before.has_conversation);
+    let items_before = space.history().unwrap().len();
+
+    space.clear_conversation().unwrap();
+    let cleared = space.saved_session().clone();
+    assert_ne!(cleared.session_id, before.session_id);
+    assert!(!cleared.has_conversation);
+    let history = space.history().unwrap();
+    assert_eq!(
+        history.len(),
+        items_before + 1,
+        "the old conversation stays"
+    );
+    assert!(
+        matches!(
+            &history.last().unwrap().content,
+            TranscriptContent::System { kind: SystemKind::Warning, text, .. }
+                if text == devora_agent_space::CONVERSATION_CLEARED
+        ),
+        "{:?}",
+        history.last()
+    );
+    drop(space);
+
+    launch_and_settle(&fixture, &context, &log, &fixture.run).await;
+    let launched = std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .rfind(|entry| entry["kind"] == "start")
+        .unwrap();
+    let args: Vec<&str> = launched["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|arg| arg.as_str())
+        .collect();
+    assert!(!args.contains(&"--resume"), "{args:?}");
+    let started = args[args.iter().position(|arg| *arg == "--session-id").unwrap() + 1];
+    assert_ne!(started, before.session_id);
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert!(space.saved_session().has_conversation, "the new one");
+    assert_eq!(space.saved_session().session_id, started);
+    assert!(space.history().unwrap().len() > items_before + 1);
 }
 
 // A variant's suffix is what asks Claude Code for it, so it's stored, launched with and told exactly as listed.

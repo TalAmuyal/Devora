@@ -1513,6 +1513,83 @@ async fn listing_the_models_starts_none_of_the_users_hooks_mcp_servers_or_plugin
     backend.stop().await;
 }
 
+// An agent's Claude Code command may change between launches (a wrapper set in `claude`'s place, or taken away). The
+// saved session is a file under Claude Code's own configuration directory, so:
+// - a command that only runs Claude Code resumes the conversation as `claude` itself would;
+// - one under which Claude Code keeps its sessions elsewhere can't find it: Claude Code says so on stderr and exits
+//   before it answers `initialize`, which is all Devora can tell of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_resumes_through_another_command_only_where_its_saved_session_is() {
+    use std::os::unix::fs::PermissionsExt;
+    check_pin().await;
+    let fixture = Fixture::new();
+    let backend = Backend::start(fixture.root.path()).await;
+    let options = fixture.options(backend.port, Instructions::Append("Resume probe".into()));
+    let mut first = Session::start(options.clone(), fixture.log())
+        .await
+        .unwrap();
+    first
+        .handle()
+        .send_turn(turn_id(), "Remember the word AMBER.".into())
+        .await
+        .unwrap();
+    result(&mut first).await;
+    let paused = first.pause().await.unwrap();
+    assert!(paused.has_conversation);
+
+    let through = |name: &str, script: String| {
+        let wrapper = fixture.root.path().join(name);
+        std::fs::write(&wrapper, script).unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut resumed = options.clone();
+        resumed.program = wrapper;
+        resumed.resume = Some(Resume {
+            session_id: paused.session_id.clone(),
+            has_conversation: true,
+        });
+        Session::start(resumed, fixture.log())
+    };
+    let claude = pinned_cli();
+    let elsewhere = fixture.root.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+
+    let lost = through(
+        "claude-elsewhere",
+        format!(
+            "#!/bin/sh\nexport CLAUDE_CONFIG_DIR='{}'\nexec '{}' \"$@\"\n",
+            elsewhere.display(),
+            claude.display()
+        ),
+    )
+    .await
+    .err()
+    .expect("no saved session there");
+    assert_eq!(
+        lost,
+        format!(
+            "Claude Code exited before it was ready: No conversation found with session ID: {}",
+            paused.session_id
+        )
+    );
+
+    let mut resumed = through(
+        "claude-wrapper",
+        format!("#!/bin/sh\nexec '{}' \"$@\"\n", claude.display()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resumed.session_id(), paused.session_id);
+    resumed
+        .handle()
+        .send_turn(turn_id(), "Recall the earlier word.".into())
+        .await
+        .unwrap();
+    assert_eq!(result(&mut resumed).await["is_error"], false);
+    resumed.pause().await.unwrap();
+    backend.stop().await;
+}
+
 // Claude Code lists a model's variant with a bracketed suffix (`opus[1m]`, `claude-fable-5-2[1m]`;
 // `devora_agent::models::variant`), as a subscription login was seen to get. This suite's API-key login gets part of
 // that shape:

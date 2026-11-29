@@ -74,3 +74,50 @@ When("the user retries the agent's launch", async function (this: SapphireWorld)
 Then('the agent chat should show no failure', async function (this: SapphireWorld) {
   await this.bridge.waitFor('the chat running with no failure line', () => this.bridge.agentChat(), (s) => s.phase === 'running' && s.failure === null);
 });
+
+// Changing an existing agent's command, as the card in its "more" menu does (the bridge applies what the card's Apply would).
+
+/** Under it Claude Code runs, but keeps its sessions elsewhere: it finds no conversation to resume. */
+Given('the command {string} is installed, under which Claude Code finds no saved conversation', function (this: SapphireWorld, name: string) {
+  install(this, name, `#!/bin/sh\nfor arg in "$@"; do [ "$arg" = --resume ] && { echo 'No conversation found with session ID: 1c0f' >&2; exit 1; }; done\npwd >> '${runsLog(this)}'\nexec "$DEVORA_TEST_CLAUDE_PROGRAM" "$@"\n`);
+});
+
+When("the user sets the agent's Claude Code command to {string}", async function (this: SapphireWorld, name: string) {
+  const refused = await this.bridge.setAgentCommand(commandPath(this, name));
+  assert.equal(refused, null, `the command was refused: ${refused}`);
+  await this.bridge.waitFor(`the agent set to ${name}`, () => this.bridge.agentChat(), (s) => s.command?.setTo === commandPath(this, name));
+});
+
+Then("setting the agent's Claude Code command to {string} should be refused: {string}", async function (this: SapphireWorld, name: string, why: string) {
+  const before = (await this.bridge.agentChat()).command;
+  const refused = await this.bridge.setAgentCommand(name.includes('/') ? name : commandPath(this, name));
+  assert.ok(refused?.includes(why), `refused with "${refused}", not "${why}"`);
+  assert.deepEqual((await this.bridge.agentChat()).command, before, 'nothing changed');
+});
+
+Then('the agent chat should offer a restart to run the command {string}', async function (this: SapphireWorld, name: string) {
+  await this.bridge.waitFor('the restart line', () => this.bridge.agentChat(), (s) => s.phase === 'running' && s.command?.setTo === commandPath(this, name) && s.command.runs !== null);
+});
+
+When('the user restarts the agent from its chat', async function (this: SapphireWorld) {
+  await this.bridge.chatAction('restart');
+});
+
+Then('the agent should run the command {string} with no restart pending', async function (this: SapphireWorld, name: string) {
+  const expected = name === 'claude' ? 'claude' : commandPath(this, name);
+  await this.bridge.waitFor(`the agent running ${name}`, () => this.bridge.agentChat(), (s) => s.phase === 'running' && s.command?.setTo === expected && s.command.runs === null && s.failure === null);
+});
+
+Then("the agent chat should say its conversation couldn't be resumed, and offer to revert to {string}", async function (this: SapphireWorld, previous: string) {
+  const chat = await this.bridge.waitFor('the failed resume', () => this.bridge.agentChat(), (s) => s.phase === 'failed' && s.command?.resumeFailedFrom === previous);
+  assert.ok(chat.failure?.startsWith("This agent's conversation couldn't be resumed through “"), chat.failure ?? 'no failure line');
+  assert.ok(chat.failure!.includes('No conversation found'), chat.failure!);
+});
+
+When("the user reverts the agent's command from its chat", async function (this: SapphireWorld) {
+  await this.bridge.chatAction('revertCommand');
+});
+
+When("the user clears the agent's conversation from its chat", async function (this: SapphireWorld) {
+  await this.bridge.chatAction('clearConversation');
+});

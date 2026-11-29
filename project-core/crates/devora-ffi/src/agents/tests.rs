@@ -2325,3 +2325,257 @@ fn a_space_that_cant_store_its_stop_after_its_tab_closed_is_reported_once() {
         "{reported:?}"
     );
 }
+
+/// Installs `script` as the command `name`, beside the agents' `claude`.
+fn install_command(f: &Fixture, name: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let file = Path::new(&f.bin).join(name);
+    fs::write(&file, script).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The arguments of the fake CLI's latest session launch.
+fn latest_launch_args(f: &Fixture) -> Vec<String> {
+    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
+    let start = report
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .rfind(|entry| entry["kind"] == "start" && entry["args"].to_string().contains("--model"))
+        .unwrap();
+    start["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|arg| arg.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Opens "Echo", gives it a conversation, and returns its tab with it idle.
+fn echo_with_a_conversation(f: &Fixture, events: &Arc<ChatSubscription>) -> u64 {
+    f.create("Echo");
+    let tab = f.open("Echo");
+    let chat = f.wait(events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    block_on(f.core.send_agent_turn(tab, chat.generation, "hello".into())).unwrap();
+    f.wait(events, |c| {
+        c.tab == tab && !c.turn_running && has_message(c, "result")
+    });
+    tab
+}
+
+fn command_of(chat: &Chat) -> (String, Option<String>, Option<String>) {
+    let command = chat.command.clone().expect("the chat shows its command");
+    (command.set_to, command.runs, command.resume_failed_from)
+}
+
+// A changed command is stored at once and waits for a restart: the running CLI keeps the one it was launched with, the
+// chat says both, and the restart resumes the conversation through the new one, in the same tab.
+#[test]
+fn a_changed_command_waits_for_a_restart_which_resumes_the_conversation_through_it() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let ran = f.profile.root.path().join("gateway-ran");
+    install_command(
+        &f,
+        "claude-gateway",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\nexec claude \"$@\"\n",
+            ran.display()
+        ),
+    );
+    let tab = echo_with_a_conversation(&f, &events);
+    let chat = f.wait(&events, |c| c.tab == tab && c.command.is_some());
+    assert_eq!(command_of(&chat), ("claude".into(), None, None));
+    let launches = f.launches();
+
+    block_on(
+        f.core
+            .set_agent_command(tab, chat.generation, " claude-gateway ".into()),
+    )
+    .unwrap();
+    let changed = f.wait(&events, |c| {
+        c.tab == tab && command_of(c).0 == "claude-gateway"
+    });
+    assert_eq!(command_of(&changed).1.as_deref(), Some("claude"));
+    assert_eq!(changed.phase, ChatPhase::Running, "its CLI keeps running");
+    assert_eq!(f.launches(), launches, "nothing was relaunched");
+
+    block_on(f.core.restart_agent(tab, changed.generation)).unwrap();
+    let restarted = f.wait(&events, |c| {
+        c.tab == tab && c.generation != changed.generation && c.phase == ChatPhase::Running
+    });
+    assert_eq!(
+        command_of(&restarted),
+        ("claude-gateway".into(), None, None)
+    );
+    let through_gateway = fs::read_to_string(&ran).unwrap();
+    assert!(
+        through_gateway
+            .lines()
+            .any(|args| args.contains("--resume")),
+        "{through_gateway}"
+    );
+    assert!(latest_launch_args(&f).contains(&"--resume".to_owned()));
+}
+
+// A command the agent's next launch would fail on is refused when it's set, saying why, and nothing changes.
+#[test]
+fn a_command_the_agent_could_not_launch_through_is_refused_when_set() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    install_command(&f, "not-claude", "#!/bin/sh\necho gateway 1.0\n");
+    install_command(&f, "claude-gateway", "#!/bin/sh\nexec claude \"$@\"\n");
+    let tab = echo_with_a_conversation(&f, &events);
+    let chat = f.wait(&events, |c| c.tab == tab && c.command.is_some());
+    let set = |command: &str| {
+        block_on(
+            f.core
+                .set_agent_command(tab, chat.generation, command.into()),
+        )
+        .map_err(|error| error.to_string())
+    };
+    let refused = |command: &str| set(command).unwrap_err();
+
+    assert!(
+        refused("claude-missing").ends_with("isn't on your login shell's PATH."),
+        "{}",
+        refused("claude-missing")
+    );
+    assert!(
+        refused("not-claude").contains("didn't answer --version as Claude Code does"),
+        "{}",
+        refused("not-claude")
+    );
+    assert!(
+        refused("bin/claude").contains("must be a command name or a full path"),
+        "{}",
+        refused("bin/claude")
+    );
+    assert_eq!(
+        command_of(&f.wait(&events, |c| c.tab == tab)),
+        ("claude".into(), None, None)
+    );
+
+    // A model the new command doesn't offer: the agent is paused, set to one, and the change is refused by name.
+    f.core.close_agent_space(tab).unwrap();
+    f.wait_running(&events, |running| running.total == 0);
+    rusqlite::Connection::open(f.profile.path.join("agent-spaces/Echo/.agent-space.db"))
+        .unwrap()
+        .execute(
+            "UPDATE space SET form=json_set(form,'$.model',json_object('model','claude-made-up-9'))",
+            [],
+        )
+        .unwrap();
+    let tab = f.open("Echo");
+    let failed_or_running = f.wait(&events, |c| {
+        c.tab == tab && c.command.is_some() && c.phase != ChatPhase::Opening
+    });
+    let error = block_on(f.core.set_agent_command(
+        tab,
+        failed_or_running.generation,
+        "claude-gateway".into(),
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains(
+            "Claude Code doesn't offer this agent's model claude-made-up-9 through “claude-gateway”. Set the agent to a model both offer first."
+        ),
+        "{error}"
+    );
+}
+
+// The first launch through a changed command may not find the conversation, when Claude Code keeps its sessions
+// elsewhere under it. The chat then says so and what the agent can go back to, and each choice works: the previous
+// command with the conversation, or the new command with a new one, the old one staying in the transcript.
+#[test]
+fn a_conversation_that_cannot_be_resumed_through_a_changed_command_can_go_back_or_be_cleared() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    // It runs Claude Code, but finds no session to resume.
+    install_command(
+        &f,
+        "claude-elsewhere",
+        "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = --resume ] && { echo 'No conversation found with session ID: 1c0f' >&2; exit 1; }; done\nexec claude \"$@\"\n",
+    );
+    let tab = echo_with_a_conversation(&f, &events);
+    let lost = |generation: u64| {
+        block_on(
+            f.core
+                .set_agent_command(tab, generation, "claude-elsewhere".into()),
+        )
+        .unwrap();
+        block_on(f.core.restart_agent(tab, generation)).unwrap();
+        f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Failed)
+    };
+
+    let chat = f.wait(&events, |c| c.tab == tab && c.command.is_some());
+    let failed = lost(chat.generation);
+    assert_eq!(
+        failed.error.as_deref(),
+        Some(
+            "This agent's conversation couldn't be resumed through “claude-elsewhere”: Claude Code exited before it was ready: No conversation found with session ID: 1c0f"
+        )
+    );
+    assert_eq!(
+        command_of(&failed),
+        ("claude-elsewhere".into(), None, Some("claude".into()))
+    );
+
+    block_on(f.core.use_previous_agent_command(tab)).unwrap();
+    let back = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    assert_eq!(command_of(&back), ("claude".into(), None, None));
+    assert!(latest_launch_args(&f).contains(&"--resume".to_owned()));
+
+    lost(back.generation);
+    block_on(f.core.clear_agent_conversation(tab)).unwrap();
+    let cleared = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    assert_eq!(
+        command_of(&cleared),
+        ("claude-elsewhere".into(), None, None)
+    );
+    assert!(!latest_launch_args(&f).contains(&"--resume".to_owned()));
+    assert!(
+        cleared.items.iter().any(|item| matches!(
+            &item.content,
+            TranscriptContent::System { text, .. } if text == devora_core::agents::CONVERSATION_CLEARED
+        )),
+        "the transcript says where the old conversation ends"
+    );
+    assert!(has_message(&cleared, "assistant"), "and still shows it");
+    assert_eq!(reported_until_now(&f), Vec::<String>::new());
+}
+
+// A restart is a pause the user asks for with one click, so it stops the agent's background tasks as any pause does,
+// and the agent comes back told which were stopped.
+#[test]
+fn a_restart_with_background_work_running_comes_back_with_the_notice() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    install_command(&f, "claude-gateway", "#!/bin/sh\nexec claude \"$@\"\n");
+    let tab = echo_with_a_conversation(&f, &events);
+    let chat = f.wait(&events, |c| c.tab == tab && c.command.is_some());
+    block_on(
+        f.core
+            .send_agent_turn(tab, chat.generation, "background-work".into()),
+    )
+    .unwrap();
+    f.wait(&events, |c| {
+        c.tab == tab
+            && !c.turn_running
+            && c.items.iter().any(|item| {
+                matches!(&item.content, TranscriptContent::User { text, .. } if text == "background-work")
+            })
+    });
+    assert_eq!(restart_notices(&f.wait(&events, |c| c.tab == tab)), 0);
+
+    block_on(
+        f.core
+            .set_agent_command(tab, chat.generation, "claude-gateway".into()),
+    )
+    .unwrap();
+    block_on(f.core.restart_agent(tab, chat.generation)).unwrap();
+    let restarted = f.wait(&events, |c| {
+        c.tab == tab && c.generation != chat.generation && restart_notices(c) == 1
+    });
+    assert_eq!(command_of(&restarted).0, "claude-gateway");
+}

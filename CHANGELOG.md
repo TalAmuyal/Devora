@@ -20,6 +20,7 @@ Types of changes:
 
 ### Added
 
+- Devora Sapphire can change the Claude Code command of an existing agent: a new ⋯ menu at the left of the agent's widget bar has a Claude Code command card, which refuses a command the agent couldn't launch through and says why; the agent uses the new command from its next launch, with Restart Now in its chat, and if its conversation can't be resumed through it, the chat offers to revert to the previous command or to clear the conversation
 - A **Claude Code command** in the Claude Launch Settings, globally or per profile: `ccc` (and `ccc --update`) and Devora Sapphire's agents run it in place of `claude`, so Claude Code can be started through a wrapper of yours; it is a command name on your login shell's `PATH` or a full path, and each agent keeps the command it was created with
 - A program in a Devora Sapphire terminal that asks to be told of light/dark switches (mode 2031, as Neovim and Helix can) is told when the appearance switches, and a program that asks for the scheme gets the current one; new terminals still keep Devora's environment and their Default app in both appearances
 - Devora Sapphire's agent chat shows a message the agent hasn't received yet: one sent while the agent works on a turn of its own waits for the agent's next step, in a dashed blue outline saying "Not yet received"; if the agent's session ends first, the outline turns red and says "Not delivered: send it again", which a relaunch still shows

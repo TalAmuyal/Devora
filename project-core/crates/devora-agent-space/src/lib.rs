@@ -146,6 +146,10 @@ pub struct Space {
     resume: Resume,
 }
 
+/// The transcript's row where a conversation was cleared (`Space::clear_conversation`).
+pub const CONVERSATION_CLEARED: &str =
+    "Conversation cleared: the agent starts a new one, and no longer has what's above.";
+
 pub fn validate_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name.trim() != name
@@ -502,11 +506,17 @@ impl Space {
         &self.resume
     }
 
-    pub fn session_options(&self, context: &LaunchContext) -> Result<SessionOptions, String> {
-        let settings = config::read_claude_settings_in(
-            &context.global_config,
-            Some(self.profile.to_str().ok_or("profile path is not UTF-8")?),
-        )?;
+    /// The model and effort the agent launches with: the ones stored with it, or its profile's for an agent created
+    /// before they were chosen at creation. It needs no Claude Code command, so it holds for an agent whose command
+    /// can't be run.
+    pub fn launch_model(
+        &self,
+        context: &LaunchContext,
+    ) -> Result<(String, Option<String>), String> {
+        if let Some(choice) = &self.form.model {
+            return Ok((choice.model.clone(), choice.effort.clone()));
+        }
+        let settings = self.claude_settings(context)?;
         let required = |key: &str| {
             settings
                 .resolved
@@ -516,11 +526,22 @@ impl Space {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("agent session requires explicit {key}"))
         };
-        let (model, effort) = match &self.form.model {
-            Some(choice) => (choice.model.clone(), choice.effort.clone()),
-            None => (required("default-model")?, Some(required("effort")?)),
-        };
-        let behavior = launch_settings(context, &settings)?;
+        Ok((required("default-model")?, Some(required("effort")?)))
+    }
+
+    fn claude_settings(
+        &self,
+        context: &LaunchContext,
+    ) -> Result<config::ClaudeSettingsResponse, String> {
+        config::read_claude_settings_in(
+            &context.global_config,
+            Some(self.profile.to_str().ok_or("profile path is not UTF-8")?),
+        )
+    }
+
+    pub fn session_options(&self, context: &LaunchContext) -> Result<SessionOptions, String> {
+        let (model, effort) = self.launch_model(context)?;
+        let behavior = launch_settings(context, &self.claude_settings(context)?)?;
         Ok(SessionOptions {
             program: claude_program(self.command(), &self.profile, context)?,
             working_directory: self.path.clone(),
@@ -547,6 +568,50 @@ impl Space {
             .unwrap_or(config::DEFAULT_CLAUDE_COMMAND)
     }
 
+    /// Sets the Claude Code command the agent runs from its next launch on: a name, or a full path (`/…` or `~/…`), as
+    /// its profile's setting takes. A running agent's CLI keeps the command it was launched with.
+    pub fn set_command(&mut self, command: &str) -> Result<(), String> {
+        let command = command.trim();
+        if command.is_empty() {
+            return Err("the agent's Claude Code command must not be empty".into());
+        }
+        config::check_claude_command(command)?;
+        self.db.set_command(command)?;
+        self.form.command = Some(command.to_owned());
+        Ok(())
+    }
+
+    /// Gives up the agent's conversation in Claude Code, for a launch that can't resume it (through a command that keeps
+    /// its sessions elsewhere): the next launch starts a new one. Devora's own record of the old one stays in the
+    /// transcript, under a row saying the agent no longer has it; the agent's `memory/` is untouched.
+    pub fn clear_conversation(&mut self) -> Result<(), String> {
+        let fresh = Resume {
+            session_id: uuid::Uuid::new_v4().to_string(),
+            has_conversation: false,
+        };
+        let mut transcript = self.db.fold(&self.resume.session_id)?;
+        let mut changes = transcript.interrupt(false);
+        changes.push(transcript.system(
+            devora_agent::transcript::SystemKind::Warning,
+            CONVERSATION_CLEARED,
+            serde_json::json!({"cleared_session_id": self.resume.session_id}),
+        ));
+        self.db.clear_conversation(&fresh, &mut changes)?;
+        self.resume = fresh;
+        Ok(())
+    }
+
+    /// The command of the agent's last launch that got ready, when its next launch runs another: what a launch that
+    /// can't resume the conversation through the new command can go back to. Changing the command again before any
+    /// launch through a new one got ready leaves it the last that actually ran. None for an agent never launched, or
+    /// launched only before commands were recorded.
+    pub fn changed_command(&self) -> Result<Option<String>, String> {
+        Ok(self
+            .db
+            .launched_command()?
+            .filter(|launched| launched != self.command()))
+    }
+
     /// How to launch the CLI as a new agent of `profile` would be, for asking it about itself rather than running a
     /// session (`devora_agent::models`): that profile's settings and Claude Code command, the host's environment, in the
     /// profile's directory.
@@ -557,6 +622,15 @@ impl Space {
         let profile_path = profile.to_str().ok_or("profile path is not UTF-8")?;
         let command = config::claude_command(&context.global_config, Some(profile_path));
         probe_options(context, profile, &command)
+    }
+
+    /// [`Space::probe_options`] through `command`, for asking what an agent of `profile` would be offered if it ran it.
+    pub fn command_probe_options(
+        context: &LaunchContext,
+        profile: &Path,
+        command: &str,
+    ) -> Result<SessionOptions, String> {
+        probe_options(context, profile, command)
     }
 
     /// [`Space::probe_options`] for this agent, which runs its own command, whatever its profile's is now.
@@ -641,6 +715,24 @@ pub fn claude_program(
             }
         )
     })
+}
+
+/// Checks that `command`, which `options` launch for an agent of `profile`, answers `--version` as a supported Claude
+/// Code does; one that doesn't is named in what the user is told.
+pub async fn check_command_version(
+    options: &SessionOptions,
+    command: &str,
+    profile: &Path,
+) -> Result<(), String> {
+    use devora_agent::session::VersionFailure;
+    match devora_agent::session::check_version(options).await {
+        Ok(()) => Ok(()),
+        Err(VersionFailure::NoAnswer(what)) => Err(format!(
+            "The Claude Code command {} didn't answer --version as Claude Code does ({what}).",
+            described(command, profile)
+        )),
+        Err(VersionFailure::Unsupported(why)) => Err(why),
+    }
 }
 
 /// A Claude Code command as an error names it: the command and the profile whose agent runs it.

@@ -34,3 +34,48 @@ Feature: The Claude Code command
     Then the agent chat should show no failure
     And the agent "Echo" should be idle
     And the agent "Echo" should run through the command
+
+  Scenario: Changing a running agent's command waits for a restart, which keeps its conversation
+    Given an agent "Echo" was created
+    And the command "claude-gateway" is installed
+    When the user opens the chat for "Echo"
+    And the user sends the agent prompt "Hello"
+    Then the agent "Echo" should be idle
+    When the user sets the agent's Claude Code command to "claude-gateway"
+    Then the agent chat should offer a restart to run the command "claude-gateway"
+    And the agent "Echo" should run claude itself
+    When the user restarts the agent from its chat
+    Then the agent should run the command "claude-gateway" with no restart pending
+    And the agent "Echo" should run through the command
+    And the agent transcript contains "Hello"
+
+  Scenario: A command the agent couldn't launch through is refused where it's set
+    Given an agent "Echo" was created
+    And the command "not-claude" is installed, but is not Claude Code
+    When the user opens the chat for "Echo"
+    Then setting the agent's Claude Code command to "claude-missing" should be refused: "isn't a file you can run."
+    And setting the agent's Claude Code command to "not-claude" should be refused: "didn't answer --version as Claude Code does"
+    And setting the agent's Claude Code command to "bin/claude" should be refused: "must be a command name or a full path"
+    And the agent should run the command "claude" with no restart pending
+    And no error banners should be visible
+
+  Scenario: A conversation that can't be resumed through a changed command can be reverted or cleared
+    Given an agent "Echo" was created
+    And the command "claude-elsewhere" is installed, under which Claude Code finds no saved conversation
+    When the user opens the chat for "Echo"
+    And the user sends the agent prompt "Hello"
+    Then the agent "Echo" should be idle
+    When the user sets the agent's Claude Code command to "claude-elsewhere"
+    And the user restarts the agent from its chat
+    Then the agent chat should say its conversation couldn't be resumed, and offer to revert to "claude"
+    And no error banners should be visible
+    When the user reverts the agent's command from its chat
+    Then the agent should run the command "claude" with no restart pending
+    When the user sets the agent's Claude Code command to "claude-elsewhere"
+    And the user restarts the agent from its chat
+    Then the agent chat should say its conversation couldn't be resumed, and offer to revert to "claude"
+    When the user clears the agent's conversation from its chat
+    Then the agent should run the command "claude-elsewhere" with no restart pending
+    And the agent "Echo" should run through the command
+    And the agent transcript contains "Conversation cleared"
+    And the agent transcript contains "Hello"

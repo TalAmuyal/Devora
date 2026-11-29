@@ -54,6 +54,8 @@ export interface AgentChatState {
   error: string | null;
   /** What the chat's failure line says, beside its Retry; null when it shows none. */
   failure: string | null;
+  /** The agent's Claude Code command: what it's set to, what its CLI still runs when that's another, its profile's, and what a failed resume can revert to. */
+  command: { setTo: string; runs: string | null; profile: string; resumeFailedFrom: string | null } | null;
 }
 
 export interface TabState {
@@ -406,6 +408,11 @@ export class Bridge {
 
   async chatAction(action: string, text?: string): Promise<void> {
     await this.request('POST', '/test/agent-chat', { action, text });
+  }
+
+  /** Applies a Claude Code command to the agent, as its card's Apply does; resolves to why the core refused it, or null. */
+  async setAgentCommand(command: string): Promise<string | null> {
+    return (await this.request('POST', '/test/agent-chat', { action: 'setCommand', text: command }) as { refused: string | null }).refused;
   }
 
   /** The Widget Bar's System messages toggle. */

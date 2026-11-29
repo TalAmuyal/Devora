@@ -5,10 +5,10 @@ use devora_core::agents::{
     self, CreationForm, Field, LaunchContext, ModelChoice, PermissionAnswer, Scope, Source,
 };
 use devora_core::state::{
-    AgentActivity, AgentPause, Chat, ChatContext, ChatEffort, ChatEvent, ChatModel, ChatPhase,
-    ChatStep, ChatUpdate, CompactionProgress, Delivery, ItemState, PauseView, PermissionQuestion,
-    RunningAgent, RunningAgents, StepActivity, Subscription, SystemKind, ToolResult, ToolVerdict,
-    TranscriptChange, TranscriptContent, TranscriptItem,
+    AgentActivity, AgentPause, Chat, ChatClaudeCommand, ChatContext, ChatEffort, ChatEvent,
+    ChatModel, ChatPhase, ChatStep, ChatUpdate, CompactionProgress, Delivery, ItemState, PauseView,
+    PermissionQuestion, RunningAgent, RunningAgents, StepActivity, Subscription, SystemKind,
+    ToolResult, ToolVerdict, TranscriptChange, TranscriptContent, TranscriptItem,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -377,6 +377,14 @@ pub struct Chat {
     pub model: Option<ChatModel>,
     pub effort: Option<ChatEffort>,
     pub step: Option<ChatStep>,
+    pub command: Option<ChatClaudeCommand>,
+}
+#[uniffi::remote(Record)]
+pub struct ChatClaudeCommand {
+    pub set_to: String,
+    pub runs: Option<String>,
+    pub profile: String,
+    pub resume_failed_from: Option<String>,
 }
 #[uniffi::remote(Enum)]
 pub enum AgentPause {
@@ -471,6 +479,7 @@ pub enum ChatUpdate {
     Context { context: ChatContext },
     Effort { effort: ChatEffort },
     Model { model: ChatModel },
+    ClaudeCommand { command: ChatClaudeCommand },
     Step { step: Option<ChatStep> },
 }
 #[uniffi::remote(Enum)]
@@ -758,6 +767,35 @@ impl DevoraCore {
         self.agents
             .set_compact_threshold(tab, generation, percent)
             .await?;
+        Ok(())
+    }
+    /// Sets the Claude Code command the agent runs from its next launch on; refused, saying why, for a command that
+    /// isn't found, isn't Claude Code, or doesn't offer the agent's model. A running agent keeps its CLI until it's
+    /// restarted (`restart_agent`).
+    pub async fn set_agent_command(
+        &self,
+        tab: u64,
+        generation: u64,
+        command: String,
+    ) -> Result<(), CoreError> {
+        self.agents.set_command(tab, generation, command).await?;
+        Ok(())
+    }
+    /// Restarts the agent, once its running turn has ended, so that it runs the command it's set to.
+    pub async fn restart_agent(&self, tab: u64, generation: u64) -> Result<(), CoreError> {
+        self.agents.restart(tab, generation).await?;
+        Ok(())
+    }
+    /// After a launch that couldn't resume the conversation through a changed command: goes back to the command that
+    /// last ran, and launches the agent.
+    pub async fn use_previous_agent_command(&self, tab: u64) -> Result<(), CoreError> {
+        self.agents.use_previous_command(tab).await?;
+        Ok(())
+    }
+    /// After a launch that couldn't resume the conversation through a changed command: gives the conversation up, and
+    /// launches the agent anew through that command. Its history stays in the transcript.
+    pub async fn clear_agent_conversation(&self, tab: u64) -> Result<(), CoreError> {
+        self.agents.clear_conversation(tab).await?;
         Ok(())
     }
     /// Sets the agent's effort (none is Claude Code's default) to a level its model takes; a running agent's CLI takes it
