@@ -115,6 +115,20 @@ struct Process {
     stdout: Lines<BufReader<ChildStdout>>,
     stderr: Lines<BufReader<ChildStderr>>,
     stderr_open: bool,
+    /// A write to its input found it closed, which is what a CLI that exited leaves.
+    input_broken: bool,
+}
+
+/// How a CLI that closed its output or its input ended.
+#[derive(Debug, PartialEq)]
+enum Exit {
+    /// By itself, with what it still said on stderr.
+    Exited {
+        code: Option<i32>,
+        said: Vec<String>,
+    },
+    /// It didn't exit in time and was killed, with what went wrong killing it.
+    Killed(Option<String>),
 }
 
 impl Process {
@@ -146,7 +160,31 @@ impl Process {
             stdout: BufReader::new(child.stdout.take().expect("piped stdout")).lines(),
             stderr: BufReader::new(child.stderr.take().expect("piped stderr")).lines(),
             stderr_open: true,
+            input_broken: false,
             child,
+        })
+    }
+
+    /// Waits for a CLI that closed its output or its input to exit, and reads what it still said.
+    async fn exit(&mut self) -> Result<Exit, String> {
+        self.stdin.take();
+        let status = match timeout(STOP_GRACE, self.child.wait()).await {
+            Ok(status) => status.map_err(|error| format!("couldn't reap Claude: {error}"))?,
+            Err(_) => return Ok(Exit::Killed(self.kill().await)),
+        };
+        // What it said on its way out may still be unread. Something it left behind may hold the
+        // pipe and keep writing, so the reading as a whole has a deadline.
+        let drained = Instant::now() + STDERR_DRAIN;
+        let mut said = Vec::new();
+        while self.stderr_open {
+            match tokio::time::timeout_at(drained, self.stderr.next_line()).await {
+                Ok(Ok(Some(line))) => said.push(line),
+                _ => self.stderr_open = false,
+            }
+        }
+        Ok(Exit::Exited {
+            code: status.code(),
+            said,
         })
     }
 
@@ -155,7 +193,10 @@ impl Process {
         line.push(b'\n');
         let stdin = self.stdin.as_mut().ok_or("session input is closed")?;
         let result = match timeout(REQUEST_TIMEOUT, stdin.write_all(&line)).await {
-            Ok(result) => result.map_err(|error| format!("couldn't write to Claude: {error}")),
+            Ok(result) => result.map_err(|error| {
+                self.input_broken = error.kind() == std::io::ErrorKind::BrokenPipe;
+                format!("couldn't write to Claude: {error}")
+            }),
             Err(_) => Err("Claude input write timed out".into()),
         };
         if result.is_err() {
@@ -311,6 +352,12 @@ pub(super) async fn run(
         let result = match worker.control(&mut process, initialize, None).await {
             Ok(()) => worker.serve(&mut process, &mut commands, resume).await,
             Err(error) => Err(error),
+        };
+        // A CLI that exited leaves its input closed, and a write may find that before its output is read to the
+        // end: what happened is the exit, with what it said, and not the write.
+        let result = match result {
+            Err(_) if process.input_broken => worker.exited(&mut process).await,
+            result => result,
         };
         let result = if matches!(result, Ok(End::Unresponsive)) {
             worker.warn("Claude control request timed out; terminating it".into());
@@ -470,6 +517,26 @@ impl Worker {
         Ok(())
     }
 
+    /// The end of a CLI that closed its output or its input.
+    async fn exited(&mut self, process: &mut Process) -> Result<End, String> {
+        match process.exit().await? {
+            Exit::Exited { code, said } => {
+                for line in said {
+                    self.stderr(line);
+                }
+                // It exited by itself, so the stop was graceful whatever its code:
+                // the CLI exits 1 after an interrupted turn, which isn't a forced stop.
+                Ok(End::Eof(code, true))
+            }
+            Exit::Killed(problem) => {
+                if let Some(problem) = problem {
+                    self.warn(problem);
+                }
+                Ok(End::Eof(None, false))
+            }
+        }
+    }
+
     fn close_if_stopped(&self, process: &mut Process) {
         if self
             .stopping
@@ -506,30 +573,7 @@ impl Worker {
                             let message = Message::parse(&line).map_err(|error|format!("invalid Claude protocol JSON: {error}"))?;
                             self.message(process,message,resumed).await?;
                         }
-                        None => {
-                            process.stdin.take();
-                            let status = match timeout(STOP_GRACE,process.child.wait()).await {
-                                Ok(status) => status.map_err(|error|format!("couldn't reap Claude: {error}"))?,
-                                Err(_) => {
-                                    if let Some(problem) = process.kill().await {
-                    self.warn(problem);
-                }
-                                    return Ok(End::Eof(None,false));
-                                }
-                            };
-                            // What it said on its way out may still be unread. Something it left behind may hold the
-                            // pipe and keep writing, so the reading as a whole has a deadline.
-                            let drained = Instant::now() + STDERR_DRAIN;
-                            while process.stderr_open {
-                                match tokio::time::timeout_at(drained, process.stderr.next_line()).await {
-                                    Ok(Ok(Some(line))) => self.stderr(line),
-                                    _ => process.stderr_open = false,
-                                }
-                            }
-                            // It exited by itself, so the stop was graceful whatever its code:
-                            // the CLI exits 1 after an interrupted turn, which isn't a forced stop.
-                            return Ok(End::Eof(status.code(),true));
-                        }
+                        None => return self.exited(process).await,
                     }
                 }
                 line = process.stderr.next_line(), if process.stderr_open => {
@@ -985,5 +1029,45 @@ mod tests {
             interrupted_turn: true,
         });
         assert_eq!(next_deadline(&pending, &stopping), Some(now + STOP_GRACE));
+    }
+
+    // A CLI that exits at once may be gone before the first request is written to it. The write fails then, and the
+    // exit with what it said is still there to read, which is what the launch reports.
+    #[tokio::test]
+    async fn a_write_to_a_cli_that_already_exited_leaves_its_exit_and_what_it_said_to_read() {
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "echo 'No conversation found' >&2; exit 3"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut process = Process {
+            cli: None,
+            stdin: child.stdin.take(),
+            stdout: BufReader::new(child.stdout.take().unwrap()).lines(),
+            stderr: BufReader::new(child.stderr.take().unwrap()).lines(),
+            stderr_open: true,
+            input_broken: false,
+            child,
+        };
+        process.child.wait().await.unwrap();
+
+        let written = process
+            .send(Message::request(
+                "devora-1".into(),
+                ControlRequest::Interrupt { extra: Map::new() },
+            ))
+            .await;
+
+        assert!(written.is_err(), "{written:?}");
+        assert!(process.input_broken);
+        assert_eq!(
+            process.exit().await,
+            Ok(Exit::Exited {
+                code: Some(3),
+                said: vec!["No conversation found".into()],
+            })
+        );
     }
 }
