@@ -231,10 +231,12 @@ extension Store {
 
 	/// Folds the chats' lifecycle into `agentStatuses` off the main actor, hopping to it only when a status changes, since the chats also carry every streamed token.
 	func pullAgentStatuses(from subscription: ChatSubscription) -> Task<Void, Never> {
-		Task.detached { [weak self] in
+		let log = log
+		return Task.detached { [weak self] in
 			var chats: [UInt64: (phase: ChatPhase, turn: Bool, agentTurn: Bool, questions: Set<String>, pause: AgentPause)] = [:]
 			var published: [UInt64: AgentStatus] = [:]
 			var running: RunningAgents?
+			var runningNames: [String] = []
 			do {
 				for try await batch in Batches(subscription) {
 					for event in batch {
@@ -277,6 +279,12 @@ extension Store {
 					}
 					if let agents = running {
 						running = nil
+						// Logged as the core logs what it publishes, so a quit left waiting shows which side the change didn't reach.
+						let names = agents.running.map(\.name)
+						if names != runningNames {
+							runningNames = names
+							try? log.write(level: .info, message: "Running agents received: \(names.isEmpty ? "none" : names.joined(separator: ", "))")
+						}
 						await MainActor.run { [weak self] in
 							if self?.runningAgents != agents { self?.runningAgents = agents }
 						}
