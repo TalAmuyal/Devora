@@ -2040,10 +2040,11 @@ fn deleting_an_agent_whose_run_failed_closes_its_tab_and_deletes_it() {
         .is_empty());
 }
 
-// A launch that fails says why in the agent's chat, where it stays, whatever failed. Opening the agent again (the chat's
-// Retry) looks its command up afresh, so installing the missing command is enough.
+// A launch that fails says why in the agent's chat, where it stays, and nowhere else, whatever failed: a command that
+// isn't found, one that isn't Claude Code, and a Claude Code that exits before it's ready. Opening the agent again (the
+// chat's Retry) looks its command up afresh, so installing the missing command is enough.
 #[test]
-fn a_failed_launch_says_why_in_the_chat_and_retry_launches_once_it_is_fixed() {
+fn a_missing_command_a_non_claude_one_and_an_early_exit_each_fail_in_the_chat_with_no_banner() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new(false);
     let events = f.core.subscribe_agent_chats().unwrap();
@@ -2079,17 +2080,81 @@ fn a_failed_launch_says_why_in_the_chat_and_retry_launches_once_it_is_fixed() {
     install("#!/bin/sh\necho gateway 1.0\n");
     assert_eq!(f.open("Echo"), tab);
     failed_with(tab, "didn't answer --version as Claude Code does");
+    // And one of a Claude Code that exits before it's ready, saying why on its way out.
+    install(
+        "#!/bin/sh\n[ \"$1\" = --version ] && exec claude --version\necho 'No conversation found' >&2\nexit 1\n",
+    );
+    assert_eq!(f.open("Echo"), tab);
+    f.wait(&events, |c| {
+        c.tab == tab
+            && c.phase == ChatPhase::Failed
+            && c.error.as_deref()
+                == Some("Claude Code exited before it was ready: No conversation found")
+    });
     install("#!/bin/sh\nexec claude \"$@\"\n");
     assert_eq!(f.open("Echo"), tab);
     let running = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
     assert_eq!(running.error, None);
 
-    // The chat said both failures, so neither was reported for an error banner too: the first report is this one.
-    f.log.report_error("the next error".into()).unwrap();
+    // The chat said each failure, so none was reported for an error banner too.
+    assert_eq!(reported_until_now(&f), Vec::<String>::new());
+}
+
+// With no tab to say it (closed while the agent was launching), a Claude Code that exits before it's ready is reported
+// once, by the agent's owner: the session's worker only logs it.
+#[test]
+fn a_cli_that_exits_before_it_is_ready_after_its_tab_closed_is_reported_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.core
+        .set_claude_setting(
+            Some(f.profile.path_string()),
+            "command".into(),
+            Some(crate::claude_settings::ClaudeValue::Text {
+                value: "claude-gateway".into(),
+            }),
+        )
+        .unwrap();
+    f.create("Echo");
+    // It says when the launch has begun, answers `--version` slowly enough for the tab to close meanwhile, then exits.
+    let gateway = Path::new(&f.bin).join("claude-gateway");
+    let begun = Path::new(&f.bin).join("launch-begun");
+    fs::write(
+        &gateway,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ touch '{}'; sleep 1; exec claude --version; }}\necho 'No conversation found' >&2\nexit 1\n",
+            begun.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gateway, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let tab = f.open("Echo");
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Opening);
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !begun.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the launch never began"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    f.core.close_agent_space(tab).unwrap();
+    // The launch ends a second later; its report is the only one.
+    let errors = f.log.errors().unwrap();
+    let (sent, received) = mpsc::channel();
+    std::thread::spawn(move || sent.send(block_on(errors.next_batch(1))));
+    let first = received
+        .recv_timeout(Duration::from_secs(15))
+        .expect("the failure is reported")
+        .unwrap();
     assert_eq!(
-        block_on(f.log.errors().unwrap().next_batch(8)).unwrap(),
-        ["the next error"]
+        first,
+        ["Echo: Claude Code exited before it was ready: No conversation found"]
     );
+    f.wait_running(&events, |running| running.total == 0);
+    assert_eq!(reported_until_now(&f), Vec::<String>::new());
 }
 
 // A delete that fails once the agent has stopped leaves what the UI's own steps left: the agent paused, stored so, with

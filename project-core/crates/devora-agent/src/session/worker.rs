@@ -17,6 +17,8 @@ use tokio::time::{timeout, Instant};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// How long an exited CLI's stderr is still read for, whatever keeps arriving on it.
+const STDERR_DRAIN: Duration = Duration::from_secs(1);
 const CALLBACK: &str = "devora-judgess";
 
 #[cfg(panic = "abort")]
@@ -189,6 +191,8 @@ struct Worker {
     warned: HashSet<String>,
     stopping: Option<Stopping>,
     crash_restarts: usize,
+    /// The last non-blank line the CLI wrote to stderr.
+    last_stderr: Option<String>,
 }
 
 fn next_deadline(
@@ -239,6 +243,7 @@ pub(super) async fn run(
         warned: HashSet::new(),
         stopping: None,
         crash_restarts: 0,
+        last_stderr: None,
     };
     loop {
         let resume = worker.has_conversation;
@@ -307,7 +312,15 @@ pub(super) async fn run(
                 });
                 worker.clear_pending("Claude exited");
                 if !restart {
-                    worker.fail("Claude exited and could not be recovered".into());
+                    // One that never got ready says why on stderr, if it says anything (a session it can't resume).
+                    let why = match (worker.ever_ready, worker.last_stderr.take()) {
+                        (true, _) => "Claude exited and could not be recovered".into(),
+                        (false, Some(said)) => {
+                            format!("Claude Code exited before it was ready: {said}")
+                        }
+                        (false, None) => "Claude Code exited before it was ready".into(),
+                    };
+                    worker.fail(why);
                     return;
                 }
                 worker.crash_restarts += 1;
@@ -333,6 +346,14 @@ pub(super) async fn run(
 impl Worker {
     fn emit(&self, event: SessionEvent) {
         let _ = self.events.send(event);
+    }
+
+    /// A line of the CLI's stderr: logged, and kept as the last thing it said.
+    fn stderr(&mut self, line: String) {
+        if !line.trim().is_empty() {
+            self.last_stderr = Some(line.trim().to_owned());
+        }
+        self.warn(format!("Claude stderr: {line}"));
     }
 
     fn warn(&self, message: String) {
@@ -363,7 +384,8 @@ impl Worker {
                 let _ = reply.send(Err(error.clone()));
             }
         }
-        self.log.report_error(&error);
+        // The session's owner decides where the user sees it; here it's only logged.
+        self.log.write(Level::Error, &error);
         self.emit(SessionEvent::Failed(error));
     }
 
@@ -458,6 +480,15 @@ impl Worker {
                                     return Ok(End::Eof(None,false));
                                 }
                             };
+                            // What it said on its way out may still be unread. Something it left behind may hold the
+                            // pipe and keep writing, so the reading as a whole has a deadline.
+                            let drained = Instant::now() + STDERR_DRAIN;
+                            while process.stderr_open {
+                                match tokio::time::timeout_at(drained, process.stderr.next_line()).await {
+                                    Ok(Ok(Some(line))) => self.stderr(line),
+                                    _ => process.stderr_open = false,
+                                }
+                            }
                             // It exited by itself, so the stop was graceful whatever its code:
                             // the CLI exits 1 after an interrupted turn, which isn't a forced stop.
                             return Ok(End::Eof(status.code(),true));
@@ -466,7 +497,7 @@ impl Worker {
                 }
                 line = process.stderr.next_line(), if process.stderr_open => {
                     match line {
-                        Ok(Some(line)) => self.warn(format!("Claude stderr: {line}")),
+                        Ok(Some(line)) => self.stderr(line),
                         Ok(None) => process.stderr_open=false,
                         Err(error) => { process.stderr_open=false; self.warn(format!("Claude stderr failed: {error}")); }
                     }
