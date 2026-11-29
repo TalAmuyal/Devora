@@ -356,7 +356,11 @@ pub(super) async fn run(
         // A CLI that exited leaves its input closed, and a write may find that before its output is read to the
         // end: what happened is the exit, with what it said, and not the write.
         let result = match result {
-            Err(_) if process.input_broken => worker.exited(&mut process).await,
+            Err(error) if process.input_broken => match worker.exited(&mut process).await {
+                // It was still running after the limit, so it didn't exit: the write is what failed.
+                Ok(End::Eof(_, false)) => Err(error),
+                ended => ended,
+            },
             result => result,
         };
         let result = if matches!(result, Ok(End::Unresponsive)) {
