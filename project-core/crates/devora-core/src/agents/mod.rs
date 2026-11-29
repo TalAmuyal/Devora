@@ -1349,8 +1349,10 @@ async fn run_session(
             if let Ok(Ok(items)) = restored {
                 publish(inner, state, key, generation, SpaceEvent::Restored(items));
             }
-            let Some(previous) = resumes_from else {
-                return Err(error);
+            // Only a Claude Code that ran and exited before it was ready can be a conversation it didn't find: a launch
+            // that failed before it ran (a command gone since it was set) is shown as what it is.
+            let Some(previous) = resumes_from.filter(|_| error.exited_before_ready) else {
+                return Err(error.message);
             };
             if let Some(owner) = lock(inner).owners.get_mut(key) {
                 command::show(state, owner, |shown| {
@@ -1358,7 +1360,8 @@ async fn run_session(
                 });
             }
             return Err(format!(
-                "This agent's conversation couldn't be resumed through “{launching}”: {error}"
+                "This agent's conversation couldn't be resumed through “{launching}”: {}",
+                error.message
             ));
         }
     };

@@ -24,6 +24,36 @@ const CALLBACK: &str = "devora-judgess";
 #[cfg(panic = "abort")]
 compile_error!("agent sessions require panic=unwind so a Judgess panic can abstain");
 
+/// Why a launch didn't get a session ready.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchFailure {
+    pub message: String,
+    /// Claude Code ran, and exited before it was ever ready: with a session to resume, that is how it fails to find
+    /// it. False for a launch that failed any other way, such as one whose program couldn't be run.
+    pub exited_before_ready: bool,
+}
+
+impl std::fmt::Display for LaunchFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for LaunchFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            exited_before_ready: false,
+        }
+    }
+}
+
+impl From<&str> for LaunchFailure {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
 /// Why a program fails the version check.
 #[derive(Debug)]
 pub enum VersionFailure {
@@ -176,7 +206,9 @@ struct Worker {
     identity: watch::Sender<String>,
     log: Arc<Log>,
     events: mpsc::UnboundedSender<SessionEvent>,
-    ready: Option<oneshot::Sender<Result<(), String>>>,
+    ready: Option<oneshot::Sender<Result<(), LaunchFailure>>>,
+    /// The failure under way is the CLI exiting before it was ever ready.
+    exited_before_ready: bool,
     initialized: bool,
     ever_ready: bool,
     /// The ID of the turn we sent and the CLI hasn't answered yet.
@@ -218,7 +250,7 @@ pub(super) async fn run(
     log: Arc<Log>,
     mut commands: mpsc::UnboundedReceiver<Command>,
     events: mpsc::UnboundedSender<SessionEvent>,
-    ready: oneshot::Sender<Result<(), String>>,
+    ready: oneshot::Sender<Result<(), LaunchFailure>>,
 ) {
     let mut worker = Worker {
         model: options.model.clone(),
@@ -244,6 +276,7 @@ pub(super) async fn run(
         stopping: None,
         crash_restarts: 0,
         last_stderr: None,
+        exited_before_ready: false,
     };
     loop {
         let resume = worker.has_conversation;
@@ -312,6 +345,7 @@ pub(super) async fn run(
                 });
                 worker.clear_pending("Claude exited");
                 if !restart {
+                    worker.exited_before_ready = !worker.ever_ready;
                     // One that never got ready says why on stderr, if it says anything (a session it can't resume).
                     let why = match (worker.ever_ready, worker.last_stderr.take()) {
                         (true, _) => "Claude exited and could not be recovered".into(),
@@ -377,7 +411,10 @@ impl Worker {
     fn fail(&mut self, error: String) {
         self.clear_pending(&error);
         if let Some(ready) = self.ready.take() {
-            let _ = ready.send(Err(error.clone()));
+            let _ = ready.send(Err(LaunchFailure {
+                message: error.clone(),
+                exited_before_ready: self.exited_before_ready,
+            }));
         }
         if let Some(stopping) = self.stopping.take() {
             if let Some(reply) = stopping.reply {

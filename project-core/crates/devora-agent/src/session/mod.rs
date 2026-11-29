@@ -37,7 +37,7 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 pub use tree::{stop_tree, CliProcess};
-pub use worker::{check_version, VersionFailure};
+pub use worker::{check_version, LaunchFailure, VersionFailure};
 
 /// Which CLI message supplied a token-usage update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,11 +274,14 @@ impl Session {
         check_version(&options)
             .await
             .map_err(|failure| failure.to_string())?;
-        Self::launch(options, log).await
+        Self::launch(options, log)
+            .await
+            .map_err(|failure| failure.message)
     }
 
-    /// [`Session::start`] for a caller that ran [`check_version`] itself, to say more about its failure.
-    pub async fn launch(options: SessionOptions, log: Arc<Log>) -> Result<Self, String> {
+    /// [`Session::start`] for a caller that ran [`check_version`] itself, to say more about its failure, and that
+    /// tells a Claude Code that exited before it was ready from a launch that failed otherwise.
+    pub async fn launch(options: SessionOptions, log: Arc<Log>) -> Result<Self, LaunchFailure> {
         let session_id = options
             .resume
             .as_ref()
@@ -305,7 +308,7 @@ impl Session {
         };
         initialized
             .await
-            .map_err(|_| "session stopped during initialize")??;
+            .map_err(|_| LaunchFailure::from("session stopped during initialize"))??;
         Ok(session)
     }
 

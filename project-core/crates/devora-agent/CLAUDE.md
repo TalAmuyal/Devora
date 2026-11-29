@@ -2,7 +2,7 @@
 
 ## A session that fails
 
-The session worker logs its own failure (`Worker::fail`) and emits `SessionEvent::Failed`; it reports nothing itself, so the session's owner decides where the user sees it (`devora-core`'s agent registry: in the agent's chat, or as a reported error when the agent has no tab). A CLI that exits before it was ever ready fails as "Claude Code exited before it was ready: …" with the last non-blank line it wrote to stderr, which is how it says why (a session it can't resume: "No conversation found with session ID: …"), read for at most `STDERR_DRAIN` after its exit, since something it left behind may hold the pipe and keep writing; one that was ready, crashed, and crashed again on its restart fails as "Claude exited and could not be recovered".
+`Session::launch` fails with a `LaunchFailure`, which says whether Claude Code ran and exited before it was ever ready (`exited_before_ready`), as against a launch that failed any other way. The session worker logs its own failure (`Worker::fail`) and emits `SessionEvent::Failed`; it reports nothing itself, so the session's owner decides where the user sees it (`devora-core`'s agent registry: in the agent's chat, or as a reported error when the agent has no tab). A CLI that exits before it was ever ready fails as "Claude Code exited before it was ready: …" with the last non-blank line it wrote to stderr, which is how it says why (a session it can't resume: "No conversation found with session ID: …"), read for at most `STDERR_DRAIN` after its exit, since something it left behind may hold the pipe and keep writing; one that was ready, crashed, and crashed again on its restart fails as "Claude exited and could not be recovered".
 
 ## Stopping a CLI
 

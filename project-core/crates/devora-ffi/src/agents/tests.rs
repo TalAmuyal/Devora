@@ -2579,3 +2579,35 @@ fn a_restart_with_background_work_running_comes_back_with_the_notice() {
     });
     assert_eq!(command_of(&restarted).0, "claude-gateway");
 }
+
+// "Couldn't be resumed" is said only when that can be what happened: Claude Code ran and exited before it was ready. A
+// changed command that's gone by the restart fails as what it is, with Retry alone: nothing offers to clear a
+// conversation that isn't the problem.
+#[test]
+fn a_changed_command_gone_by_the_restart_fails_plainly_with_no_offer_to_clear() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    install_command(&f, "claude-gateway", "#!/bin/sh\nexec claude \"$@\"\n");
+    let tab = echo_with_a_conversation(&f, &events);
+    let chat = f.wait(&events, |c| c.tab == tab && c.command.is_some());
+    block_on(
+        f.core
+            .set_agent_command(tab, chat.generation, "claude-gateway".into()),
+    )
+    .unwrap();
+    fs::remove_file(Path::new(&f.bin).join("claude-gateway")).unwrap();
+
+    block_on(f.core.restart_agent(tab, chat.generation)).unwrap();
+    let failed = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Failed);
+    let error = failed.error.clone().unwrap();
+    assert!(
+        error.starts_with("The Claude Code command “claude-gateway” for profile ")
+            && error.ends_with("isn't on your login shell's PATH."),
+        "{error}"
+    );
+    assert_eq!(
+        command_of(&failed),
+        ("claude-gateway".into(), None, None),
+        "nothing to revert to is offered, and so nothing to clear"
+    );
+}

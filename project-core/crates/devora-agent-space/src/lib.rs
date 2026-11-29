@@ -645,7 +645,7 @@ impl Space {
         context: &LaunchContext,
         log: Arc<Log>,
         run: &AppRun,
-    ) -> Result<RunningSpace, String> {
+    ) -> Result<RunningSpace, devora_agent::session::LaunchFailure> {
         self.start_with_global_pause(context, log, Arc::new(|| false), run)
             .await
     }
@@ -656,7 +656,7 @@ impl Space {
         log: Arc<Log>,
         globally_paused: GlobalPauseCheck,
         run: &AppRun,
-    ) -> Result<RunningSpace, String> {
+    ) -> Result<RunningSpace, devora_agent::session::LaunchFailure> {
         let options = self.session_options(context)?;
         let profile_threshold = devora_config::agent::read(&context.global_config, &self.profile)?
             .compact_threshold

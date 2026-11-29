@@ -2,11 +2,11 @@ use crate::compaction::{Compaction, Context, Next, COMPACTION_FAILED};
 use crate::restart_notice::{AppRun, RestartNotice, StoppedTask};
 use crate::Space;
 use devora_agent::protocol::{BackgroundTask, CommandState, KnownMessage, Message, System};
-use devora_agent::session::stop_tree;
 use devora_agent::session::{
     saved_model, saved_turn, PermissionAnswer, Resume, Session, SessionEvent, SessionHandle,
     SessionOptions, StopInfo, UsageSource,
 };
+use devora_agent::session::{stop_tree, LaunchFailure};
 use devora_agent::transcript::{
     Delivery, SystemKind, Transcript, TranscriptChange, TranscriptItem,
 };
@@ -349,7 +349,7 @@ pub(crate) async fn start(
     log: Arc<Log>,
     globally_paused: GlobalPauseCheck,
     run: &AppRun,
-) -> Result<RunningSpace, String> {
+) -> Result<RunningSpace, LaunchFailure> {
     let run = run.clone();
     let program = options.program.clone();
     let settings = options.settings.clone();
@@ -430,7 +430,7 @@ pub(crate) async fn start(
     let started =
         match crate::check_command_version(&options, space.command(), &space.profile).await {
             Ok(()) => Session::launch(options, log.clone()).await,
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         };
     let mut session = match started {
         Ok(session) => {
@@ -439,7 +439,7 @@ pub(crate) async fn start(
             session
         }
         Err(error) => {
-            let change = transcript.system(SystemKind::Failure, &error, json!({}));
+            let change = transcript.system(SystemKind::Failure, &error.message, json!({}));
             space.db.save_changes(None, &mut [change])?;
             return Err(error);
         }

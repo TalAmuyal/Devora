@@ -761,8 +761,9 @@ async fn a_command_that_does_not_answer_version_as_claude_code_fails_the_launch_
         .await
         .err()
         .unwrap();
+    assert!(!error.exited_before_ready, "it never ran as Claude Code");
     assert_eq!(
-        error,
+        error.message,
         "The Claude Code command “claude-gateway” for profile Work didn't answer --version as Claude Code does \
          (unrecognized Claude Code version: \"gateway 1.0\")."
     );
