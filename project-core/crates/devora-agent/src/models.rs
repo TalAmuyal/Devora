@@ -7,6 +7,7 @@
 use crate::protocol::InitializeResponse;
 use crate::session::SessionOptions;
 use serde_json::{json, Value};
+use std::cmp::Reverse;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -33,6 +34,24 @@ pub struct ModelOption {
 pub struct ModelList {
     pub cli_version: Option<String>,
     pub models: Vec<ModelOption>,
+    /// What the user says of some of these models ([`Described`]), in their order. Claude Code's reply has none; whoever
+    /// hands the list on adds the profile's as they are then, so the names follow the config without another lookup.
+    pub described: Vec<Described>,
+}
+
+/// A model as the user describes it in their config, for an ID Claude Code lists that Devora wouldn't otherwise know:
+/// another provider's model, or one of Claude's under a provider's own ID. It says nothing of an ID that isn't listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Described {
+    /// The ID as Claude Code lists it and as it's asked for, a variant's suffix included.
+    pub id: String,
+    pub name: String,
+    /// With `version`, its place among the model IDs: as one of Claude's tiers (`sonnet`), with that tier's models; as
+    /// any other family, before them.
+    pub family: String,
+    pub version: (u32, u32),
+    /// The model names its replies may carry: a reply under one of them is from this model.
+    pub answers_as: Vec<String>,
 }
 
 /// The models an initialize reply lists. An entry without a `value` is skipped; the other fields are optional.
@@ -77,6 +96,7 @@ pub fn decode(reply: &InitializeResponse) -> ModelList {
             .and_then(Value::as_str)
             .map(str::to_owned),
         models,
+        described: vec![],
     }
 }
 
@@ -111,9 +131,64 @@ impl ModelList {
             .any(|row| row.value == model || same_variant(&row.value, model))
     }
 
-    /// The name the CLI gives the model `id` (a full ID), if it lists that model: its plain entry's name, or a variant's
-    /// when the CLI lists only that (`claude-fable-5-2[1m]`, named "Fable").
+    /// What the user says of the model `id`, when Claude Code lists exactly that ID (as an entry, or as what an alias
+    /// resolves to).
+    fn described(&self, id: &str) -> Option<&Described> {
+        self.described
+            .iter()
+            .find(|described| described.id == id)
+            .filter(|_| {
+                self.models
+                    .iter()
+                    .any(|model| model.value == id || model.model_id() == id)
+            })
+    }
+
+    /// Whether a reply naming its model `reply` can be from the model `id`: its own name ([`same_model`]), or one the
+    /// user says it answers as.
+    fn answers(&self, id: &str, reply: &str) -> bool {
+        same_model(id, reply)
+            || self.described(id).is_some_and(|described| {
+                described
+                    .answers_as
+                    .iter()
+                    .any(|name| same_model(name, reply))
+            })
+    }
+
+    /// The model a reply naming its model `reply` is from, for an agent set to `setting`. Several models may answer
+    /// under one name (a provider's `[1m]` and plain IDs both as `claude-sonnet-5-5`, beside Claude's own), so, in this
+    /// order: the model the agent is set to, if it answers under that name; else the listed model whose own ID that
+    /// name is; else the first described model that claims it; else the name as it is.
+    pub fn reply_model<'a>(&'a self, setting: &'a str, reply: &'a str) -> &'a str {
+        if let Some(set_to) = self
+            .resolve(setting)
+            .filter(|set_to| self.answers(set_to, reply))
+        {
+            return set_to;
+        }
+        let own = self
+            .models
+            .iter()
+            .filter(|model| model.value != "default")
+            .map(ModelOption::model_id)
+            .find(|id| same_model(id, reply));
+        let claimed = || {
+            self.described
+                .iter()
+                .map(|described| described.id.as_str())
+                .find(|id| self.described(id).is_some() && self.answers(id, reply))
+        };
+        own.or_else(claimed).unwrap_or(reply)
+    }
+
+    /// The name of the model `id` (a full ID), if Claude Code lists that model: the user's name for it, else Claude
+    /// Code's, from its plain entry, or a variant's when the CLI lists only that (`claude-fable-5-2[1m]`, named
+    /// "Fable").
     pub fn name_of(&self, id: &str) -> Option<&str> {
+        if let Some(described) = self.described(id) {
+            return Some(&described.name);
+        }
         let named = || {
             self.models
                 .iter()
@@ -126,11 +201,13 @@ impl ModelList {
     }
 
     /// The full ID an agent set to `setting` runs: an alias through the entry the CLI lists for it (which follows the
-    /// profile's model tiers), a full ID as itself; none for an alias it doesn't list.
+    /// profile's model tiers), a full ID (one of Claude's, or one the user describes) as itself; none for an alias it
+    /// doesn't list.
     pub fn resolve<'a>(&'a self, setting: &'a str) -> Option<&'a str> {
         match self.models.iter().find(|model| model.value == setting) {
             Some(model) => Some(model.resolved_model.as_deref().unwrap_or(&model.value)),
-            None => setting.starts_with("claude-").then_some(setting),
+            None => (setting.starts_with("claude-") || self.described(setting).is_some())
+                .then_some(setting),
         }
     }
 
@@ -165,7 +242,7 @@ impl ModelList {
     /// Whether a reply from `model` is what an agent set to `setting` runs: what the setting resolves to, or for
     /// `opusplan` its Opus or its Sonnet. A setting this list can't resolve expects anything, rather than a guess. A
     /// reply names its model without a variant's suffix, so one from the plain model is what a variant expects too:
-    /// which variant answered can't be told.
+    /// which variant answered can't be told. A model the user describes may answer under other names ([`Described`]).
     pub fn expects(&self, setting: &str, model: &str) -> bool {
         if same_model(setting, model) {
             return true;
@@ -173,11 +250,11 @@ impl ModelList {
         if setting == "opusplan" {
             return ["opus", "sonnet"].iter().any(|tier| {
                 self.tier_model(tier)
-                    .is_some_and(|resolved| same_model(resolved, model))
+                    .is_some_and(|resolved| self.answers(resolved, model))
             });
         }
         self.resolve(setting)
-            .is_none_or(|resolved| same_model(resolved, model))
+            .is_none_or(|resolved| self.answers(resolved, model))
     }
 
     /// The list as every model field shows it: the tiers Claude Code's aliases name, then every model by its version.
@@ -191,6 +268,9 @@ impl ModelList {
     /// - **Model IDs**, picking one pins that version: each model once, the ones the aliases resolve to included, by major
     ///   version (newest first), then tier, then version (newest first); an ID that doesn't read as Claude's model naming
     ///   goes last, alphabetically.
+    /// - A model the user describes ([`Described`]) goes by their name for it, here and in a tier's "currently …", and
+    ///   by the family and version they give it: with Claude's models when the family is one of Claude's tiers, and
+    ///   otherwise before them all, by family, then version (newest first).
     ///
     /// Neither shows what [`IGNORED`] names.
     pub fn sections(&self) -> ModelSections {
@@ -213,24 +293,75 @@ impl ModelList {
             if model_ids.iter().any(|row| row.model_id == id) {
                 continue;
             }
-            let name = model_name(model);
+            let name = self.model_name(model);
             model_ids.push(ModelRow {
                 value: id.to_owned(),
                 label: name.unwrap_or(id).to_owned(),
                 model_id: id.to_owned(),
             });
         }
-        model_ids.sort_by(|a, b| model_order(&a.model_id, &b.model_id));
+        model_ids.sort_by(|a, b| {
+            self.place(&a.model_id)
+                .cmp(&self.place(&b.model_id))
+                .then_with(|| a.model_id.cmp(&b.model_id))
+        });
         ModelSections {
             aliases: aliases
                 .into_iter()
                 .map(|model| ModelRow {
                     value: model.value.clone(),
-                    label: alias_label(model),
+                    label: self.alias_label(model),
                     model_id: model.model_id().to_owned(),
                 })
                 .collect(),
             model_ids,
+        }
+    }
+
+    /// The user's name for `model`, else the one Claude Code gives it, unless that's only the tier's word (an API-key
+    /// login names `opus` just "Opus").
+    fn model_name<'a>(&'a self, model: &'a ModelOption) -> Option<&'a str> {
+        if let Some(described) = self.described(model.model_id()) {
+            return Some(&described.name);
+        }
+        let name = model.display_name.trim();
+        (!name.is_empty() && !name.eq_ignore_ascii_case(&model.value)).then_some(name)
+    }
+
+    /// "Opus (currently 5.5)": the alias as a tier's name, then what it resolves to, without the tier's word again. A
+    /// variant (`opus[1m]`) is "Opus (1M context)", as Claude Code names it.
+    fn alias_label(&self, model: &ModelOption) -> String {
+        // Claude Code's name for a variant already says what the suffix means.
+        if variant(&model.value).1.is_some() {
+            return model.display_name.clone();
+        }
+        let tier = capitalized(&model.value);
+        let current = match self.model_name(model) {
+            Some(name) => name.strip_prefix(&format!("{tier} ")).unwrap_or(name),
+            None => model.model_id(),
+        };
+        format!("{tier} (currently {current})")
+    }
+
+    /// Where the model `id` goes among the model IDs; a model comes before its variants there (`claude-fable-5-2`, then
+    /// `claude-fable-5-2[1m]`), by their IDs.
+    fn place<'a>(&'a self, id: &'a str) -> Place<'a> {
+        let claude = |generation: Generation| {
+            Place::Claude(
+                Reverse(generation.version.0),
+                generation.tier,
+                Reverse(generation.version),
+            )
+        };
+        match self.described(id) {
+            Some(described) => match Generation::tier(&described.family) {
+                Some(tier) => claude(Generation {
+                    version: described.version,
+                    tier,
+                }),
+                None => Place::Family(&described.family, Reverse(described.version)),
+            },
+            None => Generation::of(id).map_or(Place::Other, claude),
         }
     }
 
@@ -306,27 +437,6 @@ impl ModelSections {
     }
 }
 
-/// The name Claude Code gives `model`, unless it's only the tier's word (an API-key login names `opus` just "Opus").
-fn model_name(model: &ModelOption) -> Option<&str> {
-    let name = model.display_name.trim();
-    (!name.is_empty() && !name.eq_ignore_ascii_case(&model.value)).then_some(name)
-}
-
-/// "Opus (currently 5.5)": the alias as a tier's name, then what it resolves to, without the tier's word again. A
-/// variant (`opus[1m]`) is "Opus (1M context)", as Claude Code names it.
-fn alias_label(model: &ModelOption) -> String {
-    // Claude Code's name for a variant already says what the suffix means.
-    if variant(&model.value).1.is_some() {
-        return model.display_name.clone();
-    }
-    let tier = capitalized(&model.value);
-    let current = match model_name(model) {
-        Some(name) => name.strip_prefix(&format!("{tier} ")).unwrap_or(name),
-        None => model.model_id(),
-    };
-    format!("{tier} (currently {current})")
-}
-
 fn capitalized(word: &str) -> String {
     let mut chars = word.chars();
     chars
@@ -349,22 +459,16 @@ fn alias_order(first: &str, second: &str) -> std::cmp::Ordering {
     .then(first_suffix.is_some().cmp(&second_suffix.is_some()))
 }
 
-/// Claude's models by major version (newest first), then tier, then version (newest first), a model before its
-/// variants (`claude-fable-5-2`, then `claude-fable-5-2[1m]`); every other ID after them, alphabetically.
-fn model_order(first: &str, second: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (Generation::of(first), Generation::of(second)) {
-        (Some(a), Some(b)) => b
-            .version
-            .0
-            .cmp(&a.version.0)
-            .then(a.tier.cmp(&b.tier))
-            .then(b.version.cmp(&a.version))
-            .then_with(|| first.cmp(second)),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => first.cmp(second),
-    }
+/// Where a model goes among the model IDs, first to last, and within each by what it holds.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Place<'a> {
+    /// One the user describes in a family that isn't one of Claude's tiers: by family, then version, newest first.
+    Family(&'a str, Reverse<(u32, u32)>),
+    /// Claude's, or one described in one of Claude's tiers: by major version (newest first), then tier, then version
+    /// (newest first).
+    Claude(Reverse<u32>, usize, Reverse<(u32, u32)>),
+    /// Any other ID.
+    Other,
 }
 
 struct Generation {
@@ -374,6 +478,13 @@ struct Generation {
 
 impl Generation {
     const TIERS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+
+    /// The place of the tier `family` names, in any case, among Claude's tiers.
+    fn tier(family: &str) -> Option<usize> {
+        Self::TIERS
+            .iter()
+            .position(|tier| tier.eq_ignore_ascii_case(family))
+    }
 
     /// A variant (`claude-fable-5-2[1m]`) is of its model's generation.
     fn of(id: &str) -> Option<Self> {
@@ -623,6 +734,7 @@ mod tests {
     fn tiers(opus: &str) -> ModelList {
         ModelList {
             cli_version: Some("2.1.326".into()),
+            described: vec![],
             models: vec![
                 option("default", opus, "Default (recommended)"),
                 option("opus", opus, "Opus 5.5"),
@@ -742,6 +854,7 @@ mod tests {
     fn subscription() -> ModelList {
         ModelList {
             cli_version: Some("2.1.312".into()),
+            described: vec![],
             models: vec![
                 option("default", "claude-opus-5-5", "Default (recommended)"),
                 option("opus", "claude-opus-5-5", "Opus 5.5"),
@@ -762,6 +875,7 @@ mod tests {
     fn the_aliases_read_as_tiers_new_ones_first_and_the_ignored_values_appear_nowhere() {
         let list = ModelList {
             cli_version: Some("2.1.329".into()),
+            described: vec![],
             models: vec![
                 option("default", "claude-opus-5-5", "Default (recommended)"),
                 option("opusplan", "claude-opus-5-5", "Opus Plan"),
@@ -1214,5 +1328,256 @@ mod tests {
         );
         assert!(!both.is_alias());
         assert_eq!(both.model_id(), "example.models.zeta-2[1m]");
+    }
+
+    fn describe(
+        id: &str,
+        name: &str,
+        family: &str,
+        version: (u32, u32),
+        answers_as: &[&str],
+    ) -> Described {
+        Described {
+            id: id.into(),
+            name: name.into(),
+            family: family.into(),
+            version,
+            answers_as: answers_as.iter().map(|name| (*name).to_owned()).collect(),
+        }
+    }
+
+    /// A login through a gateway that offers models under its own IDs, with what the user says of them: Claude's own
+    /// (its Opus, which the Opus tier points at, and its Sonnet with and without the 1M window, all answering under
+    /// Claude's names) and two of other families. One description is of an ID the gateway doesn't list.
+    fn gateway() -> ModelList {
+        let own = |id: &str| option(id, id, id);
+        ModelList {
+            cli_version: Some("2.1.330".into()),
+            models: vec![
+                option("default", "example.opus-5-5[1m]", "Default (recommended)"),
+                option("opus", "example.opus-5-5[1m]", "Opus"),
+                option("sonnet", "claude-sonnet-5-5", "Sonnet 5.5"),
+                own("example.sonnet-5-5[1m]"),
+                own("example.sonnet-5-5"),
+                own("example.zeta-2[1m]"),
+                own("example.eta-1"),
+                option("claude-opus-4-8", "claude-opus-4-8", "Opus 4.8"),
+                own("other.unknown-3"),
+            ],
+            described: vec![
+                describe(
+                    "example.opus-5-5[1m]",
+                    "Opus 5.5 (gateway)",
+                    "opus",
+                    (5, 5),
+                    &["claude-opus-5-5"],
+                ),
+                describe(
+                    "example.sonnet-5-5[1m]",
+                    "Sonnet 5.5 1M (gateway)",
+                    "sonnet",
+                    (5, 5),
+                    &["claude-sonnet-5-5"],
+                ),
+                describe(
+                    "example.sonnet-5-5",
+                    "Sonnet 5.5 (gateway)",
+                    "Sonnet",
+                    (5, 5),
+                    &["claude-sonnet-5-5"],
+                ),
+                describe(
+                    "example.zeta-2[1m]",
+                    "Zeta 2",
+                    "zeta",
+                    (2, 0),
+                    &["zeta-2-serving-v1"],
+                ),
+                describe("example.eta-1", "Eta 1", "eta", (1, 0), &[]),
+                describe(
+                    "example.unlisted-9",
+                    "Unlisted",
+                    "aardvark",
+                    (9, 0),
+                    &["claude-opus-4-8"],
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_described_model_goes_by_the_users_name_in_the_model_ids_and_in_its_tiers_row() {
+        let list = gateway();
+        let sections = list.sections();
+        assert_eq!(
+            row_values(sections.aliases),
+            owned(&[
+                ("opus", "Opus (currently 5.5 (gateway))"),
+                ("sonnet", "Sonnet (currently 5.5)"),
+            ])
+        );
+        // What a row stores stays the ID as Claude Code lists it.
+        let zeta = sections
+            .model_ids
+            .iter()
+            .find(|row| row.label == "Zeta 2")
+            .unwrap();
+        assert_eq!(
+            (zeta.value.as_str(), zeta.model_id.as_str()),
+            ("example.zeta-2[1m]", "example.zeta-2[1m]")
+        );
+        assert_eq!(list.name_of("example.zeta-2[1m]"), Some("Zeta 2"));
+        assert_eq!(
+            list.name_of("example.opus-5-5[1m]"),
+            Some("Opus 5.5 (gateway)")
+        );
+        assert_eq!(
+            list.name_of("claude-opus-4-8"),
+            Some("Opus 4.8"),
+            "Claude Code's name, as before"
+        );
+        // An ID of its own is a full ID, as Claude's are.
+        assert_eq!(
+            list.resolve("example.zeta-2[1m]"),
+            Some("example.zeta-2[1m]")
+        );
+    }
+
+    #[test]
+    fn a_described_model_sorts_with_its_claude_tier_and_another_family_before_them_all() {
+        assert_eq!(
+            row_values(gateway().sections().model_ids),
+            owned(&[
+                // Other families, by family, then version.
+                ("example.eta-1", "Eta 1"),
+                ("example.zeta-2[1m]", "Zeta 2"),
+                // Claude's tiers, the described ones among them.
+                ("example.opus-5-5[1m]", "Opus 5.5 (gateway)"),
+                ("claude-sonnet-5-5", "Sonnet 5.5"),
+                ("example.sonnet-5-5", "Sonnet 5.5 (gateway)"),
+                ("example.sonnet-5-5[1m]", "Sonnet 5.5 1M (gateway)"),
+                ("claude-opus-4-8", "Opus 4.8"),
+                // Neither Claude's nor described.
+                ("other.unknown-3", "other.unknown-3"),
+            ])
+        );
+        // Within a family of its own, the newest version first.
+        let mut list = gateway();
+        list.models
+            .push(option("example.zeta-3", "example.zeta-3", "example.zeta-3"));
+        list.models.push(option(
+            "example.zeta-2-5",
+            "example.zeta-2-5",
+            "example.zeta-2-5",
+        ));
+        list.described
+            .push(describe("example.zeta-3", "Zeta 3", "zeta", (3, 0), &[]));
+        list.described.push(describe(
+            "example.zeta-2-5",
+            "Zeta 2.5",
+            "zeta",
+            (2, 5),
+            &[],
+        ));
+        let labels: Vec<String> = list
+            .sections()
+            .model_ids
+            .into_iter()
+            .map(|row| row.label)
+            .filter(|label| label.starts_with("Zeta"))
+            .collect();
+        assert_eq!(labels, ["Zeta 3", "Zeta 2.5", "Zeta 2"]);
+    }
+
+    #[test]
+    fn a_reply_under_a_name_a_described_model_answers_as_is_from_that_model() {
+        let list = gateway();
+        assert_eq!(
+            list.reply_model("example.zeta-2[1m]", "zeta-2-serving-v1"),
+            "example.zeta-2[1m]"
+        );
+        assert!(list.expects("example.zeta-2[1m]", "zeta-2-serving-v1"));
+        // The Opus tier points at the gateway's Opus, which answers under Claude's name, dated or not.
+        assert!(list.expects("opus", "claude-opus-5-5"));
+        assert!(list.expects("opus", "claude-opus-5-5-20260301"));
+        assert!(list.expects("opusplan", "claude-opus-5-5"));
+        // Another model answered: a mismatch, and that model is named.
+        assert!(!list.expects("example.zeta-2[1m]", "claude-opus-5-5"));
+        assert!(!list.expects("opus", "zeta-2-serving-v1"));
+        assert_eq!(
+            list.reply_model("opus", "zeta-2-serving-v1"),
+            "example.zeta-2[1m]"
+        );
+        assert_eq!(
+            list.name_of(list.reply_model("opus", "zeta-2-serving-v1")),
+            Some("Zeta 2")
+        );
+    }
+
+    #[test]
+    fn a_reply_under_a_name_several_models_answer_to_is_the_set_one_then_the_names_own_then_the_first_claim(
+    ) {
+        let list = gateway();
+        // Three models answer as claude-sonnet-5-5: the gateway's two and Claude's own.
+        // 1. The model the agent is set to, when it answers under that name: either of the gateway's, the second too.
+        for set_to in ["example.sonnet-5-5[1m]", "example.sonnet-5-5"] {
+            assert_eq!(list.reply_model(set_to, "claude-sonnet-5-5"), set_to);
+            assert!(list.expects(set_to, "claude-sonnet-5-5"));
+        }
+        assert_eq!(
+            list.reply_model("sonnet", "claude-sonnet-5-5"),
+            "claude-sonnet-5-5"
+        );
+        // 2. Else the listed model whose own ID the name is.
+        assert_eq!(
+            list.reply_model("example.zeta-2[1m]", "claude-sonnet-5-5"),
+            "claude-sonnet-5-5"
+        );
+        assert!(!list.expects("example.zeta-2[1m]", "claude-sonnet-5-5"));
+        // 3. Else the first described model that claims it: with Claude's own Sonnet not listed, the gateway's first.
+        let mut without_own = gateway();
+        without_own.models.retain(|model| model.value != "sonnet");
+        assert_eq!(
+            without_own.reply_model("example.zeta-2[1m]", "claude-sonnet-5-5"),
+            "example.sonnet-5-5[1m]"
+        );
+        assert_eq!(
+            list.reply_model("example.zeta-2[1m]", "claude-opus-5-5"),
+            "example.opus-5-5[1m]"
+        );
+        // A name nothing answers to is shown as it is.
+        assert_eq!(
+            list.reply_model("example.zeta-2[1m]", "mystery-1"),
+            "mystery-1"
+        );
+    }
+
+    #[test]
+    fn a_description_of_an_id_claude_code_does_not_list_changes_nothing() {
+        let list = gateway();
+        let mut without = gateway();
+        without
+            .described
+            .retain(|described| described.id != "example.unlisted-9");
+        assert_eq!(list.sections(), without.sections());
+        assert_eq!(list.name_of("example.unlisted-9"), None);
+        assert_eq!(list.resolve("example.unlisted-9"), None);
+        // It claims claude-opus-4-8's name, and gets no reply for it: not as the first claim, nor for an agent set to it.
+        assert_eq!(
+            list.reply_model("opus", "claude-opus-4-8"),
+            "claude-opus-4-8"
+        );
+        let mut unlisted_only = gateway();
+        unlisted_only
+            .models
+            .retain(|model| model.value != "claude-opus-4-8");
+        assert_eq!(
+            unlisted_only.reply_model("opus", "claude-opus-4-8"),
+            "claude-opus-4-8"
+        );
+        assert!(
+            list.expects("example.unlisted-9", "anything"),
+            "a setting it can't resolve expects anything"
+        );
     }
 }

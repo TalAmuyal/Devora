@@ -13,3 +13,6 @@ pub mod appearance;
 
 /// The terminals' palette (User Defaults).
 pub mod terminal_palette;
+
+/// The models the user describes (`claude.models`).
+pub mod models;

@@ -214,6 +214,28 @@ Then('the New Agent model field should suggest, in order:', async function (this
     JSON.stringify(dialog.modelSuggestions.map((row) => `${row.section}: ${row.name} → ${row.completion}`)) === JSON.stringify(expected));
 });
 
+// Another provider's models, which the recorded listing doesn't have: the fake CLI lists them from this file.
+Given('Claude Code also offers the models {string} and {string}', function (this: SapphireWorld, first: string, second: string) {
+  const listed = [first, second].map((id) => ({ value: id, resolvedModel: id, displayName: id }));
+  fs.writeFileSync(path.join(path.dirname(this.testConfigPath), 'fake-models.json'), JSON.stringify(listed));
+});
+
+Given('the User Defaults describe the model {string} as {string}, of the family {string} version {string}, answering as {string}',
+  function (this: SapphireWorld, id: string, name: string, family: string, version: string, answersAs: string) {
+    const config = JSON.parse(fs.readFileSync(this.testConfigPath, 'utf8'));
+    config.claude = { ...config.claude, models: [...(config.claude?.models ?? []), { id, name, family, version, 'answers-as': [answersAs] }] };
+    fs.writeFileSync(this.testConfigPath, JSON.stringify(config));
+  });
+
+Then('the New Agent model field should suggest {word}, among the model IDs, {string} storing {string}',
+  async function (this: SapphireWorld, place: 'first' | 'last', name: string, stores: string) {
+    await waitForDialog(this, `"${name}" ${place} among the model IDs`, (dialog) => {
+      const rows = dialog.modelSuggestions.filter((row) => row.section === 'Model IDs');
+      const row = place === 'first' ? rows[0] : rows[rows.length - 1];
+      return row?.name === name && row.completion === stores;
+    });
+  });
+
 Then('the New Agent dialog should not allow Create', async function (this: SapphireWorld) {
   await waitForDialog(this, 'Create disabled', (dialog) => !dialog.canCreate);
 });

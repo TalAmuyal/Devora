@@ -5,7 +5,7 @@
 //! resolves to, and another Claude Code command may offer other models).
 
 use super::Agents;
-use devora_agent::models::{self, ModelList};
+use devora_agent::models::{self, Described, ModelList};
 use devora_agent_space::{LaunchContext, Space};
 use devora_app::log::{Level, Log};
 use serde_json::Value;
@@ -15,6 +15,26 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+
+/// `list` with what the user says of its models (`devora-config`'s `claude.models`, for `profile`), read now: the
+/// cache holds Claude Code's own list, so an edited description shows at the next read, with no new lookup.
+fn describe(
+    mut list: ModelList,
+    global_config: &Path,
+    profile: &Path,
+) -> Result<ModelList, String> {
+    list.described = devora_config::models::model_entries(global_config, profile.to_str())?
+        .into_iter()
+        .map(|entry| Described {
+            id: entry.id,
+            name: entry.name,
+            family: entry.family,
+            version: entry.version,
+            answers_as: entry.answers_as,
+        })
+        .collect();
+    Ok(list)
+}
 
 /// How long a list serves before the CLI is asked again, even at the same version.
 const FRESH: Duration = Duration::from_secs(24 * 60 * 60);
@@ -154,8 +174,27 @@ impl ModelOptions {
         profile: &Path,
         context: &LaunchContext,
     ) -> Result<ModelList, String> {
-        self.offered(profile, Space::probe_options(context, profile)?)
-            .await
+        let list = self
+            .offered(profile, Space::probe_options(context, profile)?)
+            .await?;
+        describe(list, &context.global_config, profile)
+    }
+
+    /// The list an agent's chat names and checks its replies against (`cached`), with what its profile's config says
+    /// of the models as it is now. A config whose descriptions can't be read leaves the list without them, and is logged.
+    pub(super) fn cached_described(
+        &self,
+        profile: &Path,
+        launch: &Launch,
+        global_config: &Path,
+    ) -> Option<ModelList> {
+        let list = self.cached(profile, launch)?;
+        Some(
+            describe(list.clone(), global_config, profile).unwrap_or_else(|error| {
+                self.log.write(Level::Warn, &error);
+                list
+            }),
+        )
     }
 
     /// The models an agent of `profile` is offered, launched as `options` ask (`Space::probe_options`, or an agent's
@@ -365,6 +404,7 @@ mod tests {
         Cached {
             list: ModelList {
                 cli_version: version.map(str::to_owned),
+                described: vec![],
                 models: vec![],
             },
             launch,

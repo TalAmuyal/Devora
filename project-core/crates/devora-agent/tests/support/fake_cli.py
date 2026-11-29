@@ -228,6 +228,10 @@ for line in sys.stdin:
                 continue
             response = recorded("control_response")
             response["response"]["request_id"] = message["request_id"]
+            # Models the recording doesn't list (another provider's, under its own IDs), from a JSON file of entries.
+            extra_models = pathlib.Path(os.environ.get("DEVORA_FAKE_MODELS", "/nonexistent"))
+            if extra_models.exists():
+                response["response"]["response"]["models"] += json.loads(extra_models.read_text())
             emit(response)
             if os.environ.get("DEVORA_FAKE_CRASH_UNUSED"):
                 marker = pathlib.Path(os.environ["DEVORA_FAKE_CRASH_UNUSED"])

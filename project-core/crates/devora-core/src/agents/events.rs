@@ -146,7 +146,8 @@ pub(super) fn model(
         let resolved = list.and_then(|list| list.resolve(set_to)).unwrap_or(set_to);
         Some(name(resolved))
     } else {
-        latest.map(name)
+        // A reply may carry another name than its model's ID, which the list knows.
+        latest.map(|id| name(list.map_or(id, |list| list.reply_model(set_to, id))))
     };
     ChatModel {
         latest: active.latest.clone(),
@@ -239,6 +240,7 @@ mod tests {
         };
         ModelList {
             cli_version: Some("2.1.326".into()),
+            described: vec![],
             models: vec![
                 option("opus", opus, "Opus 5.5"),
                 option("sonnet", "claude-sonnet-5-5", "Sonnet 5.5"),

@@ -277,7 +277,7 @@ impl ClaudeSettingsResponse {
 }
 
 /// Reads a config file, returning `Ok(None)` when it does not exist.
-fn read_config_opt(path: &Path) -> Result<Option<Value>, String> {
+pub(crate) fn read_config_opt(path: &Path) -> Result<Option<Value>, String> {
     if path.exists() {
         Ok(Some(read_json_file(path)?))
     } else {
@@ -294,7 +294,7 @@ fn read_config_lenient(path: &Path) -> Option<Value> {
     }
 }
 
-fn profile_config_path(profile_path: &str) -> PathBuf {
+pub(crate) fn profile_config_path(profile_path: &str) -> PathBuf {
     Path::new(profile_path).join("config.json")
 }
 
