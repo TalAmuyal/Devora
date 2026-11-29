@@ -470,7 +470,9 @@ pub(crate) async fn start(
         )
         .await;
         if let Err(error) = &result {
-            log.report_error(error);
+            // The failure goes on as `SessionEvent::Failed`, to the space's owner, which shows it in the agent's chat or
+            // reports it when there's no tab to: reporting it here too would raise a second banner.
+            log.write(Level::Error, error);
             transcript.expect_stop();
             if let Ok(info) = session.pause().await {
                 let _ = persist(
