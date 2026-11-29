@@ -140,7 +140,7 @@ extension XCUIApplication {
 	/// Scroll the detail's margin so a nested prompt preview cannot consume the wheel events.
 	@MainActor
 	func scrollSettingsDetail(to control: XCUIElement) {
-		let detail = scrollViews["settings-detail-scroll"]
+		let detail = scrollViews["settings-detail-scroll"].firstMatch
 		for _ in 0..<30 {
 			let visible = detail.frame.insetBy(dx: 0, dy: 40)
 			if visible.contains(control.frame) { return }
