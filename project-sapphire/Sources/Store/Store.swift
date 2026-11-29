@@ -83,6 +83,8 @@ public final class Store {
 	public internal(set) var agentStatuses: [UInt64: AgentStatus] = [:]
 	/// The agents whose runtime is still live, from the core, including those whose tab was closed mid-turn; a global hold has stopped everyone once it is empty.
 	public internal(set) var runningAgents = RunningAgents(total: 0, running: [])
+	/// Called each time `runningAgents` changes, once it holds the new value, so app logic waiting on agents to stop (a held quit) hears of every change, the last one included. A view's `onChange` only runs when SwiftUI next updates that view, coalesced, and may miss the last change.
+	@ObservationIgnored public var runningAgentsChanged: (@MainActor () -> Void)?
 	@ObservationIgnored var agentModels: [UInt64: WeakAgentChat] = [:]
 	@ObservationIgnored var agentChats: Task<Void, Never>?
 
