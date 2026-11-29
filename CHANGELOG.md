@@ -127,6 +127,7 @@ Types of changes:
 
 ### Fixed
 
+- A quit Devora Sapphire held for an agent to stop now quits once the agent has stopped; now and then it went on waiting after the agent had stopped, until Interrupt and Quit
 - A Devora Sapphire agent whose Claude Code exits before it is ready, or crashes and can't be recovered, shows that in its chat only, no longer as an error banner too, and says why: "Claude Code exited before it was ready: …" with Claude Code's own last line
 - Devora Sapphire no longer raises an error banner for an agent whose space can't store its run (a rare database failure) when the agent's chat already says it, nor two banners for one such failure when the agent has no tab
 - Devora Sapphire's Settings Hub no longer shifts a profile's or User Defaults' settings left, cutting them off at both edges, after a Custom choice in Claude Launch Settings at the window's default size: the profile list now starts at a set width, room for a 20-character name with "N repos" right-aligned, and the settings take the rest; its divider still drags the list wider, up to what the settings need
