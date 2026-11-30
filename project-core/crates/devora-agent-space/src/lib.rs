@@ -3,10 +3,12 @@
 //! creations remain visible as invalid entries after a process crash. Ordinary
 //! failures synchronously deregister worktrees and clean up the reserved path.
 //! The blocking catalogue lock covers short reservation/removal sections. Listing
-//! is read-only, and each space retains its own fail-fast ownership lock while creating or open.
+//! is read-only, and each space retains its own ownership lock while creating or open; opening one waits a moment
+//! (`LOCK_WAIT`) for a holder that only writes to it, and fails for one that keeps it.
 mod compaction;
 mod db;
 mod inputs;
+mod notifications;
 mod restart_notice;
 mod running;
 pub mod template;
@@ -14,9 +16,11 @@ pub use compaction::{
     Context, Progress as CompactionProgress, DEFAULT_THRESHOLD as DEFAULT_COMPACT_THRESHOLD,
 };
 pub use inputs::{fields, preview, Field, Source};
+pub use notifications::Notification;
 pub use restart_notice::AppRun;
 pub use running::{
-    ActiveModel, ChosenEffort, ChosenModel, GlobalPauseCheck, RunningSpace, SpaceEvent, SpaceHandle,
+    actor_stopped, ActiveModel, ChosenEffort, ChosenModel, GlobalPauseCheck, RunningSpace,
+    SpaceEvent, SpaceHandle,
 };
 
 use db::{storage, Db};
@@ -185,10 +189,22 @@ fn open_lock_file(path: &Path) -> Result<File, String> {
         .map_err(storage)
 }
 
+/// How long opening a space waits for its lock: longer than a holder that only writes to it (a queued notification, a
+/// paused agent's changed model) keeps it, so two such never fail each other, nor a launch that meets one.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+const IN_USE: &str = "agent space is in use";
+
+/// Whether `error` is an open's refusal because another holder has the space (a running or launching agent, another
+/// Devora), which a caller with another way to reach that holder acts on.
+pub fn is_in_use(error: &str) -> bool {
+    error.starts_with(IN_USE)
+}
+
 fn lock(path: &Path) -> Result<Lock, String> {
     let file = open_lock_file(path)?;
     file.try_lock_exclusive()
-        .map_err(|e| format!("agent space is in use: {e}"))?;
+        .map_err(|e| format!("{IN_USE}: {e}"))?;
     Ok(Lock(file))
 }
 
@@ -343,11 +359,19 @@ impl Space {
     pub fn open(profile: &Path, name: &str) -> Result<Self, String> {
         let profile = fs::canonicalize(profile).map_err(storage)?;
         let root = catalogue(&profile)?;
-        let (path, ownership) = {
-            let _catalogue = catalogue_lock(&root)?;
-            let path = checked_path(&root, name)?;
-            let ownership = lock(&path.join(".agent-space.lock"))?;
-            (path, ownership)
+        let started = std::time::Instant::now();
+        let (path, ownership) = loop {
+            // The catalogue's lock is held for one try only, so waiting here holds up no other space.
+            let tried = {
+                let _catalogue = catalogue_lock(&root)?;
+                let path = checked_path(&root, name)?;
+                lock(&path.join(".agent-space.lock")).map(|ownership| (path, ownership))
+            };
+            match tried {
+                Ok(opened) => break opened,
+                Err(error) if started.elapsed() >= LOCK_WAIT => return Err(error),
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
         };
         let db = Db::open(&path.join(DATABASE), false)?;
         let (identity, form, instructions, resume) = db.load()?;
@@ -494,6 +518,20 @@ impl Space {
         self.db.set_model(&choice)?;
         self.form.model = Some(choice);
         Ok(())
+    }
+    /// Queues `event` for the agent (`notifications`), which gets it after its next launch. A running agent's goes
+    /// through `SpaceHandle::notify`, which also starts its countdown.
+    pub fn notify(&mut self, event: &Notification) -> Result<(), String> {
+        self.db.queue_notification(event)
+    }
+    /// The events queued for the agent and not yet sent, oldest first.
+    pub fn queued_notifications(&self) -> Result<Vec<Notification>, String> {
+        Ok(self
+            .db
+            .queued_notifications()?
+            .into_iter()
+            .map(|queued| queued.event)
+            .collect())
     }
     pub fn instructions(&self) -> &str {
         &self.instructions
@@ -663,7 +701,8 @@ impl Space {
             .unwrap_or(compaction::DEFAULT_THRESHOLD);
         let compaction =
             compaction::Compaction::new(self.db.compact_threshold()?, profile_threshold);
-        running::start(self, options, compaction, log, globally_paused, run).await
+        let quiet = notifications::quiet(&context.environment);
+        running::start(self, options, compaction, quiet, log, globally_paused, run).await
     }
 }
 

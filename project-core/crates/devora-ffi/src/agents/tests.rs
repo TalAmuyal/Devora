@@ -158,6 +158,9 @@ impl Fixture {
                         .to_string_lossy()
                         .into_owned(),
                 ),
+                // Notifications go out a moment after the latest, not half a minute.
+                ("DEVORA_TEST_MODE".into(), "1".into()),
+                ("DEVORA_TEST_NOTIFICATION_QUIET_MS".into(), "50".into()),
                 // Where a test cues the fake's own turns (`OWN_TURNS`).
                 (
                     "DEVORA_FAKE_OWN_TURNS".into(),
@@ -2763,4 +2766,103 @@ fn a_changed_command_gone_by_the_restart_fails_plainly_with_no_offer_to_clear() 
         ("claude-gateway".into(), None, None),
         "nothing to revert to is offered, and so nothing to clear"
     );
+}
+
+/// The batches of notifications the chat shows, by their rows' text.
+fn notifications(chat: &Chat) -> Vec<String> {
+    chat.items
+        .iter()
+        .filter_map(|item| match &item.content {
+            TranscriptContent::System {
+                kind: SystemKind::Notifications,
+                text,
+                ..
+            } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// A notification is stored whatever its agent is doing, by whoever holds the agent's space then (the registry for one
+// that isn't running, its task while it is held before a launch, its actor while it runs), and never opens or
+// launches it. The agent gets what was stored once it runs.
+#[test]
+fn a_notification_is_stored_however_its_agent_stands_and_delivered_once_it_runs() {
+    let mut f = Fixture::new(true);
+    let notify = |f: &Fixture, name: &str, line: &str| {
+        block_on(f.core.notify_agent(
+            f.profile.path_string(),
+            name.into(),
+            "PR #7".into(),
+            line.into(),
+            None,
+        ))
+    };
+    assert!(notify(&f, "Nobody", "for no one").is_err());
+    assert!(!f.profile.path.join("agent-spaces/Nobody").exists());
+
+    f.create("Inbox");
+    notify(&f, "Inbox", "never opened").unwrap();
+    assert!(
+        !f.profile.root.path().join("report.jsonl").exists(),
+        "a notification launches nothing"
+    );
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Inbox");
+    let delivered = |count: usize| {
+        move |c: &Chat| c.tab == tab && notifications(c).len() == count && !c.turn_running
+    };
+    let chat = f.wait(&events, delivered(1));
+    assert!(notifications(&chat)[0].ends_with("PR #7\n- never opened"));
+
+    notify(&f, "Inbox", "running").unwrap();
+    let chat = f.wait(&events, delivered(2));
+    assert!(notifications(&chat)[1].ends_with("- running"));
+
+    f.core
+        .dispatch(Command::SetGlobalPaused { paused: true })
+        .unwrap();
+    f.wait(&events, |c| {
+        c.tab == tab && c.phase == ChatPhase::Paused && is_held(c)
+    });
+    notify(&f, "Inbox", "held while it ran").unwrap();
+    block_on(f.core.shutdown_agents()).unwrap();
+    events.close().unwrap();
+    f.relaunch();
+    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.wait(&events, |c| {
+        c.tab == tab && c.phase == ChatPhase::Paused && is_held(c)
+    });
+    // Its task holds its space now, waiting out the hold.
+    notify(&f, "Inbox", "held before its launch").unwrap();
+    f.core
+        .dispatch(Command::SetGlobalPaused { paused: false })
+        .unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab
+            && !c.turn_running
+            && notifications(c)
+                .last()
+                .is_some_and(|batch| batch.contains("held before its launch"))
+    });
+    assert!(
+        notifications(&chat).last().unwrap().ends_with(
+            "2 notifications to the agent:\n\nPR #7\n- held while it ran\n- held before its launch"
+        ),
+        "{:?}",
+        notifications(&chat)
+    );
+
+    f.core.close_agent_space(tab).unwrap();
+    notify(&f, "Inbox", "its tab closed").unwrap();
+    let tab = f.open("Inbox");
+    f.wait(&events, |c| {
+        c.tab == tab
+            && !c.turn_running
+            && notifications(c)
+                .last()
+                .is_some_and(|batch| batch.ends_with("- its tab closed"))
+    });
+    block_on(f.core.shutdown_agents()).unwrap();
 }

@@ -17,7 +17,7 @@ use devora_agent_space::{
 };
 use devora_agent_space::{AppRun, Space};
 pub use devora_agent_space::{
-    CreationForm, Entry as SpaceEntry, Field, LaunchContext, ModelChoice, Source,
+    CreationForm, Entry as SpaceEntry, Field, LaunchContext, ModelChoice, Notification, Source,
     CONVERSATION_CLEARED,
 };
 use devora_app::log::{Level, Log};
@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use tokio::runtime::Handle;
-use tokio::sync::{oneshot, watch, Notify};
+use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
@@ -67,7 +67,17 @@ struct Owner {
     command: Option<devora_state::ChatClaudeCommand>,
     /// The command its live CLI was launched with.
     launched_command: Option<String>,
+    /// Takes notifications for the agent while its task holds its space (`Agents::notify`); it stops answering when
+    /// that task ends.
+    inbox: Option<mpsc::UnboundedSender<Notified>>,
 }
+
+/// A notification for an agent, and where its sender hears that it is stored.
+type Notified = (Notification, oneshot::Sender<Result<(), String>>);
+
+/// How long `Agents::notify` keeps trying to hand over an event whose agent's space is held by a task that isn't
+/// taking it yet (a launch in between opening the space and serving its inbox).
+const NOTIFY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 struct Inner {
     owners: BTreeMap<Key, Owner>,
@@ -275,6 +285,7 @@ impl Agents {
                             launched: None,
                             command: None,
                             launched_command: None,
+                            inbox: None,
                         },
                     );
                     inner.changed.notify_one();
@@ -711,6 +722,56 @@ impl Agents {
             let _ = reply.send(result);
         });
         received.await.map_err(|e| e.to_string())?
+    }
+
+    /// Queues `event` for the agent `name` of `profile` (`devora_agent_space`'s notifications), whatever it is doing,
+    /// and without opening or launching it: a running agent gets it in its next batch, and a paused or held one, or
+    /// one whose tab is closed, after its next launch.
+    ///
+    /// Only the holder of an agent's space writes to it. While the agent's task holds it (launching, held by the
+    /// Global Pause, running), the event goes through that task's inbox; otherwise this opens the space for the
+    /// write, as a paused agent's model is stored. The two can meet: the space found in use means a task took it
+    /// meanwhile, so this looks for its inbox again, and an inbox whose task ended before answering means the space
+    /// is free again. An agent that doesn't exist is an error, and nothing is created.
+    pub async fn notify(
+        &self,
+        profile: &Path,
+        name: &str,
+        event: Notification,
+    ) -> Result<(), String> {
+        let key = Key::new(profile, name)?;
+        let started = std::time::Instant::now();
+        loop {
+            let inbox = lock(&self.inner)
+                .owners
+                .get(&key)
+                .and_then(|owner| owner.inbox.clone());
+            if let Some(inbox) = inbox {
+                let (reply, stored) = oneshot::channel();
+                if inbox.send((event.clone(), reply)).is_ok() {
+                    if let Ok(outcome) = stored.await {
+                        return outcome;
+                    }
+                }
+            }
+            let (stored, event) = (key.clone(), event.clone());
+            let written = self
+                .runtime
+                .spawn_blocking(move || Space::open(&stored.profile, &stored.name)?.notify(&event))
+                .await
+                .map_err(|e| e.to_string())?;
+            match written {
+                Err(error)
+                    if devora_agent_space::is_in_use(&error) && started.elapsed() < NOTIFY_WAIT =>
+                {
+                    let _ = self
+                        .runtime
+                        .spawn(tokio::time::sleep(std::time::Duration::from_millis(20)))
+                        .await;
+                }
+                outcome => return outcome,
+            }
+        }
     }
 
     /// Sets the agent on `tab` to `model`, which must be one the agent is offered: a running agent's by the list its own
@@ -1274,6 +1335,12 @@ async fn run_session(
     })
     .await
     .map_err(|e| e.to_string())??;
+    // From here on this task holds the agent's space, so it takes the agent's notifications.
+    let (inbox, mut notified) = mpsc::unbounded_channel::<Notified>();
+    if let Some(owner) = lock(inner).owners.get_mut(key) {
+        owner.inbox = Some(inbox);
+    }
+    let mut space = space;
     let changes = state.subscribe_global_pause();
     let globally_paused =
         global_pause::check(inner.clone(), state.clone(), key.clone(), generation);
@@ -1310,6 +1377,10 @@ async fn run_session(
         tokio::select! {
             _ = pause.changed() => {},
             _ = changes.next_batch(32) => {},
+            // Held before its launch: stored for the batch its launch delivers.
+            Some((event, stored)) = notified.recv() => {
+                let _ = stored.send(space.notify(&event));
+            },
         }
     }
     if *pause.borrow() {
@@ -1405,6 +1476,16 @@ async fn run_session(
             _ = pause.changed() => {},
             _ = changes.next_batch(32) => {
                 global_pause::changed(inner.clone(), state.clone(), key.clone(), generation, running.handle());
+            },
+            Some((event, stored)) = notified.recv() => {
+                let handle = running.handle();
+                tokio::spawn(async move {
+                    match handle.notify(event).await {
+                        // An actor that stopped before answering leaves `stored` unanswered, and the sender tries again.
+                        Err(error) if devora_agent_space::actor_stopped(&error) => {}
+                        outcome => { let _ = stored.send(outcome); }
+                    }
+                });
             },
             event = running.next_update() => {
                 let Some(event) = event else {

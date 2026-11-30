@@ -4,6 +4,8 @@ import path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
 import { SapphireWorld } from '../support/world';
 import { closeWindowSurfaces } from './workspace-hub.steps';
+import { NOTIFICATION_QUIET_MS } from '../support/app';
+import { notificationBatches } from '../support/fake-cli';
 
 When('the user opens the chat for {string}', async function (this: SapphireWorld, name: string) {
   await this.bridge.agentHub({ action: 'open', name });
@@ -254,4 +256,17 @@ Then('the agent chat can send', async function (this: SapphireWorld) {
 });
 Then('the agent chat cannot send', async function (this: SapphireWorld) {
   await this.bridge.waitFor('sending unavailable', () => this.bridge.agentChat(), s => !s.actions.canSend);
+});
+
+When('the notification {string} about {string} arrives for {string}', async function (this: SapphireWorld, line: string, subject: string, name: string) {
+  await this.bridge.notifyAgent(name, subject, line);
+});
+// Showing that nothing is delivered takes waiting out the countdown after which an idle agent would have got it.
+When("the notifications' countdown has ended", async function (this: SapphireWorld) {
+  await new Promise((resolve) => setTimeout(resolve, 4 * NOTIFICATION_QUIET_MS));
+});
+Then('the agent was sent {int} batch(es) of notifications', async function (this: SapphireWorld, count: number) {
+  // The transcript shows a batch once it's committed, a moment before the CLI reads it.
+  await this.bridge.waitFor(`${count} batches sent`, async () => notificationBatches(this).length, sent => sent >= count);
+  assert.equal(notificationBatches(this).length, count);
 });

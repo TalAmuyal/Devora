@@ -103,6 +103,7 @@ extension TranscriptKit.SystemKind {
 		case .unfinishedFirstPrompt: self = .unfinishedFirstPrompt
 		case .restartNotice: self = .restartNotice
 		case .modelChanged: self = .modelChanged
+		case .notifications: self = .notifications
 		}
 	}
 }

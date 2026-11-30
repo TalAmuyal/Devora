@@ -104,6 +104,8 @@ public enum SystemKind: Equatable, Hashable, Sendable {
 	case restartNotice
 	/// The agent's replies now come from another model.
 	case modelChanged
+	/// A batch of notifications Devora delivered to the agent as one prompt.
+	case notifications
 }
 
 /// A tool call waiting for the user's answer, shown as a card.

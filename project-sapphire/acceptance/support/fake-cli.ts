@@ -13,3 +13,13 @@ export function agentLaunches(world: SapphireWorld): string[][] {
     .filter((entry) => entry.kind === 'start' && !entry.args.includes('--no-session-persistence'))
     .map((entry) => entry.args);
 }
+
+/** The batches of notifications the fake CLI was sent, in order, as it reports them: each one's prompt. */
+export function notificationBatches(world: SapphireWorld): string[] {
+  const file = path.join(path.dirname(world.testConfigPath), 'fake-claude.jsonl');
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .filter((entry) => entry.kind === 'user' && typeof entry.message?.content === 'string')
+    .map((entry) => entry.message.content as string)
+    .filter((text) => /^\d+ notifications? for you\./.test(text));
+}

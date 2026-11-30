@@ -32,6 +32,10 @@ pub enum SystemKind {
     /// The agent's replies now come from another model: `detail_json` is `{"from", "to", "fallback"}`, the two full
     /// IDs and whether the CLI fell back to it, in which case `text` is the CLI's own sentence for it.
     ModelChanged,
+    /// A batch of notifications Devora delivered to the agent as one prompt: `detail_json` is `{"turn", "events",
+    /// "resent", "waiting"}`, the events each `{"subject", "line", "pointer"}` in the order they came, whether some
+    /// may repeat an earlier batch, and how many more the batch left in the queue, having reached its limit.
+    Notifications,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
