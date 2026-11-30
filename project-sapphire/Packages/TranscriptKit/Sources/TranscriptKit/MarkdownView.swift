@@ -101,6 +101,9 @@ private struct MarkdownBlockView: View {
 private struct CodeBlockView: View {
 	let text: String
 	@Environment(\.transcriptTheme) private var theme
+	@Environment(\.codeBlockAppeared) private var appeared
+	/// The block's own, so that it lasts through the row's updates (a streaming reply draws again with every delta).
+	@State private var control = CodeBlockCopyControl()
 
 	var body: some View {
 		// Sideways, never wrapped: the transcript takes the vertical scrolls over it (`WheelRouting`).
@@ -110,6 +113,10 @@ private struct CodeBlockView: View {
 		.background(theme.codeBlock, in: RoundedRectangle(cornerRadius: 6))
 		// Its edge, which a system fill alone barely shows on a light page.
 		.overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.border) }
+		.background { PointerSensor { control.hovered = $0 } }
+		// An overlay, so the button changes neither the block's size nor what scrolls under it.
+		.overlay(alignment: .topTrailing) { CodeBlockCopyButton(text: text, control: control) }
+		.onAppear { appeared?(control) }
 	}
 }
 

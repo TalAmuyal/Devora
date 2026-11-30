@@ -338,6 +338,13 @@ for line in sys.stdin:
             assistant["message"]["content"] = [{"type":"text","text":"Done with the tools"}]
             emit(assistant)
             result()
+        elif text == "small-code":
+            # A reply with a short code block, for its copy button.
+            assistant = recorded("assistant")
+            assistant["message"]["id"] = "small-code"
+            assistant["message"]["content"] = [{"type":"text","text":"Small code:\n\n```sh\necho 'copied  as written'\n```"}]
+            emit(assistant)
+            result()
         elif text == "wide-code":
             # A code block much wider than any transcript, for scrolling over it.
             lines = "\n".join(f"line {n}: " + "wide " * 80 for n in range(15))

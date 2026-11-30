@@ -7,10 +7,31 @@ import XCTest
 final class NativeTranscriptUITests: XCTestCase {
 	/// Where the app writes its wheel and scrolling decisions (`DEVORA_WHEEL_TRACE`), attached when a wheel assertion fails.
 	private var wheelTrace: URL?
+	/// The name of the pasteboard the app copies to in this test, in place of the general one.
+	private var copies: String?
 
 	@MainActor
 	func testTheWheelOverTheTranscriptAndItsCodeBlocks() throws {
 		let (app, editor, transcript) = try openAgent()
+
+		// A code block's copy button shows while the pointer is over the block, and a click copies the block's text. The
+		// row is one accessibility element, so the button has none of its own: it is at the block's top-right corner, which
+		// is the row element's right edge, under the row's first line. The button's middle is 15 pt in and 37 down: change
+		// these with the reply's layout (`TranscriptRow`'s line and spacing above the block) and the button's own size and
+		// padding (`CodeBlockCopyButton`). The app copies to a pasteboard of this test's own, never the clipboard of whoever's
+		// Mac this runs on.
+		send("small-code", from: editor, in: app)
+		let small = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Small code:")).firstMatch
+		XCTAssertTrue(small.waitForExistence(timeout: 10), "The small code block must be in the transcript")
+		let smallTop = settledTop(of: small)
+		let corner = small.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: small.frame.width - 15, dy: 37))
+		corner.hover()
+		corner.click()
+		let pasteboard = NSPasteboard(name: NSPasteboard.Name(try XCTUnwrap(copies)))
+		XCTAssertTrue(
+			poll(timeout: 5) { pasteboard.string(forType: .string) == "echo 'copied  as written'" },
+			"A click on the block's copy button copies exactly its text, not \(pasteboard.string(forType: .string) ?? "nothing") (clicked \(corner.screenPoint) in \(small.frame))")
+		XCTAssertEqual(settledTop(of: small), smallTop, accuracy: 1, "The click must not scroll the transcript")
 
 		// The fake agent answers `history:240` with 240 replies, "History turn 0" to "History turn 239": past the chat's
 		// 200-row tail, in one turn rather than hundreds of typed prompts.
@@ -129,6 +150,11 @@ final class NativeTranscriptUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		wheelTrace = scratch.appending(path: "wheel-trace.log")
 		app.launchEnvironment["DEVORA_WHEEL_TRACE"] = wheelTrace?.path
+		let copies = "devora-uitest-\(UUID().uuidString)"
+		self.copies = copies
+		app.launchEnvironment["DEVORA_TEST_PASTEBOARD"] = copies
+		// A named pasteboard lives in the system until it is released.
+		addTeardownBlock { NSPasteboard(name: NSPasteboard.Name(copies)).releaseGlobally() }
 		app.setPermissionClickDelay(seconds: permissionClickDelay)
 		app.launch()
 		addTeardownBlock { @MainActor in

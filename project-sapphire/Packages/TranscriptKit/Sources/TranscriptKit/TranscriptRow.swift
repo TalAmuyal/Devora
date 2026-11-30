@@ -121,6 +121,7 @@ struct TranscriptRow: View {
 	var toggle: () -> Void = {}
 	@Environment(\.transcriptTheme) private var theme
 	@Environment(\.colorScheme) private var scheme
+	@Environment(\.codeCopy) private var copy
 
 	static let margin: CGFloat = 16
 	/// The room a reply leaves on its right, so that the user's bubbles stand out from it.
@@ -136,10 +137,7 @@ struct TranscriptRow: View {
 			.environment(\.openURL, OpenURLAction { Self.opensLink($0) ? .systemAction : .discarded })
 			.environment(\.diagrams, model.diagrams)
 			.contextMenu {
-				Button("Copy") {
-					NSPasteboard.general.clearContents()
-					NSPasteboard.general.setString(model.source, forType: .string)
-				}
+				Button("Copy") { copy.copy(model.source) }
 			}
 			// One element per row, in reading order: its kind, then its text (ADR-014's accessibility).
 			.accessibilityElement(children: .ignore)
@@ -151,6 +149,10 @@ struct TranscriptRow: View {
 				if model.collapsible { Button(model.expanded ? "Collapse" : "Expand", action: toggle) }
 				ForEach(Array(links.enumerated()), id: \.offset) { _, link in
 					Button("Open \(link.text)") { NSWorkspace.shared.open(link.url) }
+				}
+				// The row is one element, so its code blocks' buttons aren't reachable here: the same copy, as actions.
+				ForEach(Array((model.document?.codeBlocks ?? []).enumerated()), id: \.offset) { index, code in
+					Button("Copy code block \(index + 1)") { copy.copy(code) }
 				}
 			}
 	}
