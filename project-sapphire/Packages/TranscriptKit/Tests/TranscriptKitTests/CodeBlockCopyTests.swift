@@ -127,7 +127,8 @@ struct CodeBlockCopyTests {
 }
 
 /// The button's hover and state in a real view tree, offscreen. The pointer is where the tests say (one global seam),
-/// so the suite runs one test at a time.
+/// so the suite runs one test at a time, and each test gives the pointer back. A suite running beside it reads the seam
+/// only through blocks of its own, whose hover it doesn't look at.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct CodeBlockHoverTests {
@@ -159,6 +160,13 @@ struct CodeBlockHoverTests {
 		@MainActor
 		func rest(over sensor: PointerSensorView) {
 			pointer = sensor.convert(NSPoint(x: sensor.bounds.midX, y: sensor.bounds.midY), to: nil)
+		}
+
+		/// Closes the window and gives the pointer back to the system, for the suites that run after.
+		@MainActor
+		func close() {
+			window.close()
+			PointerSensorView.pointer = PointerSensorView.systemPointer
 		}
 
 		@MainActor
@@ -204,7 +212,7 @@ struct CodeBlockHoverTests {
 
 	@Test func thePointerOverABlockShowsItsButtonAndOnlyThatBlocks() async throws {
 		let shown = try await shown(["```\nfirst\n```", "```\nsecond\n```"])
-		defer { shown.window.close() }
+		defer { shown.close() }
 		let sensors = shown.sensors
 		#expect(shown.controls.allSatisfy { !$0.shown })
 		shown.rest(over: sensors[0])
@@ -219,7 +227,7 @@ struct CodeBlockHoverTests {
 	/// The pointer doesn't move, so nothing would tell SwiftUI's own hover: the transcript's scroll does.
 	@Test func aBlockScrolledAwayUnderAStillPointerHidesItsButtonAndOneScrolledUnderItShowsIt() async throws {
 		let shown = try await shown(["```\nfirst\n```", filler, "```\nlast\n```"])
-		defer { shown.window.close() }
+		defer { shown.close() }
 		let sensors = shown.sensors
 		shown.scroll(to: 0)
 		shown.rest(over: sensors[0])
@@ -240,7 +248,7 @@ struct CodeBlockHoverTests {
 	/// A row the table takes away for reuse leaves the window: its block's button doesn't stay showing.
 	@Test func aBlockTakenOutOfTheWindowIsNoLongerUnderThePointer() async throws {
 		let shown = try await shown(["```\nonly\n```"])
-		defer { shown.window.close() }
+		defer { shown.close() }
 		let sensor = shown.sensors[0]
 		shown.rest(over: sensor)
 		sensor.refresh()

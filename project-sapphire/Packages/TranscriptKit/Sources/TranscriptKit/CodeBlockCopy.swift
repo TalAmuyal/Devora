@@ -103,8 +103,10 @@ struct PointerSensor: NSViewRepresentable {
 }
 
 final class PointerSensorView: NSView {
-	/// Where the pointer is, in the window's coordinates; a test says where.
-	static var pointer: @MainActor (NSWindow) -> NSPoint = { $0.mouseLocationOutsideOfEventStream }
+	/// Where the pointer really is, in the window's coordinates.
+	static let systemPointer: @MainActor (NSWindow) -> NSPoint = { $0.mouseLocationOutsideOfEventStream }
+	/// Where the pointer is taken to be: a test says where, and puts `systemPointer` back when it's done.
+	static var pointer = systemPointer
 
 	var changed: @MainActor (Bool) -> Void = { _ in }
 	private(set) var inside = false

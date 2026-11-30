@@ -16,8 +16,10 @@ final class NativeTranscriptUITests: XCTestCase {
 
 		// A code block's copy button shows while the pointer is over the block, and a click copies the block's text. The
 		// row is one accessibility element, so the button has none of its own: it is at the block's top-right corner, which
-		// is the row element's right edge, under the row's first line (the button's middle is 15 pt in and 37 down). The
-		// app copies to a pasteboard of this test's own, never the clipboard of whoever's Mac this runs on.
+		// is the row element's right edge, under the row's first line. The button's middle is 15 pt in and 37 down: change
+		// these with the reply's layout (`TranscriptRow`'s line and spacing above the block) and the button's own size and
+		// padding (`CodeBlockCopyButton`). The app copies to a pasteboard of this test's own, never the clipboard of whoever's
+		// Mac this runs on.
 		send("small-code", from: editor, in: app)
 		let small = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Small code:")).firstMatch
 		XCTAssertTrue(small.waitForExistence(timeout: 10), "The small code block must be in the transcript")
@@ -148,8 +150,11 @@ final class NativeTranscriptUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		wheelTrace = scratch.appending(path: "wheel-trace.log")
 		app.launchEnvironment["DEVORA_WHEEL_TRACE"] = wheelTrace?.path
-		copies = "devora-uitest-\(UUID().uuidString)"
+		let copies = "devora-uitest-\(UUID().uuidString)"
+		self.copies = copies
 		app.launchEnvironment["DEVORA_TEST_PASTEBOARD"] = copies
+		// A named pasteboard lives in the system until it is released.
+		addTeardownBlock { NSPasteboard(name: NSPasteboard.Name(copies)).releaseGlobally() }
 		app.setPermissionClickDelay(seconds: permissionClickDelay)
 		app.launch()
 		addTeardownBlock { @MainActor in
