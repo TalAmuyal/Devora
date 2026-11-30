@@ -48,8 +48,8 @@ Claude Code loads a nested `CLAUDE.md` only when it works with files in that dir
 - In a `CLAUDE.md` at a subsystem's directory root, when it spans several files of that subsystem (e.g. `project-ember/src/ui/layers/CLAUDE.md`).
 - In a project's `CLAUDE.md`, only when anyone working in that project needs it: its layout, how to build and test it, its cross-cutting rules, and one line pointing to each subsystem's own file.
 
-Aim for about 100 lines per file; one that outgrows that should split by subsystem.
-The change that alters behavior updates the nearest `CLAUDE.md`.
+Aim for about 10 KB per file; one that outgrows that should split by subsystem, each part at its subsystem's directory root.
+The change that alters behavior updates the nearest `CLAUDE.md`, and replaces what described the old behavior there: it doesn't add a paragraph beside it.
 Don't tell an agent to go and read a specific `CLAUDE.md`: if that seems needed, the knowledge is in the wrong place.
 
 ## Architecture Decision Records
