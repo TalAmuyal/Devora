@@ -55,6 +55,23 @@ struct MarkdownDocument: Equatable {
 		return found
 	}
 
+	/// Every fenced code block's text, in reading order, lists and quotes included: what each block's copy button copies.
+	var codeBlocks: [String] {
+		var found: [String] = []
+		func walk(_ blocks: [MarkdownBlock]) {
+			for block in blocks {
+				switch block {
+				case .code(_, let text): found.append(text)
+				case .list(_, let items): items.forEach(walk)
+				case .quote(let inner): walk(inner)
+				case .heading, .paragraph, .table, .thematicBreak: break
+				}
+			}
+		}
+		walk(blocks)
+		return found
+	}
+
 	private static func blocks(_ children: MarkupChildren) -> [MarkdownBlock] {
 		children.map { block($0) }
 	}
