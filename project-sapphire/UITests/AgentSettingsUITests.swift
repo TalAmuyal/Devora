@@ -44,10 +44,9 @@ final class AgentSettingsUITests: XCTestCase {
 		let save = app.buttons["agent-save-role"]
 		app.scrollSettingsDetail(to: save)
 		save.click()
-		let savedRole = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+		waitUntil("Save writes multiline text verbatim", timeout: 10) {
 			(try? self.agentConfig(profileConfig)["role"] as? String) == expected
-		}, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [savedRole], timeout: 10), .completed, "Save writes multiline text verbatim")
+		}
 
 		let templateMode = app.descendants(matching: .any)["agent-mode-template-file"].firstMatch
 		app.scrollSettingsDetail(to: templateMode)
@@ -74,16 +73,14 @@ final class AgentSettingsUITests: XCTestCase {
 		}
 		picker.buttons["Choose Template"].click()
 		XCTAssertTrue(picker.waitForNonExistence(timeout: 5), "Choosing the ready file closes the picker")
-		let selected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+		waitUntil("The chosen path becomes an unsaved draft", timeout: 5) {
 			app.textFields["agent-input-template-file"].value as? String == template.path
-		}, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, "The chosen path becomes an unsaved draft")
+		}
 		XCTAssertNil(try agentConfig(profileConfig)["template-file"])
 		app.buttons["agent-save-template-file"].click()
-		let savedPath = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+		waitUntil("Save writes the chosen template path", timeout: 10) {
 			(try? self.agentConfig(profileConfig)["template-file"] as? String) == template.path
-		}, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [savedPath], timeout: 10), .completed)
+		}
 	}
 
 	private func agentConfig(_ file: URL) throws -> [String: Any] {

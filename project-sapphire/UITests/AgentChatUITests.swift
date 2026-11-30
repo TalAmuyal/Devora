@@ -40,30 +40,26 @@ final class AgentChatUITests: XCTestCase {
 		editor.typeKey(.return, modifierFlags: [])
 		editor.typeKey(.return, modifierFlags: .shift)
 		XCTAssertEqual(editor.value as? String, "first\n\n")
-		let ready = NSPredicate { _, _ in app.buttons["Send"].isEnabled }
+		let send = app.buttons["Send"]
 		// The editor is usable while the agent's CLI is still starting.
-		let started = XCTNSPredicateExpectation(predicate: ready, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 15), .completed,
-			"The agent must be ready to send the first draft. \(app.debugDescription)")
+		waitUntil("The agent must be ready to send the first draft. \(app.debugDescription)", timeout: 15) { send.isEnabled }
 		editor.typeKey(.return, modifierFlags: .command)
-		let cleared = NSPredicate(format: "value == %@", "")
-		expectation(for: cleared, evaluatedWith: editor)
-		waitForExpectations(timeout: 10)
+		waitUntil("Sending clears the editor", timeout: 10) { editor.value as? String == "" }
 		editor.typeText("permission")
 		// Draft acknowledgement can arrive before the preceding turn finishes.
-		let finished = XCTNSPredicateExpectation(predicate: ready, object: nil)
-		XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 15), .completed,
-			"The preceding turn must finish before the permission prompt is sent. \(app.debugDescription)")
+		waitUntil("The preceding turn must finish before the permission prompt is sent. \(app.debugDescription)", timeout: 15) {
+			send.isEnabled
+		}
 		let context = app.descendants(matching: .any)["agent-context"]
 		// The value holds "<used> / <window> tokens" once the finished turn has reported both.
-		expectation(for: NSPredicate(format: "value CONTAINS %@", " / "), evaluatedWith: context)
-		waitForExpectations(timeout: 10)
+		waitUntil("The context shows the finished turn's usage and window", timeout: 10) {
+			(context.value as? String)?.contains(" / ") == true
+		}
 		capture(app, "Agent chat with a known context")
 		let window = app.windows.firstMatch
 		let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
 		corner.click(forDuration: 0.1, thenDragTo: corner.withOffset(CGVector(dx: -2000, dy: 0)))
 		XCTAssertLessThan(window.frame.width, 1000, "Dragging the corner must shrink the window to its minimum width")
-		let send = app.buttons["Send"]
 		XCTAssertTrue(send.isHittable, "Send must stay visible in the narrowest chat")
 		XCTAssertLessThanOrEqual(send.frame.maxX, window.frame.maxX, "Send must stay inside the narrowest chat")
 		capture(app, "Agent chat at its narrowest")
