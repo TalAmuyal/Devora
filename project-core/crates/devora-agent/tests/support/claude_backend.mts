@@ -9,6 +9,9 @@ const peer = server as any;
 const originalInteraction = structuredClone(peer.cassette.interactions[0]);
 let inputTokens: number | undefined;
 let toolCommand: string | undefined;
+// Any tool the main turn calls first, and the one a subagent calls in place of its shell command: a tool Devora serves.
+let tool: { name: string; input: object } | undefined;
+let subagentTool: { name: string; input: object } | undefined;
 let toolBackground = false;
 let errorAt: number | undefined;
 let holdStream = false;
@@ -103,6 +106,7 @@ function reset() {
   peer.interactionIndex = 0;
   const interactions = [
     ...(toolCommand === undefined ? [] : [toolInteraction(toolCommand)]),
+    ...(tool === undefined ? [] : [toolUse(tool.name, tool.input)]),
     ...(agentPrompt === undefined ? [] : [interaction(), toolUse('Agent', {
       description: 'a CI wait', prompt: agentPrompt, subagent_type: 'general-purpose', run_in_background: agentBackground,
     })]),
@@ -137,10 +141,13 @@ const route = (request: any, response: any) => {
     const users = body.messages.filter((message: any) => message.role === 'user');
     const first = userText(users[0]);
     const last = userText(users[users.length - 1]);
-    if (agentPrompt !== undefined && subagentCommand !== undefined && first.includes(agentPrompt)) {
+    if (agentPrompt !== undefined && (subagentCommand !== undefined || subagentTool !== undefined) && first.includes(agentPrompt)) {
+      const called = subagentTool === undefined
+        ? toolUse('Bash', { command: subagentCommand, description: 'the CI wait' }, subagentInputTokens ?? inputTokens)
+        : toolUse(subagentTool.name, subagentTool.input, subagentInputTokens ?? inputTokens);
       send(response, last.includes('tool_result')
         ? interaction(subagentInputTokens ?? inputTokens).response.sse_events
-        : toolUse('Bash', { command: subagentCommand, description: 'the CI wait' }, subagentInputTokens ?? inputTokens).response.sse_events);
+        : called.response.sse_events);
       return;
     }
     if (notificationTool !== undefined && last.includes('<task-notification>')) {
@@ -215,6 +222,8 @@ for await (const line of lines) {
     inputTokens = command.inputTokens;
     toolCommand = command.toolCommand;
     toolBackground = command.toolBackground ?? false;
+    tool = command.tool;
+    subagentTool = command.subagentTool;
     errorAt = command.errorAt;
     holdStream = command.holdStream ?? false;
     agentPrompt = command.agentPrompt;

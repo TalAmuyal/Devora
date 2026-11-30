@@ -460,6 +460,7 @@ dependencies = [
  "devora-platform",
  "devora-workspace",
  "fs2",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

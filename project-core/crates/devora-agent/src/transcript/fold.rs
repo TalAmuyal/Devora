@@ -397,6 +397,12 @@ impl Transcript {
                 "Agent paused",
                 json!({"graceful":info.graceful}),
             )],
+            // A call of one of Devora's own tools shows as its tool row.
+            SessionEvent::McpRequested { server_name, .. }
+                if server_name == crate::session::tools::SERVER =>
+            {
+                vec![]
+            }
             SessionEvent::McpRequested {
                 request_id,
                 server_name,

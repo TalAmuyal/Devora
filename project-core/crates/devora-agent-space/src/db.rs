@@ -1,5 +1,6 @@
 use crate::notifications::{Notification, Queued};
 use crate::restart_notice::RestartNotice;
+use crate::subscriptions::{Asked, State, Subscription};
 use crate::{CreationForm, Identity};
 use devora_agent::session::{CliProcess, Resume};
 use devora_agent::transcript::{Delivery, TranscriptChange, TranscriptContent, TranscriptItem};
@@ -69,7 +70,18 @@ CREATE TABLE notifications (
  resent INTEGER NOT NULL DEFAULT 0 CHECK(resent IN (0,1))
 );
 ";
-const VERSION: u32 = 8;
+// Version 9: the agent's subscriptions (`crate::subscriptions`): what each watches, and how its runs go.
+const SUBSCRIPTIONS_SCHEMA: &str = "
+CREATE TABLE subscriptions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ subject TEXT NOT NULL,
+ source TEXT NOT NULL,
+ once INTEGER NOT NULL CHECK(once IN (0,1)),
+ created_at INTEGER NOT NULL,
+ state TEXT NOT NULL
+);
+";
+const VERSION: u32 = 9;
 
 pub(crate) fn storage(error: impl std::fmt::Display) -> String {
     format!("agent space storage: {error}")
@@ -99,6 +111,7 @@ impl Db {
         tx.execute_batch(CREATED_AT_SCHEMA).map_err(storage)?;
         tx.execute_batch(COMMAND_SCHEMA).map_err(storage)?;
         tx.execute_batch(NOTIFICATIONS_SCHEMA).map_err(storage)?;
+        tx.execute_batch(SUBSCRIPTIONS_SCHEMA).map_err(storage)?;
         tx.pragma_update(None, "user_version", VERSION)
             .map_err(storage)?;
         tx.execute(
@@ -184,6 +197,9 @@ impl Db {
         }
         if version < 8 {
             tx.execute_batch(NOTIFICATIONS_SCHEMA).map_err(storage)?;
+        }
+        if version < 9 {
+            tx.execute_batch(SUBSCRIPTIONS_SCHEMA).map_err(storage)?;
         }
         tx.pragma_update(None, "user_version", VERSION)
             .map_err(storage)?;
@@ -476,6 +492,78 @@ impl Db {
             .execute(
                 "UPDATE space SET restart_notice=NULL WHERE id=0 AND json_extract(restart_notice,'$.attempt')=?1",
                 [attempt],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Stores what the agent subscribed to, and returns it with its number.
+    pub fn add_subscription(&mut self, asked: &Asked) -> Result<Subscription, String> {
+        self.conn
+            .execute(
+                "INSERT INTO subscriptions(subject,source,once,created_at,state) VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    asked.subject,
+                    serde_json::to_string(&asked.source).map_err(storage)?,
+                    asked.once,
+                    now_ms()?,
+                    serde_json::to_string(&State::default()).map_err(storage)?,
+                ],
+            )
+            .map_err(storage)?;
+        Ok(Subscription {
+            id: self.conn.last_insert_rowid(),
+            subject: asked.subject.clone(),
+            source: asked.source.clone(),
+            once: asked.once,
+            state: State::default(),
+        })
+    }
+
+    /// The agent's subscriptions, oldest first.
+    pub fn subscriptions(&self) -> Result<Vec<Subscription>, String> {
+        let mut query = self
+            .conn
+            .prepare("SELECT id,subject,source,once,state FROM subscriptions ORDER BY id")
+            .map_err(storage)?;
+        let rows = query
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(storage)?;
+        rows.map(|row| {
+            let (id, subject, source, once, state) = row.map_err(storage)?;
+            Ok(Subscription {
+                id,
+                subject,
+                source: serde_json::from_str(&source).map_err(storage)?,
+                once,
+                state: serde_json::from_str(&state).map_err(storage)?,
+            })
+        })
+        .collect()
+    }
+
+    /// Ends a subscription; false when the agent has none by that number.
+    pub fn remove_subscription(&mut self, id: i64) -> Result<bool, String> {
+        self.conn
+            .execute("DELETE FROM subscriptions WHERE id=?1", [id])
+            .map(|removed| removed > 0)
+            .map_err(storage)
+    }
+
+    /// Records how a subscription's runs go.
+    pub fn set_subscription_state(&mut self, id: i64, state: &State) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE subscriptions SET state=?1 WHERE id=?2",
+                params![serde_json::to_string(state).map_err(storage)?, id],
             )
             .map_err(storage)?;
         Ok(())
@@ -894,7 +982,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -957,7 +1045,9 @@ mod tests {
         let session = uuid::Uuid::new_v4().to_string();
         let db = created(&path);
         db.conn
-            .execute_batch("DROP TABLE notifications; PRAGMA user_version = 7;")
+            .execute_batch(
+                "DROP TABLE subscriptions; DROP TABLE notifications; PRAGMA user_version = 7;",
+            )
             .unwrap();
         drop(db);
         let mut db = Db::open(&path, false).unwrap();

@@ -1,8 +1,11 @@
 use crate::compaction::{Compaction, Context, Next, Progress, COMPACTION_FAILED};
 use crate::notifications::{Batch, Countdown, Notification};
 use crate::restart_notice::{AppRun, RestartNotice, StoppedTask};
+use crate::sources::{Report, Sources, WallClock};
+use crate::subscriptions::{self, Asked};
 use crate::Space;
 use devora_agent::protocol::{BackgroundTask, CommandState, KnownMessage, Message, System};
+use devora_agent::session::tools::Call;
 use devora_agent::session::{
     saved_model, saved_turn, PermissionAnswer, Resume, Session, SessionEvent, SessionHandle,
     SessionOptions, StopInfo, UsageSource,
@@ -462,6 +465,12 @@ pub(crate) async fn start(
     })
     .await
     .map_err(|e| e.to_string())??;
+    // The agent's subscriptions run where its CLI does, with what it was launched with.
+    let (sources, reports) = Sources::new(
+        space.path.clone(),
+        options.environment.clone(),
+        Arc::new(WallClock),
+    );
     let started =
         match crate::check_command_version(&options, space.command(), &space.profile).await {
             Ok(()) => Session::launch(options, log.clone()).await,
@@ -510,6 +519,8 @@ pub(crate) async fn start(
             globally_paused,
             &launch_model,
             quiet,
+            sources,
+            reports,
             &log,
         )
         .await;
@@ -863,6 +874,8 @@ async fn pump(
     globally_paused: GlobalPauseCheck,
     launch_model: &str,
     quiet: std::time::Duration,
+    mut sources: Sources,
+    mut reports: mpsc::UnboundedReceiver<Report>,
     log: &Arc<Log>,
 ) -> Result<Option<StopInfo>, String> {
     // A stop's steps are logged, so one that never finishes names the step it's in.
@@ -911,10 +924,17 @@ async fn pump(
     }
     // The batch of notifications out, until its turn ends: the turn's ID, and its row.
     let mut batch_turn: Option<(String, u64)> = None;
+    // The agent's subscriptions run while it does: not for one held at its launch, which stops below.
+    if !globally_paused() {
+        for subscription in space.db.subscriptions()? {
+            sources.start(subscription);
+        }
+    }
     loop {
         if turn_running.is_none() && !stopping && (pause_after_turn.is_some() || globally_paused())
         {
             stopping = true;
+            sources.stop_all();
             stop_log.info(&format!(
                 "pausing ({}), with {} background tasks to stop first",
                 if pause_after_turn.is_some() {
@@ -1066,6 +1086,14 @@ async fn pump(
                 if chosen.awaiting_reply && untold.is_none() && is_reply(&event) {
                     chosen.awaiting_reply = false;
                     let _ = events.send(SpaceEvent::ChosenModel(chosen.clone()));
+                }
+                // A call of one of Devora's tools, which this actor answers: they act on the agent's subscriptions.
+                if let SessionEvent::McpRequested { request_id, server_name, message } = &event {
+                    if let Some(call) = Call::read(server_name, message) {
+                        let answer = call.answer(called(space, &mut sources, &call, stopping));
+                        let (runtime, request_id) = (session.handle(), request_id.clone());
+                        tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
+                    }
                 }
                 if let SessionEvent::Message(Message::Known(KnownMessage::System(System::BackgroundTasksChanged { tasks, .. }))) = &event {
                     background = tasks.clone();
@@ -1310,6 +1338,18 @@ async fn pump(
                     None => {}
                 }
             }
+            // What a subscription's task found, or how its runs go (`crate::sources`).
+            Some(report) = reports.recv() => match report {
+                Report::Event(event) => {
+                    space.db.queue_notification(&event)?;
+                    countdown.event(tokio::time::Instant::now());
+                }
+                Report::State(id, state) => space.db.set_subscription_state(id, &state)?,
+                Report::Ended(id) => {
+                    space.db.remove_subscription(id)?;
+                    sources.stop(id);
+                }
+            },
             _ = tokio::time::sleep_until(countdown.due().unwrap_or_else(tokio::time::Instant::now)), if deliverable => {
                 countdown.sent();
                 if let Some(batch) = Batch::of(space.db.queued_notifications()?) {
@@ -1325,6 +1365,47 @@ async fn pump(
                 }
             }
         }
+    }
+}
+
+/// Does what a call of one of Devora's tools asks (`crate::subscriptions`), and returns what the agent is told, or why
+/// it was refused. A subscription made while the agent is `stopping` is stored, and starts with its next launch.
+fn called(
+    space: &mut Space,
+    sources: &mut Sources,
+    call: &Call,
+    stopping: bool,
+) -> Result<String, String> {
+    match call.tool.as_str() {
+        "subscribe" => {
+            let asked = Asked::read(&call.arguments, sources.now())?;
+            if space.db.subscriptions()?.len() >= subscriptions::LIMIT {
+                return Err(format!(
+                    "You have {} subscriptions, the most Devora keeps for one agent. End one with `unsubscribe` first.",
+                    subscriptions::LIMIT
+                ));
+            }
+            let subscription = space.db.add_subscription(&asked)?;
+            let confirmed = asked.confirmed(subscription.id);
+            if !stopping {
+                sources.start(subscription);
+            }
+            Ok(confirmed)
+        }
+        "list" => Ok(subscriptions::listed(&space.db.subscriptions()?)),
+        "unsubscribe" => {
+            let id = call.arguments["id"]
+                .as_i64()
+                .ok_or("unsubscribe needs the subscription's `id`, its number in `list`")?;
+            if !space.db.remove_subscription(id)? {
+                return Err(format!(
+                    "You have no subscription #{id}; `list` shows the ones you have."
+                ));
+            }
+            sources.stop(id);
+            Ok(format!("Subscription #{id} ended."))
+        }
+        other => Err(format!("Devora has no tool named {other}.")),
     }
 }
 

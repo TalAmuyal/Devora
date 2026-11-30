@@ -270,3 +270,10 @@ Then('the agent was sent {int} batch(es) of notifications', async function (this
   await this.bridge.waitFor(`${count} batches sent`, async () => notificationBatches(this).length, sent => sent >= count);
   assert.equal(notificationBatches(this).length, count);
 });
+// The fake CLI calls Devora's `subscribe` tool as an agent would (`fake_cli.py`'s `devora-tool:`); the command runs
+// once per launch here, since its wait is an hour.
+When('the agent subscribes to the command {string} about {string}', async function (this: SapphireWorld, command: string, subject: string) {
+  await this.bridge.chatAction('draft', `devora-tool:subscribe ${JSON.stringify({ subject, command, every_seconds: 3600 })}`);
+  await this.bridge.waitFor('the agent ready to send', () => this.bridge.agentChat(), s => s.canSend);
+  await this.bridge.chatAction('send');
+});

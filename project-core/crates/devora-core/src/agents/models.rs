@@ -365,6 +365,7 @@ mod tests {
                 ("DEVORA_FAKE_PROBE_STALL".into(), "1".into()),
             ]),
             resume: None,
+            tools: vec![],
         }
     }
 

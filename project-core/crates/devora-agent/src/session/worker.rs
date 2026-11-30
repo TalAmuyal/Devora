@@ -1,6 +1,7 @@
 use super::tree::{stop_tree, CliProcess};
 use super::{
-    judging, Command, PermissionAnswer, Reply, SessionEvent, SessionOptions, StopInfo, UsageSource,
+    judging, tools, Command, PermissionAnswer, Reply, SessionEvent, SessionOptions, StopInfo,
+    UsageSource,
 };
 use crate::protocol::*;
 use devora_app::log::{Level, Log};
@@ -352,7 +353,12 @@ pub(super) async fn run(
                     extra: Map::new(),
                 }],
             )])),
-            extra: Map::new(),
+            // The server of Devora's own tools, which the CLI then reaches over `mcp_message`.
+            extra: if worker.options.tools.is_empty() {
+                Map::new()
+            } else {
+                Map::from_iter([("sdkMcpServers".into(), json!([tools::SERVER]))])
+            },
         };
         let result = match worker.control(&mut process, initialize, None).await {
             Ok(()) => worker.serve(&mut process, &mut commands, resume).await,
@@ -855,6 +861,18 @@ impl Worker {
                     input,
                     tool_use_id,
                     ..
+                } if callback_id == CALLBACK && tools::judge(input).is_some() => {
+                    // Devora's own tools are its to allow or refuse, not Judgess's to judge.
+                    let output = tools::judge(input).expect("checked");
+                    process
+                        .send(Message::success(request_id.clone(), output))
+                        .await?;
+                }
+                ControlRequest::HookCallback {
+                    callback_id,
+                    input,
+                    tool_use_id,
+                    ..
                 } if callback_id == CALLBACK => {
                     let (verdict, output) = judging::judge(input);
                     let tool_use_id = match tool_use_id {
@@ -875,6 +893,25 @@ impl Worker {
                         request_id: request_id.clone(),
                         question: question.clone(),
                     });
+                }
+                ControlRequest::McpMessage {
+                    server_name,
+                    message,
+                    ..
+                } if server_name == tools::SERVER
+                    && tools::answer(message, &self.options.tools).is_some() =>
+                {
+                    let answer = tools::answer(message, &self.options.tools).expect("checked");
+                    // The CLI greets the server unasked, right after it starts: a pause may have closed its input
+                    // by then, and it is exiting anyway.
+                    if process.stdin.is_some() {
+                        process
+                            .send(Message::success(
+                                request_id.clone(),
+                                json!({"mcp_response": answer}),
+                            ))
+                            .await?;
+                    }
                 }
                 ControlRequest::McpMessage {
                     server_name,

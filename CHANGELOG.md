@@ -20,6 +20,7 @@ Types of changes:
 
 ### Added
 
+- Agents in Devora Sapphire can subscribe to notifications themselves, through tools Devora now serves them: a command Devora runs for the agent (each line it prints is a notification, so a watcher script plugs in as it is), a timer, and one-off subscriptions that end with the first success; subscriptions outlast restarts, run only while the agent runs, and ask no permission (see the User Guide)
 - The groundwork for agent notifications in Devora Sapphire: Devora can queue events for an agent and deliver them itself, as one prompt per batch, once the agent is idle (never mid-turn, and not while it is paused or held), shown in its chat as a row of their own; nothing sends an agent notifications yet
 - Code blocks in Devora Sapphire's agent chat have a copy button: it shows at the block's top-right corner while the pointer is over the block, copies exactly the block's text, and is a checkmark for a moment after; with VoiceOver, each code block is a "Copy code block" action of its row
 - Devora Sapphire's Settings Hub has a **Models** card, on User Defaults and on each profile, to describe the model IDs Devora doesn't know (`claude.models`) without editing the config by hand: a table of the described models with where each is written, and a sheet to add or edit one, which refuses an entry Devora couldn't read back and suggests the IDs Claude Code lists

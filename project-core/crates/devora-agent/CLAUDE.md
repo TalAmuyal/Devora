@@ -11,6 +11,10 @@ A forced stop, after the stop's grace, stops the CLI's whole process tree (`stop
 `stop_tree` freezes the tree first (`SIGSTOP`, walking parent links until no new process turns up), then kills everything it collected, even when the walk fails part way. Its known limit: a descendant already reparented to launchd (or init) isn't found.
 `StopInfo` reports whether a stop was graceful (the CLI exited by itself within the grace, whatever its exit code: it exits 1 after an interrupted turn) and whether it interrupted a turn.
 
+## Devora's own tools
+
+Devora serves a few tools of its own to an agent from its process (ADR-009's amendment; `session/tools.rs`, whose comment says how): a session whose options carry `tools` declares one server, "devora", at launch (`--mcp-config`) and in `initialize` (`sdkMcpServers`), and the CLI then asks it over `mcp_message`. The worker answers the handshake and the tool list itself; a call (`tools/call`) goes to the session's owner as `SessionEvent::McpRequested`, read with `tools::Call::read` and answered through `SessionHandle::answer_mcp` with `Call::answer`. A server that isn't Devora's still reaches the owner whole. The hook answers for these tools before Judgess: it allows the main agent's call (without that, auto mode refuses it) and denies one whose input carries `agent_id`, a sub-agent's, since the CLI lists the tools to sub-agents and can't be told not to. The CLI reads a hook answer strictly: one with a null reason counts as no answer at all, which the pinned-CLI suite catches and the fake CLI doesn't. The CLI greets the server unasked right after it starts, also after a crash's restart, so that answer is skipped once a pause has closed the CLI's input.
+
 ## Background work
 
 The CLI lists the agent's background tasks (background shells, `local_bash`, and subagents, `local_agent`) whenever the list changes (`System::BackgroundTasksChanged`), and `SessionHandle::stop_task` ends one through the CLI: its processes stop, with no model turn for a shell, while a stopped subagent makes the CLI run a notification turn of its own. The pinned-CLI suite asserts both, and that the interrupted turn runs no tool.

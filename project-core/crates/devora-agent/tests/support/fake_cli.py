@@ -174,6 +174,9 @@ def question():
         "permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"custom-tool"}],
             "behavior":"allow","destination":"localSettings"}]}})
 
+# A call of one of Devora's own tools under way (the `devora-tool:` prompts): what is called, and whether the hook
+# has been asked ("hook") or the server has ("call").
+tool_call = None
 ignore_interrupt = False
 visual_tool = False
 reply_after_answer = False
@@ -234,6 +237,12 @@ for line in sys.stdin:
             if extra_models.exists():
                 response["response"]["response"]["models"] += json.loads(extra_models.read_text())
             emit(response)
+            # As the CLI does with a server its host declares (`sdkMcpServers`): it greets it and asks for its tools.
+            for server in request.get("sdkMcpServers", []):
+                emit({"type":"control_request","request_id":"devora-hello","request":{"subtype":"mcp_message","server_name":server,
+                    "message":{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}}})
+                emit({"type":"control_request","request_id":"devora-tools","request":{"subtype":"mcp_message","server_name":server,
+                    "message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}})
             if os.environ.get("DEVORA_FAKE_CRASH_UNUSED"):
                 marker = pathlib.Path(os.environ["DEVORA_FAKE_CRASH_UNUSED"])
                 if not marker.exists():
@@ -247,6 +256,30 @@ for line in sys.stdin:
                 unrequested_interrupted_result()
             elif subtype == "interrupt":
                 result(True)
+    elif kind == "control_response" and message["response"].get("request_id") == "devora-tools":
+        # The tools Devora's server lists at the session's start, as the CLI asks for them.
+        listed = message["response"].get("response", {}).get("mcp_response", {}).get("result", {}).get("tools", [])
+        report({"kind":"tools_listed","tools":[tool["name"] for tool in listed]})
+    elif kind == "control_response" and message["response"].get("request_id") == "devora-hello":
+        pass
+    elif kind == "control_response" and tool_call and tool_call["stage"] == "hook":
+        # As the CLI does: the hook allows the call, which then goes to the server, or refuses it, which the agent is told.
+        decided = message["response"].get("response", {}).get("hookSpecificOutput", {})
+        if decided.get("permissionDecision") == "allow":
+            tool_call["stage"] = "call"
+            emit({"type":"control_request","request_id":"devora-call","request":{"subtype":"mcp_message","server_name":"devora",
+                "message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":tool_call["name"],
+                    "arguments":tool_call["arguments"],"_meta":{"claudecode/toolUseId":"tool-devora"}}}}})
+        else:
+            report({"kind":"tool_refused","decision":decided.get("permissionDecision"),"reason":decided.get("permissionDecisionReason")})
+            tool_call = None
+            result()
+    elif kind == "control_response" and tool_call and tool_call["stage"] == "call":
+        answered = message["response"].get("response", {}).get("mcp_response", {}).get("result", {})
+        report({"kind":"tool_answered","tool":tool_call["name"],"is_error":answered.get("isError"),
+            "text":"".join(part.get("text", "") for part in answered.get("content", []))})
+        tool_call = None
+        result()
     elif kind == "control_response":
         if visual_tool:
             emit({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"visual-tool","content":"Visual tool result"}]}})
@@ -376,11 +409,23 @@ for line in sys.stdin:
             emit({"type":"control_request","request_id":"hook","request":{
                 "subtype":"hook_callback","callback_id":"devora-judgess","tool_use_id":"tool-1",
                 "input":{"tool_name":"Bash","tool_input":{"command":text[5:]},"cwd":os.getcwd()}}})
+        elif text.startswith(("devora-tool:", "devora-subagent-tool:")):
+            # The agent calls one of Devora's own tools ("devora-tool:subscribe {…}"), or one of its subagents does:
+            # the hook is asked first, a subagent's call naming the subagent, as the pinned CLI does.
+            prefix, _, call = text.partition(":")
+            name, _, arguments = call.partition(" ")
+            tool_call = {"name":name,"arguments":json.loads(arguments or "{}"),"stage":"hook"}
+            subagent = {"agent_id":"a99573dc5d3ab50f8","agent_type":"general-purpose"} if prefix == "devora-subagent-tool" else {}
+            emit({"type":"control_request","request_id":"devora-hook","request":{
+                "subtype":"hook_callback","callback_id":"devora-judgess","tool_use_id":"tool-devora",
+                "input":{"hook_event_name":"PreToolUse","tool_name":"mcp__devora__" + name,"tool_input":tool_call["arguments"],
+                    "tool_use_id":"tool-devora","cwd":os.getcwd(),"mcp_server":{"name":"devora","source":"sdk"},**subagent}}})
         elif text == "unknown-request":
             emit({"type":"control_request","request_id":"future","request":{"subtype":"future_request"}})
         elif text == "mcp":
+            # A server that isn't Devora's own, whose requests go to the session's owner.
             emit({"type":"control_request","request_id":"mcp","request":{
-                "subtype":"mcp_message","server_name":"devora","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}})
+                "subtype":"mcp_message","server_name":"another","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}})
         elif text.startswith("Devora restarted your session") and os.environ.get("DEVORA_FAKE_NOTICE_UNREQUESTED"):
             # A resume's zero-turn result arriving after the notice was sent, then the notice's turn running on.
             unrequested_result()

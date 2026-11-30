@@ -232,6 +232,15 @@ A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` tha
 
 A code block in the chat shows a copy button at its top-right corner while the pointer is over it; a click copies exactly the block's text, and the button is a checkmark for a moment. With VoiceOver, each code block is an action of its row ("Copy code block 1"). A row's context menu still has Copy, for the whole message as written.
 
+## Agent notifications (Sapphire)
+
+An agent can ask Devora to watch something for it, instead of keeping a background task alive to wait: Devora gives each agent three tools for that, to subscribe, to list its subscriptions and to end one. What a subscription finds reaches the agent as a notification: Devora collects them and sends them to the agent as one prompt once it is idle, shown in the chat as a collapsed row ("3 notifications") that a click opens.
+
+- A **command** subscription runs a shell command in the agent's space; each line it prints is a notification, and when it exits Devora runs it again after a wait. A watcher script that prints what is new and exits fits as it is. It can also end by itself with the first run that succeeds ("tell me when the build passes").
+- A **timer** is one notification at a time the agent names.
+
+Subscriptions are the agent's and outlast restarts, but they work only while the agent runs: pausing an agent, the Global Pause, or closing its tab stops its commands, and what came in meanwhile reaches it when it runs again. A subscribed command runs with your rights and asks no permission, and Judgess doesn't judge it, so ask an agent what it has subscribed to ("list your subscriptions") when in doubt, and tell it to unsubscribe what you don't want. An agent holds at most 20 subscriptions; a command that prints more than 200 notifications in an hour, or fails for more than a day, is stopped and says so.
+
 ## Agent permission questions (Sapphire)
 
 When an agent asks before running something, the question shows as a card in its chat: answer with its buttons, or with ⌘Y (allow), ⌘N (deny) or ⌘⇧Y (always allow).

@@ -11,6 +11,8 @@ mod inputs;
 mod notifications;
 mod restart_notice;
 mod running;
+mod sources;
+mod subscriptions;
 pub mod template;
 pub use compaction::{
     Context, Progress as CompactionProgress, DEFAULT_THRESHOLD as DEFAULT_COMPACT_THRESHOLD,
@@ -595,6 +597,7 @@ impl Space {
             settings: behavior,
             environment: context.environment.clone(),
             resume: Some(self.resume.clone()),
+            tools: subscriptions::tools(),
         })
     }
 
@@ -726,6 +729,7 @@ fn probe_options(
         settings: launch_settings(context, &settings)?,
         environment: context.environment.clone(),
         resume: None,
+        tools: vec![],
     })
 }
 

@@ -160,6 +160,7 @@ impl Fixture {
                 ("PROCESS_ONLY".into(), "transport".into()),
             ]),
             resume: None,
+            tools: vec![],
         }
     }
 
@@ -2259,4 +2260,135 @@ async fn pinned_cli_reports_when_the_agent_gets_a_prompt() {
         while session.next_event().await.is_some() {}
         backend.stop().await;
     }
+}
+
+fn devoras_tool() -> devora_agent::session::tools::Tool {
+    devora_agent::session::tools::Tool {
+        name: "subscribe".into(),
+        description: "Subscribe to events.".into(),
+        input_schema: json!({"type":"object","properties":{"subject":{"type":"string"}},"required":["subject"]}),
+    }
+}
+
+/// Runs one turn, answering a call of Devora's tool: the tools `init` listed, the calls that reached Devora's server,
+/// and every message of the turn as text.
+async fn turn_with_devoras_tool(
+    session: &mut Session,
+    prompt: &str,
+) -> (Vec<String>, Vec<Value>, Vec<String>) {
+    use devora_agent::protocol::System;
+    use devora_agent::session::tools::Call;
+    let handle = session.handle();
+    handle.send_turn(turn_id(), prompt.into()).await.unwrap();
+    let (mut listed, mut calls, mut messages) = (vec![], vec![], vec![]);
+    tokio::time::timeout(Duration::from_secs(45), async {
+        while let Some(event) = session.next_event().await {
+            match &event {
+                SessionEvent::Message(Message::Known(KnownMessage::System(System::Init {
+                    tools,
+                    ..
+                }))) => listed = tools.clone(),
+                SessionEvent::McpRequested {
+                    request_id,
+                    server_name,
+                    message,
+                } => {
+                    let call = Call::read(server_name, message).expect("a call of Devora's tool");
+                    calls.push(json!({"tool": call.tool, "arguments": call.arguments}));
+                    handle
+                        .answer_mcp(request_id.clone(), call.answer(Ok("Subscribed.".into())))
+                        .await
+                        .unwrap();
+                }
+                SessionEvent::Message(Message::Known(KnownMessage::Result(result))) => {
+                    assert!(!result.is_error, "{result:?}");
+                    return;
+                }
+                SessionEvent::Message(message) => messages.push(format!("{message:?}")),
+                SessionEvent::Failed(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+        panic!("CLI ended");
+    })
+    .await
+    .expect("offline CLI deadline");
+    (listed, calls, messages)
+}
+
+// What Devora's own tools rest on (ADR-009's amendment): the CLI takes a tool server that lives in its host, names
+// its tools `mcp__devora__<tool>`, and, once the hook allows a call, sends it to that server, in the mode Devora
+// launches agents in, where nothing else would allow it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_serves_devoras_tools_and_sends_a_call_the_hook_allowed_to_devora() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    let asked = json!({"subject":"PR #7","in_seconds":60});
+    backend
+        .command(
+            json!({"action":"configure","tool":{"name":"mcp__devora__subscribe","input":asked}}),
+        )
+        .await;
+    let mut options = fixture.options(backend.port, Instructions::Append("Tool probe".into()));
+    assert_eq!(options.permission_mode, "auto");
+    options.tools = vec![devoras_tool()];
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    let (listed, calls, messages) = turn_with_devoras_tool(&mut session, "Subscribe.").await;
+    assert!(
+        listed.contains(&"mcp__devora__subscribe".to_owned()),
+        "{listed:?}"
+    );
+    assert_eq!(
+        calls,
+        vec![json!({"tool":"subscribe","arguments":asked})],
+        "{messages:#?}"
+    );
+    session.pause().await.unwrap();
+    backend.stop().await;
+}
+
+// The CLI offers the tools to the agent's subagents too, and marks a subagent's call for the hook (`agent_id`), which
+// is what lets Devora refuse it: the call never reaches Devora's server, and the subagent is told why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_marks_a_subagents_call_of_devoras_tools_which_the_hook_refuses() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    backend
+        .command(json!({"action":"configure","agentPrompt":"SUBAGENT_TOOL","agentBackground":false,
+            "subagentTool":{"name":"mcp__devora__subscribe","input":{"subject":"PR #7","in_seconds":60}}}))
+        .await;
+    let mut options = fixture.options(
+        backend.port,
+        Instructions::Append("Subagent tool probe".into()),
+    );
+    // Auto mode's safety check can't run offline, and refuses the Agent tool without it.
+    options.permission_mode = "default".into();
+    options.settings["permissions"] = json!({"allow":["Agent"]});
+    options.tools = vec![devoras_tool()];
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    turn_with_devoras_tool(&mut session, "Hello.").await;
+    let (_, calls, messages) = turn_with_devoras_tool(&mut session, "Start the subagent.").await;
+    assert!(
+        calls.is_empty(),
+        "a subagent's call reached Devora: {calls:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("mcp__devora__subscribe")
+                && message.contains("parent_tool_use_id")),
+        "the subagent called the tool: {messages:#?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("Only the main agent may use Devora's tools")),
+        "and was told why it was refused: {messages:#?}"
+    );
+    session.pause().await.unwrap();
+    backend.stop().await;
 }

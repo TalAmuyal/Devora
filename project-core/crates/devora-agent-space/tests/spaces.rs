@@ -980,7 +980,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 8);
+    assert_eq!(version(), 9);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1018,7 +1018,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 8);
+    assert_eq!(version(), 9);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert_eq!(reopened.instructions(), "Frozen legacy instructions");
 }
@@ -1889,7 +1889,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -1902,7 +1902,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        8
+        9
     );
 }
 
@@ -4024,4 +4024,294 @@ fn opening_a_space_waits_out_a_holder_that_only_writes_to_it() {
     });
     Space::open(&fixture.profile, "Delta").unwrap();
     writer.join().unwrap();
+}
+
+/// The fake CLI's whole report, in order.
+fn report(fixture: &Fixture) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// Has the agent (or, with `subagent`, one of its subagents) call one of Devora's tools, and returns what came of it:
+/// the fake's `tool_answered` or `tool_refused` entry.
+async fn call_tool(
+    space: &OwnTurns,
+    running: &mut RunningSpace,
+    subagent: bool,
+    tool: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let before = report(&space.fixture).len();
+    let prompt = format!(
+        "{}:{tool} {arguments}",
+        if subagent {
+            "devora-subagent-tool"
+        } else {
+            "devora-tool"
+        }
+    );
+    running.handle().send_turn(prompt).await.unwrap();
+    until(running, "the tool call's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    report(&space.fixture)[before..]
+        .iter()
+        .find(|entry| entry["kind"] == "tool_answered" || entry["kind"] == "tool_refused")
+        .cloned()
+        .expect("the tool call came to something")
+}
+
+/// What a tool said to the agent; it must not have refused.
+async fn tool(
+    space: &OwnTurns,
+    running: &mut RunningSpace,
+    name: &str,
+    arguments: serde_json::Value,
+) -> String {
+    let answered = call_tool(space, running, false, name, arguments).await;
+    assert_eq!(answered["is_error"], false, "{answered}");
+    answered["text"].as_str().unwrap().to_owned()
+}
+
+// Devora serves an agent its tools from its own process. The CLI lists them to the agent's subagents too, so a
+// subagent's call is refused where it is recognized: at the hook.
+#[tokio::test]
+async fn an_agent_is_served_devoras_tools_and_a_subagents_call_is_refused() {
+    let space = OwnTurns::new();
+    let mut running = space.start().await;
+    assert_eq!(
+        tool(&space, &mut running, "list", json!({})).await,
+        "You have no subscriptions."
+    );
+    let entries = report(&space.fixture);
+    let start = entries
+        .iter()
+        .find(|entry| entry["kind"] == "start")
+        .unwrap();
+    let args: Vec<&str> = start["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|arg| arg.as_str())
+        .collect();
+    let declared = args.iter().position(|arg| *arg == "--mcp-config").unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(args[declared + 1]).unwrap(),
+        json!({"mcpServers":{"devora":{"type":"sdk","name":"devora"}}})
+    );
+    let listed = entries
+        .iter()
+        .find(|entry| entry["kind"] == "tools_listed")
+        .unwrap();
+    assert_eq!(listed["tools"], json!(["subscribe", "list", "unsubscribe"]));
+
+    let refused = call_tool(&space, &mut running, true, "list", json!({})).await;
+    assert_eq!(refused["kind"], "tool_refused", "{refused}");
+    assert_eq!(refused["decision"], "deny");
+    assert!(refused["reason"]
+        .as_str()
+        .unwrap()
+        .contains("Only the main agent"));
+    let unknown = call_tool(&space, &mut running, false, "explode", json!({})).await;
+    assert_eq!(unknown["is_error"], true, "{unknown}");
+    running.pause().await.unwrap();
+}
+
+// What a subscribed command prints reaches the agent through its queue, as one batch about the subscription's
+// subject; the agent sees how it runs, and ends it.
+#[tokio::test]
+async fn a_subscribed_commands_lines_reach_the_agent_as_notifications() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 300))
+        .await;
+    let subscribed = tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"PR #7","command":"echo CI passed; echo merged","every_seconds":3600}),
+    )
+    .await;
+    assert!(
+        subscribed.starts_with(
+            "Subscribed (#1). Devora runs `echo CI passed; echo merged` in your space"
+        ),
+        "{subscribed}"
+    );
+    let reported = space.reported_batches(1).await;
+    assert!(
+        batches(&reported)[0].ends_with("PR #7\n- CI passed\n- merged"),
+        "{reported:?}"
+    );
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    let listed = tool(&space, &mut running, "list", json!({})).await;
+    assert!(
+        listed.starts_with(
+            "#1: command `echo CI passed; echo merged`, run again 3600 s after each run; about \"PR #7\"; last run ended "
+        ),
+        "{listed}"
+    );
+    assert_eq!(
+        tool(&space, &mut running, "unsubscribe", json!({"id":1})).await,
+        "Subscription #1 ended."
+    );
+    let again = call_tool(&space, &mut running, false, "unsubscribe", json!({"id":1})).await;
+    assert_eq!(again["is_error"], true, "{again}");
+    let wrong = call_tool(
+        &space,
+        &mut running,
+        false,
+        "subscribe",
+        json!({"subject":"s"}),
+    )
+    .await;
+    assert_eq!(wrong["is_error"], true, "{wrong}");
+    assert!(wrong["text"].as_str().unwrap().contains("exactly one of"));
+    running.pause().await.unwrap();
+}
+
+fn alive(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+// A subscription is the agent's for good, and at work only while the agent runs: a pause stops its command, and
+// the next launch runs it again.
+#[tokio::test]
+async fn a_subscription_outlives_a_pause_and_runs_only_while_its_agent_does() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    // As the watch script does: it reports, then blocks.
+    let command = "echo $$ >> pids; echo tick; sleep 600";
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"Board","command":command}),
+    )
+    .await;
+    let pids = space.fixture.profile.join("agent-spaces/Delta/pids");
+    let runs = || {
+        std::fs::read_to_string(&pids)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    space.reported_batches(1).await;
+    assert_eq!(runs().len(), 1);
+    assert!(alive(&runs()[0]), "the command blocks, as a watcher does");
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while alive(&runs()[0]) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the pause stops the command");
+    assert_eq!(
+        runs().len(),
+        1,
+        "and nothing runs it while the agent is paused"
+    );
+
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    space.reported_batches(2).await;
+    assert_eq!(runs().len(), 2, "the launch runs it again");
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+}
+
+// A timer's time is an absolute one: whether it comes due while the agent runs or while it is paused, the agent
+// hears of it once, and the timer is over.
+#[tokio::test]
+async fn a_timer_that_came_due_during_a_pause_reaches_the_agent_at_its_next_launch() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    let subscribed = tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"Stand-up","in_seconds":2}),
+    )
+    .await;
+    assert!(
+        subscribed.contains("one notification about \"Stand-up\""),
+        "{subscribed}"
+    );
+    running.pause().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    let reported = space.reported_batches(1).await;
+    let sent = batches(&reported);
+    assert_eq!(sent.len(), 1, "{reported:?}");
+    assert!(
+        sent[0].contains("Stand-up\n- The timer you set for "),
+        "{sent:?}"
+    );
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    assert_eq!(
+        tool(&space, &mut running, "list", json!({})).await,
+        "You have no subscriptions."
+    );
+    running.pause().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_holds_a_bounded_number_of_subscriptions() {
+    let space = OwnTurns::new();
+    let mut running = space.start().await;
+    for number in 0..20 {
+        tool(
+            &space,
+            &mut running,
+            "subscribe",
+            json!({"subject":format!("Timer {number}"),"in_seconds":86_400}),
+        )
+        .await;
+    }
+    let refused = call_tool(
+        &space,
+        &mut running,
+        false,
+        "subscribe",
+        json!({"subject":"One too many","in_seconds":86_400}),
+    )
+    .await;
+    assert_eq!(refused["is_error"], true, "{refused}");
+    assert!(refused["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("You have 20 subscriptions, the most Devora keeps for one agent."));
+    running.pause().await.unwrap();
 }
