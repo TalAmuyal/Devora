@@ -1,12 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// What one row draws: its item, the item's Markdown (parsed once per content), whether a thinking or tool row is
-/// expanded, its Mermaid diagrams (nil while it streams, when they show as their source), and its time as of `now` in
+/// What one row draws: its item, the item's Markdown (parsed once per content), the batch of notifications it is (read
+/// once from its detail), whether a row that collapses is expanded, its Mermaid diagrams (nil while it streams, when they show as their source), and its time as of `now` in
 /// `calendar` (none for an item stored before Devora kept the time).
 public struct TranscriptRowModel: Equatable {
 	let item: TranscriptItem
 	let document: MarkdownDocument?
+	let notifications: NotificationsBatch?
 	let expanded: Bool
 	let diagrams: [String: DiagramOutcome]?
 	let time: TranscriptTime?
@@ -17,6 +18,7 @@ public struct TranscriptRowModel: Equatable {
 	) {
 		self.item = item
 		self.document = document
+		notifications = NotificationsBatch(item.content)
 		self.expanded = expanded
 		self.diagrams = diagrams
 		time = item.createdAt.map { TranscriptTime($0, now: now, calendar: calendar) }
@@ -36,8 +38,8 @@ public struct TranscriptRowModel: Equatable {
 		}
 	}
 
-	/// Thinking and tool rows show a summary, and their body only when expanded.
-	var collapsible: Bool { kind == .thinking || kind == .tool }
+	/// Thinking and tool rows, and a batch of notifications, show a summary, and their body only when expanded.
+	var collapsible: Bool { kind == .thinking || kind == .tool || notifications != nil }
 
 	/// The Markdown a row renders: a user's prompt, a reply or a thought. None for the rest.
 	static func markdown(of content: TranscriptContent) -> String? {
@@ -80,7 +82,7 @@ public struct TranscriptRowModel: Equatable {
 		case .assistant: parts = ["Agent"]
 		case .thinking: parts = ["Thinking"]
 		case .tool(_, let name, _, let verdict, _): parts = ["Tool \(name)"] + (verdict.map { ["Judgess \($0.kind)"] } ?? [])
-		case .system, .unknown: parts = ["System"]
+		case .system, .unknown: parts = [notifications?.title ?? "System"]
 		}
 		// A prompt the agent doesn't have shows where it is in place of its time.
 		if case .user(_, _, let delivery?) = item.content {
@@ -108,6 +110,8 @@ public struct TranscriptRowModel: Equatable {
 			(try? JSONSerialization.jsonObject(with: Data(detailJson.utf8)) as? [String: Any])?["spoken"] as? String
 				?? plainText
 		case .thinking(let text, _): expanded ? text : ""
+		// Collapsed, what the batch is about; open, its events.
+		case .system(.notifications, _, _) where notifications != nil: expanded ? notifications!.spoken : notifications!.subjects
 		case .tool(_, _, let input, _, let result): expanded ? [prettyJSON(input), result?.text ?? "Awaiting result…"].joined(separator: "\n") : ""
 		default: plainText
 		}
@@ -192,9 +196,13 @@ struct TranscriptRow: View {
 			.padding(.trailing, Self.replyTrailing)
 		default:
 			VStack(alignment: .leading, spacing: 4) {
-				HStack(alignment: .firstTextBaseline, spacing: 8) {
-					content
-					timeLabel.foregroundStyle(theme.secondary)
+				if let batch = model.notifications {
+					notifications(batch)
+				} else {
+					HStack(alignment: .firstTextBaseline, spacing: 8) {
+						content
+						timeLabel.foregroundStyle(theme.secondary)
+					}
 				}
 				stateNote
 			}
@@ -239,6 +247,25 @@ struct TranscriptRow: View {
 		case .failed: Label("Failed", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(theme.error)
 		default: EmptyView()
 		}
+	}
+
+	/// A batch of notifications: one line saying how many and about what, with the time, which a click opens to the
+	/// events. Collapsed by default, since a batch can hold many and the agent's reply follows it.
+	private func notifications(_ batch: NotificationsBatch) -> some View {
+		VStack(alignment: .leading, spacing: 8) {
+			HStack(alignment: .firstTextBaseline, spacing: 8) {
+				summary {
+					HStack(alignment: .firstTextBaseline, spacing: 5) {
+						Image(systemName: "bell").font(.caption)
+						Text(batch.title).font(.callout.weight(.medium)).fixedSize()
+						if !model.expanded { Text(verbatim: "· \(batch.subjects)").font(.callout).lineLimit(1).truncationMode(.tail) }
+					}
+				}
+				timeLabel.foregroundStyle(theme.secondary)
+			}
+			if model.expanded { NotificationsListing(batch: batch) }
+		}
+		.padding(.vertical, model.expanded ? 2 : 0)
 	}
 
 	/// A grey bubble's content.

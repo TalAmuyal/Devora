@@ -20,6 +20,7 @@ Types of changes:
 
 ### Added
 
+- The groundwork for agent notifications in Devora Sapphire: Devora can queue events for an agent and deliver them itself, as one prompt per batch, once the agent is idle (never mid-turn, and not while it is paused or held), shown in its chat as a row of their own; nothing sends an agent notifications yet
 - Code blocks in Devora Sapphire's agent chat have a copy button: it shows at the block's top-right corner while the pointer is over the block, copies exactly the block's text, and is a checkmark for a moment after; with VoiceOver, each code block is a "Copy code block" action of its row
 - Devora Sapphire's Settings Hub has a **Models** card, on User Defaults and on each profile, to describe the model IDs Devora doesn't know (`claude.models`) without editing the config by hand: a table of the described models with where each is written, and a sheet to add or edit one, which refuses an entry Devora couldn't read back and suggests the IDs Claude Code lists
 - Models Claude Code offers under IDs Devora doesn't know (another provider's, or Claude's under a provider's own IDs) can be described in the config (`claude.models`, in the User Defaults or a profile): a name, a family and version that place the model in the list, and the names its replies carry, so Devora Sapphire's Model widget names the model and marks a mismatch only when another one answered; written by hand for now (see the User Guide)

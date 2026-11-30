@@ -227,6 +227,14 @@ final class TestBridge {
 				default: throw BridgeError(status: 400, "unknown chat action")
 				}
 				return .init(status: 200, body: [:])
+			// A notification for an agent, as a source in the core would queue it; the agent needs no tab.
+			case ("POST", "/test/agent-notify"):
+				let body = try request.json()
+				guard let name = body["name"] as? String, let subject = body["subject"] as? String, let line = body["line"] as? String
+				else { throw BridgeError(status: 400, "a notification needs a name, a subject and a line") }
+				guard await store.notifyAgent(name, subject: subject, line: line, pointer: body["pointer"] as? String)
+				else { throw BridgeError(status: 409, "the core refused the notification") }
+				return .init(status: 200, body: [:])
 			case ("POST", "/test/agent-hub"):
 				try agentHubAction(request.json())
 				return .init(status: 200, body: [:])

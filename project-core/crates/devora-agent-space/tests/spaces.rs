@@ -1,9 +1,9 @@
 use devora_agent::protocol::{KnownMessage, Message};
 use devora_agent::session::{stop_tree, CliProcess, SessionEvent};
-use devora_agent::transcript::{SystemKind, TranscriptChange, TranscriptContent};
+use devora_agent::transcript::{ItemState, SystemKind, TranscriptChange, TranscriptContent};
 use devora_agent_space::{
     model_defaults, template, AppRun, ChosenEffort, ChosenModel, CreationForm, LaunchContext,
-    ModelChoice, RunningSpace, Space, SpaceEvent,
+    ModelChoice, Notification, RunningSpace, Space, SpaceEvent,
 };
 use devora_app::log::Log;
 use devora_platform::processes::{ProcessTable, SystemProcessTable};
@@ -980,7 +980,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 7);
+    assert_eq!(version(), 8);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1018,7 +1018,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 7);
+    assert_eq!(version(), 8);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert_eq!(reopened.instructions(), "Frozen legacy instructions");
 }
@@ -1889,7 +1889,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -1902,7 +1902,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        7
+        8
     );
 }
 
@@ -3608,4 +3608,420 @@ async fn a_send_during_a_crash_restart_leaves_no_waiting_row() {
         Some(Delivery::Waiting)
     );
     running.pause().await.unwrap();
+}
+
+/// `context`, with the notifications' countdown shortened or lengthened to `ms`.
+fn counting_down(mut context: LaunchContext, ms: u64) -> LaunchContext {
+    context
+        .environment
+        .insert("DEVORA_TEST_MODE".into(), "1".into());
+    context
+        .environment
+        .insert("DEVORA_TEST_NOTIFICATION_QUIET_MS".into(), ms.to_string());
+    context
+}
+
+fn event(subject: &str, line: &str, pointer: Option<&str>) -> Notification {
+    Notification::new(subject, line, pointer).unwrap()
+}
+
+/// Whether an entry of the fake's report is a batch of notifications: "user 3 notifications for you. …".
+fn is_batch(entry: &str) -> bool {
+    entry
+        .strip_prefix("user ")
+        .and_then(|prompt| prompt.split_once(' '))
+        .is_some_and(|(count, rest)| {
+            count.parse::<usize>().is_ok()
+                && (rest.starts_with("notification for you.")
+                    || rest.starts_with("notifications for you."))
+        })
+}
+
+/// Where the first batch of notifications is in the fake's report.
+fn batch_position(reported: &[String]) -> usize {
+    reported
+        .iter()
+        .position(|entry| is_batch(entry))
+        .unwrap_or_else(|| panic!("no batch in {reported:?}"))
+}
+
+/// The batches of notifications in the fake's report.
+fn batches(reported: &[String]) -> Vec<&String> {
+    reported.iter().filter(|entry| is_batch(entry)).collect()
+}
+
+impl OwnTurns {
+    /// The report once the CLI has got `count` batches of notifications.
+    async fn reported_batches(&self, count: usize) -> Vec<String> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let reported = self.reported();
+                if batches(&reported).len() >= count {
+                    return reported;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("fewer than {count} batches in {:?}", self.reported()))
+    }
+
+    fn queued(&self) -> Vec<Notification> {
+        Space::open(&self.fixture.profile, "Delta")
+            .unwrap()
+            .queued_notifications()
+            .unwrap()
+    }
+}
+
+/// The stored rows of delivered batches: their text, state and detail.
+fn batch_rows(fixture: &Fixture) -> Vec<(String, ItemState, serde_json::Value)> {
+    Space::read_history(&fixture.profile, "Delta", 0, 500)
+        .unwrap()
+        .into_iter()
+        .filter_map(|item| match item.content {
+            TranscriptContent::System {
+                kind: SystemKind::Notifications,
+                text,
+                detail_json,
+            } => Some((
+                text,
+                item.state,
+                serde_json::from_str(&detail_json).unwrap(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+// The countdown is the watch script's: the first event starts it, and each further one starts it again, so what
+// belongs together reaches the agent as one prompt, grouped by what it is about.
+#[tokio::test]
+async fn events_reach_an_idle_agent_as_one_batch_once_no_more_come() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 2000))
+        .await;
+    let handle = running.handle();
+    handle
+        .notify(event("PR #7", "CI passed", None))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    handle
+        .notify(event("Task 12", "moved to Done", Some("vik show 12")))
+        .await
+        .unwrap();
+    handle.notify(event("PR #7", "merged", None)).await.unwrap();
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    let reported = space.reported();
+    let sent = batches(&reported);
+    assert_eq!(sent.len(), 1, "{reported:?}");
+    assert!(
+        sent[0]
+            .starts_with("user 3 notifications for you.\nThey are events collected from outside"),
+        "{sent:?}"
+    );
+    assert!(
+        sent[0].ends_with(
+            "PR #7\n- CI passed\n- merged\n\nTask 12\n- moved to Done (full text: vik show 12)"
+        ),
+        "{sent:?}"
+    );
+    running.pause().await.unwrap();
+    assert!(
+        space.queued().is_empty(),
+        "delivered events leave the queue"
+    );
+    let rows = batch_rows(&space.fixture);
+    assert_eq!(rows.len(), 1);
+    let (text, state, detail) = &rows[0];
+    assert!(text.starts_with("Devora delivered 3 notifications to the agent:"));
+    assert_eq!(*state, ItemState::Complete);
+    assert_eq!(detail["events"].as_array().unwrap().len(), 3);
+    assert_eq!(detail["events"][1]["subject"], "Task 12");
+}
+
+// An event never interrupts: it waits for the end of a turn the CLI started itself, and of one Devora sent.
+#[tokio::test]
+async fn a_batch_waits_for_a_turn_of_either_kind_to_end() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    space.begin(&mut running).await;
+    running
+        .handle()
+        .notify(event("PR #7", "CI passed", None))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(batches(&space.reported()).is_empty());
+    space.cue("end");
+    let reported = space.reported_batches(1).await;
+    assert!(
+        position(&reported, "own_turn_ended") < batch_position(&reported),
+        "{reported:?}"
+    );
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+
+    running.handle().send_turn("stream".into()).await.unwrap();
+    running
+        .handle()
+        .notify(event("PR #7", "merged", None))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(batches(&space.reported()).len(), 1);
+    running.handle().interrupt().await.unwrap();
+    let reported = space.reported_batches(2).await;
+    let second = reported.iter().rposition(|entry| is_batch(entry)).unwrap();
+    assert!(position(&reported, "interrupt") < second, "{reported:?}");
+    running.pause().await.unwrap();
+}
+
+// A pause asked for during the countdown wins. What a paused or held agent is sent stays queued, and its next launch
+// delivers all of it as one batch, with no countdown.
+#[tokio::test]
+async fn events_for_a_paused_or_held_agent_wait_and_arrive_as_one_batch_at_its_launch() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 300))
+        .await;
+    running
+        .handle()
+        .notify(event("PR #7", "CI passed", None))
+        .await
+        .unwrap();
+    running.handle().pause_after_turn().await.unwrap();
+    running.pause().await.unwrap();
+    Space::open(&space.fixture.profile, "Delta")
+        .unwrap()
+        .notify(&event("PR #7", "merged", None))
+        .unwrap();
+    launch_held(
+        &space.fixture,
+        &counting_down(space.fixture.context(), 50),
+        &space.log,
+        &space.fixture.run,
+    )
+    .await;
+    assert!(batches(&space.reported()).is_empty());
+    assert_eq!(space.queued().len(), 2);
+
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 60_000))
+        .await;
+    let reported = space.reported_batches(1).await;
+    assert!(
+        batches(&reported)[0].starts_with("user 2 notifications for you."),
+        "{reported:?}"
+    );
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+    assert!(space.queued().is_empty());
+}
+
+// The restart notice stays the first turn a launch admits.
+#[tokio::test]
+async fn after_a_restart_the_notice_goes_first_and_then_what_was_queued() {
+    let space = OwnTurns::new();
+    let mut running = space.start().await;
+    running.handle().send_turn("probe".into()).await.unwrap();
+    until(&mut running, "the turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+    Space::open(&space.fixture.profile, "Delta")
+        .unwrap()
+        .notify(&event("PR #7", "CI passed", None))
+        .unwrap();
+
+    let mut running = Space::open(&space.fixture.profile, "Delta")
+        .unwrap()
+        .start(
+            &counting_down(space.fixture.context(), 60_000),
+            space.log.clone(),
+            &AppRun::new(),
+        )
+        .await
+        .unwrap();
+    let reported = space.reported_batches(1).await;
+    assert!(
+        position(&reported, "user Devora restarted your session") < batch_position(&reported),
+        "{reported:?}"
+    );
+    running.pause().await.unwrap();
+}
+
+// At a turn's end a compaction that is due goes before the batch, which waits for all of its steps.
+#[tokio::test]
+async fn a_compaction_due_at_the_turns_end_goes_before_the_batch() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(compacting_after_any_turn(&space.fixture), 50))
+        .await;
+    space.begin(&mut running).await;
+    running
+        .handle()
+        .notify(event("PR #7", "CI passed", None))
+        .await
+        .unwrap();
+    space.cue("end");
+    let reported = space.reported_batches(1).await;
+    let batch = batch_position(&reported);
+    assert!(
+        position(&reported, SAVE_MEMORY) < position(&reported, "user /compact")
+            && position(&reported, "user /compact") < batch,
+        "{reported:?}"
+    );
+    running.pause().await.unwrap();
+}
+
+// The CLI dies on the batch and restarts in the same run. Whether it had taken the batch isn't known, and the agent's
+// next launch may be days away, so its events go again at once, saying they may repeat.
+#[tokio::test]
+async fn a_batch_the_cli_died_on_goes_again_saying_it_may_repeat() {
+    let space = OwnTurns::new();
+    let mut context = counting_down(space.fixture.context(), 50);
+    context.environment.insert(
+        "DEVORA_FAKE_NOTICE_CRASH".into(),
+        space
+            .fixture
+            .root
+            .path()
+            .join("crashed")
+            .display()
+            .to_string(),
+    );
+    let mut running = space.launch(context).await;
+    running
+        .handle()
+        .notify(event("PR #7", "CI passed", None))
+        .await
+        .unwrap();
+    let reported = space.reported_batches(2).await;
+    let sent = batches(&reported);
+    assert!(!sent[0].contains("may repeat"), "{sent:?}");
+    assert!(
+        sent[1].contains("may repeat notifications you already got"),
+        "{sent:?}"
+    );
+    until(&mut running, "the second batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+    assert!(space.queued().is_empty());
+    assert!(batch_rows(&space.fixture)
+        .last()
+        .unwrap()
+        .0
+        .contains("(resent)"));
+}
+
+// Devora stops the agent (a quit, a forced pause) during the batch's turn, before any result. The next launch reads
+// Claude's saved session, where a turn the CLI took keeps the ID it was sent with: there, the batch was delivered and
+// isn't sent again; missing, its events go again, saying they may repeat.
+#[tokio::test]
+async fn a_batch_cut_short_is_sent_again_unless_claudes_session_saved_it() {
+    for saved in [true, false] {
+        let space = OwnTurns::new();
+        let mut context = counting_down(space.fixture.context(), 50);
+        context.environment.insert(
+            "DEVORA_FAKE_BATCH_HANGS".into(),
+            if saved { "saved" } else { "unsaved" }.into(),
+        );
+        let mut running = space.launch(context).await;
+        running
+            .handle()
+            .notify(event("PR #7", "CI passed", None))
+            .await
+            .unwrap();
+        space.reported_batches(1).await;
+        let _ = running.pause().await;
+
+        let mut running = space
+            .launch(counting_down(space.fixture.context(), 50))
+            .await;
+        // The stop was forced, so this launch owes the restart notice first; `settle` waits for it and whatever
+        // follows it.
+        settle(&mut running).await;
+        if saved {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let reported = space.reported();
+            assert_eq!(batches(&reported).len(), 1, "{reported:?}");
+        } else {
+            let reported = space.reported_batches(2).await;
+            assert!(
+                batches(&reported)[1].contains("may repeat notifications you already got"),
+                "{reported:?}"
+            );
+            until(&mut running, "the resent batch's turn to end", |update| {
+                matches!(update, SpaceEvent::TurnEnded)
+            })
+            .await;
+        }
+        running.pause().await.unwrap();
+        assert!(space.queued().is_empty(), "saved: {saved}");
+    }
+}
+
+// A long backlog goes out in batches of a bounded size, one after the other.
+#[tokio::test]
+async fn a_backlog_over_the_limit_follows_in_the_next_batch() {
+    let space = OwnTurns::new();
+    {
+        let mut stored = Space::open(&space.fixture.profile, "Delta").unwrap();
+        for number in 0..101 {
+            stored
+                .notify(&event("PR #7", &format!("comment {number}"), None))
+                .unwrap();
+        }
+    }
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 60_000))
+        .await;
+    let reported = space.reported_batches(2).await;
+    let sent = batches(&reported);
+    assert!(
+        sent[0].starts_with("user 100 notifications for you."),
+        "{sent:?}"
+    );
+    assert!(sent[0].ends_with("- comment 99"), "{sent:?}");
+    assert!(
+        sent[0].contains("1 more notification waits in the queue"),
+        "{sent:?}"
+    );
+    assert!(sent[1].ends_with("PR #7\n- comment 100"), "{sent:?}");
+    until(&mut running, "the second batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+    assert!(space.queued().is_empty());
+}
+
+// A holder that only writes to a space (a notification for a paused agent) keeps its lock for a moment: an open that
+// meets it waits, where one that meets a running agent fails (`creates_lists_locks_and_deletes_real_worktrees`).
+#[test]
+fn opening_a_space_waits_out_a_holder_that_only_writes_to_it() {
+    let fixture = Fixture::new();
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(space);
+    });
+    Space::open(&fixture.profile, "Delta").unwrap();
+    writer.join().unwrap();
 }

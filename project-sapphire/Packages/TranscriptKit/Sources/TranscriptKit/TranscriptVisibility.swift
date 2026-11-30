@@ -17,8 +17,9 @@ extension TranscriptItem {
 		case .thinking, .tool, .unknown: return .system
 		case .system(let kind, _, _):
 			switch kind {
-			// A model change says replies now come from another model; the marker, that a prompt didn't reach the agent.
-			case .modelChanged, .unfinishedFirstPrompt, .failure, .warning: return .always
+			// A model change says replies now come from another model; the marker, that a prompt didn't reach the agent;
+			// a batch of notifications, what the agent's next turn answers, as a user's message would.
+			case .modelChanged, .notifications, .unfinishedFirstPrompt, .failure, .warning: return .always
 			case .result: return resultDetail?["stopped"] as? Bool == true ? .system : .never
 			case .resume, .compaction, .interruption, .exit, .permissionRequested, .permissionAnswer, .permissionCancelled,
 				.judgement, .restartNotice:

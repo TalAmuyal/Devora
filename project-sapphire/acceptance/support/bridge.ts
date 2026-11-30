@@ -563,6 +563,11 @@ export class Bridge {
     await this.request('POST', '/test/layers/clear');
   }
 
+  /** Queues a notification for an agent of the selected profile, as a source in the core would; the agent needs no tab. */
+  async notifyAgent(name: string, subject: string, line: string, pointer?: string): Promise<void> {
+    await this.request('POST', '/test/agent-notify', { name, subject, line, pointer });
+  }
+
   /** Clicks what the open New Task dialog draws. */
   /** Clicks what the open Agent Hub draws. */
   async agentHub(action: AgentHubAction): Promise<void> {

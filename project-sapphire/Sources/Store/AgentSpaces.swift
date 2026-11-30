@@ -167,6 +167,20 @@ extension Store {
 		return true
 	}
 
+	/// Queues a notification for the selected profile's agent `name` (the core's `notify_agent`); false, with the error
+	/// shown, when the core refuses it. What sends notifications lives in the core, so in the app only the test bridge
+	/// calls this, standing in for a source.
+	public func notifyAgent(_ name: String, subject: String, line: String, pointer: String?) async -> Bool {
+		guard let core, let profile = selectedProfilePath else { return false }
+		do {
+			try await core.notifyAgent(profilePath: profile, name: name, subject: subject, line: line, pointer: pointer)
+			return true
+		} catch {
+			_ = shown(error, of: "notify_agent")
+			return false
+		}
+	}
+
 	/// Opens an agent in its tab, or activates the tab it already has; the launch comes from the user's login shell.
 	public func openAgentSpace(_ name: String) async {
 		guard let core, let profile = selectedProfilePath, let launch = await agentLaunch(core) else { return }

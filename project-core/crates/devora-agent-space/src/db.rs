@@ -1,3 +1,4 @@
+use crate::notifications::{Notification, Queued};
 use crate::restart_notice::RestartNotice;
 use crate::{CreationForm, Identity};
 use devora_agent::session::{CliProcess, Resume};
@@ -54,7 +55,21 @@ ALTER TABLE events ADD COLUMN created_at INTEGER;
 const COMMAND_SCHEMA: &str = "
 ALTER TABLE space ADD COLUMN launched_command TEXT;
 ";
-const VERSION: u32 = 7;
+// Version 8: the agent's notifications (`crate::notifications`): the events queued for it, each with the batch it
+// was last sent in while that batch is unanswered, and whether an earlier batch that may have reached the agent
+// carried it.
+const NOTIFICATIONS_SCHEMA: &str = "
+CREATE TABLE notifications (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ subject TEXT NOT NULL,
+ line TEXT NOT NULL,
+ pointer TEXT,
+ arrived_at INTEGER NOT NULL,
+ batch TEXT,
+ resent INTEGER NOT NULL DEFAULT 0 CHECK(resent IN (0,1))
+);
+";
+const VERSION: u32 = 8;
 
 pub(crate) fn storage(error: impl std::fmt::Display) -> String {
     format!("agent space storage: {error}")
@@ -83,6 +98,7 @@ impl Db {
         tx.execute_batch(THRESHOLD_SCHEMA).map_err(storage)?;
         tx.execute_batch(CREATED_AT_SCHEMA).map_err(storage)?;
         tx.execute_batch(COMMAND_SCHEMA).map_err(storage)?;
+        tx.execute_batch(NOTIFICATIONS_SCHEMA).map_err(storage)?;
         tx.pragma_update(None, "user_version", VERSION)
             .map_err(storage)?;
         tx.execute(
@@ -165,6 +181,9 @@ impl Db {
         }
         if version < 7 {
             tx.execute_batch(COMMAND_SCHEMA).map_err(storage)?;
+        }
+        if version < 8 {
+            tx.execute_batch(NOTIFICATIONS_SCHEMA).map_err(storage)?;
         }
         tx.pragma_update(None, "user_version", VERSION)
             .map_err(storage)?;
@@ -462,6 +481,101 @@ impl Db {
         Ok(())
     }
 
+    /// Queues `event` for the agent.
+    pub fn queue_notification(&mut self, event: &Notification) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO notifications(subject,line,pointer,arrived_at) VALUES(?1,?2,?3,?4)",
+                params![event.subject(), event.line(), event.pointer(), now_ms()?],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// The events waiting for a batch, oldest first.
+    pub fn queued_notifications(&self) -> Result<Vec<Queued>, String> {
+        let mut query = self
+            .conn
+            .prepare(
+                "SELECT id,subject,line,pointer,resent FROM notifications WHERE batch IS NULL ORDER BY id",
+            )
+            .map_err(storage)?;
+        let rows = query
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            })
+            .map_err(storage)?;
+        rows.map(|row| {
+            let (id, subject, line, pointer, resent) = row.map_err(storage)?;
+            Ok(Queued {
+                id,
+                event: Notification::new(&subject, &line, pointer.as_deref())?,
+                resent,
+            })
+        })
+        .collect()
+    }
+
+    /// A batch's transcript row and the turn it is sent as, on the events it carries, committed together before the
+    /// send.
+    pub fn save_batch_attempt(
+        &mut self,
+        change: &mut TranscriptChange,
+        turn: &str,
+        events: &[i64],
+    ) -> Result<(), String> {
+        let TranscriptChange::Upsert { item } = change else {
+            return Err("a batch of notifications must be a whole item".into());
+        };
+        let tx = self.conn.transaction().map_err(storage)?;
+        save_items(&tx, &mut [&mut **item])?;
+        for id in events {
+            tx.execute(
+                "UPDATE notifications SET batch=?1 WHERE id=?2",
+                params![turn, id],
+            )
+            .map_err(storage)?;
+        }
+        tx.commit().map_err(storage)
+    }
+
+    /// The CLI took the batch sent as `turn`: its events leave the queue.
+    pub fn batch_delivered(&mut self, turn: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM notifications WHERE batch=?1", [turn])
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// The batch sent as `turn` may not have reached the agent: its events wait for the next one, marked.
+    pub fn requeue_batch(&mut self, turn: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE notifications SET batch=NULL, resent=1 WHERE batch=?1",
+                [turn],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// The batches sent and not answered, by the turn each was sent as.
+    pub fn sent_batches(&self) -> Result<Vec<String>, String> {
+        let mut query = self
+            .conn
+            .prepare("SELECT DISTINCT batch FROM notifications WHERE batch IS NOT NULL")
+            .map_err(storage)?;
+        let rows = query
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(storage)?;
+        rows.map(|row| row.map_err(storage)).collect()
+    }
+
     /// Sets a stored user row's delivery, and returns the row as stored now; none for a row that isn't stored, or
     /// isn't a user's.
     pub fn set_delivery(
@@ -653,10 +767,7 @@ fn save_items(
     tx: &rusqlite::Transaction<'_>,
     whole: &mut [&mut TranscriptItem],
 ) -> Result<(), String> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(storage)?
-        .as_millis() as u64;
+    let now = now_ms()?;
     for item in whole {
         register_session(tx, &item.cli_session)?;
         let kind = match item.content {
@@ -675,6 +786,13 @@ fn save_items(
         item.created_at_ms = created_at;
     }
     Ok(())
+}
+
+fn now_ms() -> Result<u64, String> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(storage)?
+        .as_millis() as u64)
 }
 
 fn register_session(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<(), String> {
@@ -776,7 +894,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -788,7 +906,7 @@ mod tests {
             db.conn
                 .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
                 .unwrap(),
-            7
+            VERSION
         );
         assert_eq!(db.history(0, 500).unwrap()[0].created_at_ms, None);
         let mut old = [reply(1, &session, ItemState::Complete, "old, completed")];
@@ -828,6 +946,63 @@ mod tests {
             !payload.contains("created_at"),
             "the column alone keeps the time"
         );
+    }
+
+    // A space from before notifications gets its queue when it is next opened for writing. A batch's events leave the
+    // queue for the turn they were sent as, and come back together, marked, or are dropped together.
+    #[test]
+    fn a_batch_of_queued_notifications_is_dropped_or_queued_again_as_one() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("space.db");
+        let session = uuid::Uuid::new_v4().to_string();
+        let db = created(&path);
+        db.conn
+            .execute_batch("DROP TABLE notifications; PRAGMA user_version = 7;")
+            .unwrap();
+        drop(db);
+        let mut db = Db::open(&path, false).unwrap();
+        for line in ["first", "second", "third"] {
+            db.queue_notification(&Notification::new("PR #7", line, Some("gh pr view 7")).unwrap())
+                .unwrap();
+        }
+        let lines = |db: &Db| {
+            db.queued_notifications()
+                .unwrap()
+                .into_iter()
+                .map(|queued| (queued.event.line().to_owned(), queued.resent))
+                .collect::<Vec<_>>()
+        };
+        let ids = |db: &Db, count: usize| {
+            db.queued_notifications()
+                .unwrap()
+                .iter()
+                .take(count)
+                .map(|queued| queued.id)
+                .collect::<Vec<_>>()
+        };
+        let mut row = reply(1, &session, ItemState::Pending, "the batch's row");
+        let sent = ids(&db, 2);
+        db.save_batch_attempt(&mut row, "turn-1", &sent).unwrap();
+        assert_eq!(db.history(0, 500).unwrap().len(), 1);
+        assert_eq!(lines(&db), [("third".into(), false)]);
+        assert_eq!(db.sent_batches().unwrap(), ["turn-1"]);
+
+        db.requeue_batch("turn-1").unwrap();
+        assert_eq!(
+            lines(&db),
+            [
+                ("first".into(), true),
+                ("second".into(), true),
+                ("third".into(), false)
+            ]
+        );
+        assert!(db.sent_batches().unwrap().is_empty());
+
+        let sent = ids(&db, 2);
+        db.save_batch_attempt(&mut row, "turn-2", &sent).unwrap();
+        db.batch_delivered("turn-2").unwrap();
+        assert_eq!(lines(&db), [("third".into(), false)]);
+        assert!(db.sent_batches().unwrap().is_empty());
     }
 
     fn now_ms() -> u64 {

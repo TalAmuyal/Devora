@@ -35,6 +35,7 @@ struct TranscriptVisibilityTests {
 			(item(13, system(.permissionCancelled)), .system),
 			(item(14, system(.compaction)), .system),
 			(item(15, system(.restartNotice)), .system),
+			(item(19, system(.notifications)), .always),
 			(item(16, system(.interruption)), .system),
 			(item(17, turnCompleted), .never),
 			(item(18, turnStopped), .system),

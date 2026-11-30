@@ -284,6 +284,7 @@ pub enum SystemKind {
     UnfinishedFirstPrompt,
     RestartNotice,
     ModelChanged,
+    Notifications,
 }
 #[uniffi::remote(Record)]
 pub struct ToolVerdict {
@@ -722,6 +723,22 @@ impl DevoraCore {
         text: String,
     ) -> Result<(), CoreError> {
         self.agents.send_turn(tab, generation, text).await?;
+        Ok(())
+    }
+    /// Queues a notification for the agent `name` of the profile, whatever it is doing and without opening it
+    /// (`Agents::notify`): what it is about, one line saying what happened, and where the full text is, if anywhere.
+    pub async fn notify_agent(
+        &self,
+        profile_path: String,
+        name: String,
+        subject: String,
+        line: String,
+        pointer: Option<String>,
+    ) -> Result<(), CoreError> {
+        let event = devora_core::agents::Notification::new(&subject, &line, pointer.as_deref())?;
+        self.agents
+            .notify(Path::new(&profile_path), &name, event)
+            .await?;
         Ok(())
     }
     /// The models an agent of the profile is offered, from the CLI launched with `launch` (cached per profile and CLI

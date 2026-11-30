@@ -10,6 +10,8 @@ const PROJECT_DIR = path.resolve(import.meta.dirname, '../..');
 export const APP_BINARY = path.join(path.resolve(PROJECT_DIR, process.env.SAPPHIRE_APP!), 'Contents/MacOS/Devora Sapphire');
 export const BUNDLED_APP_BINARY = path.join(PROJECT_DIR, 'build/bundle/Devora Sapphire.app/Contents/MacOS/Devora Sapphire');
 /** The core's deterministic fake Claude CLI, which agents run instead of Claude (`devora-core`'s `agents/launch.rs`). */
+/** How long after its latest notification a batch waits for more, in the app the harness launches. */
+export const NOTIFICATION_QUIET_MS = 300;
 const FAKE_CLAUDE = path.resolve(PROJECT_DIR, '../project-core/crates/devora-agent/tests/support/fake_cli.py');
 const FAKE_CLAUDE_FIXTURES = path.resolve(PROJECT_DIR, '../project-core/crates/devora-agent/tests/fixtures/claude-2.1.312');
 
@@ -47,6 +49,8 @@ export async function launch(configPath: string, stateDir: string | undefined, o
       DEVORA_FAKE_REPORT: path.join(path.dirname(configPath), 'fake-claude.jsonl'),
       // Where a step cues the fake CLI to start a turn of its own, or end it (`fake_cli.py`'s `own_turns`).
       DEVORA_FAKE_OWN_TURNS: path.join(path.dirname(configPath), 'fake-own-turns'),
+      // Notifications reach an idle agent this long after the latest, not half a minute (`NOTIFICATION_QUIET_MS`).
+      DEVORA_TEST_NOTIFICATION_QUIET_MS: String(NOTIFICATION_QUIET_MS),
       // Models a step has the fake CLI list beside its recording's, once the file exists (`fake_cli.py`).
       DEVORA_FAKE_MODELS: path.join(path.dirname(configPath), 'fake-models.json'),
       ...options.environment,

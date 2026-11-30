@@ -1,4 +1,5 @@
-use crate::compaction::{Compaction, Context, Next, COMPACTION_FAILED};
+use crate::compaction::{Compaction, Context, Next, Progress, COMPACTION_FAILED};
+use crate::notifications::{Batch, Countdown, Notification};
 use crate::restart_notice::{AppRun, RestartNotice, StoppedTask};
 use crate::Space;
 use devora_agent::protocol::{BackgroundTask, CommandState, KnownMessage, Message, System};
@@ -31,7 +32,7 @@ pub enum SpaceEvent {
     ChosenModel(ChosenModel),
     /// The effort the user set the agent to in this run, whenever that or its telling changes.
     ChosenEffort(ChosenEffort),
-    /// A turn the space sent itself: compaction's, or the restart notice.
+    /// A turn the space sent itself: compaction's, the restart notice, or a batch of notifications.
     TurnStarted,
     /// The CLI answered the running turn, or exited during it. Results the CLI
     /// produces by itself (background work finishing, a resume) end nothing.
@@ -157,6 +158,13 @@ enum Action {
     SetModel(String),
     /// The effort the agent runs from now on (none is Claude Code's default): stored, then told to the CLI between turns.
     SetEffort(Option<String>),
+    /// An event for the agent: queued, and its countdown started again.
+    Notify(Notification),
+    /// The pump's own: a batch of the queued notifications, sent as the turn `id`.
+    Batch {
+        id: String,
+        batch: Batch,
+    },
 }
 struct Command {
     action: Action,
@@ -223,6 +231,11 @@ impl SpaceHandle {
     /// told to its CLI between turns, a later change replacing one not yet told.
     pub async fn set_effort(&self, effort: Option<String>) -> Result<(), String> {
         self.call(Action::SetEffort(effort)).await.map(|_| ())
+    }
+    /// Queues `event` for the agent, which gets it in its next batch (`crate::notifications`): after the countdown this
+    /// starts again, once the agent is idle.
+    pub async fn notify(&self, event: Notification) -> Result<(), String> {
+        self.call(Action::Notify(event)).await.map(|_| ())
     }
     pub async fn set_permission_mode(&self, mode: String) -> Result<Value, String> {
         self.runtime.set_permission_mode(mode).await
@@ -346,6 +359,7 @@ pub(crate) async fn start(
     mut space: Space,
     options: SessionOptions,
     mut compaction: Compaction,
+    quiet: std::time::Duration,
     log: Arc<Log>,
     globally_paused: GlobalPauseCheck,
     run: &AppRun,
@@ -423,6 +437,23 @@ pub(crate) async fn start(
             space.resume.has_conversation,
         );
         space.db.record_launch(run.id(), notice.as_ref())?;
+        // A batch of notifications sent and never answered: Claude's saved session says whether the agent got it.
+        for turn in space.db.sent_batches()? {
+            let saved =
+                saved_turn(&launch, &space.resume.session_id, &turn).unwrap_or_else(|error| {
+                    // Unknown counts as undelivered: a batch may repeat, but an event is never lost.
+                    launch_log.write(
+                        Level::Warn,
+                        &format!("notifications' delivery unknown: {error}"),
+                    );
+                    false
+                });
+            if saved {
+                space.db.batch_delivered(&turn)?;
+            } else {
+                space.db.requeue_batch(&turn)?;
+            }
+        }
         Ok::<_, String>((space, transcript, history, notice))
     })
     .await
@@ -474,6 +505,7 @@ pub(crate) async fn start(
             received_commands,
             globally_paused,
             &launch_model,
+            quiet,
             &log,
         )
         .await;
@@ -606,6 +638,9 @@ fn begin(
             notice.row(),
             json!({"turn": id, "recovery": notice.recovery}),
         ),
+        Action::Batch { id, batch } => {
+            transcript.intention(SystemKind::Notifications, batch.row(), batch.detail(id))
+        }
         Action::Interrupt => transcript.intention(
             SystemKind::Interruption,
             "Interrupt requested".into(),
@@ -618,7 +653,8 @@ fn begin(
         | Action::SetCommand(_)
         | Action::CompactNow
         | Action::SetModel(_)
-        | Action::SetEffort(_) => return Err("the pump handles this action itself".into()),
+        | Action::SetEffort(_)
+        | Action::Notify(_) => return Err("the pump handles this action itself".into()),
         Action::Permission(id, answer) => {
             let (text, decision) = match answer {
                 PermissionAnswer::Allow => ("Permission allow requested", json!({"kind":"allow"})),
@@ -650,6 +686,7 @@ fn begin(
                 ..notice.clone()
             },
         ),
+        Action::Batch { id, batch } => space.db.save_batch_attempt(&mut change, id, &batch.ids()),
         _ => space
             .db
             .save_changes(None, std::slice::from_mut(&mut change)),
@@ -661,13 +698,17 @@ fn begin(
     let _ = events.send(SpaceEvent::Transcript(change));
     let turn = matches!(
         command.action,
-        Action::Turn { .. } | Action::RestartNotice { .. }
+        Action::Turn { .. } | Action::RestartNotice { .. } | Action::Batch { .. }
     );
     tokio::spawn(async move {
         let result = match command.action {
             Action::Turn { id, text } => runtime.send_turn(id, text).await.map(|_| Value::Null),
             Action::RestartNotice { id, notice } => runtime
                 .send_turn(id, notice.prompt())
+                .await
+                .map(|_| Value::Null),
+            Action::Batch { id, batch } => runtime
+                .send_turn(id, batch.prompt())
                 .await
                 .map(|_| Value::Null),
             Action::Interrupt => runtime.interrupt().await,
@@ -682,7 +723,8 @@ fn begin(
             | Action::SetCommand(_)
             | Action::CompactNow
             | Action::SetModel(_)
-            | Action::SetEffort(_) => unreachable!("handled by the pump"),
+            | Action::SetEffort(_)
+            | Action::Notify(_) => unreachable!("handled by the pump"),
         };
         let _ = completions.send(Completion {
             sequence,
@@ -816,6 +858,7 @@ async fn pump(
     mut commands: mpsc::UnboundedReceiver<Command>,
     globally_paused: GlobalPauseCheck,
     launch_model: &str,
+    quiet: std::time::Duration,
     log: &Arc<Log>,
 ) -> Result<Option<StopInfo>, String> {
     // A stop's steps are logged, so one that never finishes names the step it's in.
@@ -856,6 +899,14 @@ async fn pump(
     // just before (its `init` not read yet), which the prompt then joins and waits in like any other.
     let mut unstarted: Option<(String, u64)> = None;
     let (stop_sent, mut stops) = mpsc::unbounded_channel::<Result<Value, String>>();
+    // When the queued notifications go out, once the agent is idle; none while nothing is queued. What a launch finds
+    // queued goes out without a countdown, after the restart notice, whose command is already waiting.
+    let mut countdown = Countdown::new(quiet);
+    if !space.db.queued_notifications()?.is_empty() {
+        countdown.queued(tokio::time::Instant::now());
+    }
+    // The batch of notifications out, until its turn ends: the turn's ID, and its row.
+    let mut batch_turn: Option<(String, u64)> = None;
     loop {
         if turn_running.is_none() && !stopping && (pause_after_turn.is_some() || globally_paused())
         {
@@ -920,6 +971,11 @@ async fn pump(
             );
         }
         let deadline = preparing.as_ref().map(|prepared| prepared.deadline);
+        // A pause or a hold has already turned an idle agent to stopping, above.
+        let deliverable = countdown.due().is_some()
+            && turn_running.is_none()
+            && !stopping
+            && compaction.context().progress == Progress::Idle;
         tokio::select! {
             biased;
             _ = events.closed() => {
@@ -979,6 +1035,13 @@ async fn pump(
                         if let Some(id) = waiting.iter().find(|(_, sequence)| **sequence == completion.sequence).map(|(id, _)| id.clone()) {
                             waiting.remove(&id);
                             deliver(space,transcript,events,completion.sequence,None)?;
+                        }
+                    }
+                    // A batch the CLI never took goes back in the queue.
+                    if completion.failed_turn {
+                        if let Some((id, _)) = batch_turn.take_if(|(_, sequence)| *sequence == completion.sequence) {
+                            space.db.requeue_batch(&id)?;
+                            countdown.again(tokio::time::Instant::now());
                         }
                     }
                     if completion.failed_turn && ActiveTurn::is_ours(&turn_running) {
@@ -1060,6 +1123,23 @@ async fn pump(
                     agents_turn_opened = Some(std::time::Instant::now());
                 }
                 let ended = matches!(finished, Some(ActiveTurn::Ours(_)));
+                if let Some(ActiveTurn::Ours(turn)) = &finished {
+                    if let Some((id, _)) = batch_turn.take_if(|(id, _)| id == turn) {
+                        // Its result means the CLI took the batch. The CLI's exit leaves that unknown, and the agent's
+                        // next launch may be far off, so its events go again, marked.
+                        let delivered = matches!(event, SessionEvent::Message(Message::Known(KnownMessage::Result(_))));
+                        if delivered {
+                            space.db.batch_delivered(&id)?;
+                        } else {
+                            space.db.requeue_batch(&id)?;
+                        }
+                        // The rest of a long backlog follows at once, and events queued again after the countdown.
+                        if !space.db.queued_notifications()?.is_empty() {
+                            let now = tokio::time::Instant::now();
+                            if delivered { countdown.queued(now) } else { countdown.again(now) }
+                        }
+                    }
+                }
                 let next = compact(compaction,&event,finished.as_ref(),stopped,events);
                 let failed = matches!(next, Some(Next::CompactionFailed));
                 let mut step = match next { Some(Next::Send(step)) => Some(step), _ => None };
@@ -1166,6 +1246,12 @@ async fn pump(
                         });
                         let _ = reply.send(outcome);
                     }
+                    Some(Command { action: Action::Notify(event), reply }) => {
+                        let _ = reply.send(space.db.queue_notification(&event).map(|()| {
+                            countdown.event(tokio::time::Instant::now());
+                            Value::Null
+                        }));
+                    }
                     Some(Command { action: Action::CompactNow, reply }) if globally_paused() || stopping || pause_after_turn.is_some() => {
                         let _ = reply.send(Err("This agent is pausing. It compacts once it resumes and you ask again.".into()));
                     }
@@ -1218,6 +1304,20 @@ async fn pump(
                         if notice { let _ = events.send(SpaceEvent::TurnStarted); }
                     }
                     None => {}
+                }
+            }
+            _ = tokio::time::sleep_until(countdown.due().unwrap_or_else(tokio::time::Instant::now)), if deliverable => {
+                countdown.sent();
+                if let Some(batch) = Batch::of(space.db.queued_notifications()?) {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    // Nobody waits for the outcome; it is recorded like any turn's.
+                    let (reply, _) = oneshot::channel();
+                    let command = Command { action: Action::Batch { id: id.clone(), batch }, reply };
+                    let sequence = begin(space,transcript,command,false,session.handle(),completed.clone(),events)?;
+                    turn_running = Some(ActiveTurn::Ours(id.clone()));
+                    batch_turn = Some((id, sequence));
+                    pending += 1;
+                    let _ = events.send(SpaceEvent::TurnStarted);
                 }
             }
         }

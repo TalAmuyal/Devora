@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import pathlib
+import re
 import sys
 import time
 
@@ -282,11 +283,17 @@ for line in sys.stdin:
             continue
         sent_turn = message.get("uuid")
         text = message["message"]["content"]
-        # Dies once on Devora's restart notice, before or after saving it, as a crash mid-delivery would.
+        # A batch of notifications Devora delivers.
+        batch = isinstance(text, str) and re.match(r"\d+ notifications? for you\.", text) is not None
+        # Dies once on Devora's restart notice or on a batch of notifications, before or after saving it, as a crash
+        # mid-delivery would.
         marker = os.environ.get("DEVORA_FAKE_NOTICE_CRASH")
-        crash = (isinstance(text, str) and text.startswith("Devora restarted your session")
+        crash = ((batch or isinstance(text, str) and text.startswith("Devora restarted your session"))
             and marker and not pathlib.Path(marker).exists())
-        if not crash or os.environ.get("DEVORA_FAKE_NOTICE_SAVED"):
+        # DEVORA_FAKE_BATCH_HANGS: a batch's turn never ends, not even on an interrupt, so only a forced stop ends
+        # it; "unsaved" leaves it out of the saved session too, as a CLI stopped before it wrote the turn would.
+        hangs = batch and os.environ.get("DEVORA_FAKE_BATCH_HANGS")
+        if (not crash or os.environ.get("DEVORA_FAKE_NOTICE_SAVED")) and hangs != "unsaved":
             save(message)
         if crash:
             pathlib.Path(marker).touch()
@@ -297,6 +304,10 @@ for line in sys.stdin:
         too_long = os.environ.get("DEVORA_FAKE_TOO_LONG")
         if too_long and any(text.startswith(prefix) for prefix in too_long.split("|")):
             prompt_too_long()
+        elif hangs:
+            ignore_interrupt = True
+            emit(recorded("stream_event"))
+            emit({"type":"fake_stream_ready"})
         elif text == "permission":
             question()
         elif text == "permission-then-reply":

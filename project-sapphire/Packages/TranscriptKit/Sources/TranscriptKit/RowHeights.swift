@@ -79,6 +79,11 @@ struct RowHeights {
 				guard expanded else { return 32 }
 				text = input + "\n" + (result?.text ?? "")
 				chrome = 48
+			// A batch of notifications is its one line until the reader opens it.
+			case .system(.notifications, let body, _):
+				guard expanded else { return 32 }
+				text = body
+				chrome = 44
 			case .system(_, let body, _): text = body
 			case .unknown(let json): text = json
 			}
