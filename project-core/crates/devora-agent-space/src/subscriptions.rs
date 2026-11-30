@@ -6,6 +6,10 @@
 //! A subscription is durable (the space's `subscriptions` table) and runs only while its agent does (`crate::sources`).
 //! There is no tool to change one: what was subscribed is what runs, until it is unsubscribed.
 //!
+//! When a command next runs isn't kept: every launch of the agent (a resume, a restart, a reopened tab) runs each
+//! of its commands at once, whatever its wait or how it was failing, and its hour's budget starts again. That is what
+//! a watcher needs after a pause, and the tool's description says it, since it bears on the wait an agent chooses.
+//!
 //! - **A command** is run as the watch script was (`/bin/sh -c`, in the agent's space, with the environment its CLI
 //!   was launched with): each line it prints is an event, and when it exits it is run again after its wait. This
 //!   module decides what a run's end means (`Subscription::after_run`): the first failure is one event and the runs
@@ -31,6 +35,9 @@ pub(crate) const LIMIT: usize = 20;
 /// given.
 const SHORTEST_WAIT: u64 = 5;
 const USUAL_WAIT: u64 = 60;
+/// The longest wait or timer an agent may ask for: beyond a year it is a mistake, and the arithmetic stays far from
+/// its limits.
+const FARTHEST: u64 = 366 * 24 * 60 * 60;
 /// The longest the wait grows to while a command keeps failing.
 const LONGEST_WAIT: u64 = 15 * 60;
 
@@ -135,7 +142,7 @@ impl Subscription {
             }
             return Next {
                 events,
-                then: Then::RunAt(now + wait * 1000),
+                then: Then::RunAt(now.saturating_add(wait.saturating_mul(1000))),
             };
         }
         self.state.failed_runs += 1;
@@ -163,10 +170,17 @@ impl Subscription {
                 then: Then::Stop,
             };
         }
-        let doubled = wait.saturating_mul(1 << (self.state.failed_runs - 1).min(16));
+        // A one-off keeps its wait: failing is what it does until the run it waits for, and "tried every 30 s" is
+        // what it was told. A lasting one backs off.
+        let wait = if self.once {
+            wait
+        } else {
+            wait.saturating_mul(1 << (self.state.failed_runs - 1).min(16))
+                .clamp(wait, LONGEST_WAIT.max(wait))
+        };
         Next {
             events,
-            then: Then::RunAt(now + doubled.clamp(wait, LONGEST_WAIT.max(wait)) * 1000),
+            then: Then::RunAt(now.saturating_add(wait.saturating_mul(1000))),
         }
     }
 
@@ -246,9 +260,9 @@ impl Asked {
                 Value::Null => USUAL_WAIT,
                 wait => wait
                     .as_u64()
-                    .filter(|wait| *wait >= SHORTEST_WAIT)
+                    .filter(|wait| (SHORTEST_WAIT..=FARTHEST).contains(wait))
                     .ok_or(format!(
-                        "`every_seconds` is a whole number of seconds, {SHORTEST_WAIT} at least"
+                        "`every_seconds` is a whole number of seconds, from {SHORTEST_WAIT} to a year's"
                     ))?,
             };
             return Ok(Self {
@@ -269,8 +283,9 @@ impl Asked {
             )?,
             None => arguments["in_seconds"]
                 .as_u64()
-                .map(|seconds| now + seconds * 1000)
-                .ok_or("`in_seconds` is a whole number of seconds")?,
+                .filter(|seconds| *seconds <= FARTHEST)
+                .map(|seconds| now.saturating_add(seconds * 1000))
+                .ok_or("`in_seconds` is a whole number of seconds, a year's at most")?,
         };
         Ok(Self {
             subject,
@@ -311,7 +326,8 @@ pub(crate) fn tools() -> Vec<Tool> {
                  background task alive to wait for it. Notifications reach you as a prompt from Devora once you are \
                  idle, also after a pause or a restart. Give a `subject` and exactly one source. \
                  `command`: a shell command Devora runs in your space; each line it prints is one notification, and \
-                 when it exits Devora runs it again after `every_seconds` (default {USUAL_WAIT}). So the command \
+                 when it exits Devora runs it again after `every_seconds` (default {USUAL_WAIT}); it also runs it at \
+                 once each time you start running again (after a pause, a restart). So the command \
                  should print only what is new and worth waking you for, and may block until there is something. \
                  With `once`, the subscription ends with the first run that exits 0 (\"tell me when this succeeds\"). \
                  `at` (a time with its UTC offset) or `in_seconds`: a timer, one notification at that time. \
@@ -392,8 +408,15 @@ pub(crate) fn unix_ms(text: &str) -> Option<u64> {
             }
         }
     };
-    let seconds =
-        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset;
+    let days = days_from_civil(year, month, day);
+    // A day its month doesn't have (February 31) would read as one of the next month's.
+    let date = u64::try_from(days)
+        .ok()
+        .map(|days| rfc3339(days * 86_400_000))?;
+    if date[..10] != format!("{year:04}-{month:02}-{day:02}") {
+        return None;
+    }
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset;
     u64::try_from(seconds).ok().map(|seconds| seconds * 1000)
 }
 
@@ -538,13 +561,32 @@ mod tests {
         assert!(listed(&[busy]).contains("STOPPED: it failed 26 runs"));
     }
 
+    // The times are the agent's numbers and the wall clock's: nothing may wrap into the past, where a command
+    // would run again at once.
+    #[test]
+    fn a_run_at_the_end_of_time_is_followed_by_no_earlier_one() {
+        let mut subscription = command(FARTHEST, false);
+        assert_eq!(
+            subscription.after_run(u64::MAX - 5, ran(&[])).then,
+            Then::RunAt(u64::MAX)
+        );
+        assert_eq!(
+            subscription.after_run(u64::MAX - 5, failed()).then,
+            Then::RunAt(u64::MAX)
+        );
+    }
+
     #[test]
     fn a_one_off_reports_no_failure_and_ends_with_the_first_run_that_succeeds() {
         let mut subscription = command(30, true);
-        for _ in 0..3 {
+        for _ in 0..8 {
             let next = subscription.after_run(0, failed());
             assert!(next.events.is_empty(), "{:?}", next.events);
-            assert!(matches!(next.then, Then::RunAt(_)));
+            assert_eq!(
+                next.then,
+                Then::RunAt(30_000),
+                "it is tried as often as it was told, however long it fails"
+            );
         }
         let done = subscription.after_run(9_000, ran(&[]));
         assert_eq!(done.events, ["The command succeeded."]);
@@ -605,6 +647,9 @@ mod tests {
             json!({"subject":"s","in_seconds":5,"every_seconds":60}),
             json!({"subject":"s","at":"tomorrow at nine"}),
             json!({"subject":"s","at":"2026-12-01T09:00:00"}),
+            json!({"subject":"s","in_seconds":u64::MAX}),
+            json!({"subject":"s","in_seconds":400 * 86_400}),
+            json!({"subject":"s","command":"c","every_seconds":u64::MAX}),
         ] {
             assert!(asked(refused.clone()).is_err(), "{refused}");
         }
@@ -627,6 +672,8 @@ mod tests {
             "2026-13-01T09:00:00Z",
             "09:00Z",
             "2026-12-01T25:00Z",
+            "2026-02-31T09:00:00Z",
+            "2025-02-29T09:00:00Z",
         ] {
             assert_eq!(unix_ms(wrong), None, "{wrong}");
         }

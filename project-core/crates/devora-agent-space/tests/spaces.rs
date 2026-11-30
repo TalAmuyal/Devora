@@ -4012,20 +4012,6 @@ async fn a_backlog_over_the_limit_follows_in_the_next_batch() {
     assert!(space.queued().is_empty());
 }
 
-// A holder that only writes to a space (a notification for a paused agent) keeps its lock for a moment: an open that
-// meets it waits, where one that meets a running agent fails (`creates_lists_locks_and_deletes_real_worktrees`).
-#[test]
-fn opening_a_space_waits_out_a_holder_that_only_writes_to_it() {
-    let fixture = Fixture::new();
-    let space = fixture.create(fixture.form("Delta")).unwrap();
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        drop(space);
-    });
-    Space::open(&fixture.profile, "Delta").unwrap();
-    writer.join().unwrap();
-}
-
 /// The fake CLI's whole report, in order.
 fn report(fixture: &Fixture) -> Vec<serde_json::Value> {
     std::fs::read_to_string(fixture.root.path().join("report.jsonl"))

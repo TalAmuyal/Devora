@@ -38,14 +38,14 @@ It recorded protocol fixtures that seed the contract tests.
 	- Sapphire registers it in `initialize`; the plugin is left out of Sapphire's sessions, so nothing is judged twice.
 	- Approve maps to `allow`, Deny to `deny` with the redirect message, and Defer to `ask` (which forces a prompt even in auto mode). An abstention returns nothing, so the CLI's own flow decides.
 	- It runs before both the native prompt and auto mode's classifier, with no race.
+	- The user's own settings `deny`/`ask` rules still win over an `allow`.
+	- A decision costs 40–96 µs, and an approval skips auto mode's ~0.5 s classification.
 - **Devora serves tools to its agents in-process** (amended on 2026-12-01)
 	- Each agent session declares one tool server that lives in the core ("devora"): named at launch (`--mcp-config`, type `sdk`) and in `initialize` (`sdkMcpServers`), and answered over `mcp_message`, the control request listed above. The session worker answers the handshake and the tool list; a call goes to the agent's space, which owns what the tools act on.
 	- The tools are Devora's own and few: they exist for what only Devora can do for an agent (the first are the agent's notification subscriptions), never to replace a tool Claude Code has.
 	- They need no permission: the hook allows the main agent's calls, including a subscription to a command, which Devora then runs unjudged for as long as the agent runs. That is the maintainer's decision; judging the command line as a Bash call was the alternative.
 	- The CLI lists a session's tools to its sub-agents too, and can't be told not to; it marks a sub-agent's call for the hook, which refuses it where the tool is the main agent's to use.
 	- The pinned-CLI suite asserts how the CLI takes the server, names its tools (`mcp__devora__<tool>`), sends on a call the hook allowed in the mode agents launch in, and marks a sub-agent's call.
-	- The user's own settings `deny`/`ask` rules still win over an `allow`.
-	- A decision costs 40–96 µs, and an approval skips auto mode's ~0.5 s classification.
 - **Native prompts come only from `can_use_tool`**
 	- It carries the reason, a suggested "always allow" rule and the `tool_use_id`.
 	- A prompt is dropped when the CLI sends `control_cancel_request`.
