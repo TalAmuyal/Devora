@@ -178,6 +178,15 @@ struct Completion {
     reply: oneshot::Sender<Result<Value, String>>,
 }
 
+const STOPPED: &str = "agent space stopped";
+const STOPPED_UNANSWERED: &str = "agent space stopped before recording the outcome";
+
+/// Whether `error` is a handle's word that its actor stopped before answering a command, so the command may not
+/// have run: one that must not be lost goes to whoever holds the space next.
+pub fn actor_stopped(error: &str) -> bool {
+    error == STOPPED || error == STOPPED_UNANSWERED
+}
+
 /// Commands remain owned by the space actor after a caller abandons its wait.
 /// Intentions commit before transport and outcomes commit before replies.
 #[derive(Clone)]
@@ -190,10 +199,8 @@ impl SpaceHandle {
         let (reply, received) = oneshot::channel();
         self.commands
             .send(Command { action, reply })
-            .map_err(|_| "agent space stopped")?;
-        received
-            .await
-            .map_err(|_| "agent space stopped before recording the outcome")?
+            .map_err(|_| STOPPED)?;
+        received.await.map_err(|_| STOPPED_UNANSWERED)?
     }
     /// Wake the shared boundary and report whether stopping has already begun.
     pub async fn global_pause_changed(&self) -> Result<bool, String> {
@@ -286,13 +293,10 @@ impl SpaceHandle {
                 action: Action::PauseAfterTurn,
                 reply,
             })
-            .map_err(|_| "agent space stopped".to_owned());
+            .map_err(|_| STOPPED.to_owned());
         async move {
             queued?;
-            received
-                .await
-                .map_err(|_| "agent space stopped before recording the outcome")?
-                .map(|_| ())
+            received.await.map_err(|_| STOPPED_UNANSWERED)?.map(|_| ())
         }
     }
 }

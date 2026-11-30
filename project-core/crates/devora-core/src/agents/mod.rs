@@ -761,7 +761,9 @@ impl Agents {
                 .await
                 .map_err(|e| e.to_string())?;
             match written {
-                Err(error) if error.contains("in use") && started.elapsed() < NOTIFY_WAIT => {
+                Err(error)
+                    if devora_agent_space::is_in_use(&error) && started.elapsed() < NOTIFY_WAIT =>
+                {
                     let _ = self
                         .runtime
                         .spawn(tokio::time::sleep(std::time::Duration::from_millis(20)))
@@ -1480,7 +1482,7 @@ async fn run_session(
                 tokio::spawn(async move {
                     match handle.notify(event).await {
                         // An actor that stopped before answering leaves `stored` unanswered, and the sender tries again.
-                        Err(error) if error.starts_with("agent space stopped") => {}
+                        Err(error) if devora_agent_space::actor_stopped(&error) => {}
                         outcome => { let _ = stored.send(outcome); }
                     }
                 });

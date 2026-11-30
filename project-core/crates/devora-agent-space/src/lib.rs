@@ -19,7 +19,8 @@ pub use inputs::{fields, preview, Field, Source};
 pub use notifications::Notification;
 pub use restart_notice::AppRun;
 pub use running::{
-    ActiveModel, ChosenEffort, ChosenModel, GlobalPauseCheck, RunningSpace, SpaceEvent, SpaceHandle,
+    actor_stopped, ActiveModel, ChosenEffort, ChosenModel, GlobalPauseCheck, RunningSpace,
+    SpaceEvent, SpaceHandle,
 };
 
 use db::{storage, Db};
@@ -192,10 +193,18 @@ fn open_lock_file(path: &Path) -> Result<File, String> {
 /// paused agent's changed model) keeps it, so two such never fail each other, nor a launch that meets one.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
+const IN_USE: &str = "agent space is in use";
+
+/// Whether `error` is an open's refusal because another holder has the space (a running or launching agent, another
+/// Devora), which a caller with another way to reach that holder acts on.
+pub fn is_in_use(error: &str) -> bool {
+    error.starts_with(IN_USE)
+}
+
 fn lock(path: &Path) -> Result<Lock, String> {
     let file = open_lock_file(path)?;
     file.try_lock_exclusive()
-        .map_err(|e| format!("agent space is in use: {e}"))?;
+        .map_err(|e| format!("{IN_USE}: {e}"))?;
     Ok(Lock(file))
 }
 

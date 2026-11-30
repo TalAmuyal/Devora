@@ -9,7 +9,9 @@
 //!   of events can't hold a batch back for ever (`Countdown`). Events found queued at a launch go out without one.
 //! - **Attempt:** once the countdown has ended and the agent is idle (no turn of either kind, no pause waiting, no
 //!   hold, no compaction under way or asked for), the batch's transcript row and the batch's ID on its events commit
-//!   together, and then it is sent as a turn with that ID.
+//!   together, and then it is sent as a turn with that ID. At a turn's end a pause goes first, then a compaction,
+//!   then the batch; at a launch, the restart notice. A batch carries at most `BATCH_LIMIT` events and says how many
+//!   it left, which follow in the next.
 //! - **Delivered:** the result naming that ID drops the batch's events: the transcript's row keeps what it held.
 //! - **Recovery:** Claude Code keeps a turn's ID as the saved user entry's `uuid`, the only evidence that it took the
 //!   turn. A launch looks each unanswered batch up there (`saved_turn`): found, it was delivered; missing, its events

@@ -33,8 +33,8 @@ pub enum SystemKind {
     /// IDs and whether the CLI fell back to it, in which case `text` is the CLI's own sentence for it.
     ModelChanged,
     /// A batch of notifications Devora delivered to the agent as one prompt: `detail_json` is `{"turn", "events",
-    /// "resent"}`, the events each `{"subject", "line", "pointer"}` in the order they came, and whether some may
-    /// repeat an earlier batch.
+    /// "resent", "waiting"}`, the events each `{"subject", "line", "pointer"}` in the order they came, whether some
+    /// may repeat an earlier batch, and how many more the batch left in the queue, having reached its limit.
     Notifications,
 }
 
