@@ -14,6 +14,9 @@ final class AgentPanelModel {
 	@ObservationIgnored weak var editor: NSTextView?
 	@ObservationIgnored weak var transcript: TranscriptScrollView?
 	@ObservationIgnored var onEditorReady: (() -> Void)?
+	/// Whether the chat is what the user sees: its tab is the active one, with no page over it or over the window. The
+	/// transcript counts a permission card's click delay from then.
+	@ObservationIgnored var isOnScreen: () -> Bool = { true }
 
 	init(chat: AgentChat) {
 		self.chat = chat
@@ -88,7 +91,7 @@ struct AgentChatPanel: View {
 					onScroll: { model.chat.saveScroll($0.map(CoreBindings.ChatScrollAnchor.init)) },
 					onNeedsOlder: { Task { await model.chat.older() } },
 					onAnswer: { id, action, generation in Task { await model.chat.answer(id, action: action, generation: generation) } },
-					onView: { model.transcript = $0 })
+					onView: { model.transcript = $0 }, isOnScreen: model.isOnScreen())
 				if let step = model.chat.chat?.step { AgentTurnStatus(step: step) }
 			} else {
 				ProgressView("Opening agent…").frame(maxWidth: .infinity, maxHeight: .infinity)

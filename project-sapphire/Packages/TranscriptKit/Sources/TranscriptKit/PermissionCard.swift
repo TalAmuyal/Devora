@@ -102,6 +102,8 @@ struct PermissionCardView: View {
 				}
 				.help(card.question.suggestedRulesJson.map(prettyJSON) ?? "")
 			}
+			// The card's last line: `TranscriptScrollView.cardButtonsHeight` is this row with the padding under it, by which
+			// the transcript knows the buttons are on screen. Change them together.
 			HStack(spacing: 8) {
 				Button("Allow ⌘Y") { answer("allow") }
 				Button("Deny ⌘N") { answer("deny") }

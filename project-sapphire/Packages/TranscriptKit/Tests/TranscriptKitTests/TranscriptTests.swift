@@ -590,7 +590,7 @@ struct TranscriptWheelTargetTests {
 	}
 
 	private func view(_ name: String, into views: Views) -> TranscriptView {
-		TranscriptView(items: transcript(50), hasOlder: false, anchor: nil, showsSystem: false, onScroll: { _ in }, onNeedsOlder: {}, onView: { views.byName[name] = $0 })
+		TranscriptView(items: transcript(50), hasOlder: false, anchor: nil, showsSystem: false, onScroll: { _ in }, onNeedsOlder: {}, onView: { views.byName[name] = $0 }, isOnScreen: true)
 	}
 
 	private func shown(_ content: some View) async -> NSWindow {
@@ -621,7 +621,7 @@ struct TranscriptWheelTargetTests {
 		let views = Views()
 		let lines = (0..<30).map { "line \($0): " + String(repeating: "wide ", count: 80) }.joined(separator: "\n")
 		let code = TranscriptItem(sequence: 1, cliSession: "s", parentToolUseId: nil, state: .complete, content: .assistant(text: "```\n\(lines)\n```", model: nil), createdAt: nil)
-		let window = await shown(TranscriptView(items: [code], hasOlder: false, anchor: nil, showsSystem: false, onScroll: { _ in }, onNeedsOlder: {}, onView: { views.byName["code"] = $0 }))
+		let window = await shown(TranscriptView(items: [code], hasOlder: false, anchor: nil, showsSystem: false, onScroll: { _ in }, onNeedsOlder: {}, onView: { views.byName["code"] = $0 }, isOnScreen: true))
 		defer { window.close() }
 		let view = try #require(views.byName["code"])
 		let point = NSPoint(x: 300, y: 200)

@@ -99,9 +99,27 @@ final class NativeTranscriptUITests: XCTestCase {
 		XCTAssertTrue(poll { !app.buttons["■ Stop"].exists }, "The turn must go on to its end once answered")
 	}
 
+	/// A card that has just appeared ignores clicks on its buttons, so a click meant for something else can't answer it,
+	/// while its keys answer at once. The app's half second is made a minute here, since a real click has no timing.
+	@MainActor
+	func testACardThatJustAppearedIgnoresAClickAndItsKeyStillAnswers() throws {
+		let (app, editor, transcript) = try openAgent(permissionClickDelay: 60)
+		submit("permission", from: editor, in: app)
+		let card = transcript.groups["Permission request"]
+		XCTAssertTrue(card.waitForExistence(timeout: 15), "The question must show as a card")
+		card.buttons["Allow ⌘Y"].click()
+		card.buttons["Deny ⌘N"].click()
+		// An answer takes the card away within milliseconds; three seconds on, it is still there and the turn still waits.
+		XCTAssertFalse(poll(timeout: 3) { !card.exists }, "The clicks must not have answered: the card is still there")
+		XCTAssertTrue(app.buttons["■ Stop"].exists, "and the turn still waits for its answer")
+		app.typeKey("y", modifierFlags: .command)
+		XCTAssertTrue(poll { !card.exists }, "⌘Y answers at once")
+		XCTAssertTrue(poll { !app.buttons["■ Stop"].exists }, "and the turn goes on to its end")
+	}
+
 	/// Launches the app, creates the "Echo" agent (the fake CLI) and focuses its editor.
 	@MainActor
-	private func openAgent() throws -> (app: XCUIApplication, editor: XCUIElement, transcript: XCUIElement) {
+	private func openAgent(permissionClickDelay: Int = 0) throws -> (app: XCUIApplication, editor: XCUIElement, transcript: XCUIElement) {
 		continueAfterFailure = false
 		let scratch = FileManager.default.temporaryDirectory.appending(path: "sapphire-transcript-uitest-\(UUID().uuidString)")
 		try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -111,6 +129,7 @@ final class NativeTranscriptUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		wheelTrace = scratch.appending(path: "wheel-trace.log")
 		app.launchEnvironment["DEVORA_WHEEL_TRACE"] = wheelTrace?.path
+		app.setPermissionClickDelay(seconds: permissionClickDelay)
 		app.launch()
 		addTeardownBlock { @MainActor in
 			if app.state != .notRunning {
