@@ -88,6 +88,7 @@ impl Fixture {
                 ),
             ]),
             resume: None,
+            tools: vec![],
         }
     }
 

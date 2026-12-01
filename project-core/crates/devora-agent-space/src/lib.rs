@@ -11,6 +11,8 @@ mod inputs;
 mod notifications;
 mod restart_notice;
 mod running;
+mod sources;
+mod subscriptions;
 pub mod template;
 pub use compaction::{
     Context, Progress as CompactionProgress, DEFAULT_THRESHOLD as DEFAULT_COMPACT_THRESHOLD,
@@ -201,6 +203,22 @@ pub fn is_in_use(error: &str) -> bool {
     error.starts_with(IN_USE)
 }
 
+/// Tries `attempt` a moment apart for as long as it finds what it wants held (its inner error), up to `wait`, after
+/// which the holder's refusal is the answer. An outer error is no holder's, and is returned at once.
+fn waiting_out<T>(
+    wait: std::time::Duration,
+    mut attempt: impl FnMut() -> Result<Result<T, String>, String>,
+) -> Result<T, String> {
+    let started = std::time::Instant::now();
+    loop {
+        match attempt()? {
+            Ok(got) => return Ok(got),
+            Err(held) if started.elapsed() >= wait => return Err(held),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+}
+
 fn lock(path: &Path) -> Result<Lock, String> {
     let file = open_lock_file(path)?;
     file.try_lock_exclusive()
@@ -359,20 +377,12 @@ impl Space {
     pub fn open(profile: &Path, name: &str) -> Result<Self, String> {
         let profile = fs::canonicalize(profile).map_err(storage)?;
         let root = catalogue(&profile)?;
-        let started = std::time::Instant::now();
-        let (path, ownership) = loop {
+        let (path, ownership) = waiting_out(LOCK_WAIT, || {
             // The catalogue's lock is held for one try only, so waiting here holds up no other space.
-            let tried = {
-                let _catalogue = catalogue_lock(&root)?;
-                let path = checked_path(&root, name)?;
-                lock(&path.join(".agent-space.lock")).map(|ownership| (path, ownership))
-            };
-            match tried {
-                Ok(opened) => break opened,
-                Err(error) if started.elapsed() >= LOCK_WAIT => return Err(error),
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
-            }
-        };
+            let _catalogue = catalogue_lock(&root)?;
+            let path = checked_path(&root, name)?;
+            Ok(lock(&path.join(".agent-space.lock")).map(|ownership| (path, ownership)))
+        })?;
         let db = Db::open(&path.join(DATABASE), false)?;
         let (identity, form, instructions, resume) = db.load()?;
         if identity.name != name {
@@ -595,6 +605,7 @@ impl Space {
             settings: behavior,
             environment: context.environment.clone(),
             resume: Some(self.resume.clone()),
+            tools: subscriptions::tools(),
         })
     }
 
@@ -726,6 +737,7 @@ fn probe_options(
         settings: launch_settings(context, &settings)?,
         environment: context.environment.clone(),
         resume: None,
+        tools: vec![],
     })
 }
 
@@ -800,4 +812,45 @@ fn launch_settings(
         env.entry(key).or_insert(Value::String(value));
     }
     Ok(behavior)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::waiting_out;
+    use std::time::Duration;
+
+    // A holder that only writes to a space keeps its lock for a moment: an open that meets it waits it out, where one
+    // that meets a holder who stays (a running agent) gives up after the wait. No clock decides the first case here:
+    // the wait is far longer than the test.
+    #[test]
+    fn an_open_waits_out_a_holder_who_leaves_and_gives_up_on_one_who_stays() {
+        let mut tries = 0;
+        let opened = waiting_out(Duration::from_secs(3600), || {
+            tries += 1;
+            Ok(if tries < 3 {
+                Err("in use".to_owned())
+            } else {
+                Ok("opened")
+            })
+        });
+        assert_eq!((opened, tries), (Ok("opened"), 3));
+
+        let mut tries = 0;
+        let refused: Result<(), String> = waiting_out(Duration::ZERO, || {
+            tries += 1;
+            Ok(Err("in use".to_owned()))
+        });
+        assert_eq!((refused, tries), (Err("in use".to_owned()), 1));
+
+        let mut tries = 0;
+        let failed: Result<(), String> = waiting_out(Duration::from_secs(3600), || {
+            tries += 1;
+            Err("no such space".to_owned())
+        });
+        assert_eq!(
+            (failed, tries),
+            (Err("no such space".to_owned()), 1),
+            "not a holder's refusal"
+        );
+    }
 }

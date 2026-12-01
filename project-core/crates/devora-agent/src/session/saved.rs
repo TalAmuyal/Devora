@@ -112,6 +112,7 @@ mod tests {
                 config.path().display().to_string(),
             )]),
             resume: None,
+            tools: vec![],
         };
         (config, options)
     }

@@ -53,6 +53,8 @@ pub struct SessionOptions {
     /// Scrubbed platform/auth/proxy transport env, deliberately kept out of argv.
     pub environment: BTreeMap<String, String>,
     pub resume: Option<Resume>,
+    /// The tools Devora serves this agent from its own process (`super::tools`); none declares no server.
+    pub tools: Vec<super::tools::Tool>,
 }
 
 impl SessionOptions {
@@ -145,6 +147,9 @@ impl SessionOptions {
                     name.into(),
                 ]);
             }
+        }
+        if !self.tools.is_empty() {
+            args.extend(["--mcp-config".into(), super::tools::config().into()]);
         }
         for plugin in self
             .plugins

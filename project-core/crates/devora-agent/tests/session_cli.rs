@@ -160,6 +160,7 @@ impl Fixture {
                 ("PROCESS_ONLY".into(), "transport".into()),
             ]),
             resume: None,
+            tools: vec![],
         }
     }
 
@@ -2259,4 +2260,193 @@ async fn pinned_cli_reports_when_the_agent_gets_a_prompt() {
         while session.next_event().await.is_some() {}
         backend.stop().await;
     }
+}
+
+fn devoras_tool() -> devora_agent::session::tools::Tool {
+    devora_agent::session::tools::Tool {
+        name: "subscribe".into(),
+        description: "Subscribe to events.".into(),
+        input_schema: json!({"type":"object","properties":{"subject":{"type":"string"}},"required":["subject"]}),
+    }
+}
+
+/// Runs one turn, allowing what the CLI asks permission for and answering a call of Devora's tool: the tools the
+/// CLI asked, the calls that reached Devora's server, and every message of the turn as text.
+async fn turn_with_devoras_tool(
+    session: &mut Session,
+    prompt: &str,
+) -> (
+    Vec<devora_agent::protocol::PermissionRequest>,
+    Vec<Value>,
+    Vec<String>,
+) {
+    use devora_agent::session::tools::Call;
+    let handle = session.handle();
+    handle.send_turn(turn_id(), prompt.into()).await.unwrap();
+    let (mut asked, mut calls, mut messages) = (vec![], vec![], vec![]);
+    tokio::time::timeout(Duration::from_secs(45), async {
+        while let Some(event) = session.next_event().await {
+            match &event {
+                SessionEvent::PermissionRequested {
+                    request_id,
+                    question,
+                } => {
+                    asked.push(question.clone());
+                    handle
+                        .answer_permission(request_id.clone(), PermissionAnswer::Allow)
+                        .await
+                        .unwrap();
+                }
+                SessionEvent::McpRequested {
+                    request_id,
+                    server_name,
+                    message,
+                } => {
+                    let call = Call::read(server_name, message).expect("a call of Devora's tool");
+                    calls.push(json!({"tool": call.tool, "arguments": call.arguments}));
+                    handle
+                        .answer_mcp(request_id.clone(), call.answer(Ok("Subscribed.".into())))
+                        .await
+                        .unwrap();
+                }
+                SessionEvent::Message(Message::Known(KnownMessage::Result(result))) => {
+                    assert!(!result.is_error, "{result:?}");
+                    return;
+                }
+                SessionEvent::Message(message) => messages.push(format!("{message:?}")),
+                SessionEvent::Failed(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+        panic!("CLI ended");
+    })
+    .await
+    .expect("offline CLI deadline");
+    (asked, calls, messages)
+}
+
+// What Devora's own tools rest on (ADR-009's amendment): the CLI takes a tool server that lives in its host and names
+// its tools `mcp__devora__<tool>`; it gives the agent the server's instructions, and a tool marked to load with its
+// description, where it would otherwise show only the tool's name; and a call Judgess allows (a timer, which runs no
+// command) goes to Devora's server in auto mode, the mode agents launch in, with nothing asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_describes_devoras_tools_to_the_agent_and_sends_a_call_judgess_allowed_to_devora(
+) {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    let asked_for = json!({"subject":"PR #7","in_seconds":60});
+    backend
+        .command(
+            json!({"action":"configure","tool":{"name":"mcp__devora__subscribe","input":asked_for}}),
+        )
+        .await;
+    let mut options = fixture.options(backend.port, Instructions::Append("Tool probe".into()));
+    assert_eq!(options.permission_mode, "auto");
+    options.tools = vec![devoras_tool()];
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    let (asked, calls, messages) = turn_with_devoras_tool(&mut session, "Subscribe.").await;
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(
+        calls,
+        vec![json!({"tool":"subscribe","arguments":asked_for})],
+        "{messages:#?}"
+    );
+    let snapshot = backend.command(json!({"action":"snapshot"})).await;
+    let request = &snapshot["requests"].as_array().unwrap().last().unwrap()["body"];
+    let described = request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "mcp__devora__subscribe")
+        .expect("the tool is loaded, not deferred");
+    assert_eq!(described["description"], "Subscribe to events.");
+    assert!(
+        request["messages"]
+            .to_string()
+            .contains("Prefer them to a background process"),
+        "the agent is given the server's instructions"
+    );
+    session.pause().await.unwrap();
+    backend.stop().await;
+}
+
+// A subscription to a command Judgess leaves alone takes the CLI's permission flow, which asks where it can't decide.
+// The rule the CLI suggests for always allowing it is the whole tool, every later subscription whatever its command,
+// so the question reaches the user without one; once allowed, the call goes to Devora's server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_asks_about_a_subscription_judgess_left_alone_with_no_rule_to_always_allow_it() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    let asked_for = json!({"subject":"PR #7","command":"./watch"});
+    backend
+        .command(
+            json!({"action":"configure","tool":{"name":"mcp__devora__subscribe","input":asked_for}}),
+        )
+        .await;
+    let mut options = fixture.options(backend.port, Instructions::Append("Tool probe".into()));
+    // Auto mode's classifier, which decides there, can't run offline; this mode asks instead.
+    options.permission_mode = "default".into();
+    options.tools = vec![devoras_tool()];
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    let (asked, calls, messages) = turn_with_devoras_tool(&mut session, "Subscribe.").await;
+    let [question] = asked.as_slice() else {
+        panic!("one question: {asked:?}");
+    };
+    assert_eq!(question.tool_name, "mcp__devora__subscribe");
+    assert_eq!(question.permission_suggestions(), None, "{question:?}");
+    assert_eq!(
+        calls,
+        vec![json!({"tool":"subscribe","arguments":asked_for})],
+        "{messages:#?}"
+    );
+    session.pause().await.unwrap();
+    backend.stop().await;
+}
+
+// The CLI offers the tools to the agent's subagents too, and marks a subagent's call for the hook (`agent_id`), which
+// is what lets Devora refuse it: the call never reaches Devora's server, and the subagent is told why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_marks_a_subagents_call_of_devoras_tools_which_the_hook_refuses() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    backend
+        .command(json!({"action":"configure","agentPrompt":"SUBAGENT_TOOL","agentBackground":false,
+            "subagentTool":{"name":"mcp__devora__subscribe","input":{"subject":"PR #7","in_seconds":60}}}))
+        .await;
+    let mut options = fixture.options(
+        backend.port,
+        Instructions::Append("Subagent tool probe".into()),
+    );
+    // Auto mode's safety check can't run offline, and refuses the Agent tool without it.
+    options.permission_mode = "default".into();
+    options.settings["permissions"] = json!({"allow":["Agent"]});
+    options.tools = vec![devoras_tool()];
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    turn_with_devoras_tool(&mut session, "Hello.").await;
+    let (_, calls, messages) = turn_with_devoras_tool(&mut session, "Start the subagent.").await;
+    assert!(
+        calls.is_empty(),
+        "a subagent's call reached Devora: {calls:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("mcp__devora__subscribe")
+                && message.contains("parent_tool_use_id")),
+        "the subagent called the tool: {messages:#?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("Only the main agent may use Devora's tools")),
+        "and was told why it was refused: {messages:#?}"
+    );
+    session.pause().await.unwrap();
+    backend.stop().await;
 }

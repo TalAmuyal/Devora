@@ -19,12 +19,24 @@ pub fn decide(request: &Request) -> Verdict {
         "Edit" => Verdict::known(RuleId::ToolEdit),
         "Write" => Verdict::known(RuleId::ToolWrite),
         "AskUserQuestion" => Verdict::known(RuleId::ToolAskUserQuestion),
+        "mcp__devora__subscribe" => devora_subscribe(input),
+        "mcp__devora__list" | "mcp__devora__unsubscribe" => Verdict::Approve,
         other => Verdict::unknown(format!("unhandled tool {other}")),
     }
 }
 
 fn string_field<'a>(input: &'a Value, name: &str) -> Option<&'a str> {
     input.get(name)?.as_str()
+}
+
+/// A subscription to a command runs it, again and again, so the command is judged as a Bash call of it would be; a
+/// timer runs nothing.
+fn devora_subscribe(input: &Value) -> Verdict {
+    match input.get("command") {
+        None | Some(Value::Null) => Verdict::Approve,
+        Some(Value::String(command)) => bash::decide(command),
+        Some(_) => Verdict::unknown("Devora subscription with a command that isn't text"),
+    }
 }
 
 /// Claude Code asks only for paths outside the workspace; of those, the temp directories are approved.
