@@ -2134,14 +2134,130 @@
     {
         "input": {
             "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "CI",
+                "command": "git status",
+                "every_seconds": 60
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "CI",
+                "command": "eval \"$(./watch)\""
+            }
+        },
+        "expected": {
+            "verdict": "deny",
+            "rule": "eval"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "Cleanup",
+                "command": "rm -rf build",
+                "once": true
+            }
+        },
+        "expected": {
+            "verdict": "not-approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
             "tool_input": {
                 "subject": "PR #7",
                 "command": "./watch"
             }
         },
         "expected": {
-            "verdict": "abstain",
-            "rule": "tool-devora"
+            "verdict": "not-approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "CI",
+                "command": [
+                    "git",
+                    "status"
+                ]
+            }
+        },
+        "expected": {
+            "verdict": "not-approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "Standup",
+                "at": "2026-12-01T09:00:00+02:00"
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "Check back",
+                "in_seconds": 600
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__list",
+            "cwd": "/Users/user/project",
+            "tool_input": {}
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__unsubscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "id": 3
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__some_new_tool",
+            "cwd": "/Users/user/project",
+            "tool_input": {}
+        },
+        "expected": {
+            "verdict": "not-approve"
         }
     },
     {

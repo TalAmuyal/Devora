@@ -5,7 +5,8 @@
 //! up to the session's owner (`SessionEvent::McpRequested`), which answers it (`SessionHandle::answer_mcp`, with
 //! `Call::answer`).
 //!
-//! The main agent's call is judged like any tool call: Judgess leaves it to the CLI's permission flow. The CLI lists
+//! The main agent's call is judged by Judgess, which judges a subscription's command as it would a Bash call of it, and
+//! what it leaves alone goes to the CLI's permission flow. The CLI lists
 //! the tools to the agent's subagents too, with no way to hide them, but marks a subagent's call (`agent_id` in the
 //! hook's input), and the hook refuses those: the tools are the main agent's to use.
 //!

@@ -263,10 +263,10 @@ for line in sys.stdin:
     elif kind == "control_response" and message["response"].get("request_id") == "devora-hello":
         pass
     elif kind == "control_response" and tool_call and tool_call["stage"] == "hook":
-        # As the CLI does: the hook refuses the call, which the agent is told, or leaves it to the permission flow,
-        # which here lets it through to the server.
+        # As the CLI does: the hook allows the call, which then goes to the server, or refuses it, which the agent is
+        # told. A call the hook leaves to the permission flow goes through here, standing in for the user's allow.
         decided = message["response"].get("response", {}).get("hookSpecificOutput", {})
-        if decided.get("permissionDecision") is None:
+        if decided.get("permissionDecision") in (None, "allow"):
             tool_call["stage"] = "call"
             emit({"type":"control_request","request_id":"devora-call","request":{"subtype":"mcp_message","server_name":"devora",
                 "message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":tool_call["name"],

@@ -2323,11 +2323,12 @@ async fn turn_with_devoras_tool(
 
 // What Devora's own tools rest on (ADR-009's amendment): the CLI takes a tool server that lives in its host and names
 // its tools `mcp__devora__<tool>`; it gives the agent the server's instructions, and a tool marked to load with its
-// description, where it would otherwise show only the tool's name; and a call Judgess leaves alone goes through the
-// CLI's own permission flow, then to Devora's server.
+// description, where it would otherwise show only the tool's name; and a call Judgess allows (a timer, which runs no
+// command) goes to Devora's server in auto mode, the mode agents launch in, with nothing asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
-async fn pinned_cli_describes_devoras_tools_to_the_agent_and_sends_a_permitted_call_to_devora() {
+async fn pinned_cli_describes_devoras_tools_to_the_agent_and_sends_a_call_judgess_allowed_to_devora(
+) {
     check_pin().await;
     let fixture = Fixture::new();
     let mut backend = Backend::start(fixture.root.path()).await;
@@ -2338,12 +2339,11 @@ async fn pinned_cli_describes_devoras_tools_to_the_agent_and_sends_a_permitted_c
         )
         .await;
     let mut options = fixture.options(backend.port, Instructions::Append("Tool probe".into()));
-    // Auto mode's safety check, which decides there, can't run offline; this mode asks instead.
-    options.permission_mode = "default".into();
+    assert_eq!(options.permission_mode, "auto");
     options.tools = vec![devoras_tool()];
     let mut session = Session::start(options, fixture.log()).await.unwrap();
     let (asked, calls, messages) = turn_with_devoras_tool(&mut session, "Subscribe.").await;
-    assert_eq!(asked, ["mcp__devora__subscribe"], "{messages:#?}");
+    assert!(asked.is_empty(), "{asked:?}");
     assert_eq!(
         calls,
         vec![json!({"tool":"subscribe","arguments":asked_for})],
