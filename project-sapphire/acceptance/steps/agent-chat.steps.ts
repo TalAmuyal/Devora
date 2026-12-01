@@ -277,3 +277,51 @@ When('the agent subscribes to the command {string} about {string}', async functi
   await this.bridge.waitFor('the agent ready to send', () => this.bridge.agentChat(), s => s.canSend);
   await this.bridge.chatAction('send');
 });
+
+// GitHub, as the fake `gh` the agent subscribes through answers for the pull request o/r#7 (`fake_gh.py`, which reads
+// `github.json` beside it at each request).
+const FAKE_GH = path.resolve(import.meta.dirname, '../../../project-core/crates/devora-agent-space/tests/support/fake_gh.py');
+function github(world: SapphireWorld): string {
+  return path.join(world.scenarioDir, 'github');
+}
+function editGitHub(world: SapphireWorld, edit: (github: any) => void) {
+  const file = path.join(github(world), 'github.json');
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  edit(state);
+  // Whole at once, since a poll may be reading it.
+  fs.writeFileSync(`${file}.next`, JSON.stringify(state));
+  fs.renameSync(`${file}.next`, file);
+}
+function githubItem(id: number, author: string, body: string) {
+  const made = new Date(Date.UTC(2026, 11, 1, 9, id)).toISOString().replace('.000', '');
+  return { id, user: { login: author }, body, created_at: made, updated_at: made, submitted_at: made, html_url: `https://github.com/o/r/pull/7#${id}` };
+}
+const runningCheck = { id: 1, name: 'test', status: 'in_progress', conclusion: null, started_at: '2026-12-01T08:00:00Z' };
+
+When('the agent subscribes to the pull request {string} about {string}', async function (this: SapphireWorld, pullRequest: string, subject: string) {
+  fs.mkdirSync(github(this), { recursive: true });
+  const gh = path.join(github(this), 'gh');
+  fs.copyFileSync(FAKE_GH, gh);
+  fs.chmodSync(gh, 0o755);
+  fs.writeFileSync(path.join(github(this), 'github.json'), JSON.stringify({
+    user: 'agent', pull: { state: 'open', merged: false, head: { sha: 'aaaaaaa1111' } }, checks: [runningCheck],
+  }));
+  await this.bridge.chatAction('draft', `devora-tool:subscribe ${JSON.stringify({ subject, pull_request: pullRequest, gh })}`);
+  await this.bridge.waitFor('the agent ready to send', () => this.bridge.agentChat(), s => s.canSend);
+  await this.bridge.chatAction('send');
+  // What happens next must come after the first poll, which takes what it finds as what came before.
+  const asked = path.join(github(this), 'asked.log');
+  await this.bridge.waitFor('the first poll', async () => fs.existsSync(asked) ? fs.readFileSync(asked, 'utf8') : '', log => log.includes('/status'));
+});
+When('{string} approves the pull request saying {string}', async function (this: SapphireWorld, author: string, body: string) {
+  editGitHub(this, (state) => { state.reviews = [{ ...githubItem(2, author, body), state: 'APPROVED' }]; });
+});
+When("a commit is pushed to the pull request and its CI passes", async function (this: SapphireWorld) {
+  editGitHub(this, (state) => {
+    state.pull.head.sha = 'bbbbbbb2222';
+    state.checks = [{ ...runningCheck, id: 2, status: 'completed', conclusion: 'success' }];
+  });
+});
+When('the pull request is merged', async function (this: SapphireWorld) {
+  editGitHub(this, (state) => { state.pull.state = 'closed'; state.pull.merged = true; });
+});

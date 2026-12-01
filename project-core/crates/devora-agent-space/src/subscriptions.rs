@@ -15,6 +15,8 @@
 //!   module decides what a run's end means (`Subscription::after_run`): the first failure is one event and the runs
 //!   that keep failing none, so a broken command isn't a wake-up schedule, and the run that works again is one more;
 //!   the wait doubles while it fails; and one that has failed long enough stops itself, saying so.
+//! - **A pull request** on GitHub is polled through the agent's own `gh` (`crate::github`, which says what it reports);
+//!   a poll is a run, one that failed as a command's failed run, and its merge or close ends the subscription.
 //! - **A timer** is one event at its time, an absolute one: one that came due while the agent was paused fires at its
 //!   next launch.
 //! - **Once**: a command subscription that ends with its first run that succeeds, delivering what that run printed;
@@ -24,6 +26,7 @@
 //! wait doesn't stretch by a sleep. That is also why a subscription stops itself only after `STOP_AFTER_RUNS` failed
 //! runs as well as `STOP_AFTER`: a weekend asleep makes any failure look a day old.
 
+use crate::github::{self, PullRequest};
 use devora_agent::session::tools::Tool;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -55,6 +58,23 @@ pub(crate) enum Source {
     Command { command: String, wait: u64 },
     /// A wall-clock time, in Unix milliseconds.
     Timer { at: u64 },
+    /// A GitHub pull request, polled through `gh` (a command name or path) as `me`, the agent's login, or as the one
+    /// `gh` names.
+    PullRequest {
+        pull: PullRequest,
+        gh: String,
+        me: Option<String>,
+    },
+}
+
+impl Source {
+    /// What runs, as the agent is told of it when it fails.
+    fn runs(&self) -> &'static str {
+        match self {
+            Source::PullRequest { .. } => "Polling the pull request",
+            _ => "The command",
+        }
+    }
 }
 
 /// How a subscription's runs have gone, which `list` shows.
@@ -68,6 +88,9 @@ pub(crate) struct State {
     pub last_failure: Option<String>,
     /// Why Devora stopped it; it runs no more until it is subscribed again.
     pub stopped: Option<String>,
+    /// What a pull request's polls have seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<Box<github::Cursor>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,13 +103,17 @@ pub(crate) struct Subscription {
     pub state: State,
 }
 
-/// How one run of a command ended.
+/// How one run of a command, or one poll, ended.
 pub(crate) struct Run {
     pub succeeded: bool,
     /// What it printed, a line each.
     pub lines: Vec<String>,
     /// How it failed: its exit, and the end of what it wrote to stderr.
     pub failure: String,
+    /// What it watches is over (a pull request merged or closed), which ends the subscription.
+    pub ended: bool,
+    /// The next run waits at least until then (Unix ms), for GitHub's rate limit.
+    pub not_before: Option<u64>,
 }
 
 /// What follows a run.
@@ -108,15 +135,21 @@ pub(crate) enum Then {
 }
 
 impl Subscription {
-    /// Folds a run of this command subscription that ended at `now` into its state, and says what follows.
+    /// Folds a run of this command subscription, or a poll of this pull request, that ended at `now` into its state,
+    /// and says what follows.
     pub fn after_run(&mut self, now: u64, run: Run) -> Next {
-        let Source::Command { wait, .. } = &self.source else {
-            return Next {
-                events: vec![],
-                then: Then::End,
-            };
+        let wait = match &self.source {
+            Source::Command { wait, .. } => *wait,
+            Source::PullRequest { .. } => github::POLL,
+            Source::Timer { .. } => {
+                return Next {
+                    events: vec![],
+                    then: Then::End,
+                }
+            }
         };
-        let wait = *wait;
+        let runs = self.source.runs();
+        let not_before = run.not_before.unwrap_or(0);
         self.state.last_run = Some(now);
         if run.succeeded {
             let failed = std::mem::take(&mut self.state.failed_runs);
@@ -136,13 +169,22 @@ impl Subscription {
             let mut events = run.lines;
             if failed > 0 {
                 events.push(format!(
-                    "The command works again, after {failed} failed {}.",
+                    "{runs} works again, after {failed} failed {}.",
                     if failed == 1 { "run" } else { "runs" }
                 ));
             }
+            if run.ended {
+                return Next {
+                    events,
+                    then: Then::End,
+                };
+            }
             return Next {
                 events,
-                then: Then::RunAt(now.saturating_add(wait.saturating_mul(1000))),
+                then: Then::RunAt(
+                    now.saturating_add(wait.saturating_mul(1000))
+                        .max(not_before),
+                ),
             };
         }
         self.state.failed_runs += 1;
@@ -152,8 +194,13 @@ impl Subscription {
         // Until a one-off's run succeeds, failing is what it is expected to do.
         if self.state.failed_runs == 1 && !self.once {
             events.push(format!(
-                "The command failed ({}). Devora keeps running it and tells you when it works again.",
-                run.failure
+                "{runs} failed ({}). Devora keeps {} and tells you when it works again.",
+                run.failure,
+                if matches!(self.source, Source::PullRequest { .. }) {
+                    "polling it"
+                } else {
+                    "running it"
+                }
             ));
         }
         if self.state.failed_runs >= STOP_AFTER_RUNS && now.saturating_sub(since) >= STOP_AFTER {
@@ -180,7 +227,10 @@ impl Subscription {
         };
         Next {
             events,
-            then: Then::RunAt(now.saturating_add(wait.saturating_mul(1000))),
+            then: Then::RunAt(
+                now.saturating_add(wait.saturating_mul(1000))
+                    .max(not_before),
+            ),
         }
     }
 
@@ -196,6 +246,18 @@ impl Subscription {
                 }
             ),
             Source::Timer { at } => format!("timer for {}", rfc3339(*at)),
+            Source::PullRequest { pull, gh, me } => format!(
+                "pull request {}, polled every {} s with `{gh}` as {}",
+                pull.label(),
+                github::POLL,
+                me.as_deref()
+                    .or(self
+                        .state
+                        .github
+                        .as_ref()
+                        .and_then(|cursor| cursor.me.as_deref()))
+                    .unwrap_or("the login `gh` uses")
+            ),
         };
         let mut line = format!("#{}: {source}; about \"{}\"", self.id, self.subject);
         if let Some(ran) = self.state.last_run {
@@ -249,11 +311,41 @@ impl Asked {
             .to_owned();
         let sources = [
             text("command").is_some(),
+            text("pull_request").is_some(),
             text("at").is_some(),
             !arguments["in_seconds"].is_null(),
         ];
         if sources.iter().filter(|given| **given).count() != 1 {
-            return Err("subscribe needs exactly one of `command`, `at` and `in_seconds`".into());
+            return Err(
+                "subscribe needs exactly one of `command`, `pull_request`, `at` and `in_seconds`"
+                    .into(),
+            );
+        }
+        if (!arguments["gh"].is_null() || !arguments["me"].is_null())
+            && text("pull_request").is_none()
+        {
+            return Err("`gh` and `me` are for a `pull_request`".into());
+        }
+        if let Some(pull) = text("pull_request") {
+            if !arguments["every_seconds"].is_null() || !arguments["once"].is_null() {
+                return Err(format!(
+                    "a `pull_request` is polled every {} s until it is merged or closed; `every_seconds` and `once` \
+                     are for a `command`",
+                    github::POLL
+                ));
+            }
+            let pull = PullRequest::read(pull).ok_or(
+                "`pull_request` is owner/name#123, or the pull request's URL on github.com",
+            )?;
+            return Ok(Self {
+                subject,
+                source: Source::PullRequest {
+                    pull,
+                    gh: text("gh").unwrap_or("gh").to_owned(),
+                    me: text("me").map(str::to_owned),
+                },
+                once: false,
+            });
         }
         if let Some(command) = text("command") {
             let wait = match &arguments["every_seconds"] {
@@ -312,6 +404,14 @@ impl Asked {
                 self.subject,
                 rfc3339(*at)
             ),
+            Source::PullRequest { pull, gh, .. } => format!(
+                "Subscribed (#{id}). Devora polls {} every {} s with `{gh}` while you run, and tells you about \
+                 \"{}\" of each new comment, review and review comment (not your own), each push, CI once it has \
+                 finished, and the merge or close, which ends the subscription.",
+                pull.label(),
+                github::POLL,
+                self.subject
+            ),
         }
     }
 }
@@ -330,8 +430,15 @@ pub(crate) fn tools() -> Vec<Tool> {
                  once each time you start running again (after a pause, a restart). So the command \
                  should print only what is new and worth waking you for, and may block until there is something. \
                  With `once`, the subscription ends with the first run that exits 0 (\"tell me when this succeeds\"). \
+                 `pull_request` (owner/name#123, or its URL): Devora polls a GitHub pull request every {poll} s through \
+                 your `gh` (`gh`: its name or path, default `gh`) and tells you of each new comment, review and review \
+                 comment (not edits, and not your own: `me` is your login exactly as GitHub shows it, a bot's \
+                 `name[bot]` included; without it Devora asks `gh api user`), each push, CI once every check, workflow \
+                 run and status of the head has finished (again if a re-run changes the outcome), and the merge or \
+                 close, which ends the subscription. A required check that hasn't started yet can't be seen. \
                  `at` (a time with its UTC offset) or `in_seconds`: a timer, one notification at that time. \
-                 At most {LIMIT} subscriptions; a command may queue at most {BUDGET} notifications an hour."
+                 At most {LIMIT} subscriptions; a command may queue at most {BUDGET} notifications an hour.",
+                poll = github::POLL
             ),
             input_schema: json!({
                 "type": "object",
@@ -340,6 +447,9 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "command": {"type": "string", "description": "A shell command line, run with /bin/sh -c in your space."},
                     "every_seconds": {"type": "integer", "minimum": SHORTEST_WAIT, "description": "For a command: the wait after a run before the next."},
                     "once": {"type": "boolean", "description": "For a command: end the subscription with its first run that succeeds."},
+                    "pull_request": {"type": "string", "description": "A GitHub pull request to watch: owner/name#123, or its URL."},
+                    "gh": {"type": "string", "description": "For a pull request: the GitHub CLI you use, by name or path (default gh)."},
+                    "me": {"type": "string", "description": "For a pull request: your GitHub login exactly as GitHub shows it (a bot's name[bot] included), whose comments aren't reported."},
                     "at": {"type": "string", "description": "A timer's time with its UTC offset, e.g. 2026-12-01T09:00:00+02:00."},
                     "in_seconds": {"type": "integer", "minimum": 0, "description": "A timer's time, as seconds from now."},
                 },
@@ -471,6 +581,8 @@ mod tests {
             succeeded: true,
             lines: lines.iter().map(|line| (*line).to_owned()).collect(),
             failure: String::new(),
+            ended: false,
+            not_before: None,
         }
     }
 
@@ -479,6 +591,8 @@ mod tests {
             succeeded: false,
             lines: vec!["half a line".into()],
             failure: "exit code 2: no such host".into(),
+            ended: false,
+            not_before: None,
         }
     }
 
@@ -650,9 +764,87 @@ mod tests {
             json!({"subject":"s","in_seconds":u64::MAX}),
             json!({"subject":"s","in_seconds":400 * 86_400}),
             json!({"subject":"s","command":"c","every_seconds":u64::MAX}),
+            json!({"subject":"s","command":"c","pull_request":"o/r#7"}),
+            json!({"subject":"s","pull_request":"o/r"}),
+            json!({"subject":"s","pull_request":"o/r#7","every_seconds":60}),
+            json!({"subject":"s","pull_request":"o/r#7","once":true}),
+            json!({"subject":"s","command":"c","me":"bot"}),
         ] {
             assert!(asked(refused.clone()).is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn subscribe_takes_a_pull_request_with_the_gh_and_login_to_poll_it_as() {
+        let asked = |arguments: Value| Asked::read(&arguments, 0).unwrap();
+        let usual =
+            asked(json!({"subject":"PR #7","pull_request":"https://github.com/o/r/pull/7"}));
+        assert_eq!(
+            usual.source,
+            Source::PullRequest {
+                pull: PullRequest::read("o/r#7").unwrap(),
+                gh: "gh".into(),
+                me: None
+            }
+        );
+        assert!(!usual.once);
+        assert!(usual
+            .confirmed(3)
+            .starts_with("Subscribed (#3). Devora polls o/r#7 every 120 s with `gh`"));
+        assert_eq!(
+            asked(json!({"subject":"s","pull_request":"o/r#7","gh":"~/bin/gh-wrapper","me":"bot[bot]"})).source,
+            Source::PullRequest {
+                pull: PullRequest::read("o/r#7").unwrap(),
+                gh: "~/bin/gh-wrapper".into(),
+                me: Some("bot[bot]".into())
+            }
+        );
+    }
+
+    // A poll is a run: a failed one says so once, as a command's does, and the merge ends the subscription.
+    #[test]
+    fn a_pull_requests_polls_fail_and_recover_as_runs_do_and_its_close_ends_it() {
+        let mut subscription = Subscription {
+            id: 1,
+            subject: "PR #7".into(),
+            source: Source::PullRequest {
+                pull: PullRequest::read("o/r#7").unwrap(),
+                gh: "gh".into(),
+                me: None,
+            },
+            once: false,
+            state: State::default(),
+        };
+        let first = subscription.after_run(0, failed());
+        assert_eq!(
+            first.events,
+            ["Polling the pull request failed (exit code 2: no such host). Devora keeps polling it and tells you \
+              when it works again."]
+        );
+        assert_eq!(first.then, Then::RunAt(120_000));
+        let limited = subscription.after_run(
+            1_000,
+            Run {
+                not_before: Some(3_600_000),
+                ..failed()
+            },
+        );
+        assert!(limited.events.is_empty());
+        assert_eq!(limited.then, Then::RunAt(3_600_000));
+        let back = subscription.after_run(4_000_000, ran(&[]));
+        assert_eq!(
+            back.events,
+            ["Polling the pull request works again, after 2 failed runs."]
+        );
+        assert_eq!(back.then, Then::RunAt(4_120_000));
+        let merged = subscription.after_run(
+            5_000_000,
+            Run {
+                ended: true,
+                ..ran(&[])
+            },
+        );
+        assert_eq!(merged.then, Then::End);
     }
 
     #[test]

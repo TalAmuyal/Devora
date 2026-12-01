@@ -11,6 +11,7 @@
 //! Time is the wall clock's (`Clock`), looked at every `LOOK` at least, since the Mac sleeps and a timer's sleep
 //! doesn't count the time asleep.
 
+use crate::github::{self, Answer, Fetch, PullRequest};
 use crate::notifications::Notification;
 use crate::subscriptions::{Run, Source, State, Subscription, Then, BUDGET, BUDGET_WINDOW};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -92,6 +93,7 @@ impl Sources {
         }
         let id = subscription.id;
         let task = Task {
+            test_poll_ms: github::test_poll_ms(&self.environment),
             subscription,
             directory: self.directory.clone(),
             environment: self.environment.clone(),
@@ -156,6 +158,8 @@ impl Drop for Group {
 
 struct Task {
     subscription: Subscription,
+    /// The wait between two polls of a pull request in a test run (`github::test_poll_ms`).
+    test_poll_ms: Option<u64>,
     directory: PathBuf,
     environment: BTreeMap<String, String>,
     clock: Arc<dyn Clock>,
@@ -178,39 +182,113 @@ impl Task {
             }
             Source::Command { command, .. } => loop {
                 let Some(run) = self.once(&command).await else {
-                    let reason = format!("it queued more than {BUDGET} notifications in an hour");
-                    let _ = self.reports.send(Report::Event(self.notification(&format!(
-                        "Devora stopped this subscription: {reason}. Subscribe again with a command that prints less."
-                    ))));
-                    self.subscription.state.stopped = Some(reason);
-                    let _ = self
-                        .reports
-                        .send(Report::State(id, self.subscription.state.clone()));
-                    return;
+                    return self.over_budget();
                 };
-                let next = self.subscription.after_run(self.clock.now(), run);
-                for event in &next.events {
-                    self.event(event);
-                }
-                match next.then {
-                    Then::RunAt(at) => {
-                        let _ = self
-                            .reports
-                            .send(Report::State(id, self.subscription.state.clone()));
-                        until(self.clock.as_ref(), at).await;
-                    }
-                    Then::Stop => {
-                        let _ = self
-                            .reports
-                            .send(Report::State(id, self.subscription.state.clone()));
-                        return;
-                    }
-                    Then::End => {
-                        let _ = self.reports.send(Report::Ended(id));
-                        return;
-                    }
+                if !self.settle(run).await {
+                    return;
                 }
             },
+            Source::PullRequest { pull, gh, me } => loop {
+                let Some(run) = self.poll(&pull, &gh, me.as_deref()).await else {
+                    return self.over_budget();
+                };
+                if !self.settle(run).await {
+                    return;
+                }
+            },
+        }
+    }
+
+    /// Stops the subscription for queuing more than its budget, saying so.
+    fn over_budget(&mut self) {
+        let reason = format!("it queued more than {BUDGET} notifications in an hour");
+        let _ = self.reports.send(Report::Event(self.notification(&format!(
+            "Devora stopped this subscription: {reason}. Subscribe again to something that says less."
+        ))));
+        self.subscription.state.stopped = Some(reason);
+        let _ = self.reports.send(Report::State(
+            self.subscription.id,
+            self.subscription.state.clone(),
+        ));
+    }
+
+    /// Folds a run into the subscription and waits for the next; false when there is none.
+    async fn settle(&mut self, run: Run) -> bool {
+        let id = self.subscription.id;
+        let now = self.clock.now();
+        let mut next = self.subscription.after_run(now, run);
+        if let (Source::PullRequest { .. }, Then::RunAt(at), Some(ms)) =
+            (&self.subscription.source, &mut next.then, self.test_poll_ms)
+        {
+            *at = now.saturating_add(ms);
+        }
+        for event in &next.events {
+            self.event(event);
+        }
+        match next.then {
+            Then::RunAt(at) => {
+                let _ = self
+                    .reports
+                    .send(Report::State(id, self.subscription.state.clone()));
+                until(self.clock.as_ref(), at).await;
+                true
+            }
+            Then::Stop => {
+                let _ = self
+                    .reports
+                    .send(Report::State(id, self.subscription.state.clone()));
+                false
+            }
+            Then::End => {
+                let _ = self.reports.send(Report::Ended(id));
+                false
+            }
+        }
+    }
+
+    /// Polls the pull request once, queuing what it found within the budget. None when that went over it.
+    async fn poll(&mut self, pull: &PullRequest, gh: &str, me: Option<&str>) -> Option<Run> {
+        let mut cursor = self
+            .subscription
+            .state
+            .github
+            .clone()
+            .map_or_else(Default::default, |cursor| *cursor);
+        let mut fetch = Gh {
+            program: gh,
+            directory: &self.directory,
+            environment: &self.environment,
+        };
+        match github::poll(&mut fetch, pull, me, &mut cursor, self.clock.now()).await {
+            Ok(polled) => {
+                for event in &polled.events {
+                    if !self.within_budget() {
+                        return None;
+                    }
+                    if let Ok(event) = Notification::new(
+                        &self.subscription.subject,
+                        &event.line,
+                        Some(&event.pointer),
+                    ) {
+                        let _ = self.reports.send(Report::Event(event));
+                    }
+                }
+                self.subscription.state.github = Some(Box::new(cursor));
+                Some(Run {
+                    succeeded: true,
+                    lines: vec![],
+                    failure: String::new(),
+                    ended: polled.ended,
+                    not_before: polled.not_before,
+                })
+            }
+            Err(failed) => Some(Run {
+                succeeded: false,
+                lines: vec![],
+                failure: failed.reason,
+                ended: false,
+                not_before: failed.not_before,
+            }),
         }
     }
 
@@ -266,6 +344,8 @@ impl Task {
                     succeeded: false,
                     lines: vec![],
                     failure: format!("it couldn't be started: {error}"),
+                    ended: false,
+                    not_before: None,
                 })
             }
         };
@@ -347,6 +427,56 @@ impl Task {
             } else {
                 format!("{exit}: {}", said.chars().take(200).collect::<String>())
             },
+            ended: false,
+            not_before: None,
+        })
+    }
+}
+
+/// How long one request to GitHub may take.
+const REQUEST_LIMIT: Duration = Duration::from_secs(60);
+
+/// GitHub, through the agent's `gh` (`gh api -i`), run in its space with its CLI's launch environment.
+struct Gh<'a> {
+    program: &'a str,
+    directory: &'a PathBuf,
+    environment: &'a BTreeMap<String, String>,
+}
+
+impl Fetch for Gh<'_> {
+    async fn get(&mut self, path: &str, etag: Option<&str>) -> Result<Answer, String> {
+        let program = match self.program.strip_prefix("~/") {
+            Some(rest) => match self.environment.get("HOME") {
+                Some(home) => format!("{home}/{rest}"),
+                None => self.program.to_owned(),
+            },
+            None => self.program.to_owned(),
+        };
+        let mut command = tokio::process::Command::new(&program);
+        command.args(["api", "-i"]);
+        if let Some(etag) = etag {
+            command.args(["-H", &format!("If-None-Match: {etag}")]);
+        }
+        let run = command
+            .arg(path)
+            .current_dir(self.directory)
+            .env_clear()
+            .envs(self.environment)
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(REQUEST_LIMIT, run)
+            .await
+            .map_err(|_| format!("`{program} api` took more than a minute"))?
+            .map_err(|error| format!("`{program}` couldn't be run: {error}"))?;
+        // `gh api` exits 1 on a 304 too, so the answer it printed is what counts.
+        Answer::read(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| {
+            let said = String::from_utf8_lossy(&output.stderr);
+            let said = said.lines().rev().find(|line| !line.trim().is_empty());
+            format!(
+                "`{program} api` failed{}",
+                said.map_or(String::new(), |said| format!(": {}", said.trim()))
+            )
         })
     }
 }
