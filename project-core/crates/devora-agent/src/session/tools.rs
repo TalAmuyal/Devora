@@ -12,8 +12,13 @@
 //!
 //! The CLI defers a server's tools by default, showing the agent only their names until it searches for one, so each
 //! tool is marked to load with its description, and the handshake carries `INSTRUCTIONS`, which the CLI gives the
-//! agent as the server's own. The pinned-CLI suite asserts each of these.
+//! agent as the server's own.
+//!
+//! When the CLI asks the user about one of the tools, the "always allow" rule it suggests is the whole tool, which
+//! would let every later subscription through whatever its command, so the question goes to the user without it.
+//! The pinned-CLI suite asserts each of these.
 
+use crate::protocol::PermissionRequest;
 use serde_json::{json, Value};
 
 /// The server's name, which the CLI prefixes its tools with: `mcp__devora__<tool>`.
@@ -83,6 +88,14 @@ pub(super) fn refusal(input: &Value) -> Option<Value> {
         })
 }
 
+/// `question` without the CLI's suggested "always allow" rule when it is about one of the server's tools.
+pub(super) fn without_standing_rule(mut question: PermissionRequest) -> PermissionRequest {
+    if question.tool_name.starts_with(&format!("mcp__{SERVER}__")) {
+        question.extra.remove("permission_suggestions");
+    }
+    question
+}
+
 /// A call of one of the server's tools, as the CLI sends it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
@@ -118,7 +131,8 @@ impl Call {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer, refusal, Call, Tool, SERVER};
+    use super::{answer, refusal, without_standing_rule, Call, Tool, SERVER};
+    use crate::protocol::PermissionRequest;
     use serde_json::json;
 
     fn tools() -> Vec<Tool> {
@@ -205,5 +219,24 @@ mod tests {
             refusal(&json!({"tool_name":"mcp__other__subscribe","agent_id":"a1"})),
             None
         );
+    }
+
+    #[test]
+    fn a_question_about_a_devora_tool_offers_no_rule_to_always_allow_it() {
+        let question = |tool: &str| -> PermissionRequest {
+            serde_json::from_value(
+                json!({"tool_name": tool, "input": {"command": "./watch"}, "tool_use_id": "t1",
+                "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": tool}],
+                    "behavior": "allow", "destination": "localSettings"}]}),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            without_standing_rule(question("mcp__devora__subscribe")).permission_suggestions(),
+            None
+        );
+        assert!(without_standing_rule(question("Bash"))
+            .permission_suggestions()
+            .is_some_and(|rules| !rules.is_empty()));
     }
 }

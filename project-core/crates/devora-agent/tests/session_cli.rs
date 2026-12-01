@@ -2271,11 +2271,15 @@ fn devoras_tool() -> devora_agent::session::tools::Tool {
 }
 
 /// Runs one turn, allowing what the CLI asks permission for and answering a call of Devora's tool: the tools the
-/// CLI asked about, the calls that reached Devora's server, and every message of the turn as text.
+/// CLI asked, the calls that reached Devora's server, and every message of the turn as text.
 async fn turn_with_devoras_tool(
     session: &mut Session,
     prompt: &str,
-) -> (Vec<String>, Vec<Value>, Vec<String>) {
+) -> (
+    Vec<devora_agent::protocol::PermissionRequest>,
+    Vec<Value>,
+    Vec<String>,
+) {
     use devora_agent::session::tools::Call;
     let handle = session.handle();
     handle.send_turn(turn_id(), prompt.into()).await.unwrap();
@@ -2287,7 +2291,7 @@ async fn turn_with_devoras_tool(
                     request_id,
                     question,
                 } => {
-                    asked.push(question.tool_name.clone());
+                    asked.push(question.clone());
                     handle
                         .answer_permission(request_id.clone(), PermissionAnswer::Allow)
                         .await
@@ -2363,6 +2367,41 @@ async fn pinned_cli_describes_devoras_tools_to_the_agent_and_sends_a_call_judges
             .to_string()
             .contains("Prefer them to a background process"),
         "the agent is given the server's instructions"
+    );
+    session.pause().await.unwrap();
+    backend.stop().await;
+}
+
+// A subscription to a command Judgess leaves alone takes the CLI's permission flow, which asks where it can't decide.
+// The rule the CLI suggests for always allowing it is the whole tool, every later subscription whatever its command,
+// so the question reaches the user without one; once allowed, the call goes to Devora's server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_asks_about_a_subscription_judgess_left_alone_with_no_rule_to_always_allow_it() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    let asked_for = json!({"subject":"PR #7","command":"./watch"});
+    backend
+        .command(
+            json!({"action":"configure","tool":{"name":"mcp__devora__subscribe","input":asked_for}}),
+        )
+        .await;
+    let mut options = fixture.options(backend.port, Instructions::Append("Tool probe".into()));
+    // Auto mode's classifier, which decides there, can't run offline; this mode asks instead.
+    options.permission_mode = "default".into();
+    options.tools = vec![devoras_tool()];
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    let (asked, calls, messages) = turn_with_devoras_tool(&mut session, "Subscribe.").await;
+    let [question] = asked.as_slice() else {
+        panic!("one question: {asked:?}");
+    };
+    assert_eq!(question.tool_name, "mcp__devora__subscribe");
+    assert_eq!(question.permission_suggestions(), None, "{question:?}");
+    assert_eq!(
+        calls,
+        vec![json!({"tool":"subscribe","arguments":asked_for})],
+        "{messages:#?}"
     );
     session.pause().await.unwrap();
     backend.stop().await;

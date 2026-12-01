@@ -887,6 +887,7 @@ impl Worker {
                         .await?;
                 }
                 ControlRequest::CanUseTool(question) => {
+                    let question = tools::without_standing_rule(question.clone());
                     self.questions.insert(request_id.clone(), question.clone());
                     self.emit(SessionEvent::PermissionRequested {
                         request_id: request_id.clone(),
