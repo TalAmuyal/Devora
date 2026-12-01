@@ -1,7 +1,7 @@
 //! The agent's subscriptions: what it asked Devora to watch for it, each a source of notifications
 //! (`crate::notifications`). The agent manages them itself, through the tools Devora serves it (`tools`, ADR-009's
-//! amendment): `subscribe`, `list` and `unsubscribe`. They need no permission, so a command an agent subscribes to
-//! runs unjudged; it is the user's decision that they don't.
+//! amendment): `subscribe`, `list` and `unsubscribe`. A call is judged like any tool call, by the CLI's permission
+//! flow; the runs of a command it subscribed to are judged by nobody.
 //!
 //! A subscription is durable (the space's `subscriptions` table) and runs only while its agent does (`crate::sources`).
 //! There is no tool to change one: what was subscribed is what runs, until it is unsubscribed.

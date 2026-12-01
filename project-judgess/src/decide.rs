@@ -19,6 +19,8 @@ pub fn decide(request: &Request) -> Verdict {
         "Edit" => Verdict::known(RuleId::ToolEdit),
         "Write" => Verdict::known(RuleId::ToolWrite),
         "AskUserQuestion" => Verdict::known(RuleId::ToolAskUserQuestion),
+        // The tools Devora serves its agents: what one asks for is the normal permission flow's to weigh.
+        devoras if devoras.starts_with("mcp__devora__") => Verdict::known(RuleId::ToolDevora),
         other => Verdict::unknown(format!("unhandled tool {other}")),
     }
 }

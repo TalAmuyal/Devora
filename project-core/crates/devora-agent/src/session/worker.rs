@@ -861,9 +861,8 @@ impl Worker {
                     input,
                     tool_use_id,
                     ..
-                } if callback_id == CALLBACK && tools::judge(input).is_some() => {
-                    // Devora's own tools are its to allow or refuse, not Judgess's to judge.
-                    let output = tools::judge(input).expect("checked");
+                } if callback_id == CALLBACK && tools::refusal(input).is_some() => {
+                    let output = tools::refusal(input).expect("checked");
                     process
                         .send(Message::success(request_id.clone(), output))
                         .await?;

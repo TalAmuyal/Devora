@@ -2270,24 +2270,29 @@ fn devoras_tool() -> devora_agent::session::tools::Tool {
     }
 }
 
-/// Runs one turn, answering a call of Devora's tool: the tools `init` listed, the calls that reached Devora's server,
-/// and every message of the turn as text.
+/// Runs one turn, allowing what the CLI asks permission for and answering a call of Devora's tool: the tools the
+/// CLI asked about, the calls that reached Devora's server, and every message of the turn as text.
 async fn turn_with_devoras_tool(
     session: &mut Session,
     prompt: &str,
 ) -> (Vec<String>, Vec<Value>, Vec<String>) {
-    use devora_agent::protocol::System;
     use devora_agent::session::tools::Call;
     let handle = session.handle();
     handle.send_turn(turn_id(), prompt.into()).await.unwrap();
-    let (mut listed, mut calls, mut messages) = (vec![], vec![], vec![]);
+    let (mut asked, mut calls, mut messages) = (vec![], vec![], vec![]);
     tokio::time::timeout(Duration::from_secs(45), async {
         while let Some(event) = session.next_event().await {
             match &event {
-                SessionEvent::Message(Message::Known(KnownMessage::System(System::Init {
-                    tools,
-                    ..
-                }))) => listed = tools.clone(),
+                SessionEvent::PermissionRequested {
+                    request_id,
+                    question,
+                } => {
+                    asked.push(question.tool_name.clone());
+                    handle
+                        .answer_permission(request_id.clone(), PermissionAnswer::Allow)
+                        .await
+                        .unwrap();
+                }
                 SessionEvent::McpRequested {
                     request_id,
                     server_name,
@@ -2313,37 +2318,51 @@ async fn turn_with_devoras_tool(
     })
     .await
     .expect("offline CLI deadline");
-    (listed, calls, messages)
+    (asked, calls, messages)
 }
 
-// What Devora's own tools rest on (ADR-009's amendment): the CLI takes a tool server that lives in its host, names
-// its tools `mcp__devora__<tool>`, and, once the hook allows a call, sends it to that server, in the mode Devora
-// launches agents in, where nothing else would allow it.
+// What Devora's own tools rest on (ADR-009's amendment): the CLI takes a tool server that lives in its host and names
+// its tools `mcp__devora__<tool>`; it gives the agent the server's instructions, and a tool marked to load with its
+// description, where it would otherwise show only the tool's name; and a call Judgess leaves alone goes through the
+// CLI's own permission flow, then to Devora's server.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
-async fn pinned_cli_serves_devoras_tools_and_sends_a_call_the_hook_allowed_to_devora() {
+async fn pinned_cli_describes_devoras_tools_to_the_agent_and_sends_a_permitted_call_to_devora() {
     check_pin().await;
     let fixture = Fixture::new();
     let mut backend = Backend::start(fixture.root.path()).await;
-    let asked = json!({"subject":"PR #7","in_seconds":60});
+    let asked_for = json!({"subject":"PR #7","in_seconds":60});
     backend
         .command(
-            json!({"action":"configure","tool":{"name":"mcp__devora__subscribe","input":asked}}),
+            json!({"action":"configure","tool":{"name":"mcp__devora__subscribe","input":asked_for}}),
         )
         .await;
     let mut options = fixture.options(backend.port, Instructions::Append("Tool probe".into()));
-    assert_eq!(options.permission_mode, "auto");
+    // Auto mode's safety check, which decides there, can't run offline; this mode asks instead.
+    options.permission_mode = "default".into();
     options.tools = vec![devoras_tool()];
     let mut session = Session::start(options, fixture.log()).await.unwrap();
-    let (listed, calls, messages) = turn_with_devoras_tool(&mut session, "Subscribe.").await;
-    assert!(
-        listed.contains(&"mcp__devora__subscribe".to_owned()),
-        "{listed:?}"
-    );
+    let (asked, calls, messages) = turn_with_devoras_tool(&mut session, "Subscribe.").await;
+    assert_eq!(asked, ["mcp__devora__subscribe"], "{messages:#?}");
     assert_eq!(
         calls,
-        vec![json!({"tool":"subscribe","arguments":asked})],
+        vec![json!({"tool":"subscribe","arguments":asked_for})],
         "{messages:#?}"
+    );
+    let snapshot = backend.command(json!({"action":"snapshot"})).await;
+    let request = &snapshot["requests"].as_array().unwrap().last().unwrap()["body"];
+    let described = request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "mcp__devora__subscribe")
+        .expect("the tool is loaded, not deferred");
+    assert_eq!(described["description"], "Subscribe to events.");
+    assert!(
+        request["messages"]
+            .to_string()
+            .contains("Prefer them to a background process"),
+        "the agent is given the server's instructions"
     );
     session.pause().await.unwrap();
     backend.stop().await;

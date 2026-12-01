@@ -5,14 +5,24 @@
 //! up to the session's owner (`SessionEvent::McpRequested`), which answers it (`SessionHandle::answer_mcp`, with
 //! `Call::answer`).
 //!
-//! The tools need no permission: the hook allows the main agent's calls. The CLI lists them to the agent's subagents
-//! too, with no way to hide them, but marks a subagent's call (`agent_id` in the hook's input), and the hook refuses
-//! those: the tools are the main agent's to use. The pinned-CLI suite asserts each of these.
+//! The main agent's call is judged like any tool call: Judgess leaves it to the CLI's permission flow. The CLI lists
+//! the tools to the agent's subagents too, with no way to hide them, but marks a subagent's call (`agent_id` in the
+//! hook's input), and the hook refuses those: the tools are the main agent's to use.
+//!
+//! The CLI defers a server's tools by default, showing the agent only their names until it searches for one, so each
+//! tool is marked to load with its description, and the handshake carries `INSTRUCTIONS`, which the CLI gives the
+//! agent as the server's own. The pinned-CLI suite asserts each of these.
 
 use serde_json::{json, Value};
 
 /// The server's name, which the CLI prefixes its tools with: `mcp__devora__<tool>`.
 pub const SERVER: &str = "devora";
+
+/// What the tools are for, told to the agent by the CLI as this server's instructions.
+const INSTRUCTIONS: &str = "These tools subscribe you to notifications: a command Devora runs for you, each line it \
+    prints reaching you as a notification, or a timer. Devora keeps a subscription across pauses and restarts and \
+    delivers when you are idle. Prefer them to a background process you would have to keep alive, and to a scheduled \
+    wake-up, for anything you wait on.";
 
 const REFUSED_FOR_SUBAGENTS: &str =
     "Only the main agent may use Devora's tools; a subagent can't. Ask the agent that started you to do it.";
@@ -38,9 +48,11 @@ pub(super) fn answer(message: &Value, tools: &[Tool]) -> Option<Value> {
             "protocolVersion": message["params"]["protocolVersion"],
             "capabilities": {"tools": {}},
             "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")},
+            "instructions": INSTRUCTIONS,
         }),
         "tools/list" => json!({"tools": tools.iter().map(|tool| json!({
             "name": tool.name, "description": tool.description, "inputSchema": tool.input_schema,
+            "_meta": {"anthropic/alwaysLoad": true},
         })).collect::<Vec<_>>()}),
         "tools/call" => return None,
         // A notification, which has no ID, or a method this server doesn't have.
@@ -53,21 +65,21 @@ pub(super) fn answer(message: &Value, tools: &[Tool]) -> Option<Value> {
     Some(json!({"jsonrpc": "2.0", "id": message["id"], "result": result}))
 }
 
-/// The PreToolUse hook's answer for one of the server's tools: the main agent's call is allowed, a subagent's
-/// refused. None for any other tool, which Judgess judges.
-pub(super) fn judge(input: &Value) -> Option<Value> {
+/// The PreToolUse hook's refusal of a subagent's call of one of the server's tools. None for the main agent's call
+/// and for any other tool, which Judgess judges.
+pub(super) fn refusal(input: &Value) -> Option<Value> {
     input["tool_name"]
         .as_str()?
         .strip_prefix(&format!("mcp__{SERVER}__"))?;
-    // The CLI takes no null for a reason: an answer it can't read counts as none.
-    Some(if input.get("agent_id").is_some_and(|id| !id.is_null()) {
-        json!({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": REFUSED_FOR_SUBAGENTS,
-        }})
-    } else {
-        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}})
-    })
+    input
+        .get("agent_id")
+        .is_some_and(|id| !id.is_null())
+        .then(|| {
+            json!({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": REFUSED_FOR_SUBAGENTS,
+            }})
+        })
 }
 
 /// A call of one of the server's tools, as the CLI sends it.
@@ -105,7 +117,7 @@ impl Call {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer, judge, Call, Tool, SERVER};
+    use super::{answer, refusal, Call, Tool, SERVER};
     use serde_json::json;
 
     fn tools() -> Vec<Tool> {
@@ -123,6 +135,10 @@ mod tests {
         assert_eq!(greeted["id"], 0);
         assert_eq!(greeted["result"]["protocolVersion"], "2025-11-25");
         assert_eq!(greeted["result"]["serverInfo"]["name"], SERVER);
+        assert!(greeted["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Prefer them to a background process"));
 
         let noted = answer(
             &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
@@ -137,6 +153,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(listed["result"]["tools"][0]["name"], "subscribe");
+        assert_eq!(
+            listed["result"]["tools"][0]["_meta"]["anthropic/alwaysLoad"],
+            true
+        );
         assert_eq!(
             listed["result"]["tools"][0]["inputSchema"]["type"],
             "object"
@@ -167,24 +187,22 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_allows_the_main_agents_call_refuses_a_subagents_and_leaves_other_tools_alone() {
-        let allowed =
-            judge(&json!({"tool_name":"mcp__devora__subscribe","tool_input":{}})).unwrap();
-        assert_eq!(allowed["hookSpecificOutput"]["permissionDecision"], "allow");
-        assert!(
-            allowed["hookSpecificOutput"]
-                .get("permissionDecisionReason")
-                .is_none(),
-            "the CLI refuses an answer whose reason is null"
-        );
-        let refused = judge(&json!({"tool_name":"mcp__devora__subscribe","agent_id":"a1","agent_type":"general-purpose"}))
+    fn the_hook_refuses_a_subagents_call_and_leaves_the_main_agents_and_other_tools_to_judgess() {
+        let refused = refusal(&json!({"tool_name":"mcp__devora__subscribe","agent_id":"a1","agent_type":"general-purpose"}))
             .unwrap();
         assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny");
         assert!(refused["hookSpecificOutput"]["permissionDecisionReason"]
             .as_str()
             .unwrap()
             .contains("Only the main agent"));
-        assert_eq!(judge(&json!({"tool_name":"Bash","agent_id":"a1"})), None);
-        assert_eq!(judge(&json!({"tool_name":"mcp__other__subscribe"})), None);
+        assert_eq!(
+            refusal(&json!({"tool_name":"mcp__devora__subscribe","tool_input":{}})),
+            None
+        );
+        assert_eq!(refusal(&json!({"tool_name":"Bash","agent_id":"a1"})), None);
+        assert_eq!(
+            refusal(&json!({"tool_name":"mcp__other__subscribe","agent_id":"a1"})),
+            None
+        );
     }
 }
