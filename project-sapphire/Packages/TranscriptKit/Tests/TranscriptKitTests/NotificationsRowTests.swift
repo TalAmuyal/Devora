@@ -69,7 +69,7 @@ struct NotificationsRowTests {
 		}
 	}
 
-	// The batch shows whatever the System messages toggle says, starts as its one line, and opens below it.
+	// The batch shows whatever the Messages only switch says, starts as its one line, and opens below it.
 	@Test func aBatchStartsCollapsedAndOpensInPlace() throws {
 		let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
 		window.isReleasedWhenClosed = false

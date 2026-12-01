@@ -81,6 +81,7 @@ Types of changes:
 
 ### Changed
 
+- Devora Sapphire's chat switch now reads "Messages only": on (the default) hides tool calls, thinking and the session's notes, and off shows them; each agent keeps the view it had
 - Devora Sapphire's permission cards ignore clicks on their buttons for half a second after the buttons come on screen (a new card, one scrolled into view, or one in a tab just switched to), so a click meant for something else can't allow a command that just appeared under the pointer; ⌘Y, ⌘N and ⌘⇧Y still answer at once
 - Devora Sapphire opens an agent's tab even when Claude Code can't be found, and says why in its chat with Retry, where it used to refuse to open the agent; Retry looks the command up again, so installing it is enough
 - Devora Sapphire shows an agent's failed launch in its chat only, just above the prompt with Retry, and no longer as an error banner too

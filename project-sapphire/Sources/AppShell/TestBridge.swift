@@ -197,7 +197,7 @@ final class TestBridge {
 				case "send": await panel.chat.send()
 				case "stop": await panel.chat.stop()
 				case "pause": panel.chat.pause()
-				// What the Widget Bar's System messages toggle does.
+				// What the Widget Bar's Messages only switch does, inverted: `value` is whether the chat shows its system messages.
 				case "showSystem":
 					guard let show = body["value"] as? Bool else { throw BridgeError(status: 400, "missing show value") }
 					panel.chat.setShowsSystem(show)

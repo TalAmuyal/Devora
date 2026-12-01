@@ -230,7 +230,7 @@ struct TranscriptRow: View {
 		.overlay(shape.inset(by: 0.75).stroke(tint, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
 	}
 
-	/// A grey bubble's fill: tinted red for an error, which shows whatever the system messages' toggle says.
+	/// A grey bubble's fill: tinted red for an error, which shows whatever the Messages only switch says.
 	private var bubbleFill: Color {
 		model.item.isError ? Color(nsColor: .systemRed).opacity(scheme == .dark ? 0.22 : 0.12) : Color(nsColor: .quaternarySystemFill)
 	}

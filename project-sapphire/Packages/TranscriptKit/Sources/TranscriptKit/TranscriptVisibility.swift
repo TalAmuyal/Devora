@@ -28,7 +28,7 @@ extension TranscriptItem {
 		}
 	}
 
-	/// What went wrong, shown whatever the system messages' toggle says: a failed item, a failure or a warning, and a
+	/// What went wrong, shown whatever the Messages only switch says: a failed item, a failure or a warning, and a
 	/// turn that ended with an error, unless Devora stopped it (the core marks that result `stopped`: Claude Code reports
 	/// an interrupted turn as an error).
 	var isError: Bool {
