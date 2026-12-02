@@ -60,6 +60,8 @@ pub(crate) struct Sources {
     /// Where a command runs, and with what environment: the agent's space, and its CLI's launch environment.
     directory: PathBuf,
     environment: BTreeMap<String, String>,
+    /// What the agent marks its own comments with (`github::marker`).
+    marker: String,
     clock: Arc<dyn Clock>,
     reports: mpsc::UnboundedSender<Report>,
     running: HashMap<i64, JoinHandle<()>>,
@@ -69,12 +71,14 @@ impl Sources {
     pub fn new(
         directory: PathBuf,
         environment: BTreeMap<String, String>,
+        agent: &str,
         clock: Arc<dyn Clock>,
     ) -> (Self, mpsc::UnboundedReceiver<Report>) {
         let (reports, received) = mpsc::unbounded_channel();
         let sources = Self {
             directory,
             environment,
+            marker: github::marker(agent),
             clock,
             reports,
             running: HashMap::new(),
@@ -97,6 +101,7 @@ impl Sources {
             subscription,
             directory: self.directory.clone(),
             environment: self.environment.clone(),
+            marker: self.marker.clone(),
             clock: self.clock.clone(),
             reports: self.reports.clone(),
             queued: VecDeque::new(),
@@ -162,6 +167,7 @@ struct Task {
     test_poll_ms: Option<u64>,
     directory: PathBuf,
     environment: BTreeMap<String, String>,
+    marker: String,
     clock: Arc<dyn Clock>,
     reports: mpsc::UnboundedSender<Report>,
     /// When each of the last hour's events was queued.
@@ -259,7 +265,16 @@ impl Task {
             directory: &self.directory,
             environment: &self.environment,
         };
-        match github::poll(&mut fetch, pull, me, &mut cursor, self.clock.now()).await {
+        match github::poll(
+            &mut fetch,
+            pull,
+            me,
+            &self.marker,
+            &mut cursor,
+            self.clock.now(),
+        )
+        .await
+        {
             Ok(polled) => {
                 for event in &polled.events {
                     if !self.within_budget() {
@@ -498,7 +513,8 @@ mod tests {
     fn sources(clock: Arc<Moved>) -> (tempfile::TempDir, Sources, mpsc::UnboundedReceiver<Report>) {
         let space = tempfile::tempdir().unwrap();
         let environment = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap())]);
-        let (sources, reports) = Sources::new(space.path().to_path_buf(), environment, clock);
+        let (sources, reports) =
+            Sources::new(space.path().to_path_buf(), environment, "agent", clock);
         (space, sources, reports)
     }
 

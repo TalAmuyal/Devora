@@ -4357,7 +4357,7 @@ async fn next_batch(space: &OwnTurns, running: &mut RunningSpace, count: usize) 
 }
 
 // The agent hears what happens on a pull request with no script running, through its own `gh`, and not its own
-// comments; the merge ends the subscription.
+// comments, which carry its marker, even on a login it shares with its user; the merge ends the subscription.
 #[tokio::test]
 async fn a_subscribed_pull_request_reports_reviews_pushes_ci_and_its_merge() {
     let space = OwnTurns::new();
@@ -4401,15 +4401,22 @@ async fn a_subscribed_pull_request_reports_reviews_pushes_ci_and_its_merge() {
     world["comments"].as_array_mut().unwrap().push(github_item(
         3,
         "agent",
-        "my own",
+        "my own\n\n<!-- devora-agent:Delta -->",
         "2026-12-01T09:01:00Z",
+    ));
+    // The user, on the login the agent shares with them.
+    world["comments"].as_array_mut().unwrap().push(github_item(
+        4,
+        "agent",
+        "and mine",
+        "2026-12-01T09:02:00Z",
     ));
     world["pull"]["head"]["sha"] = json!("bbbbbbb2222");
     set_github(&github, &world);
     let batch = next_batch(&space, &mut running, 2).await;
     assert!(
         batch.ends_with(
-            "PR #7\n- review (approved) by reviewer: Ship it.\n- pushed bbbbbbb\n- CI passed"
+            "PR #7\n- comment by agent: and mine\n- review (approved) by reviewer: Ship it.\n- pushed bbbbbbb\n- CI passed"
         ),
         "{batch}"
     );

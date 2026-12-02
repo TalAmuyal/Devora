@@ -387,7 +387,8 @@ impl Asked {
     }
 
     /// What `subscribe` answers once the subscription is stored as `id`.
-    pub fn confirmed(&self, id: i64) -> String {
+    /// What the agent named `agent` is told when its subscription `id` is made.
+    pub fn confirmed(&self, id: i64, agent: &str) -> String {
         match &self.source {
             Source::Command { command, wait } => format!(
                 "Subscribed (#{id}). Devora runs `{command}` in your space while you run, and each line it prints \
@@ -406,11 +407,13 @@ impl Asked {
             ),
             Source::PullRequest { pull, gh, .. } => format!(
                 "Subscribed (#{id}). Devora polls {} every {} s with `{gh}` while you run, and tells you about \
-                 \"{}\" of each new comment, review and review comment (not your own), each push, CI once it has \
-                 finished, and the merge or close, which ends the subscription.",
+                 \"{}\" of each new comment, review and review comment, each push, CI once it has finished, and the \
+                 merge or close, which ends the subscription. To be left out, a comment or review of yours must end \
+                 with `{}`: end each one you post there with it.",
                 pull.label(),
                 github::POLL,
-                self.subject
+                self.subject,
+                github::marker(agent)
             ),
         }
     }
@@ -432,8 +435,10 @@ pub(crate) fn tools() -> Vec<Tool> {
                  With `once`, the subscription ends with the first run that exits 0 (\"tell me when this succeeds\"). \
                  `pull_request` (owner/name#123, or its URL): Devora polls a GitHub pull request every {poll} s through \
                  your `gh` (`gh`: its name or path, default `gh`) and tells you of each new comment, review and review \
-                 comment (not edits, and not your own: `me` is your login exactly as GitHub shows it, a bot's \
-                 `name[bot]` included; without it Devora asks `gh api user`), each push, CI once every check, workflow \
+                 comment (not edits, and not your own: one posted by the login your `gh` acts as that carries your \
+                 marker, which the answer gives you, so end everything you post there with it; `me` is that login \
+                 exactly as GitHub shows it, a bot's `name[bot]` included, without which Devora asks `gh api user`; \
+                 your pushes and your reviews with no body are reported too), each push, CI once every check, workflow \
                  run and status of the head has finished (again if a re-run changes the outcome), and the merge or \
                  close, which ends the subscription. A required check that hasn't started yet can't be seen. \
                  `at` (a time with its UTC offset) or `in_seconds`: a timer, one notification at that time. \
@@ -449,7 +454,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "once": {"type": "boolean", "description": "For a command: end the subscription with its first run that succeeds."},
                     "pull_request": {"type": "string", "description": "A GitHub pull request to watch: owner/name#123, or its URL."},
                     "gh": {"type": "string", "description": "For a pull request: the GitHub CLI you use, by name or path (default gh)."},
-                    "me": {"type": "string", "description": "For a pull request: your GitHub login exactly as GitHub shows it (a bot's name[bot] included), whose comments aren't reported."},
+                    "me": {"type": "string", "description": "For a pull request: the GitHub login your gh acts as, exactly as GitHub shows it (a bot's name[bot] included); only its comments can carry your marker."},
                     "at": {"type": "string", "description": "A timer's time with its UTC offset, e.g. 2026-12-01T09:00:00+02:00."},
                     "in_seconds": {"type": "integer", "minimum": 0, "description": "A timer's time, as seconds from now."},
                 },
@@ -751,7 +756,9 @@ mod tests {
             }
         );
         assert!(timed.once);
-        assert!(timed.confirmed(4).contains("at 2026-12-01T07:00:00Z"));
+        assert!(timed
+            .confirmed(4, "builder")
+            .contains("at 2026-12-01T07:00:00Z"));
 
         for refused in [
             json!({"command":"c"}),
@@ -788,9 +795,12 @@ mod tests {
             }
         );
         assert!(!usual.once);
-        assert!(usual
-            .confirmed(3)
-            .starts_with("Subscribed (#3). Devora polls o/r#7 every 120 s with `gh`"));
+        let confirmed = usual.confirmed(3, "builder");
+        assert!(confirmed.starts_with("Subscribed (#3). Devora polls o/r#7 every 120 s with `gh`"));
+        assert!(
+            confirmed.ends_with("must end with `<!-- devora-agent:builder -->`: end each one you post there with it."),
+            "{confirmed}"
+        );
         assert_eq!(
             asked(json!({"subject":"s","pull_request":"o/r#7","gh":"~/bin/gh-wrapper","me":"bot[bot]"})).source,
             Source::PullRequest {
