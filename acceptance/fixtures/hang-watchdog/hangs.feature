@@ -20,3 +20,8 @@ Feature: Hangs the watchdog names
       | does                                                     |
       | passes                                                   |
       | waits synchronously for a child process that doesn't end |
+
+  @stopped
+  Scenario: A run the harness stops
+    When a step passes
+    And a step asks the watchdog to stop the run, and goes on waiting

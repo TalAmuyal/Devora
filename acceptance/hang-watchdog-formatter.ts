@@ -3,7 +3,8 @@ import { hangWatchdog } from './hang-watchdog';
 /**
  * A Cucumber formatter that reports the run's progress to the hang watchdog (hang-watchdog.ts): the run's start, each
  * scenario's start and end, and each step's and hook's, by name. Its own output is each scenario as it starts, with the
- * time, so how far a run got shows even when it's stopped.
+ * time, and as it ends, with its status and a failure's first line, so how far a run got, and what failed on the way,
+ * shows even when it's stopped or killed before Cucumber writes its report.
  * Use: `--format ../acceptance/hang-watchdog-formatter.ts:<file>`.
  */
 
@@ -20,7 +21,7 @@ interface Envelope {
   testRunStarted?: object;
   testCaseStarted?: { id: string; testCaseId: string };
   testStepStarted?: { testCaseStartedId: string; testStepId: string };
-  testStepFinished?: { testCaseStartedId: string; testStepId: string };
+  testStepFinished?: { testCaseStartedId: string; testStepId: string; testStepResult: { status: string; message?: string } };
   testCaseFinished?: { testCaseStartedId: string };
   testRunFinished?: object;
 }
@@ -47,6 +48,8 @@ export default {
     const outlines = new Set<string>();
     const rows = new Map<string, number>();
     const identities = new Map<string, { suite: string; name: string }>();
+    // Each running scenario's outcome so far: its first step that didn't pass, and why.
+    const outcomes = new Map<string, { status: string; message?: string }>();
 
     const scenario = (testCaseStartedId: string) => {
       const pickle = pickles.get(testCases.get(started.get(testCaseStartedId)!)!.pickleId)!;
@@ -96,10 +99,18 @@ export default {
         const { testCaseStartedId, testStepId } = envelope.testStepStarted;
         watchdog.activity(`${step(testCaseStartedId, testStepId)} of ${scenario(testCaseStartedId)} started`);
       } else if (envelope.testStepFinished) {
-        const { testCaseStartedId, testStepId } = envelope.testStepFinished;
+        const { testCaseStartedId, testStepId, testStepResult } = envelope.testStepFinished;
         watchdog.activity(`${step(testCaseStartedId, testStepId)} of ${scenario(testCaseStartedId)} finished`);
+        if (testStepResult.status !== 'PASSED' && !outcomes.has(testCaseStartedId)) {
+          outcomes.set(testCaseStartedId, { status: testStepResult.status, message: testStepResult.message });
+        }
       } else if (envelope.testCaseFinished) {
-        watchdog.activity(`${scenario(envelope.testCaseFinished.testCaseStartedId)} finished`, null);
+        const id = envelope.testCaseFinished.testCaseStartedId;
+        watchdog.activity(`${scenario(id)} finished`, null);
+        const outcome = outcomes.get(id);
+        outcomes.delete(id);
+        const why = outcome?.message?.split('\n').find((line) => line.trim() !== '')?.trim();
+        write(`${new Date().toISOString()}    ${(outcome?.status ?? 'PASSED').toLowerCase()}${why ? `: ${why}` : ''}\n`);
       } else if (envelope.testRunFinished) {
         watchdog.activity('the last scenario finished, and the run should have exited');
       }

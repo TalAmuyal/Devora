@@ -105,6 +105,25 @@ if [ -e "$scratch/passing.txt" ]; then
 	fail "a run that ends: it left a hang report"
 fi
 
+# A run the harness stops for a reason of its own: named by that reason, stopped at once (well before the 3 s limit could
+# fire, since the step reports no progress for 117 s), with the scenario's end-of-run evidence and progress.
+started=$(date +%s)
+if run stopped; then
+	fail "a stopped run: it passed"
+fi
+elapsed=$(($(date +%s) - started))
+grep -qF 'acceptance: the fixture asked to stop the run; stopping the run.' "$scratch/stopped.out" ||
+	fail "a stopped run: the message doesn't give the reason: $(cat "$scratch/stopped.out")"
+head -1 "$scratch/stopped.txt" | grep -qxF '# The fixture asked to stop the run' ||
+	fail "a stopped run: the report doesn't start with the reason: $(head -3 "$scratch/stopped.txt" 2>&1)"
+jq -e '.suite == "Hangs the watchdog names" and .name == "A run the harness stops"' "$scratch/stopped.json" >/dev/null ||
+	fail "a stopped run: the verdict doesn't name the scenario: $(cat "$scratch/stopped.json" 2>&1)"
+[ "$elapsed" -lt 75 ] || fail "a stopped run: it took ${elapsed}s to stop"
+
+# The progress lists each scenario's end, with its status and a failure's first line.
+grep -qE '^[0-9T:.Z-]+    passed$' "$scratch/passing.progress" ||
+	fail "the progress: a passed scenario's end isn't listed: $(cat "$scratch/passing.progress")"
+
 if [ "$failures" -gt 0 ]; then
 	echo "hang-watchdog: $failures check(s) failed" >&2
 	exit 1

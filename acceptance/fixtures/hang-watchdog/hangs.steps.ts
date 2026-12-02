@@ -15,3 +15,9 @@ When('a step leaves something for the process to wait for', function () {
 });
 
 When('a step passes', function () {});
+
+// A run that would go on (the step waits 117 s, past any limit of the test's), which the harness stops for a reason of its own.
+When('a step asks the watchdog to stop the run, and goes on waiting', { timeout: 120_000 }, async function () {
+  hangWatchdog().stop('the fixture asked to stop the run');
+  await new Promise((resolve) => setTimeout(resolve, 117_000));
+});

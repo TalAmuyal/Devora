@@ -2,7 +2,7 @@ import { Given, Then, When } from '@cucumber/cucumber';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { launch, quit, stop, waitUntilReady } from '../support/app';
+import { launch, LAUNCH_TIMEOUT_MS, quit, stop, waitUntilReady } from '../support/app';
 import type { AppState } from '../support/bridge';
 import { SapphireWorld, type RestartedTabs } from '../support/world';
 
@@ -23,15 +23,14 @@ function stateDb(world: SapphireWorld): string {
 async function restart(world: SapphireWorld, stopApp: () => Promise<void>): Promise<void> {
   world.tabsBeforeRestart = tabsOf(await world.bridge.state());
   await stopApp();
-  await world.launch();
-  await waitUntilReady(world.bridge);
+  await world.launch(true);
 }
 
-When('Sapphire is quit and relaunched', async function (this: SapphireWorld) {
+When('Sapphire is quit and relaunched', { timeout: LAUNCH_TIMEOUT_MS }, async function (this: SapphireWorld) {
   await restart(this, () => quit({ app: this.app, bridge: this.bridge }));
 });
 
-When('Sapphire is killed and relaunched', async function (this: SapphireWorld) {
+When('Sapphire is killed and relaunched', { timeout: LAUNCH_TIMEOUT_MS }, async function (this: SapphireWorld) {
   await restart(this, () => stop(this.app, 'SIGKILL'));
 });
 
@@ -39,8 +38,8 @@ Given('Sapphire has quit', async function (this: SapphireWorld) {
   await quit({ app: this.app, bridge: this.bridge });
 });
 
-When('Sapphire is launched', async function (this: SapphireWorld) {
-  await this.launch();
+When('Sapphire is launched', { timeout: LAUNCH_TIMEOUT_MS }, async function (this: SapphireWorld) {
+  await this.launch(false);
 });
 
 Then('the same sessions should be open, with the same one active', async function (this: SapphireWorld) {
@@ -101,8 +100,8 @@ Then('the corrupt app state should be kept beside the new one', function (this: 
   assert.deepEqual(fs.readFileSync(path.join(this.stateDir, kept[0])), CORRUPT_BYTES);
 });
 
-When('a second Sapphire is launched on the same app state', async function (this: SapphireWorld) {
-  this.second = await launch(this.testConfigPath, this.stateDir);
+When('a second Sapphire is launched on the same app state', { timeout: LAUNCH_TIMEOUT_MS }, async function (this: SapphireWorld) {
+  this.second = await launch(this.testConfigPath, this.stateDir, { label: `${this.scenarioName} (the second app)` });
 });
 
 Then('the second Sapphire should report that another Sapphire is using the app state', async function (this: SapphireWorld) {

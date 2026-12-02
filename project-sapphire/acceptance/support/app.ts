@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { hangWatchdog } from '../../../acceptance/hang-watchdog';
 import { Bridge, type AppState } from './bridge';
+import { captureLaunchFailure } from './launch-evidence';
 
 const PROJECT_DIR = path.resolve(import.meta.dirname, '../..');
 export const APP_BINARY = path.join(path.resolve(PROJECT_DIR, process.env.SAPPHIRE_APP!), 'Contents/MacOS/Devora Sapphire');
@@ -18,17 +19,40 @@ const FAKE_CLAUDE_FIXTURES = path.resolve(PROJECT_DIR, '../project-core/crates/d
 /** The app's stderr, per process, for failure captures. */
 export const stderrOf = new WeakMap<ChildProcess, string[]>();
 
+/**
+ * How long one launch may take in all, from spawning the app until it has settled (`settle`); a normal launch takes 1 to
+ * 3 s, but a runner's first launch of a freshly signed build can take much longer. `ACCEPTANCE_LAUNCH_BUDGET_SECONDS`
+ * shortens it for the harness's own check.
+ */
+export const LAUNCH_BUDGET_MS = Number(process.env.ACCEPTANCE_LAUNCH_BUDGET_SECONDS ?? 45) * 1000;
+/** The Cucumber timeout of a hook or step that launches the app: above the launch's budget, so a stuck launch fails with its own error. */
+export const LAUNCH_TIMEOUT_MS = LAUNCH_BUDGET_MS + 15_000;
+/**
+ * After this many failed launches in a row, the run stops: the app no longer comes up on this machine, and every
+ * scenario left would fail the same way, one budget each, until the job's own time limit.
+ */
+const LAUNCH_FAILURES_TO_STOP = 3;
+let launchFailuresInARow = 0;
+
 export interface LaunchedApp {
   app: ChildProcess;
   bridge: Bridge;
 }
 
 /**
- * Launches the app on a scenario's config and state directory, and returns once its test bridge is up.
+ * Launches the app on a scenario's config and state directory, and returns once its test bridge is up, or, with `settle`,
+ * once the launch has settled (`waitUntilReady`), all within `LAUNCH_BUDGET_MS`.
  *
  * The bridge comes up once the launch is done, or early when the app state couldn't be opened, so that the scenario can answer the startup problem.
+ *
+ * A launch that fails, for its budget or anything else, leaves its evidence (`captureLaunchFailure`, under `label`) and
+ * stops the app it started, so that no app outlives its scenario; `LAUNCH_FAILURES_TO_STOP` in a row stop the run.
  */
-export async function launch(configPath: string, stateDir: string | undefined, options: { binary?: string; home?: string; environment?: Record<string, string> } = {}): Promise<LaunchedApp> {
+export async function launch(configPath: string, stateDir: string | undefined, options: { binary?: string; home?: string; environment?: Record<string, string>; settle?: boolean; label?: string } = {}): Promise<LaunchedApp> {
+  if (launchFailuresInARow >= LAUNCH_FAILURES_TO_STOP) {
+    // The watchdog is stopping the run; an app launched meanwhile would only fail too, and could outlive the run.
+    throw new Error(`Not launched: the run is being stopped after ${launchFailuresInARow} failed launches in a row`);
+  }
   // Only what a login session would provide, so the developer's environment (and a Devora app around the test run) doesn't leak into the app's terminals.
   const env: Record<string, string> = {};
   for (const key of ['HOME', 'SHELL', 'TMPDIR', 'USER', 'LANG']) {
@@ -60,32 +84,62 @@ export async function launch(configPath: string, stateDir: string | undefined, o
   const stderr: string[] = [];
   stderrOf.set(app, stderr);
 
-  const port = await new Promise<number>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Timed out waiting for the test bridge port on stderr')), 30_000);
-    app.stderr!.on('data', (chunk: Buffer) => {
-      const text = chunk.toString();
-      stderr.push(text);
-      hangWatchdog().output(`The app's stderr (pid ${app.pid})`, text);
-      const match = text.match(/Devora test harness on port (\d+)/);
-      if (match) {
+  const deadline = Date.now() + LAUNCH_BUDGET_MS;
+  let waitingFor = "its test bridge's port on stderr";
+  let launched = false;
+  try {
+    const port = await new Promise<number>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`Timed out after ${LAUNCH_BUDGET_MS / 1000} s`)), LAUNCH_BUDGET_MS);
+      app.stderr!.on('data', (chunk: Buffer) => {
+        const text = chunk.toString();
+        stderr.push(text);
+        hangWatchdog().output(`The app's stderr (pid ${app.pid})`, text);
+        const match = text.match(/Devora test harness on port (\d+)/);
+        if (match) {
+          clearTimeout(timeout);
+          resolve(parseInt(match[1], 10));
+        }
+      });
+      app.on('error', (error) => {
         clearTimeout(timeout);
-        resolve(parseInt(match[1], 10));
-      }
+        reject(error);
+      });
+      app.on('exit', (code, signal) => {
+        clearTimeout(timeout);
+        reject(new Error(`The app exited (${code ?? signal}) before its test bridge started`));
+      });
     });
-    app.on('error', (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    app.on('exit', (code, signal) => {
-      clearTimeout(timeout);
-      reject(new Error(`The app exited (${code ?? signal}) before its test bridge started:\n${stderr.join('')}`));
-    });
-  });
-  return { app, bridge: new Bridge(port) };
+    const bridge = new Bridge(port);
+    if (options.settle) {
+      waitingFor = 'the launch to settle';
+      await waitUntilReady(bridge, Math.max(deadline - Date.now(), 0));
+    }
+    launched = true;
+    launchFailuresInARow = 0;
+    return { app, bridge };
+  } catch (error) {
+    const failure = new Error(
+      `The app's launch failed waiting for ${waitingFor}, within its ${LAUNCH_BUDGET_MS / 1000} s budget: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    const label = options.label ?? 'launch';
+    const evidence = captureLaunchFailure(label, failure, stderr.join(''), hasExited(app) ? undefined : app.pid);
+    failure.message += `\nIts stderr, log and threads: ${evidence}\nIts stderr's end:\n${stderr.join('').slice(-2000)}`;
+    launchFailuresInARow += 1;
+    if (launchFailuresInARow >= LAUNCH_FAILURES_TO_STOP) {
+      hangWatchdog().stop(`${launchFailuresInARow} launches of the app failed in a row, the latest for ${label}: ${failure.message.split('\n')[0]}`);
+    }
+    throw failure;
+  } finally {
+    // Whatever ended the launch, an app the scenario won't drive mustn't outlive it; failing to stop it is said, not
+    // thrown, so that it doesn't replace why the launch failed.
+    if (!launched) {
+      await abandon(app).catch((error) => fs.writeSync(2, `\nacceptance: the app of a failed launch didn't stop: ${error}\n`));
+    }
+  }
 }
 
 /** Waits until the app state is open and either every restored tab that runs a terminal runs it, or, when none was restored, the Workspace Hub the launch opens has loaded. */
-export function waitUntilReady(bridge: Bridge): Promise<AppState> {
+export function waitUntilReady(bridge: Bridge, timeoutMs?: number): Promise<AppState> {
   // The bridge starts once the launch is done, but restored tabs reach the store's state on a later frame; steps that read the state before acting need it settled.
   return bridge.waitFor(
     'the launch to settle',
@@ -94,6 +148,7 @@ export function waitUntilReady(bridge: Bridge): Promise<AppState> {
       s.startupProblem === null &&
       (s.tabs.length > 0 || (s.hub !== null && !s.hub.loading)) &&
       s.tabs.every((tab) => tab.terminal === 'running' || !runsTerminal(tab.kind)),
+    timeoutMs,
   );
 }
 
@@ -173,13 +228,18 @@ export async function shutdown(app: LaunchedApp): Promise<void> {
     // A scenario may end with an agent mid-turn, whose quit would otherwise wait for it.
     if (!hasExited(app.app)) await quit(app, true);
   } finally {
-    if (!hasExited(app.app)) {
-      children.push(...agentProcesses().filter(child => child.parent === app.app.pid));
-      try { await stop(app.app, 'SIGTERM', 3000); }
-      catch { await stop(app.app, 'SIGKILL', 3000); }
-    }
-    await waitForAgentChildren(children);
+    await abandon(app.app, children);
   }
+}
+
+/** Stops the app with signals, SIGKILL for what SIGTERM leaves, and waits for its fake CLI children too. */
+async function abandon(app: ChildProcess, children: AgentChild[] = []): Promise<void> {
+  if (!hasExited(app)) {
+    children.push(...agentProcesses().filter(child => child.parent === app.pid));
+    try { await stop(app, 'SIGTERM', 3000); }
+    catch { await stop(app, 'SIGKILL', 3000); }
+  }
+  await waitForAgentChildren(children);
 }
 
 /** The processes whose command or environment names `dir` (`ps -E` shows the environment), as `pid command` lines. */
