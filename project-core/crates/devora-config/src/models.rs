@@ -5,6 +5,7 @@
 //! whole, never field by field. The rules for an entry exist once ([`check`]): the files are read by them, and the
 //! Settings Hub's editor asks them of each draft, so it can't write an entry the read would refuse.
 use crate::config;
+use crate::doc::ConfigDoc;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -137,10 +138,19 @@ pub fn check_in_scope(
     previous_id: Option<&str>,
     draft: &Draft,
 ) -> Result<ModelEntry, Problem> {
-    // The ID's own refusal comes first, as its field does, whatever else is still missing.
-    let id = draft.id.trim();
     // A file that can't be read refuses the write itself, with its own message.
     let others = entries_in(&scope_file(global_config, profile)).unwrap_or_default();
+    check_among(&others, previous_id, draft)
+}
+
+/// [`check`], and that none of `others` but `previous_id` has the draft's id.
+fn check_among(
+    others: &[ModelEntry],
+    previous_id: Option<&str>,
+    draft: &Draft,
+) -> Result<ModelEntry, Problem> {
+    // The ID's own refusal comes first, as its field does, whatever else is still missing.
+    let id = draft.id.trim();
     if !id.is_empty() && previous_id != Some(id) && others.iter().any(|other| other.id == id) {
         return Err(Problem::Duplicate(id.to_owned()));
     }
@@ -225,51 +235,54 @@ pub fn write_entry(
     previous_id: Option<&str>,
     draft: &Draft,
 ) -> Result<(), String> {
-    let _write = config::lock_config_writes();
     let file = scope_file(global_config, profile);
-    // A list that can't be read isn't rewritten around its bad entry.
-    entries_in(&file)?;
-    let entry = check_in_scope(global_config, profile, previous_id, draft)
-        .map_err(|problem| problem.message())?;
-    let mut written = json!({
-        "id": entry.id,
-        "name": entry.name,
-        "family": entry.family,
-        "version": entry.version_text,
-    });
-    if !entry.answers_as.is_empty() {
-        written["answers-as"] = json!(entry.answers_as);
-    }
-    update(&file, |listed| {
-        let at = |id: &str| {
-            listed
-                .iter()
-                .position(|entry| written_id(entry) == Some(id))
-        };
-        match previous_id {
-            Some(previous) => {
-                let at = at(previous)
-                    .ok_or_else(|| format!("“{previous}” isn't a model described here any more"))?;
-                listed[at] = written;
-            }
-            None => listed.push(written),
+    ConfigDoc::edit(&file, |document, _| {
+        // A list that can't be read isn't rewritten around its bad entry.
+        let others = entries_of(Some(document), &file)?;
+        let entry =
+            check_among(&others, previous_id, draft).map_err(|problem| problem.message())?;
+        let mut written = json!({
+            "id": entry.id,
+            "name": entry.name,
+            "family": entry.family,
+            "version": entry.version_text,
+        });
+        if !entry.answers_as.is_empty() {
+            written["answers-as"] = json!(entry.answers_as);
         }
-        Ok(())
+        change_list(document, |listed| {
+            let at = |id: &str| {
+                listed
+                    .iter()
+                    .position(|entry| written_id(entry) == Some(id))
+            };
+            match previous_id {
+                Some(previous) => {
+                    let at = at(previous).ok_or_else(|| {
+                        format!("“{previous}” isn't a model described here any more")
+                    })?;
+                    listed[at] = written;
+                }
+                None => listed.push(written),
+            }
+            Ok(())
+        })
     })
 }
 
 /// Removes the scope's own entry `id`. On a profile, the User Defaults' entry with that id applies again.
 pub fn remove_entry(global_config: &Path, profile: Option<&str>, id: &str) -> Result<(), String> {
-    let _write = config::lock_config_writes();
     let file = scope_file(global_config, profile);
-    entries_in(&file)?;
-    update(&file, |listed| {
-        let before = listed.len();
-        listed.retain(|entry| written_id(entry) != Some(id));
-        if listed.len() == before {
-            return Err(format!("“{id}” isn't a model described here"));
-        }
-        Ok(())
+    ConfigDoc::edit(&file, |document, _| {
+        entries_of(Some(document), &file)?;
+        change_list(document, |listed| {
+            let before = listed.len();
+            listed.retain(|entry| written_id(entry) != Some(id));
+            if listed.len() == before {
+                return Err(format!("“{id}” isn't a model described here"));
+            }
+            Ok(())
+        })
     })
 }
 
@@ -278,12 +291,11 @@ fn written_id(entry: &Value) -> Option<&str> {
     entry.get("id")?.as_str().map(str::trim)
 }
 
-/// Changes the file's `claude.models` and writes the file, keeping the rest of it; an emptied list leaves no key.
-fn update(
-    file: &Path,
+/// Changes the document's `claude.models`, keeping the rest of it; an emptied list leaves no key.
+fn change_list(
+    document: &mut Value,
     change: impl FnOnce(&mut Vec<Value>) -> Result<(), String>,
 ) -> Result<(), String> {
-    let mut document = config::read_config_opt(file)?.unwrap_or_else(|| Value::Object(Map::new()));
     let root = document
         .as_object_mut()
         .ok_or("config is not a JSON object")?;
@@ -303,11 +315,7 @@ fn update(
     if claude.is_empty() {
         root.remove("claude");
     }
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-    }
-    config::write_pretty_json(file, &document)
+    Ok(())
 }
 
 fn scope_file(global_config: &Path, profile: Option<&str>) -> PathBuf {
@@ -315,8 +323,12 @@ fn scope_file(global_config: &Path, profile: Option<&str>) -> PathBuf {
 }
 
 fn entries_in(config_path: &Path) -> Result<Vec<ModelEntry>, String> {
-    let Some(listed) = config::read_config_opt(config_path)?
-        .as_ref()
+    entries_of(config::read_config_opt(config_path)?.as_ref(), config_path)
+}
+
+/// The entries of `config_path`'s document, read as [`entries_in`] reads them.
+fn entries_of(document: Option<&Value>, config_path: &Path) -> Result<Vec<ModelEntry>, String> {
+    let Some(listed) = document
         .and_then(|config| config.get("claude")?.get(KEY).cloned())
         .filter(|listed| !listed.is_null())
     else {

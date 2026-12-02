@@ -4,7 +4,8 @@ use super::{
     resolve, sections, Scope, COMPACT_THRESHOLD_RANGE, COMPACT_THRESHOLD_REFUSED,
     DEFAULT_COMPACT_THRESHOLD, NAMED,
 };
-use crate::config::{read_json_file, write_config_setting_in, write_pretty_json};
+use crate::config::write_config_setting_in;
+use crate::doc::ConfigDoc;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -43,8 +44,7 @@ pub struct Settings {
 }
 
 pub fn read(global: &Path, profile: Option<&Path>) -> Result<Settings, String> {
-    let _write = crate::config::lock_config_writes();
-    read_unlocked(global, profile)
+    ConfigDoc::read(|| read_unlocked(global, profile))
 }
 
 fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, String> {
@@ -173,7 +173,6 @@ pub fn write_setting(
             value,
         );
     }
-    let _write = crate::config::lock_config_writes();
     let value = match (key, value) {
         ("compact-threshold", Some(raw)) => {
             let percent = raw
@@ -197,18 +196,19 @@ pub fn write_setting(
         ) => None,
         _ => return Err(format!("unknown agent setting: {key}")),
     };
-    let file = scope_file(global, profile);
-    let mut document = document(&file)?;
-    let section = agent_section(&mut document)?;
-    match value {
-        Some(value) => {
-            section.insert(key.into(), value);
+    ConfigDoc::edit(&scope_file(global, profile), |document, _| {
+        let section = agent_section(document)?;
+        match value {
+            Some(value) => {
+                section.insert(key.into(), value);
+            }
+            None => {
+                section.remove(key);
+            }
         }
-        None => {
-            section.remove(key);
-        }
-    }
-    persist(&file, document)
+        drop_empty_agent(document);
+        Ok(())
+    })
 }
 
 /// Add an input, update its override, rename an existing local entry atomically,
@@ -220,7 +220,6 @@ pub fn write_input(
     key: &str,
     value: Option<&str>,
 ) -> Result<(), String> {
-    let _write = crate::config::lock_config_writes();
     if value.is_none() && previous_key.is_some_and(|previous| previous != key) {
         return Err("removing an override cannot rename another entry".into());
     }
@@ -230,48 +229,49 @@ pub fn write_input(
     if reserved(key) || previous_key.is_some_and(reserved) {
         return Err("named placeholders have their own Agent settings fields".into());
     }
-    let file = scope_file(global, profile);
-    let mut document = document(&file)?;
-    let section = agent_section(&mut document)?;
-    if section.get("inputs").is_some_and(Value::is_null) {
-        return Err("select Default for the cleared inputs map before editing entries".into());
-    }
-    let inputs = section
-        .entry("inputs")
-        .or_insert_with(|| Value::Object(Map::new()))
-        .as_object_mut()
-        .ok_or("agent.inputs must be an object")?;
-    if value.is_some() && previous_key != Some(key) {
-        let effective = read_unlocked(global, profile)?;
-        if inputs.contains_key(key)
-            || effective
-                .inputs
-                .iter()
-                .any(|entry| entry.key == key && entry.resolved.is_some())
-        {
-            return Err(format!("agent input already exists: {key}"));
+    ConfigDoc::edit(&scope_file(global, profile), |document, _| {
+        let section = agent_section(document)?;
+        if section.get("inputs").is_some_and(Value::is_null) {
+            return Err("select Default for the cleared inputs map before editing entries".into());
         }
-    }
-    if let Some(previous) = previous_key {
-        if previous != key {
-            if !inputs.contains_key(previous) {
-                return Err("only an input stored at this scope can be renamed".into());
+        let inputs = section
+            .entry("inputs")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or("agent.inputs must be an object")?;
+        if value.is_some() && previous_key != Some(key) {
+            let effective = read_unlocked(global, profile)?;
+            if inputs.contains_key(key)
+                || effective
+                    .inputs
+                    .iter()
+                    .any(|entry| entry.key == key && entry.resolved.is_some())
+            {
+                return Err(format!("agent input already exists: {key}"));
             }
-            inputs.remove(previous);
         }
-    }
-    match value {
-        Some(value) => {
-            inputs.insert(key.into(), Value::from(value));
+        if let Some(previous) = previous_key {
+            if previous != key {
+                if !inputs.contains_key(previous) {
+                    return Err("only an input stored at this scope can be renamed".into());
+                }
+                inputs.remove(previous);
+            }
         }
-        None => {
-            inputs.remove(key);
+        match value {
+            Some(value) => {
+                inputs.insert(key.into(), Value::from(value));
+            }
+            None => {
+                inputs.remove(key);
+            }
         }
-    }
-    if inputs.is_empty() {
-        section.remove("inputs");
-    }
-    persist(&file, document)
+        if inputs.is_empty() {
+            section.remove("inputs");
+        }
+        drop_empty_agent(document);
+        Ok(())
+    })
 }
 
 fn reserved(key: &str) -> bool {
@@ -294,49 +294,33 @@ fn scope_file(global: &Path, profile: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| global.to_path_buf())
 }
 
-fn document(file: &Path) -> Result<Value, String> {
-    let document = if file.exists() {
-        read_json_file(file)?
-    } else {
-        Value::Object(Map::new())
-    };
-    if !document.is_object() {
-        return Err("config is not a JSON object".into());
-    }
-    Ok(document)
-}
-
 fn agent_section(document: &mut Value) -> Result<&mut Map<String, Value>, String> {
     document
         .as_object_mut()
-        .expect("validated config")
+        .ok_or("config is not a JSON object")?
         .entry("agent")
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
         .ok_or("agent config must be an object".into())
 }
 
-fn persist(file: &Path, mut document: Value) -> Result<(), String> {
+/// Keeps the config tidy: an `agent` object left with nothing in it goes.
+fn drop_empty_agent(document: &mut Value) {
     if document
         .get("agent")
         .and_then(Value::as_object)
         .is_some_and(Map::is_empty)
     {
-        document
-            .as_object_mut()
-            .expect("validated config")
-            .remove("agent");
+        if let Some(root) = document.as_object_mut() {
+            root.remove("agent");
+        }
     }
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-    }
-    write_pretty_json(file, &document)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::read_json_file;
     use serde_json::json;
     use std::fs;
 

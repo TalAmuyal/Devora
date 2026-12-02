@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::config;
-use crate::config::write_pretty_json;
+use crate::doc::ConfigDoc;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,56 +122,54 @@ pub fn register_profile(
     root_path: &str,
     name: &str,
 ) -> Result<RegisteredProfile, String> {
-    let _write = config::lock_config_writes();
-    let validation = validate_profile_path(root_path)?;
-    let expanded = validation.expanded_path.clone();
-    let profile_dir = Path::new(&expanded);
+    // The registry is read before anything is created, so a corrupt global config fails the whole operation without
+    // leaving a half-created profile.
+    ConfigDoc::edit(config_path, |global, held| {
+        let validation = validate_profile_path(root_path)?;
+        let expanded = validation.expanded_path.clone();
+        let profile_dir = Path::new(&expanded);
 
-    // Load the registry before touching the filesystem so a corrupt global config fails the whole operation without leaving a half-created profile.
-    let mut global = load_global_config(config_path)?;
-
-    let final_name = match validation.kind.as_str() {
-        "existing_profile" => validation.name.unwrap_or_default(),
-        "new" => {
-            let name = name.trim();
-            if name.is_empty() {
-                return Err("Please enter a profile name".to_string());
+        let final_name = match validation.kind.as_str() {
+            "existing_profile" => validation.name.unwrap_or_default(),
+            "new" => {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err("Please enter a profile name".to_string());
+                }
+                for sub in ["repos", "workspaces"] {
+                    let dir = profile_dir.join(sub);
+                    fs::create_dir_all(&dir)
+                        .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+                }
+                held.replace(
+                    &profile_dir.join("config.json"),
+                    &serde_json::json!({ "name": name }),
+                )?;
+                name.to_string()
             }
-            for sub in ["repos", "workspaces"] {
-                let dir = profile_dir.join(sub);
-                fs::create_dir_all(&dir)
-                    .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+            _ => {
+                return Err(validation
+                    .error
+                    .unwrap_or_else(|| "Invalid profile path".to_string()))
             }
-            write_pretty_json(
-                &profile_dir.join("config.json"),
-                &serde_json::json!({ "name": name }),
-            )?;
-            name.to_string()
-        }
-        _ => {
-            return Err(validation
-                .error
-                .unwrap_or_else(|| "Invalid profile path".to_string()))
-        }
-    };
+        };
 
-    let obj = global
-        .as_object_mut()
-        .ok_or("global config is not a JSON object")?;
-    let profiles = obj
-        .entry("profiles")
-        .or_insert_with(|| Value::Array(Vec::new()));
-    let list = profiles
-        .as_array_mut()
-        .ok_or("\"profiles\" is not an array in global config")?;
-    if !list.iter().any(|v| v.as_str() == Some(expanded.as_str())) {
-        list.push(Value::String(expanded.clone()));
-    }
-    write_global_config(config_path, &global)?;
-
-    Ok(RegisteredProfile {
-        name: final_name,
-        path: expanded,
+        let obj = global
+            .as_object_mut()
+            .ok_or("global config is not a JSON object")?;
+        let profiles = obj
+            .entry("profiles")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        let list = profiles
+            .as_array_mut()
+            .ok_or("\"profiles\" is not an array in global config")?;
+        if !list.iter().any(|v| v.as_str() == Some(expanded.as_str())) {
+            list.push(Value::String(expanded.clone()));
+        }
+        Ok(RegisteredProfile {
+            name: final_name,
+            path: expanded,
+        })
     })
 }
 
@@ -179,26 +177,24 @@ pub fn register_profile(
 /// The profile directory and its contents are left untouched.
 /// Removing a path that is not registered is a no-op success.
 pub fn unregister_profile(config_path: &Path, root_path: &str) -> Result<(), String> {
-    let _write = config::lock_config_writes();
     let expanded = config::expand_tilde(root_path.trim())?;
-
-    let mut global = load_global_config(config_path)?;
-    let obj = global
-        .as_object_mut()
-        .ok_or("global config is not a JSON object")?;
-    let remaining: Vec<Value> = obj
-        .get("profiles")
-        .and_then(|v| v.as_array())
-        .map(|list| {
-            list.iter()
-                .filter(|v| v.as_str() != Some(expanded.as_str()))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    obj.insert("profiles".to_string(), Value::Array(remaining));
-
-    write_global_config(config_path, &global)
+    ConfigDoc::edit(config_path, |global, _| {
+        let obj = global
+            .as_object_mut()
+            .ok_or("global config is not a JSON object")?;
+        let remaining: Vec<Value> = obj
+            .get("profiles")
+            .and_then(|v| v.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter(|v| v.as_str() != Some(expanded.as_str()))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        obj.insert("profiles".to_string(), Value::Array(remaining));
+        Ok(())
+    })
 }
 
 /// Raw registered paths. Each consumer resolves per-profile failures at its own boundary.
@@ -222,14 +218,6 @@ fn load_global_config(config_path: &Path) -> Result<Value, String> {
         return Ok(Value::Object(serde_json::Map::new()));
     }
     config::read_json_file(config_path)
-}
-
-fn write_global_config(config_path: &Path, config: &Value) -> Result<(), String> {
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-    }
-    write_pretty_json(config_path, config)
 }
 
 #[cfg(test)]

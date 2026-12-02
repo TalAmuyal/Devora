@@ -4,7 +4,8 @@
 //! Inputs are keyed by template placeholder. `role`, `user-details` and
 //! `custom-sections` fill `agent.role`, `user.details` and `custom.sections`, and
 //! win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
-use crate::config::{expand_tilde, read_json_file, write_pretty_json};
+use crate::config::{expand_tilde, read_json_file};
+use crate::doc::ConfigDoc;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -139,39 +140,31 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
 
 /// Saves one template input to a config file, as editing it in the Settings Hub would.
 pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> {
-    let _write = crate::config::lock_config_writes();
-    let mut document = if file.exists() {
-        read_json_file(file)?
-    } else {
-        Value::Object(Map::new())
-    };
-    let root = document
-        .as_object_mut()
-        .ok_or("config is not a JSON object")?;
-    let section = root
-        .entry("agent")
-        .or_insert_with(|| Value::Object(Map::new()))
-        .as_object_mut()
-        .ok_or("agent config must be an object")?;
-    let value = Value::String(value.into());
-    match NAMED.iter().find(|(_, key)| *key == placeholder) {
-        Some((name, _)) => {
-            section.insert((*name).into(), value);
+    ConfigDoc::edit(file, |document, _| {
+        let root = document
+            .as_object_mut()
+            .ok_or("config is not a JSON object")?;
+        let section = root
+            .entry("agent")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or("agent config must be an object")?;
+        let value = Value::String(value.into());
+        match NAMED.iter().find(|(_, key)| *key == placeholder) {
+            Some((name, _)) => {
+                section.insert((*name).into(), value);
+            }
+            None => {
+                section
+                    .entry("inputs")
+                    .or_insert_with(|| Value::Object(Map::new()))
+                    .as_object_mut()
+                    .ok_or("agent.inputs must be an object")?
+                    .insert(placeholder.into(), value);
+            }
         }
-        None => {
-            section
-                .entry("inputs")
-                .or_insert_with(|| Value::Object(Map::new()))
-                .as_object_mut()
-                .ok_or("agent.inputs must be an object")?
-                .insert(placeholder.into(), value);
-        }
-    }
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-    }
-    write_pretty_json(file, &document)
+        Ok(())
+    })
 }
 
 fn section(file: &Path) -> Result<Option<Map<String, Value>>, String> {
