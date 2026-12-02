@@ -7,14 +7,12 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
-use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+
+use devora_platform::child::{ChildRun, How, ProcessGroup, Stream};
 
 use serde::Serialize;
 
@@ -24,9 +22,6 @@ use crate::workspace::{self, CreatedWorkspace};
 
 /// Where progress events go; cloned into the threads that stream subprocess output.
 pub type EventSink = Arc<dyn Fn(CreationEvent) + Send + Sync>;
-
-/// How often the wait loop polls a running child for completion / cancellation.
-const POLL_MS: u64 = 50;
 
 /// A progress event streamed to the frontend over the creation channel.
 #[derive(Debug, PartialEq, Serialize, Clone)]
@@ -49,7 +44,7 @@ pub enum CreationEvent {
 #[derive(Clone)]
 pub struct CreationHandle {
     cancel: Arc<AtomicBool>,
-    current_child: Arc<Mutex<Option<Child>>>,
+    current_child: Arc<Mutex<Option<ProcessGroup>>>,
 }
 
 impl Default for CreationHandle {
@@ -69,9 +64,9 @@ impl CreationHandle {
     /// Request cancellation: set the flag and kill the currently-running subprocess (if any) so a long `git fetch` / prepare-command is interrupted promptly rather than after it finishes.
     pub fn request_cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
-        if let Ok(mut slot) = self.current_child.lock() {
-            if let Some(child) = slot.as_mut() {
-                kill_process_group(child);
+        if let Ok(slot) = self.current_child.lock() {
+            if let Some(group) = slot.as_ref() {
+                group.kill();
             }
         }
     }
@@ -977,7 +972,7 @@ fn cleanup_added_worktree(target: &Path) {
 }
 
 /// Run a subprocess, streaming each stdout/stderr line as a `Log` event, while keeping the child killable for cancellation.
-/// Returns `Ok(success)`; `Err` only when the process cannot be spawned.
+/// Returns `Ok(success)`, `Ok(false)` when cancelled; `Err` only when the process cannot be spawned or waited for.
 fn run_streamed(
     program: &str,
     args: &[&str],
@@ -985,96 +980,35 @@ fn run_streamed(
     on_event: &EventSink,
     handle: &CreationHandle,
 ) -> Result<bool, String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // A group of its own, so a cancel kills what it spawned too (`sh -c` runs a prepare-command's children), which would otherwise hold the output pipes open until they finish.
-        .process_group(0)
-        .spawn()
-        .map_err(|e| format!("failed to spawn {program}: {e}"))?;
-
-    // Take the pipes (owned) before handing the child to the shared slot.
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
-    {
-        let mut slot = handle.current_child.lock().unwrap();
-        *slot = Some(child);
-    }
-
-    let mut readers: Vec<JoinHandle<()>> = Vec::new();
-    if let Some(out) = stdout {
-        readers.push(spawn_reader(Box::new(out), on_event.clone()));
-    }
-    if let Some(err) = stderr {
-        readers.push(spawn_reader(Box::new(err), on_event.clone()));
-    }
-
-    let success = loop {
-        {
-            let mut slot = handle.current_child.lock().unwrap();
-            match slot.as_mut() {
-                Some(child) => {
-                    if handle.is_cancelled() {
-                        kill_process_group(child);
-                    }
-                    match child.try_wait() {
-                        Ok(Some(status)) => {
-                            let success = status.success();
-                            *slot = None;
-                            break success;
-                        }
-                        Ok(None) => {}
-                        Err(e) => {
-                            *slot = None;
-                            return Err(format!("failed to wait for {program}: {e}"));
-                        }
-                    }
-                }
-                None => break false,
-            }
-        }
-        thread::sleep(Duration::from_millis(POLL_MS));
+    let line = |on_event: &EventSink| -> Stream {
+        let on_event = on_event.clone();
+        Stream::Lines(Arc::new(move |line| on_event(CreationEvent::Log { line })))
     };
-
-    for reader in readers {
-        let _ = reader.join();
+    // A group of its own, so a cancel kills what it spawned too (`sh -c` runs a prepare-command's children), which would otherwise hold the output pipes open until they finish.
+    let run = ChildRun::spawn(
+        Command::new(program).args(args).current_dir(cwd),
+        line(on_event),
+        line(on_event),
+    )
+    .map_err(|e| format!("failed to spawn {program}: {e}"))?;
+    *handle.current_child.lock().unwrap() = Some(run.group());
+    let ended = run.wait(&handle.cancel, None);
+    *handle.current_child.lock().unwrap() = None;
+    match ended
+        .map_err(|e| format!("failed to wait for {program}: {e}"))?
+        .how
+    {
+        How::Exited(status) => Ok(status.success()),
+        How::Stopped | How::TimedOut => Ok(false),
     }
-
-    Ok(success)
-}
-
-/// Kills a child started by [`run_streamed`] and every process in its group.
-fn kill_process_group(child: &mut Child) {
-    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: `kill` has no memory-safety preconditions; a negative pid names the process group.
-        unsafe { libc::kill(-pid, libc::SIGKILL) };
-    }
-    let _ = child.kill();
-}
-
-fn spawn_reader(reader: Box<dyn Read + Send>, on_event: EventSink) -> JoinHandle<()> {
-    thread::spawn(move || {
-        let buffered = BufReader::new(reader);
-        for line in buffered.lines() {
-            match line {
-                Ok(line) => {
-                    on_event(CreationEvent::Log { line });
-                }
-                Err(_) => break,
-            }
-        }
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use std::time::Instant;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     fn noop_channel() -> EventSink {
         Arc::new(|_| {})

@@ -1,13 +1,11 @@
 //! Checkout-latest for eligible parent clones. Only a fetch can be interrupted.
 use crate::repo_lock::RepoLock;
-use devora_platform::clock::{ContinuousClock, MonotonicClock};
+use devora_platform::child::{ChildRun, How, Stream, Timeout};
+use devora_platform::clock::ContinuousClock;
 use std::fs;
-use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::Duration;
 
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -129,67 +127,30 @@ fn fetch(repo: &Path, stop: &AtomicBool, timeout: Duration) -> Result<(), String
     command
         .args(["fetch", "origin"])
         .current_dir(repo)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .process_group(0)
         .env("GIT_TERMINAL_PROMPT", "0");
     // An explicit repository/user SSH command retains its configuration.
     if git_output(repo, &["config", "--get", "core.sshCommand"]).is_err() {
         command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     }
-    let started = ContinuousClock.now().map_err(|e| e.to_string())?;
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let mut stderr = child.stderr.take().expect("piped stderr");
-    let reader = thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text);
-        text
-    });
-    let outcome = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                break if status.success() {
-                    Ok(())
-                } else {
-                    Err(format!("git fetch exited {status}"))
-                }
-            }
-            Err(error) => {
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.wait();
-                break Err(error.to_string());
-            }
-            Ok(None) => {}
-        }
-        let now = match ContinuousClock.now() {
-            Ok(now) => now,
-            Err(error) => {
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.wait();
-                break Err(format!("fetch clock failed: {error}"));
-            }
-        };
-        if stop.load(Ordering::Acquire) || now.saturating_sub(started) >= timeout {
-            // The fetch owns its process group. Checkout never uses this path.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
-            let _ = child.wait();
-            break Err(if stop.load(Ordering::Acquire) {
-                "fetch cancelled on shutdown".into()
-            } else {
-                format!("fetch timed out after {} seconds", timeout.as_secs())
-            });
-        }
-        thread::sleep(Duration::from_millis(50));
+    // The fetch owns its process group, which a stop or the timeout kills. Checkout never uses this path.
+    let run = ChildRun::spawn(&mut command, Stream::Ignored, Stream::Collected)
+        .map_err(|e| e.to_string())?;
+    let ended = run
+        .wait(
+            stop,
+            Some(Timeout {
+                after: timeout,
+                clock: &ContinuousClock,
+            }),
+        )
+        .map_err(|e| format!("fetch failed: {e}"))?;
+    let error = match ended.how {
+        How::Exited(status) if status.success() => return Ok(()),
+        How::Exited(status) => format!("git fetch exited {status}"),
+        How::Stopped => "fetch cancelled on shutdown".into(),
+        How::TimedOut => format!("fetch timed out after {} seconds", timeout.as_secs()),
     };
-    let stderr = reader.join().unwrap_or_default();
-    outcome.map_err(|error| format!("{error}: {}", stderr.trim()))
+    Err(format!("{error}: {}", ended.stderr.trim()))
 }
 
 /// Hold the cooperative lock through fetch and checkout. A running checkout is
@@ -216,7 +177,7 @@ pub fn update(repo: &Path, stop: &AtomicBool) -> Result<Outcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
