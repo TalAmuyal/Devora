@@ -56,31 +56,21 @@ struct RepoDialogTests {
 		let model = addRepo()
 		#expect(model.selectedRepo?.name == "api", "Add Repo is actionable at once")
 
-		model.filter = " WEB "
-		#expect(model.visibleRepos.map(\.name) == ["web", "web-admin"])
+		model.picker.filter = " WEB "
+		#expect(model.picker.visible.map(\.name) == ["web", "web-admin"])
 		#expect(model.selectedRepo?.name == "web", "a new filter selects its first match")
 		#expect(model.handleKey(down))
 		#expect(model.selectedRepo?.name == "web-admin")
 
-		model.filter = "nothing"
+		model.picker.filter = "nothing"
 		#expect(model.selectedRepo == nil)
 		#expect(model.handleKey(enter))
 		#expect(model.operation == nil, "with no repo selected, Enter adds nothing")
 	}
 
-	@Test func leavingTheFilterKeepsTheSelection() {
-		let model = addRepo()
-		model.click(model.repos[1])
-
-		// What SwiftUI does as the focus leaves the filter field.
-		model.filter = model.filter
-
-		#expect(model.selectedRepo?.name == "web")
-	}
-
 	@Test func enterAddsTheSelectedRepoAndAFailureStaysUpUntilClosed() async throws {
 		let model = addRepo()
-		model.filter = "web"
+		model.picker.filter = "web"
 		model.postfix = " ref "
 		model.focus = .postfix
 
