@@ -3,7 +3,7 @@ import CoreBindings
 import Layers
 import Testing
 
-/// The New Task dialog's selection, filter and keys, as Ember's `NewTaskDialog` and `RepoList` behave.
+/// The New Task dialog's keys and how they reach its repo list (`RepoPicker`, whose own logic `RepoPickerTests` covers), as Ember's `NewTaskDialog` behaves.
 @MainActor
 struct NewTaskDialogTests {
 	final class Outcome {
@@ -26,29 +26,6 @@ struct NewTaskDialogTests {
 			onCreate: { outcome.created = ($0, $1) }, onCancel: { outcome.cancelled = true })
 	}
 
-	@Test func theFilterKeepsTheReposWhoseNameContainsItIgnoringCaseAndTheSelectionSurvivesIt() {
-		let model = dialog()
-		model.click(model.repos[0])
-
-		model.filter = " WEB "
-
-		#expect(model.visibleRepos.map(\.name) == ["web", "web-admin"])
-		#expect(model.activeRepo?.name == "web", "a new filter makes its first match the active one")
-		#expect(model.selected == ["/repos/api"])
-	}
-
-	@Test func selectingARowMovesTheCursorWithoutCheckingItWhileAClickOnItsCheckboxDoesBoth() {
-		let model = dialog()
-
-		model.activate(model.repos[2])
-		#expect(model.activeRepo?.name == "web-admin")
-		#expect(model.selected.isEmpty)
-
-		model.click(model.repos[1])
-		#expect(model.activeRepo?.name == "web")
-		#expect(model.selected == ["/repos/web"])
-	}
-
 	@Test func enterInTheFilterTogglesTheActiveRepoAndEnterElsewhereCreatesWithTheSelectionInListOrder() {
 		let model = dialog(title: "  Fix login ")
 		model.focus = .filter
@@ -56,7 +33,7 @@ struct NewTaskDialogTests {
 		#expect(model.handleKey(enter))
 		#expect(model.handleKey(KeyPress(keyCode: KeyCode.upArrow, characters: "\u{F700}")))
 		#expect(model.handleKey(enter))
-		#expect(model.selected == ["/repos/api", "/repos/web"])
+		#expect(model.picker.selected == ["/repos/api", "/repos/web"])
 		#expect(outcome.created == nil)
 
 		model.focus = .title
@@ -138,8 +115,8 @@ struct NewTaskDialogTests {
 			["api", "cloned", "web"].map { RepoInfo(name: $0, path: "/repos/\($0)", source: "auto-discovered") },
 			selecting: "/repos/cloned")
 
-		#expect(model.repos.map(\.name) == ["api", "cloned", "web"])
-		#expect(model.selected == ["/repos/api", "/repos/cloned"])
+		#expect(model.picker.repos.map(\.name) == ["api", "cloned", "web"])
+		#expect(model.picker.selected == ["/repos/api", "/repos/cloned"])
 		#expect(model.title == "Fix login")
 	}
 }

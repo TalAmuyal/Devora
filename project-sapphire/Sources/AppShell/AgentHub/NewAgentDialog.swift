@@ -28,18 +28,16 @@ final class NewAgentDialogModel {
 		}
 	}
 
-	let repos: [RepoInfo]
+	/// The profile's repos, the ones the space starts with checked; the derived fields follow what's checked.
+	var picker: RepoPicker {
+		didSet { if picker.selected != oldValue.selected { refreshFields() } }
+	}
 	var name = "" {
 		didSet { if name != oldValue { refreshFields() } }
-	}
-	var filter = "" {
-		didSet { if filter != oldValue { cursor.select(0) } }
 	}
 	var focus = Focus.name {
 		didSet { if !focus.isTextField { clearFocus() } }
 	}
-	private(set) var selected: Set<String> = []
-	private(set) var cursor = ListCursor()
 	/// The template's fields, as the core last listed them.
 	private(set) var fields: [AgentField] = []
 	/// What the user typed into each editable field, by key; a field not in it shows its listed value.
@@ -77,7 +75,7 @@ final class NewAgentDialogModel {
 
 	init(store: Store, repos: [RepoInfo], clearFocus: @escaping () -> Void) {
 		self.store = store
-		self.repos = repos
+		picker = RepoPicker(mode: .multi, repos: repos)
 		self.clearFocus = clearFocus
 		Task { [weak self, store] in
 			guard let defaults = await store.agentModelDefaults() else { return }
@@ -98,13 +96,6 @@ final class NewAgentDialogModel {
 	func chooseEffort(_ effort: String?) {
 		effortChosen = true
 		self.effort = effort
-	}
-
-	var visibleRepos: [RepoInfo] { repos.matching(filter) }
-
-	var activeRepo: RepoInfo? {
-		let visible = visibleRepos
-		return cursor.position(in: visible.count).map { visible[$0] }
 	}
 
 	var editableFields: [AgentField] { fields.filter { $0.source != .derived } }
@@ -129,22 +120,6 @@ final class NewAgentDialogModel {
 	/// Where "Save" writes a field: back to the global config when it came from there, otherwise to the profile.
 	func saveScope(of field: AgentField) -> AgentConfigScope {
 		field.source == .global ? .global : .profile
-	}
-
-	func toggle(_ repo: RepoInfo) {
-		if selected.remove(repo.path) == nil { selected.insert(repo.path) }
-		refreshFields()
-	}
-
-	/// A click on a repo's checkbox or name toggles it and makes it the active one.
-	func click(_ repo: RepoInfo) {
-		toggle(repo)
-		activate(repo)
-	}
-
-	/// Makes `repo` the active row, as selecting it in the list does, without toggling it.
-	func activate(_ repo: RepoInfo) {
-		if let index = visibleRepos.firstIndex(of: repo) { cursor.select(index) }
 	}
 
 	/// Lists the fields again for the current name and repos, which the derived ones show; the edits stay.
@@ -207,7 +182,7 @@ final class NewAgentDialogModel {
 		guard run == nil else { return }
 		var order: [Focus] = [.name]
 		order += editableFields.map { .field($0.key) }
-		if !repos.isEmpty { order.append(.filter) }
+		if !picker.repos.isEmpty { order.append(.filter) }
 		order.append(.model)
 		order += [.cancel, .create]
 		let index = order.firstIndex(of: focus) ?? 0
@@ -224,21 +199,16 @@ final class NewAgentDialogModel {
 			cancel()
 			return true
 		}
+		if focus == .filter, picker.handleListKey(key) { return true }
 		switch key.keyCode {
 		case KeyCode.escape:
 			cancel()
 		case KeyCode.returnKey, KeyCode.keypadEnter:
-			if focus == .filter {
-				if let activeRepo { toggle(activeRepo) }
-			} else if focus == .cancel {
+			if focus == .cancel {
 				cancel()
 			} else {
 				create()
 			}
-		case KeyCode.downArrow where focus == .filter:
-			cursor.move(by: 1, in: visibleRepos.count)
-		case KeyCode.upArrow where focus == .filter:
-			cursor.move(by: -1, in: visibleRepos.count)
 		case KeyCode.space where !focus.isTextField:
 			if focus == .create { create() } else { cancel() }
 		default:
@@ -258,7 +228,7 @@ final class NewAgentDialogModel {
 			model: AgentModelChoice(model: trimmedModel, effort: effort))
 	}
 
-	private var selectedRepoPaths: [String] { repos.map(\.path).filter(selected.contains) }
+	private var selectedRepoPaths: [String] { picker.selectedPaths }
 }
 
 struct NewAgentDialogView: View {
@@ -296,7 +266,7 @@ struct NewAgentDialogView: View {
 								if focus.isTextField { scroller.scrollTo(focus) }
 							}
 							// ↑ and ↓ bring the list back too, should the form have been scrolled away from it.
-							.onChange(of: model.activeRepo) { _, _ in
+							.onChange(of: model.picker.active) { _, _ in
 								if model.focus == .filter { scroller.scrollTo(NewAgentDialogModel.Focus.filter) }
 							}
 						}
@@ -352,20 +322,21 @@ struct NewAgentDialogView: View {
 					.textSelection(.enabled)
 			}
 		}
-		if model.repos.isEmpty {
+		if model.picker.repos.isEmpty {
 			label("Initial repositories")
 			Text("No repos in this profile yet.").font(.callout).foregroundStyle(.secondary)
 		} else {
 			// The list goes with the filter, since ↑ and ↓ move its cursor from there.
 			VStack(alignment: .leading, spacing: 10) {
 				label("Initial repositories")
-				TextField("Filter repos…", text: $model.filter)
+				TextField("Filter repos…", text: $model.picker.filter)
 					.textFieldStyle(.roundedBorder)
 					.focused($field, equals: .filter)
 					.accessibilityIdentifier("new-agent-filter")
+				let picker = model.picker
 				RepoListView(
-					repos: model.visibleRepos, filter: model.filter, active: model.activeRepo, mode: .multi,
-					isSelected: { model.selected.contains($0.path) }, click: model.click, activate: model.activate,
+					repos: picker.visible, filter: picker.filter, active: picker.active, mode: picker.mode,
+					isSelected: picker.isSelected, click: { model.picker.click($0) }, activate: { model.picker.activate($0) },
 					identifierPrefix: "new-agent-repo-", height: 140)
 			}
 			.id(NewAgentDialogModel.Focus.filter)

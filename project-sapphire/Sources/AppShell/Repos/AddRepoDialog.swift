@@ -23,18 +23,12 @@ final class AddRepoDialogModel {
 	}
 
 	let target: AddRepoTarget
-	/// The repos of the workspace's profile, in its order.
-	let repos: [RepoInfo]
-	/// A new filter moves the cursor to its first match; SwiftUI writes the field's same text back as it leaves the field, which moves nothing.
-	var filter = "" {
-		didSet { if filter != oldValue { cursor.select(0) } }
-	}
+	/// The repos of the workspace's profile, a single-select list: the repo to add is its active row.
+	var picker: RepoPicker
 	var postfix = ""
 	var focus = Focus.filter {
 		didSet { if !focus.isTextField { clearFocus() } }
 	}
-	/// The selection: the active row, as Ember's single-select list has it.
-	private(set) var cursor = ListCursor()
 	/// Once the add has started, the dialog shows its progress instead of the form.
 	private(set) var operation: RepoOperationPhase?
 
@@ -49,24 +43,15 @@ final class AddRepoDialogModel {
 		clearFocus: @escaping () -> Void, close: @escaping () -> Void, onAdded: @escaping () -> Void
 	) {
 		self.target = target
-		self.repos = repos
+		picker = RepoPicker(mode: .single, repos: repos)
 		self.store = store
 		self.clearFocus = clearFocus
 		self.close = close
 		self.onAdded = onAdded
 	}
 
-	var visibleRepos: [RepoInfo] { repos.matching(filter) }
-
-	/// None while the filter matches no repo.
-	var selectedRepo: RepoInfo? {
-		let visible = visibleRepos
-		return cursor.position(in: visible.count).map { visible[$0] }
-	}
-
-	func click(_ repo: RepoInfo) {
-		if let index = visibleRepos.firstIndex(of: repo) { cursor.select(index) }
-	}
+	/// The repo to add, as Ember's single-select list has it: the active row; none while the filter matches no repo.
+	var selectedRepo: RepoInfo? { picker.active }
 
 	/// Adds the selected repo as `<repo>` or `<repo>-<postfix>`; the core rejects a name the workspace has, or one that leaves it, as the add's failure.
 	func submit() {
@@ -98,15 +83,12 @@ final class AddRepoDialogModel {
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		if let operation { return operation.handleKey(key) }
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
+		if focus == .filter, picker.handleListKey(key) { return true }
 		switch key.keyCode {
 		case KeyCode.escape:
 			close()
 		case KeyCode.returnKey, KeyCode.keypadEnter:
 			submit()
-		case KeyCode.downArrow where focus == .filter:
-			cursor.move(by: 1, in: visibleRepos.count)
-		case KeyCode.upArrow where focus == .filter:
-			cursor.move(by: -1, in: visibleRepos.count)
 		case KeyCode.space where !focus.isTextField:
 			focus == .add ? submit() : close()
 		default:
@@ -138,15 +120,15 @@ struct AddRepoDialogView: View {
 	@ViewBuilder private var form: some View {
 		Text("Add Repo").font(.title3.weight(.semibold))
 		dialogFieldLabel("Repository")
-		TextField("Filter repos…", text: $model.filter)
+		TextField("Filter repos…", text: $model.picker.filter)
 			.textFieldStyle(.roundedBorder)
 			.focused($field, equals: .filter)
 			.accessibilityIdentifier("add-repo-filter")
-		let selected = model.selectedRepo
+		let picker = model.picker
 		RepoListView(
-			repos: model.visibleRepos, filter: model.filter, active: selected, mode: .single,
-			isSelected: { $0 == selected }, click: model.click, activate: model.click, identifierPrefix: "add-repo-repo-",
-			height: 180)
+			repos: picker.visible, filter: picker.filter, active: picker.active, mode: picker.mode,
+			isSelected: picker.isSelected, click: { model.picker.click($0) }, activate: { model.picker.activate($0) },
+			identifierPrefix: "add-repo-repo-", height: 180)
 		dialogFieldLabel("Name postfix (optional)")
 		TextField("e.g. ref", text: $model.postfix)
 			.textFieldStyle(.roundedBorder)

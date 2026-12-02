@@ -53,7 +53,7 @@ Sapphire follows Ember's error reporting (ADR-002).
 - `Tests/TerminalKitTests`: the command line libghostty runs.
 - `Tests/LayersTests`: the routing and focus rules, on stand-in layers.
 - `Packages/TestSupport`: what the test targets of both packages share, how they wait for asynchronous work (`eventually`; see Waiting in tests).
-- `Tests/AppShellTests`: which key-downs are app-wide shortcuts, the Workspace Hub's list, cursor, scrolling and keys, the Remove Task decision, the confirmation dialog's keys, the New Task dialog's selection, filter and keys, the repo dialogs' forms, keys and clone hint, the profile form's validation and keys, and the Settings Hub's commit rules, inherited hints and list keys.
+- `Tests/AppShellTests`: which key-downs are app-wide shortcuts, the Workspace Hub's list, cursor, scrolling and keys, the Remove Task decision, the confirmation dialog's keys, the repo picker the New Task, New Agent and Add Repo dialogs share and how each dialog's keys reach it, the New Task dialog's keys, the repo dialogs' forms, keys and clone hint, the profile form's validation and keys, and the Settings Hub's commit rules, inherited hints and list keys.
 - `acceptance/`: the acceptance scenarios' Cucumber.js harness (steps, hooks, the bridge client) and Sapphire-only features; `../acceptance/features/` holds those shared with Ember.
 - `UITests/`: the XCUITests, a UI-test target in `App/project.yml`.
 - `scripts/build-core.sh`: `devora-ffi` → static library → bindings → `build/DevoraCoreFFI.xcframework`.

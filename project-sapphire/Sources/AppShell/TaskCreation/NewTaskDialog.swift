@@ -22,21 +22,14 @@ final class NewTaskDialogModel {
 		var isTextField: Bool { self == .title || self == .filter }
 	}
 
-	/// The repos the profile has, in its order.
-	private(set) var repos: [RepoInfo]
+	/// The repos the profile has, the ones the task is created with checked.
+	var picker: RepoPicker
 	/// Duplicating a task: its repos are selected and its title is filled in.
 	let isDuplicating: Bool
 	var title: String
-	/// A new filter moves the cursor to its first match; SwiftUI writes the field's same text back as it leaves the field, which moves nothing.
-	var filter = "" {
-		didSet { if filter != oldValue { cursor.select(0) } }
-	}
 	var focus = Focus.title {
 		didSet { if !focus.isTextField { clearFocus() } }
 	}
-	/// The paths of the selected repos.
-	private(set) var selected: Set<String>
-	private(set) var cursor = ListCursor()
 
 	/// Opens the Clone Repo dialog over this one; `reposChanged` follows a clone.
 	@ObservationIgnored var cloneRepo: () -> Void = {}
@@ -50,9 +43,8 @@ final class NewTaskDialogModel {
 		clearFocus: @escaping () -> Void,
 		onCreate: @escaping (_ title: String, _ repoPaths: [String]) -> Void, onCancel: @escaping () -> Void
 	) {
-		self.repos = repos
+		picker = RepoPicker(mode: .multi, repos: repos, selected: selected)
 		self.title = title
-		self.selected = selected
 		self.isDuplicating = isDuplicating
 		self.clearFocus = clearFocus
 		self.onCreate = onCreate
@@ -61,68 +53,35 @@ final class NewTaskDialogModel {
 
 	var heading: String { isDuplicating ? "Duplicate Task" : "New Task" }
 
-	/// The repos whose name contains the filter, ignoring case.
-	var visibleRepos: [RepoInfo] { repos.matching(filter) }
-
-	/// The row Enter toggles while the filter has the focus.
-	var activeRepo: RepoInfo? {
-		let visible = visibleRepos
-		return cursor.position(in: visible.count).map { visible[$0] }
-	}
-
-	func toggle(_ repo: RepoInfo) {
-		if selected.remove(repo.path) == nil { selected.insert(repo.path) }
-	}
-
-	/// A click on a repo's checkbox or name toggles it and makes it the active one, as Ember's does.
-	func click(_ repo: RepoInfo) {
-		toggle(repo)
-		activate(repo)
-	}
-
-	/// Makes `repo` the active row, as selecting it in the list does, without toggling it.
-	func activate(_ repo: RepoInfo) {
-		if let index = visibleRepos.firstIndex(of: repo) { cursor.select(index) }
-	}
-
 	/// Creates the task from the title, trimmed, and the selected repos; with no title, nothing happens.
 	func create() {
 		let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !title.isEmpty else { return }
-		onCreate(title, repos.map(\.path).filter(selected.contains))
+		onCreate(title, picker.selectedPaths)
 	}
 
 	func cancel() { onCancel() }
 
 	/// After a clone: the profile's repos, listed again, with the clone selected too, as Ember's `refreshAfterClone` does; the title and the selection are kept.
 	func reposChanged(_ repos: [RepoInfo], selecting path: String) {
-		self.repos = repos
-		selected = selected.intersection(repos.map(\.path))
-		selected.insert(path)
+		picker.reposChanged(repos, selecting: path)
 	}
 
 	/// Without repos, there is no filter to focus.
 	func cycleFocus(backward: Bool) {
-		let order = Focus.allCases.filter { $0 != .filter || !repos.isEmpty }
+		let order = Focus.allCases.filter { $0 != .filter || !picker.repos.isEmpty }
 		let index = order.firstIndex(of: focus) ?? 0
 		focus = order[(index + (backward ? order.count - 1 : 1)) % order.count]
 	}
 
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
+		if focus == .filter, picker.handleListKey(key) { return true }
 		switch key.keyCode {
 		case KeyCode.escape:
 			cancel()
 		case KeyCode.returnKey, KeyCode.keypadEnter:
-			if focus == .filter {
-				if let activeRepo { toggle(activeRepo) }
-			} else {
-				create()
-			}
-		case KeyCode.downArrow where focus == .filter:
-			cursor.move(by: 1, in: visibleRepos.count)
-		case KeyCode.upArrow where focus == .filter:
-			cursor.move(by: -1, in: visibleRepos.count)
+			create()
 		case KeyCode.space where !focus.isTextField:
 			switch focus {
 			case .create: create()
@@ -166,18 +125,19 @@ struct NewTaskDialogView: View {
 						.font(.callout)
 						.foregroundStyle(.secondary)
 				}
-				if model.repos.isEmpty {
+				if model.picker.repos.isEmpty {
 					Text("No repos in this profile yet — clone one to add it.")
 						.font(.callout)
 						.foregroundStyle(.secondary)
 				} else {
-					TextField("Filter repos…", text: $model.filter)
+					TextField("Filter repos…", text: $model.picker.filter)
 						.textFieldStyle(.roundedBorder)
 						.focused($field, equals: .filter)
 						.accessibilityIdentifier("new-task-filter")
+					let picker = model.picker
 					RepoListView(
-						repos: model.visibleRepos, filter: model.filter, active: model.activeRepo, mode: .multi,
-						isSelected: { model.selected.contains($0.path) }, click: model.click, activate: model.activate,
+						repos: picker.visible, filter: picker.filter, active: picker.active, mode: picker.mode,
+						isSelected: picker.isSelected, click: { model.picker.click($0) }, activate: { model.picker.activate($0) },
 						identifierPrefix: "new-task-repo-", height: 180)
 				}
 				HStack(spacing: 10) {

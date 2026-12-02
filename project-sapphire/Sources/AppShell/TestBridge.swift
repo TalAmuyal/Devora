@@ -505,10 +505,10 @@ final class TestBridge {
 		switch body["action"] as? String {
 		case "toggleRepo":
 			let name = body["name"] as? String
-			guard let repo = dialog.visibleRepos.first(where: { $0.name == name }) else {
+			guard let repo = dialog.picker.visible.first(where: { $0.name == name }) else {
 				throw BridgeError(status: 404, "no repo \(name ?? "nil") in the New Task dialog's list")
 			}
-			dialog.click(repo)
+			dialog.picker.click(repo)
 		case "create": dialog.create()
 		case "cancel": dialog.cancel()
 		case "cloneRepo": dialog.cloneRepo()
@@ -522,10 +522,10 @@ final class TestBridge {
 		switch body["action"] as? String {
 		case "selectRepo":
 			let name = body["name"] as? String
-			guard let repo = dialog.visibleRepos.first(where: { $0.name == name }) else {
+			guard let repo = dialog.picker.visible.first(where: { $0.name == name }) else {
 				throw BridgeError(status: 404, "no repo \(name ?? "nil") in the Add Repo dialog's list")
 			}
-			dialog.click(repo)
+			dialog.picker.click(repo)
 		case "submit": dialog.submit()
 		case "cancel": dialog.cancel()
 		case "progressAction":
@@ -566,10 +566,10 @@ final class TestBridge {
 		let selected = dialog.selectedRepo
 		return [
 			"workspacePath": dialog.target.workspacePath,
-			"filter": dialog.filter,
+			"filter": dialog.picker.filter,
 			"postfix": dialog.postfix,
 			"focus": "\(dialog.focus)",
-			"repos": dialog.visibleRepos.map { ["name": $0.name, "selected": $0 == selected] },
+			"repos": dialog.picker.visible.map { ["name": $0.name, "selected": $0 == selected] },
 			"progress": Self.operationState(dialog.operation),
 		] as [String: Any]
 	}
@@ -1056,7 +1056,7 @@ final class TestBridge {
 					"source": field.source.map { "\($0)" } ?? NSNull(), "saved": dialog.saved.contains(field.key),
 				] as [String: Any]
 			},
-			"repos": dialog.visibleRepos.map { ["name": $0.name, "selected": dialog.selected.contains($0.path)] },
+			"repos": dialog.picker.visible.map { ["name": $0.name, "selected": dialog.picker.selected.contains($0.path)] },
 			"progress": dialog.run.map { run in
 				["steps": run.steps, "outcome": run.outcome.map { "\($0)" } ?? NSNull()] as [String: Any]
 			} ?? NSNull(),
@@ -1078,8 +1078,8 @@ final class TestBridge {
 			guard let key = body["key"] as? String else { throw BridgeError(status: 400, "missing key") }
 			dialog.edits[key] = body["value"] as? String ?? ""
 		case "toggleRepo":
-			guard let repo = dialog.repos.first(where: { $0.name == body["name"] as? String }) else { throw BridgeError(status: 404, "no such repo") }
-			dialog.toggle(repo)
+			guard let repo = dialog.picker.repos.first(where: { $0.name == body["name"] as? String }) else { throw BridgeError(status: 404, "no such repo") }
+			dialog.picker.toggle(repo)
 		case "save":
 			guard let field = dialog.editableFields.first(where: { $0.key == body["key"] as? String }) else { throw BridgeError(status: 404, "no such field") }
 			dialog.save(field)
@@ -1093,14 +1093,14 @@ final class TestBridge {
 
 	private func newTaskState() -> Any {
 		guard let dialog = surfaces.newTask else { return NSNull() }
-		let active = dialog.activeRepo
+		let picker = dialog.picker
 		return [
 			"heading": dialog.heading,
 			"title": dialog.title,
-			"filter": dialog.filter,
+			"filter": picker.filter,
 			"focus": "\(dialog.focus)",
-			"repos": dialog.visibleRepos.map { repo in
-				["name": repo.name, "selected": dialog.selected.contains(repo.path), "active": repo == active]
+			"repos": picker.visible.map { repo in
+				["name": repo.name, "selected": picker.selected.contains(repo.path), "active": repo == picker.active]
 			},
 		] as [String: Any]
 	}
