@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { cleanupFixtures } from '../../../project-ember/tests/support/fixture-helper';
-import { APP_BINARY, BUNDLED_APP_BINARY, hasExited, removeScenarioDir, shutdown, waitUntilReady } from './app';
+import { APP_BINARY, BUNDLED_APP_BINARY, hasExited, LAUNCH_TIMEOUT_MS, removeScenarioDir, shutdown } from './app';
 import { SapphireWorld } from './world';
 import { stopTestClaude } from './claude';
 import { captureFailure, FAILURE_CAPTURE_DIR } from './failure-capture';
@@ -17,7 +17,8 @@ BeforeAll(function () {
 });
 
 /** Every scenario gets a fresh app, on a config and an app state of its own: nothing a scenario does can leak into the next. */
-Before(async function (this: SapphireWorld, { pickle }) {
+Before({ timeout: LAUNCH_TIMEOUT_MS }, async function (this: SapphireWorld, { pickle }) {
+  this.scenarioName = pickle.name;
   this.scenarioDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sapphire-scenario-'));
   this.testConfigPath = path.join(this.scenarioDir, 'config.json');
   this.stateDir = path.join(this.scenarioDir, 'state');
@@ -36,9 +37,8 @@ Before(async function (this: SapphireWorld, { pickle }) {
   if (!pickle.tags.some(tag => tag.name === '@real-health')) {
     fs.copyFileSync(path.resolve(import.meta.dirname, '../../../acceptance/fixtures/health-report.json'), path.join(this.scenarioDir, 'health-report.json'));
   }
-  await this.launch();
-  // A fresh state restores no tabs, so the launch opens the Workspace Hub.
-  await waitUntilReady(this.bridge);
+  // A fresh state restores no tabs, so the launch settles once the Workspace Hub it opens has loaded.
+  await this.launch(true);
 });
 
 AfterStep(async function (this: SapphireWorld, { result, pickle, pickleStep }) {

@@ -26,7 +26,10 @@ let scenario = null;
 const startedAt = new Date();
 
 parentPort.on('message', (message) => {
-  if (message.activity !== undefined) {
+  if (message.stop !== undefined) {
+    clearInterval(timer);
+    void stopTheRun(message.stop, recent.at(-1)?.what ?? message.stop);
+  } else if (message.activity !== undefined) {
     recent.push({ at: Date.now(), what: message.activity });
     if (recent.length > RECENT) recent.shift();
     if (message.scenario !== undefined) scenario = message.scenario;
@@ -43,7 +46,7 @@ const timer = setInterval(() => {
   const latest = recent.at(-1);
   if (latest && Date.now() - latest.at >= limitSeconds * 1000) {
     clearInterval(timer);
-    void stopTheRun(latest);
+    void stopTheRun(`no progress for ${Math.round((Date.now() - latest.at) / 1000)} s since ${latest.what}`, latest.what);
   }
 }, 1000);
 
@@ -117,18 +120,17 @@ function logTime(date) {
 }
 
 /**
- * Names the hang first, then gathers what it can, each piece appended to the report as it comes, then stops the run: a
+ * Names the reason first (a hang, or what the harness gave to `stop`), then gathers what it can, each piece appended to the report as it comes, then stops the run: a
  * stuck evidence command can cost the evidence, never the name or the stop.
  */
-async function stopTheRun(latest) {
-  const seconds = Math.round((Date.now() - latest.at) / 1000);
+async function stopTheRun(reason, activity) {
   fs.mkdirSync(path.dirname(report), { recursive: true });
   const append = (section) => fs.appendFileSync(report, `\n${section}\n`);
   fs.writeFileSync(report, [
-    `# No progress for ${seconds} s since ${latest.what}`,
+    `# ${reason[0].toUpperCase()}${reason.slice(1)}`,
     `## The latest activity, oldest first\n${recent.map((a) => `${new Date(a.at).toISOString()}  ${a.what}`).join('\n')}`,
   ].join('\n\n') + '\n');
-  fs.writeSync(2, `\nacceptance: no progress for ${seconds} s since ${latest.what}; stopping the run. What was running, and the main thread's stack: ${report}\n`);
+  fs.writeSync(2, `\nacceptance: ${reason}; stopping the run. What was running, and the main thread's stack: ${report}\n`);
 
   const all = await processes();
   const descendants = all ? descendantsOf(process.pid, all) : [];
@@ -166,7 +168,7 @@ async function stopTheRun(latest) {
   fs.writeFileSync(verdictFile, JSON.stringify({
     suite: scenario?.suite ?? null,
     name: scenario?.name ?? null,
-    activity: latest.what,
+    activity,
     verdict,
     fences_from: firstFence,
     windowserver_unanswered: unanswered || null,

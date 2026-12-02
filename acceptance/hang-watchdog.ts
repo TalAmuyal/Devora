@@ -9,7 +9,7 @@ import { Worker } from 'node:worker_threads';
  * `ACCEPTANCE_HANG_LIMIT_SECONDS` (300 by default; the longest step timeout is 120 s), it writes what was running, the
  * processes around the run, the main thread's stack, a screenshot and the launched processes' output to
  * `ACCEPTANCE_HANG_REPORT` (test-results/failures/hang.txt, which CI uploads with the failure captures), then stops the
- * run and the processes it started.
+ * run and the processes it started. A harness can stop the run the same way for a reason of its own (`stop`).
  * `hang-watchdog-formatter.ts` reports the run's progress to it; a harness reports what its launched processes print.
  */
 export interface HangWatchdog {
@@ -20,6 +20,11 @@ export interface HangWatchdog {
   activity(what: string, scenario?: { suite: string; name: string } | null): void;
   /** Output of a process the harness launched, such as the app's stderr: the report ends with the end of each. */
   output(label: string, chunk: string): void;
+  /**
+   * Stops the run now, for `reason` (lowercase, as it follows "acceptance: "), with the evidence and the verdict of a hang:
+   * for a run that still makes progress but can't succeed, such as one whose app no longer launches.
+   */
+  stop(reason: string): void;
 }
 
 // One for the formatter and the harness alike: package.json makes this directory ESM, so tsx loads this file once.
@@ -40,6 +45,7 @@ export function hangWatchdog(): HangWatchdog {
     watchdog = {
       activity: (what, scenario) => worker.postMessage({ activity: what, scenario }),
       output: (label, chunk) => worker.postMessage({ label, chunk }),
+      stop: (reason) => worker.postMessage({ stop: reason }),
     };
   }
   return watchdog;

@@ -23,6 +23,8 @@ export class SapphireWorld extends World {
   unclaimedErrors: string[] = [];
   /** The scenario's own directory, holding its config and its app state. */
   scenarioDir!: string;
+  /** The running scenario's name, which a failed launch's evidence is named after. */
+  scenarioName!: string;
   /** The scenario's global config (`DEVORA_CONFIG_PATH`). */
   testConfigPath!: string;
   /** Where the app keeps its state (`DEVORA_STATE_DIR`), across the scenario's relaunches. */
@@ -53,9 +55,9 @@ export class SapphireWorld extends World {
   /** Whether the app's key router consumed the latest key typed into a field. */
   lastKeyConsumed?: boolean;
 
-  /** Launches the app on the scenario's config and state; it becomes the app the steps drive. */
-  async launch(): Promise<void> {
-    const { app, bridge } = await launch(this.testConfigPath, this.stateDir, { binary: this.bundledTools ? BUNDLED_APP_BINARY : undefined, home: this.home, environment: claudeEnvironment() });
+  /** Launches the app on the scenario's config and state, settled with `settle`; it becomes the app the steps drive. */
+  async launch(settle: boolean): Promise<void> {
+    const { app, bridge } = await launch(this.testConfigPath, this.stateDir, { binary: this.bundledTools ? BUNDLED_APP_BINARY : undefined, home: this.home, environment: claudeEnvironment(), settle, label: this.scenarioName });
     this.app = app;
     this.bridge = bridge;
   }

@@ -1,10 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { stderrOf } from './app';
+import { FAILURE_CAPTURE_DIR } from './launch-evidence';
 import type { SapphireWorld } from './world';
 
-/** Where failed steps leave their evidence; CI uploads this directory as an artifact when the job fails. */
-export const FAILURE_CAPTURE_DIR = path.resolve(import.meta.dirname, '../../test-results/failures');
+export { FAILURE_CAPTURE_DIR };
 
 /** The files a failure capture wrote. */
 export interface FailureCapture {
