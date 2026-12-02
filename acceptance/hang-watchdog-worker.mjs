@@ -46,7 +46,7 @@ const timer = setInterval(() => {
   const latest = recent.at(-1);
   if (latest && Date.now() - latest.at >= limitSeconds * 1000) {
     clearInterval(timer);
-    void stopTheRun(`no progress for ${Math.floor((Date.now() - latest.at) / 1000)} s since ${latest.what}`, latest.what);
+    void stopTheRun(`no progress for ${Math.round((Date.now() - latest.at) / 1000)} s since ${latest.what}`, latest.what);
   }
 }, 1000);
 
