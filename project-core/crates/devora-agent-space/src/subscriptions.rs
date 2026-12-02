@@ -386,7 +386,6 @@ impl Asked {
         })
     }
 
-    /// What `subscribe` answers once the subscription is stored as `id`.
     /// What the agent named `agent` is told when its subscription `id` is made.
     pub fn confirmed(&self, id: i64, agent: &str) -> String {
         match &self.source {
