@@ -741,6 +741,7 @@ dependencies = [
  "devora-platform",
  "devora-workspace",
  "fs2",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
@@ -806,6 +807,7 @@ dependencies = [
 name = "devora-health"
 version = "0.1.0"
 dependencies = [
+ "devora-platform",
  "libc",
  "serde",
  "serde_json",

@@ -8,15 +8,14 @@ mod report;
 
 pub use report::{parse_report, HealthItem, HealthReport, HealthSection, HealthState, HealthTile};
 
-use std::io::Read;
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use devora_platform::child::{ChildRun, How, Stream, Timeout};
+use devora_platform::clock::ContinuousClock;
 
 /// Monotonic counter making each run's temp-file name unique, so overlapping runs (e.g. rapid re-runs) never read each other's output.
 static RUN_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -136,12 +135,6 @@ fn run_inner(
         }
     }
 
-    // The shell's own stdout (rc noise) is discarded; stderr is captured for diagnostics.
-    // Debi's JSON lands in the temp file via the redirect.
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::piped());
-
     let result = run_with_timeout(cmd, HEALTH_TIMEOUT, cancellation);
 
     // Best-effort: always remove the temp file, regardless of outcome.
@@ -185,8 +178,9 @@ struct CommandOutcome {
     stderr: String,
 }
 
-/// Spawn `cmd`, draining stderr on a side thread (so a full pipe can't block the child), and wait up to `timeout`.
-/// On timeout the child is killed and an error is returned.
+/// Runs `cmd` in a process group of its own for up to `timeout`, its stdout (the shell's rc noise) discarded and its
+/// stderr kept for diagnostics; Debi's JSON lands in a temp file through the shell's redirect. A cancel or the timeout
+/// kills the group, debi's subprocesses with the shell, and is an error.
 fn run_with_timeout(
     mut cmd: Command,
     timeout: Duration,
@@ -195,61 +189,35 @@ fn run_with_timeout(
     if cancellation.is_cancelled() {
         return Err("health check cancelled".into());
     }
-    // A process group also terminates subprocesses of debi, not only the shell leader.
-    #[cfg(unix)]
-    cmd.process_group(0);
-    let mut child = cmd
-        .spawn()
+    let run = ChildRun::spawn(&mut cmd, Stream::Ignored, Stream::Collected)
         .map_err(|e| format!("failed to launch health check: {e}"))?;
-
-    let stderr_pipe = child.stderr.take();
-    let stderr_reader = thread::spawn(move || {
-        let mut buf = String::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = pipe.read_to_string(&mut buf);
-        }
-        buf
-    });
-
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if cancellation.is_cancelled() || start.elapsed() > timeout {
-                    #[cfg(unix)]
-                    // SAFETY: the child is the leader of the process group created above.
-                    unsafe {
-                        libc::kill(-(child.id() as i32), libc::SIGKILL);
-                    }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = stderr_reader.join();
-                    return if cancellation.is_cancelled() {
-                        Err("health check cancelled".into())
-                    } else {
-                        Err(format!(
-                            "health check timed out after {}s",
-                            timeout.as_secs()
-                        ))
-                    };
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-            Err(e) => return Err(format!("health check failed: {e}")),
-        }
-    };
-
-    let stderr = stderr_reader.join().unwrap_or_default();
-    Ok(CommandOutcome {
-        status_success: status.success(),
-        stderr,
-    })
+    let ended = run
+        .wait(
+            &cancellation.0,
+            Some(Timeout {
+                after: timeout,
+                clock: &ContinuousClock,
+            }),
+        )
+        .map_err(|e| format!("health check failed: {e}"))?;
+    match ended.how {
+        How::Exited(status) => Ok(CommandOutcome {
+            status_success: status.success(),
+            stderr: ended.stderr,
+        }),
+        How::Stopped => Err("health check cancelled".into()),
+        How::TimedOut => Err(format!(
+            "health check timed out after {}s",
+            timeout.as_secs()
+        )),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Stdio;
+    use std::thread;
 
     #[test]
     fn fixture_is_used_only_in_test_mode_and_missing_falls_back() {

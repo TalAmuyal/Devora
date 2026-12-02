@@ -523,6 +523,7 @@ dependencies = [
 name = "devora-health"
 version = "0.1.0"
 dependencies = [
+ "devora-platform",
  "libc",
  "serde",
  "serde_json",

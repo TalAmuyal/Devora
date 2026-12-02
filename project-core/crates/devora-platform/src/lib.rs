@@ -7,3 +7,5 @@ pub mod priority;
 pub mod clock;
 
 pub mod processes;
+
+pub mod child;
