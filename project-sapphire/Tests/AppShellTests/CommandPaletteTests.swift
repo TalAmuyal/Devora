@@ -83,6 +83,19 @@ struct CommandPaletteTests {
 		#expect(dialog.handleKey(KeyPress(keyCode: KeyCode.space)))
 		#expect(submitted == "Next task")
 	}
+
+	@Test func repurposeDialogSkipsADisabledRepurposeOnTabAndEscapeCancels() {
+		let dialog = RepurposeDialogModel(title: "   ")
+		var cancelled = false
+		dialog.close = { cancelled = true }
+
+		dialog.cycleFocus(backward: false)
+		dialog.cycleFocus(backward: false)
+		#expect(dialog.focus == .title, "a blank title disables Repurpose, which Tab skips")
+
+		#expect(dialog.handleKey(KeyPress(keyCode: KeyCode.escape, characters: "\u{1B}")))
+		#expect(cancelled)
+	}
 }
 
 @MainActor

@@ -133,7 +133,6 @@ struct CommandPaletteView: View {
 			}.frame(width: 600).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
 				.padding(.top, 70)
 		}
-		.onChange(of: model.fieldFocused, initial: true) { _, focused in fieldFocused = focused }
-		.onChange(of: fieldFocused) { _, focused in model.fieldFocused = focused }
+		.syncedFocus($model.fieldFocused, $fieldFocused)
 	}
 }

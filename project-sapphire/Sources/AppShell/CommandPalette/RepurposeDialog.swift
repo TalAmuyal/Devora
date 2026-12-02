@@ -15,24 +15,22 @@ final class RepurposeDialogModel {
 	@ObservationIgnored var clearFocus: () -> Void = {}
 
 	init(title: String) { self.title = title }
+	/// A disabled Repurpose (a blank title) is skipped, as a browser skips disabled controls.
 	func cycleFocus(backward: Bool) {
-		let items = Focus.allCases
-		let index = items.firstIndex(of: focus) ?? 0
-		focus = items[(index + (backward ? items.count - 1 : 1)) % items.count]
+		focus = FocusRing.next(after: focus, in: Focus.allCases, backward: backward) { $0 != .confirm || canConfirm } ?? focus
 	}
+	var canConfirm: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 	func confirm() {
 		let value = title.trimmingCharacters(in: .whitespacesAndNewlines)
 		if !value.isEmpty { close(); submit(value) }
 	}
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
-		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
-		switch key.keyCode {
-		case KeyCode.escape: close()
-		case KeyCode.returnKey, KeyCode.keypadEnter:
-			if focus == .cancel { close() } else { confirm() }
-		case KeyCode.space where focus != .title:
-			if focus == .cancel { close() } else { confirm() }
-		default: return focus != .title && key.isUnusedOnAPage
+		switch DialogKeys.route(key, focus: focus, inField: focus == .title, enter: .pressFocused) {
+		case .cancel: close()
+		case .submit: confirm()
+		case .press(let button): button == .cancel ? close() : confirm()
+		case .swallow: break
+		case .pass: return false
 		}
 		return true
 	}
@@ -51,10 +49,9 @@ struct RepurposeDialogView: View {
 				Spacer()
 				DialogButton(title: "Cancel", isFocused: model.focus == .cancel, action: model.close)
 				DialogButton(title: "Repurpose", isFocused: model.focus == .confirm, tint: .accentColor, action: model.confirm)
-					.disabled(model.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+					.disabled(!model.canConfirm)
 			}
 		}
-		.onChange(of: model.focus, initial: true) { _, value in focused = value == .title }
-		.onChange(of: focused) { _, value in if value { model.focus = .title } }
+		.syncedFocus($model.focus, $focused, toField: { $0 == .title }, toModel: { $0 ? .title : nil })
 	}
 }

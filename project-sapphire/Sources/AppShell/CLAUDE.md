@@ -39,3 +39,12 @@ The typed `globallyHeld` and `keepPaused` chat projections control its availabil
 The choice survives a relaunch while globally paused and can be reversed before Devora resumes.
 The initial restored snapshot carries the global hold before agent restore launches work.
 After a restart, an agent's first launch sends it a notice to re-check its waits, shown as a system row ("Devora restarted: asked the agent to re-check its waits", "(resent)" when resent after a crash); see `project-core/crates/devora-agent-space/CLAUDE.md`.
+
+## Dialog focus and keys
+
+A dialog's focus and keys live in its model, with three shared pieces (`DialogFocus.swift`):
+- `FocusRing` is the Tab order: the dialog's controls in the order they're drawn, skipping those that can't take the focus now (a disabled button, a field that isn't drawn), as a browser skips disabled controls.
+- `DialogKeys.route` is Ember's keys: Escape cancels, Space presses the focused button and types in a field, and a plain key on a button is swallowed so that nothing beneath sees it; `q` and Tab go on to the stack.
+	Enter either submits whatever has the focus (`.submit`: Add Repo, Clone Repo, New Task, the confirmation dialog) or presses the focused button (`.pressFocused`: New Agent, Repurpose, the profile form).
+	A repo list's own keys go to its `RepoPicker` first.
+- `.syncedFocus` keeps the model's focus and the view's `@FocusState` in step, for the dialogs, the profile form, the Settings cards, the palette's field and the Workspace Hub's filter. The model's focus reaches the view on the main actor's next turn, since a field made in the same update (a dialog a key opens, an input a choice reveals) never gets a focus it's given then; the view's reaches the model at once (`FocusSync`).

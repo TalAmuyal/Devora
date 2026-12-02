@@ -191,10 +191,11 @@ final class SettingsHubModel {
 		focusChanged()
 	}
 
-	/// Focuses the New Profile row and gives its name field the focus on the main actor's next turn: a field made while AppKit dispatches the key that showed it (`n`) never gets the focus it is given.
+	/// Focuses the New Profile row and gives its name field the focus, which reaches the field the form's view makes on
+	/// the main actor's next turn (`.syncedFocus`).
 	private func focusForm() {
 		select(.newProfile)
-		Task { [weak self] in self?.form?.focus = .name }
+		form?.focus = .name
 	}
 
 	/// Makes the focused row's detail when the row changed, and loads a profile's counts the first time its row is focused.

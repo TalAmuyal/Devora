@@ -271,13 +271,7 @@ private struct ScopeCards: View {
 				}
 			}
 		}
-		// On the next turn, since the input revealed with the focus is made in the same update.
-		.onChange(of: scope.focusedKey, initial: true) { _, key in
-			Task { @MainActor in focus = key }
-		}
-		.onChange(of: focus) { _, key in
-			if scope.focusedKey != key { scope.focusedKey = key }
-		}
+		.syncedFocus(Bindable(scope).focusedKey, $focus)
 	}
 }
 

@@ -37,4 +37,22 @@ struct NewAgentDialogTests {
 		#expect(model.picker.selected == ["/repos/web"], "the list keeps its checks")
 		#expect(model.run == nil)
 	}
+
+	@Test func tabSkipsADisabledCreateAndSpaceOrEscapeOnCancelCloses() {
+		let model = dialog()
+		var closed = 0
+		model.close = { closed += 1 }
+		var order: [NewAgentDialogModel.Focus] = [model.focus]
+		for _ in 0..<4 {
+			model.cycleFocus(backward: false)
+			order.append(model.focus)
+		}
+		#expect(order == [.name, .filter, .model, .cancel, .name], "with no name, Create is disabled, and Tab skips it")
+
+		model.focus = .cancel
+		#expect(model.handleKey(KeyPress(keyCode: KeyCode.space, characters: " ")))
+		#expect(closed == 1)
+		#expect(model.handleKey(KeyPress(keyCode: KeyCode.escape, characters: "\u{1B}")))
+		#expect(closed == 2)
+	}
 }
