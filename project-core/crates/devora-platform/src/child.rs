@@ -10,12 +10,15 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::clock::MonotonicClock;
 
 /// How often a run looks whether its child has exited, or has to be stopped.
 const POLL: Duration = Duration::from_millis(50);
+/// How long the readers of a run that was stopped or timed out may take to finish, once its group is killed: a process
+/// that left the group can hold the pipes open past it.
+const READERS_GRACE: Duration = Duration::from_secs(1);
 /// How much of a collected stream a run keeps, from its end, so that a chatty child can't grow it without end.
 pub const COLLECTED_LIMIT: usize = 64 * 1024;
 
@@ -72,13 +75,9 @@ impl ProcessGroup {
 /// A child process running in a process group of its own.
 pub struct ChildRun {
     group: ProcessGroup,
-    readers: Vec<(Kept, JoinHandle<String>)>,
-}
-
-#[derive(Clone, Copy)]
-enum Kept {
-    Stdout,
-    Stderr,
+    readers: Vec<JoinHandle<()>>,
+    stdout: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Mutex<Vec<u8>>>,
 }
 
 impl ChildRun {
@@ -90,18 +89,24 @@ impl ChildRun {
             .stderr(stdio(&stderr))
             .process_group(0);
         let mut child = command.spawn()?;
+        let kept = (
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(Mutex::new(Vec::new())),
+        );
         let mut readers = Vec::new();
         if let Some(pipe) = child.stdout.take() {
-            readers.push((Kept::Stdout, read(Box::new(pipe), stdout)));
+            readers.push(read(Box::new(pipe), stdout, kept.0.clone()));
         }
         if let Some(pipe) = child.stderr.take() {
-            readers.push((Kept::Stderr, read(Box::new(pipe), stderr)));
+            readers.push(read(Box::new(pipe), stderr, kept.1.clone()));
         }
         Ok(ChildRun {
             group: ProcessGroup {
                 leader: Arc::new(Mutex::new(Some(child))),
             },
             readers,
+            stdout: kept.0,
+            stderr: kept.1,
         })
     }
 
@@ -111,8 +116,15 @@ impl ChildRun {
     }
 
     /// Waits until the child exits, `stop` is set or `timeout` passes; a stop or a timeout kills the group. Either way
-    /// the child is reaped and its output read to the end before it returns. An error reading the clock kills the group
-    /// too; an error waiting for the child doesn't, since the child may have been reaped.
+    /// the child is reaped, and its output read to the end before it returns, with two exceptions, which leave the
+    /// readers to end by themselves when the pipes close:
+    /// - After the exit, a process the child left in the background can hold the pipes open for as long as it lives,
+    ///   so a stop or the timeout still ends the wait (`Stopped`, `TimedOut`), killing nothing: the group's leader is
+    ///   reaped, and its ID may have gone to someone else.
+    /// - After a kill, the readers get `READERS_GRACE`, for a process that left the group.
+    ///
+    /// An error reading the clock kills the group too; an error waiting for the child doesn't, since the child may have
+    /// been reaped.
     pub fn wait(self, stop: &AtomicBool, timeout: Option<Timeout>) -> io::Result<Ended> {
         let started = match &timeout {
             Some(timeout) => Some(self.now(timeout.clock)?),
@@ -135,19 +147,33 @@ impl ChildRun {
             }
             thread::sleep(POLL);
         };
-        let mut ended = Ended {
-            how,
-            stdout: String::new(),
-            stderr: String::new(),
-        };
-        for (kept, reader) in self.readers {
-            let text = reader.join().unwrap_or_default();
-            match kept {
-                Kept::Stdout => ended.stdout = text,
-                Kept::Stderr => ended.stderr = text,
+        let killed = Instant::now();
+        let mut how = how;
+        while !self.readers.iter().all(JoinHandle::is_finished) {
+            if let How::Exited(_) = how {
+                if stop.load(Ordering::Acquire) {
+                    how = How::Stopped;
+                    break;
+                }
+                if let (Some(timeout), Some(started)) = (&timeout, started) {
+                    if self.now(timeout.clock)?.saturating_sub(started) >= timeout.after {
+                        how = How::TimedOut;
+                        break;
+                    }
+                }
+            } else if killed.elapsed() >= READERS_GRACE {
+                break;
             }
+            thread::sleep(POLL);
         }
-        Ok(ended)
+        let text = |kept: &Mutex<Vec<u8>>| {
+            String::from_utf8_lossy(&kept.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
+        };
+        Ok(Ended {
+            how,
+            stdout: text(&self.stdout),
+            stderr: text(&self.stderr),
+        })
     }
 
     /// The clock's time; failing to read it ends the run, since its time limit can't be kept.
@@ -194,10 +220,14 @@ fn stdio(stream: &Stream) -> Stdio {
     }
 }
 
-/// Reads a stream to its end on a thread of its own, returning what `Collected` keeps.
-fn read(pipe: Box<dyn Read + Send>, stream: Stream) -> JoinHandle<String> {
+/// Reads a stream to its end on a thread of its own, keeping what `Collected` keeps in `kept`.
+fn read(
+    mut pipe: Box<dyn Read + Send>,
+    stream: Stream,
+    kept: Arc<Mutex<Vec<u8>>>,
+) -> JoinHandle<()> {
     thread::spawn(move || match stream {
-        Stream::Ignored => String::new(),
+        Stream::Ignored => {}
         Stream::Lines(line) => {
             for text in BufReader::new(pipe).lines() {
                 match text {
@@ -205,24 +235,22 @@ fn read(pipe: Box<dyn Read + Send>, stream: Stream) -> JoinHandle<String> {
                     Err(_) => break,
                 }
             }
-            String::new()
         }
         Stream::Collected => {
-            let mut kept: Vec<u8> = Vec::new();
-            let mut pipe = pipe;
             let mut buffer = [0u8; 8192];
             loop {
                 match pipe.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(read) => {
+                        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
                         kept.extend_from_slice(&buffer[..read]);
                         if kept.len() > COLLECTED_LIMIT {
-                            kept.drain(..kept.len() - COLLECTED_LIMIT);
+                            let excess = kept.len() - COLLECTED_LIMIT;
+                            kept.drain(..excess);
                         }
                     }
                 }
             }
-            String::from_utf8_lossy(&kept).into_owned()
         }
     })
 }
@@ -241,7 +269,6 @@ fn kill_group(child: &mut Child) {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU64;
-    use std::time::Instant;
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("/bin/sh");
@@ -371,6 +398,53 @@ mod tests {
             !alive(grandchild),
             "the grandchild {grandchild} outlived the kill"
         );
+    }
+
+    #[test]
+    fn a_stop_ends_the_wait_for_output_a_background_process_holds_after_the_exit() {
+        // `sh` exits at once, but the `sleep` it leaves holds the output pipe for 30 s: only the stop ends the wait.
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let seen = lines.clone();
+        let run = ChildRun::spawn(
+            &mut sh("sleep 30 & echo $$ $!"),
+            Stream::Lines(Arc::new(move |line| seen.lock().unwrap().push(line))),
+            Stream::Ignored,
+        )
+        .unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let waiting = {
+            let stop = stop.clone();
+            thread::spawn(move || run.wait(&stop, None))
+        };
+        let (shell, background) = loop {
+            if let Some(line) = lines.lock().unwrap().first() {
+                let (shell, background) = line.split_once(' ').unwrap();
+                break (
+                    shell.parse::<i32>().unwrap(),
+                    background.parse::<i32>().unwrap(),
+                );
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        // Once the run has reaped the shell, which exits at once, the wait is on the pipe alone.
+        while alive(shell) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let asked = Instant::now();
+        stop.store(true, Ordering::Release);
+        let ended = waiting.join().unwrap().unwrap();
+        assert_eq!(ended.how, How::Stopped);
+        assert!(
+            asked.elapsed() < Duration::from_secs(3),
+            "the stop took {:?}",
+            asked.elapsed()
+        );
+        assert!(
+            alive(background),
+            "nothing is killed once the child is reaped"
+        );
+        // SAFETY: the test's own background process, which it ends.
+        unsafe { libc::kill(background, libc::SIGKILL) };
     }
 
     #[test]
