@@ -20,6 +20,12 @@ fail() {
 	failures=$((failures + 1))
 }
 
+# Whether output $2 says the run made no progress since $1. The seconds aren't checked: the watchdog looks once a
+# second, so a busy machine can make them the limit or more.
+stopped_since() {
+	grep -F " s since $1" "$2" | grep -qE '^acceptance: no progress for [0-9]+ s since '
+}
+
 # Runs the fixture scenarios tagged $1, with the support files after it; its output is in $scratch/$1.out, the report in $scratch/$1.txt.
 run() {
 	local tag="$1" support=()
@@ -41,7 +47,7 @@ grep -qF 'acceptance: the hang watchdog is watching (it stops the run after 3 s 
 	fail "a blocked step: the watchdog didn't say it was watching"
 jq -e '.suite == "Hangs the watchdog names" and .name == "A step blocked on a child process" and (.verdict | IN("test", "runner"))' "$scratch/blocked.json" >/dev/null ||
 	fail "a blocked step: the verdict doesn't name the scenario: $(cat "$scratch/blocked.json" 2>&1)"
-grep -qF 'acceptance: no progress for 3 s since step "a step waits synchronously for a child process that doesn'\''t end" of scenario "A step blocked on a child process"' "$scratch/blocked.out" ||
+stopped_since 'step "a step waits synchronously for a child process that doesn'\''t end" of scenario "A step blocked on a child process"' "$scratch/blocked.out" ||
 	fail "a blocked step: the message doesn't name the step and its scenario: $(cat "$scratch/blocked.out")"
 grep -qE '^ *[0-9]+ +[0-9]+ +[0-9:]+  sleep 117$' "$scratch/blocked.txt" ||
 	fail "a blocked step: the report doesn't show the sleep under the run"
@@ -68,7 +74,7 @@ started=$(date +%s)
 run blocked
 elapsed=$(($(date +%s) - started))
 stand_ins=""
-grep -qF 'acceptance: no progress for 3 s since step "a step waits synchronously' "$scratch/blocked.out" ||
+stopped_since 'step "a step waits synchronously' "$scratch/blocked.out" ||
 	fail "stuck evidence: the run wasn't named: $(cat "$scratch/blocked.out")"
 # The limit, then sample's and screencapture's deadlines, then the stop's grace, with room for a busy machine.
 [ "$elapsed" -lt 75 ] || fail "stuck evidence: the run took ${elapsed}s to stop"
@@ -87,14 +93,14 @@ jq -e '.suite == "Hangs the watchdog names" and .name == "An outline whose secon
 if run lingering; then
 	fail "a run that doesn't exit: it passed"
 fi
-grep -qF 'acceptance: no progress for 3 s since the last scenario finished, and the run should have exited' "$scratch/lingering.out" ||
+stopped_since 'the last scenario finished, and the run should have exited' "$scratch/lingering.out" ||
 	fail "a run that doesn't exit: the message doesn't say so: $(cat "$scratch/lingering.out")"
 
 # A hang before any scenario: the same passing scenario, after a BeforeAll that blocks (its report goes to passing.txt).
 if run passing "$fixtures/blocked-before-all.ts"; then
 	fail "a blocked BeforeAll: the run passed"
 fi
-grep -qF 'acceptance: no progress for 3 s since the run started (its BeforeAll hooks run next, then the first scenario)' "$scratch/passing.out" ||
+stopped_since 'the run started (its BeforeAll hooks run next, then the first scenario)' "$scratch/passing.out" ||
 	fail "a blocked BeforeAll: the message doesn't say the run was before its first scenario: $(cat "$scratch/passing.out")"
 rm -f "$scratch/passing.txt"
 
