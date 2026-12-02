@@ -8,14 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
-/// Serialize config read/modify/replace operations inside the app, including
-/// callers from a previous Settings scope whose queued writes are still finishing.
-pub(crate) fn lock_config_writes() -> std::sync::MutexGuard<'static, ()> {
-    static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    WRITES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+use crate::doc::ConfigDoc;
 
 fn home_dir() -> Result<PathBuf, String> {
     std::env::var("HOME")
@@ -49,6 +42,8 @@ pub fn read_json_file(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&content).map_err(|e| format!("failed to parse {}: {e}", path.display()))
 }
 
+/// Replaces `path` atomically with `value`, pretty-printed. A config file is written through `ConfigDoc::edit` instead, under
+/// the write guard; this is for the other JSON files (a task's `task.json`, the pause state).
 pub fn write_pretty_json(path: &Path, value: &Value) -> Result<(), String> {
     let mut buf = Vec::new();
     let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
@@ -452,7 +447,6 @@ pub fn write_claude_setting_in(
     state: &str,
     value: Option<&str>,
 ) -> Result<(), String> {
-    let _write = lock_config_writes();
     let spec = CLAUDE_SETTINGS
         .iter()
         .find(|s| s.key == key)
@@ -463,66 +457,61 @@ pub fn write_claude_setting_in(
         None => user_config.to_path_buf(),
     };
 
-    let mut config =
-        read_config_opt(&config_path)?.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-    let obj = config
-        .as_object_mut()
-        .ok_or("config is not a JSON object")?;
-
-    let claude_empty = {
-        let claude = obj
-            .entry("claude")
-            .or_insert_with(|| Value::Object(serde_json::Map::new()));
-        let claude_obj = claude
+    ConfigDoc::edit(&config_path, |config, _| {
+        let obj = config
             .as_object_mut()
-            .ok_or("\"claude\" is not an object in config")?;
+            .ok_or("config is not a JSON object")?;
 
-        match state {
-            "value" => {
-                let v = value
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| format!("a non-empty value is required to set {key}"))?;
-                if spec.key == "command" {
-                    check_claude_command(v)?;
+        let claude_empty = {
+            let claude = obj
+                .entry("claude")
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            let claude_obj = claude
+                .as_object_mut()
+                .ok_or("\"claude\" is not an object in config")?;
+
+            match state {
+                "value" => {
+                    let v = value
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| format!("a non-empty value is required to set {key}"))?;
+                    if spec.key == "command" {
+                        check_claude_command(v)?;
+                    }
+                    if spec.key == "effort" && !CLAUDE_EFFORT_LEVELS.contains(&v) {
+                        return Err(format!(
+                            "invalid effort level: {v} (expected one of {})",
+                            CLAUDE_EFFORT_LEVELS.join(", ")
+                        ));
+                    }
+                    claude_obj.insert(key.to_string(), Value::String(v.to_string()));
                 }
-                if spec.key == "effort" && !CLAUDE_EFFORT_LEVELS.contains(&v) {
+                "none" if !spec.none_allowed => {
+                    return Err(format!("{key} can't be None: use Default"));
+                }
+                "none" => {
+                    claude_obj.insert(key.to_string(), Value::Null);
+                }
+                "default" => {
+                    claude_obj.remove(key);
+                }
+                other => {
                     return Err(format!(
-                        "invalid effort level: {v} (expected one of {})",
-                        CLAUDE_EFFORT_LEVELS.join(", ")
-                    ));
+                        "unknown state: {other} (expected value, none, or default)"
+                    ))
                 }
-                claude_obj.insert(key.to_string(), Value::String(v.to_string()));
             }
-            "none" if !spec.none_allowed => {
-                return Err(format!("{key} can't be None: use Default"));
-            }
-            "none" => {
-                claude_obj.insert(key.to_string(), Value::Null);
-            }
-            "default" => {
-                claude_obj.remove(key);
-            }
-            other => {
-                return Err(format!(
-                    "unknown state: {other} (expected value, none, or default)"
-                ))
-            }
+
+            claude_obj.is_empty()
+        };
+
+        // Keep configs tidy: drop the `claude` object once it holds no overrides.
+        if claude_empty {
+            obj.remove("claude");
         }
-
-        claude_obj.is_empty()
-    };
-
-    // Keep configs tidy: drop the `claude` object once it holds no overrides.
-    if claude_empty {
-        obj.remove("claude");
-    }
-
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-    }
-    write_pretty_json(&config_path, &config)
+        Ok(())
+    })
 }
 
 // ── Generic config settings (Settings Hub) ──
@@ -827,7 +816,6 @@ pub fn write_config_setting_in(
     state: &str,
     value: Option<&str>,
 ) -> Result<(), String> {
-    let _write = lock_config_writes();
     let spec = config_field(key).ok_or_else(|| format!("unknown config key: {key}"))?;
     if profile_path.is_some() && spec.user_defaults_only {
         return Err(format!("{key} belongs to User Defaults"));
@@ -837,28 +825,22 @@ pub fn write_config_setting_in(
         Some(p) => profile_config_path(p),
         None => global_config.to_path_buf(),
     };
-    let mut config =
-        read_config_opt(&config_path)?.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-    if !config.is_object() {
-        return Err("config is not a JSON object".to_string());
-    }
-
-    let new_value = match state {
-        "value" => Some(coerce_config_value(spec, value)?),
-        "default" => None,
-        other => {
-            return Err(format!(
-                "unknown state: {other} (expected value or default)"
-            ))
+    ConfigDoc::edit(&config_path, |config, _| {
+        if !config.is_object() {
+            return Err("config is not a JSON object".to_string());
         }
-    };
-    write_dot_path(&mut config, key, new_value)?;
 
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-    }
-    write_pretty_json(&config_path, &config)
+        let new_value = match state {
+            "value" => Some(coerce_config_value(spec, value)?),
+            "default" => None,
+            other => {
+                return Err(format!(
+                    "unknown state: {other} (expected value or default)"
+                ))
+            }
+        };
+        write_dot_path(config, key, new_value)
+    })
 }
 
 /// Sets (`Some`) or removes (`None`) a dot-path key in a JSON object, creating intermediate objects on set and pruning intermediate objects left empty after a remove.
