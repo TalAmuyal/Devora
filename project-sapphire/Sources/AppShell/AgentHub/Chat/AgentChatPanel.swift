@@ -269,7 +269,7 @@ struct AgentWidgetBar: View {
 			AgentModelWidget(presentation: model, names: modelNames)
 				.popover(modelPicker, onOpen: onModelOpen, onPick: onModel)
 			AgentEffortWidget(presentation: effort, onPick: onEffort)
-			AgentSystemMessagesToggle(shows: showsSystem, onChange: onShowsSystem)
+			AgentMessagesOnlyToggle(showsSystem: showsSystem, onShowsSystem: onShowsSystem)
 			AgentPauseWidget(presentation: pause, onPause: onPause, onResume: onResume, onKeepPaused: onKeepPaused)
 			Spacer(minLength: 12)
 			let actions = Self.actions(turnRunning: turnRunning, agentTurn: agentTurn)
@@ -287,35 +287,38 @@ struct AgentWidgetBar: View {
 	}
 }
 
-/// Shows or hides the chat's system messages (tool calls, thinking, the session's notes): their glyph and a native
-/// switch, held together in a capsule, with what it does in the tooltip. What needs the user (errors, permission
-/// requests) shows either way.
-struct AgentSystemMessagesToggle: View {
-	let shows: Bool
-	let onChange: (Bool) -> Void
+/// The chat's "Messages only" switch: on hides the system messages (tool calls, thinking, the session's notes), off
+/// shows them. Its glyph and a native switch are held together in a capsule, with what it does in the tooltip. What
+/// needs the user (errors, permission requests) shows either way.
+struct AgentMessagesOnlyToggle: View {
+	/// The agent's stored choice, which the switch shows inverted.
+	let showsSystem: Bool
+	let onShowsSystem: (Bool) -> Void
 
-	static func help(_ shows: Bool) -> String {
-		shows
-			? "System messages: shown. Hide tool calls, thinking and the session's notes"
-			: "System messages: hidden. Show tool calls, thinking and the session's notes"
+	var messagesOnly: Binding<Bool> {
+		Binding(get: { !showsSystem }, set: { onShowsSystem(!$0) })
+	}
+
+	static func help(messagesOnly: Bool) -> String {
+		messagesOnly
+			? "Messages only: on. Turn off to show tool calls, thinking, and the session's notes"
+			: "Messages only: off. Turn on to hide tool calls, thinking, and the session's notes"
 	}
 
 	var body: some View {
 		HStack(spacing: 6) {
 			Image(systemName: "text.bubble").foregroundStyle(.secondary).accessibilityHidden(true)
-			Toggle("System messages", isOn: Binding(get: { shows }, set: onChange))
+			Toggle("Messages only", isOn: messagesOnly)
 				.toggleStyle(.switch)
 				.controlSize(.mini)
 				.labelsHidden()
+				// The switch itself is what accessibility sees, which reads its own state as on or off.
+				.accessibilityIdentifier("agent-messages-only")
 		}
 		.padding(.horizontal, 8).padding(.vertical, 3)
 		.background(.quaternary, in: Capsule())
 		.overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
-		.help(Self.help(shows))
-		.accessibilityElement(children: .combine)
-		.accessibilityLabel("System messages")
-		.accessibilityValue(shows ? "shown" : "hidden")
-		.accessibilityIdentifier("agent-system-messages")
+		.help(Self.help(messagesOnly: !showsSystem))
 	}
 }
 

@@ -68,6 +68,16 @@ final class AgentChatUITests: XCTestCase {
 		editor.click()
 		editor.typeKey("y", modifierFlags: .command)
 		XCTAssertTrue(app.buttons["Allow ⌘Y"].waitForNonExistence(timeout: 10), "Command+Y must answer the permission")
+		let messagesOnly = app.descendants(matching: .any)["agent-messages-only"].firstMatch
+		func messagesOnlyIsOn() -> Bool? { (messagesOnly.value as? NSNumber)?.boolValue }
+		// A system message's row is labelled "System, <time>"; the permission turn has two (its request and its answer).
+		let systemRow = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'System, '")).firstMatch
+		XCTAssertEqual(messagesOnlyIsOn(), true, "A new agent's chat shows messages only")
+		XCTAssertFalse(systemRow.exists, "Messages only hides the permission turn's system messages")
+		messagesOnly.click()
+		XCTAssertTrue(systemRow.waitForExistence(timeout: 10), "Turning Messages only off shows them")
+		waitUntil("The switch reads off once the chat shows its system messages", timeout: 10) { messagesOnlyIsOn() == false }
+		capture(app, "Agent chat with Messages only off")
 		editor.typeText("keep this unsent")
 		editor.typeKey(.escape, modifierFlags: [])
 		XCTAssertEqual(editor.value as? String, "keep this unsent")
@@ -76,6 +86,8 @@ final class AgentChatUITests: XCTestCase {
 		app.launch()
 		XCTAssertTrue(editor.waitForExistence(timeout: 15), "Relaunch must restore the agent tab")
 		XCTAssertEqual(editor.value as? String, "keep this unsent")
+		// The draft and the agent's view setting come back through the restored state, not necessarily together.
+		waitUntil("The agent keeps its choice across a relaunch", timeout: 10) { messagesOnlyIsOn() == false }
 	}
 
 	@MainActor
