@@ -1,6 +1,0 @@
-[*.md]
-indent_style = tab
-
-[*.feature]
-indent_style = space
-indent_size = 2
