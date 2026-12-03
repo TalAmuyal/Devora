@@ -42,6 +42,7 @@ After a restart, an agent's first launch sends it a notice to re-check its waits
 
 ## Dialog focus and keys
 
+A modal dialog goes up through `Surfaces.pushModal` (its keys, focus ring, first focus, the user's dismissal, and the slot that holds its model while it's up), and one that loads first (its repos) through `openDialog`, so a held key opens one.
 A dialog's focus and keys live in its model, with three shared pieces (`DialogFocus.swift`):
 - `FocusRing` is the Tab order: the dialog's controls in the order they're drawn, skipping those that can't take the focus now (a disabled button, a field that isn't drawn), as a browser skips disabled controls.
 - `DialogKeys.route` is Ember's keys: Escape cancels, Space presses the focused button and types in a field, and a plain key on a button is swallowed so that nothing beneath sees it; `q` and Tab go on to the stack.
