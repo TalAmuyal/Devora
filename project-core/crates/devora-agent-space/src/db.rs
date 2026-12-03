@@ -4,9 +4,9 @@ use crate::subscriptions::{Asked, State, Subscription};
 use crate::{CreationForm, Identity};
 use devora_agent::session::{CliProcess, Resume};
 use devora_agent::transcript::{Delivery, TranscriptChange, TranscriptContent, TranscriptItem};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use devora_sqlite::{Migrator, Open, Step};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::path::Path;
-use std::time::Duration;
 
 const SCHEMA: &str = "
 CREATE TABLE space (
@@ -19,7 +19,7 @@ CREATE TABLE space (
  has_conversation INTEGER NOT NULL CHECK(has_conversation IN (0,1)),
  ready INTEGER NOT NULL CHECK(ready IN (0,1))
 );
-PRAGMA user_version = 1;";
+";
 
 const HISTORY_SCHEMA: &str = "
 CREATE TABLE cli_sessions (
@@ -81,7 +81,44 @@ CREATE TABLE subscriptions (
  state TEXT NOT NULL
 );
 ";
-const VERSION: u32 = 9;
+/// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
+const MIGRATOR: Migrator = Migrator {
+    steps: &[
+        Step::Sql(SCHEMA),
+        Step::Run(history),
+        Step::Sql(RESTART_SCHEMA),
+        Step::Sql(CLI_SCHEMA),
+        Step::Sql(THRESHOLD_SCHEMA),
+        Step::Sql(CREATED_AT_SCHEMA),
+        Step::Sql(COMMAND_SCHEMA),
+        Step::Sql(NOTIFICATIONS_SCHEMA),
+        Step::Sql(SUBSCRIPTIONS_SCHEMA),
+    ],
+};
+
+/// Version 2: the conversation's history, which starts with the session a space from before it already has (a new
+/// space has no row yet, and registers its session when it first saves).
+fn history(tx: &Transaction) -> rusqlite::Result<()> {
+    tx.execute_batch(HISTORY_SCHEMA)?;
+    let session: Option<String> = tx
+        .query_row("SELECT session_id FROM space WHERE id=0", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if let Some(session) = session {
+        tx.execute("INSERT OR IGNORE INTO cli_sessions(session_id,position) SELECT ?1, COALESCE(MAX(position),0)+1 FROM cli_sessions", [session])?;
+    }
+    Ok(())
+}
+
+fn unsupported(error: devora_sqlite::Error) -> String {
+    match error {
+        devora_sqlite::Error::Unsupported { version, .. } => {
+            format!("unsupported agent space schema version {version}")
+        }
+        error => storage(error),
+    }
+}
 
 pub(crate) fn storage(error: impl std::fmt::Display) -> String {
     format!("agent space storage: {error}")
@@ -99,21 +136,17 @@ impl Db {
         instructions: &str,
     ) -> Result<Self, String> {
         let mut db = Self {
-            conn: Connection::open(path).map_err(storage)?,
+            conn: devora_sqlite::open(
+                path,
+                Open {
+                    read_only: false,
+                    exclusive: false,
+                },
+            )
+            .map_err(storage)?,
         };
-        db.configure()?;
         let tx = db.conn.transaction().map_err(storage)?;
-        tx.execute_batch(SCHEMA).map_err(storage)?;
-        tx.execute_batch(HISTORY_SCHEMA).map_err(storage)?;
-        tx.execute_batch(RESTART_SCHEMA).map_err(storage)?;
-        tx.execute_batch(CLI_SCHEMA).map_err(storage)?;
-        tx.execute_batch(THRESHOLD_SCHEMA).map_err(storage)?;
-        tx.execute_batch(CREATED_AT_SCHEMA).map_err(storage)?;
-        tx.execute_batch(COMMAND_SCHEMA).map_err(storage)?;
-        tx.execute_batch(NOTIFICATIONS_SCHEMA).map_err(storage)?;
-        tx.execute_batch(SUBSCRIPTIONS_SCHEMA).map_err(storage)?;
-        tx.pragma_update(None, "user_version", VERSION)
-            .map_err(storage)?;
+        MIGRATOR.migrate(&tx, 0).map_err(storage)?;
         tx.execute(
             "INSERT INTO space(id,name,role,form,instructions,session_id,has_conversation,ready) VALUES (0,?1,?2,?3,?4,?5,0,0)",
             params![
@@ -137,88 +170,27 @@ impl Db {
         {
             return Err("agent space database cannot be a symlink".into());
         }
-        let flags = if readonly {
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-        } else {
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-        };
         let mut db = Self {
-            conn: Connection::open_with_flags(path, flags).map_err(storage)?,
+            conn: devora_sqlite::open(
+                path,
+                Open {
+                    read_only: readonly,
+                    exclusive: false,
+                },
+            )
+            .map_err(storage)?,
         };
-        let version: u32 = db
-            .conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .map_err(storage)?;
-        if !(1..=VERSION).contains(&version) {
-            return Err(format!("unsupported agent space schema version {version}"));
-        }
-        if !readonly {
-            db.configure()?;
-            if version < VERSION {
-                db.migrate()?;
-            }
+        let version = MIGRATOR.supported(&db.conn, 1).map_err(unsupported)?;
+        // A read takes an older version as it is.
+        if !readonly && version < MIGRATOR.version() {
+            let tx = db
+                .conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            MIGRATOR.migrate(&tx, 1).map_err(unsupported)?;
+            tx.commit().map_err(storage)?;
         }
         Ok(db)
-    }
-
-    fn migrate(&mut self) -> Result<(), String> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage)?;
-        let version: u32 = tx
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(storage)?;
-        if version == 1 {
-            tx.execute_batch(HISTORY_SCHEMA).map_err(storage)?;
-            let id: String = tx
-                .query_row("SELECT session_id FROM space WHERE id=0", [], |row| {
-                    row.get(0)
-                })
-                .map_err(storage)?;
-            register_session(&tx, &id)?;
-        } else if !(2..=VERSION).contains(&version) {
-            return Err(format!("unsupported agent space schema version {version}"));
-        }
-        if version < 3 {
-            tx.execute_batch(RESTART_SCHEMA).map_err(storage)?;
-        }
-        if version < 4 {
-            tx.execute_batch(CLI_SCHEMA).map_err(storage)?;
-        }
-        if version < 5 {
-            tx.execute_batch(THRESHOLD_SCHEMA).map_err(storage)?;
-        }
-        if version < 6 {
-            tx.execute_batch(CREATED_AT_SCHEMA).map_err(storage)?;
-        }
-        if version < 7 {
-            tx.execute_batch(COMMAND_SCHEMA).map_err(storage)?;
-        }
-        if version < 8 {
-            tx.execute_batch(NOTIFICATIONS_SCHEMA).map_err(storage)?;
-        }
-        if version < 9 {
-            tx.execute_batch(SUBSCRIPTIONS_SCHEMA).map_err(storage)?;
-        }
-        tx.pragma_update(None, "user_version", VERSION)
-            .map_err(storage)?;
-        tx.commit().map_err(storage)
-    }
-
-    fn configure(&self) -> Result<(), String> {
-        self.conn
-            .pragma_update(None, "foreign_keys", "ON")
-            .map_err(storage)?;
-        self.conn
-            .busy_timeout(Duration::from_secs(1))
-            .map_err(storage)?;
-        self.conn
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(storage)?;
-        self.conn
-            .pragma_update(None, "synchronous", "NORMAL")
-            .map_err(storage)
     }
 
     pub fn load(&self) -> Result<(Identity, CreationForm, String, Resume), String> {
@@ -891,6 +863,10 @@ fn register_session(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::time::Duration;
+
+    const VERSION: u32 = MIGRATOR.version();
     use devora_agent::transcript::{ItemState, SystemKind};
     use std::collections::BTreeMap;
 
@@ -1212,5 +1188,172 @@ mod tests {
         let seeded = db.fold(&id).unwrap();
         assert_eq!(seeded.items().len(), 1);
         assert_eq!(seeded.items()[0].sequence, 5);
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn form() -> CreationForm {
+        CreationForm {
+            name: "Delta".into(),
+            role: None,
+            repos: vec![],
+            inputs: BTreeMap::new(),
+            keep_coding_instructions: true,
+            model: None,
+            command: None,
+        }
+    }
+
+    /// Every table with its columns (name, type, not null, default, primary key) and every index, which is what a
+    /// schema is, whatever its SQL's text (`create` and a migration can format it differently).
+    fn schema(conn: &Connection) -> Vec<String> {
+        let mut names = conn
+            .prepare("SELECT type, name, tbl_name FROM sqlite_master ORDER BY name")
+            .unwrap();
+        names
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .map(|(kind, name, table)| {
+                if kind != "table" {
+                    return format!("{kind} {name} on {table}");
+                }
+                let mut columns = conn
+                    .prepare(&format!("PRAGMA table_info('{name}')"))
+                    .unwrap();
+                let columns: Vec<String> = columns
+                    .query_map([], |row| {
+                        Ok(format!(
+                            "{} {} {} {:?} {}",
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, bool>(3)?,
+                            row.get::<_, Option<String>>(4)?,
+                            row.get::<_, u32>(5)?
+                        ))
+                    })
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect();
+                format!("table {name}: {}", columns.join(", "))
+            })
+            .collect()
+    }
+
+    fn fresh_schema() -> Vec<String> {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("fresh.db");
+        let identity = Identity {
+            name: "Delta".into(),
+            role: "Developer".into(),
+        };
+        let db = Db::create(&path, &identity, &form(), "instructions").unwrap();
+        schema(&db.conn)
+    }
+
+    /// A space at every past version (with a conversation, an item once there is history) opens for writing as the
+    /// current version: the schema a new space gets, and its data kept.
+    #[test]
+    fn a_space_of_every_past_version_upgrades_to_the_current_schema_and_keeps_its_data() {
+        let fresh = fresh_schema();
+        for version in 1..MIGRATOR.version() {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("space.db");
+            let session = "11111111-1111-1111-1111-111111111111";
+            let mut conn = Connection::open(&path).unwrap();
+            MIGRATOR.build(&mut conn, version).unwrap();
+            conn.execute(
+                "INSERT INTO space(id,name,role,form,instructions,session_id,has_conversation,ready) VALUES (0,'Delta','Developer',?1,'instructions',?2,1,1)",
+                params![serde_json::to_string(&form()).unwrap(), session],
+            )
+            .unwrap();
+            if version >= 2 {
+                conn.execute_batch(&format!(
+                    "INSERT INTO cli_sessions(session_id,position) VALUES ('{session}',1);
+                     INSERT INTO events(sequence,cli_session,kind,payload) VALUES (1,'{session}','assistant','{{}}');"
+                ))
+                .unwrap();
+            }
+            drop(conn);
+
+            let db = Db::open(&path, false).unwrap();
+            assert_eq!(
+                db.conn
+                    .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
+                    .unwrap(),
+                MIGRATOR.version(),
+                "from version {version}"
+            );
+            assert_eq!(schema(&db.conn), fresh, "from version {version}");
+            let (identity, _, instructions, resume) = db.load().unwrap();
+            assert_eq!(
+                (identity.name.as_str(), instructions.as_str()),
+                ("Delta", "instructions")
+            );
+            assert_eq!(resume.session_id, session, "from version {version}");
+            assert!(resume.has_conversation, "from version {version}");
+            let sessions: Vec<(String, u32)> = db
+                .conn
+                .prepare("SELECT session_id, position FROM cli_sessions")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(
+                sessions,
+                [(session.to_owned(), 1)],
+                "from version {version}: the conversation's session is its history's first"
+            );
+            let events: u32 = db
+                .conn
+                .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(events, u32::from(version >= 2), "from version {version}");
+        }
+    }
+
+    /// What `create` ran before its schema came from the Migrator, version 9's: a space it made opens and reads as
+    /// one made now.
+    #[test]
+    fn a_space_created_before_the_migrator_opens_as_one_created_now() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("space.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "BEGIN;
+             CREATE TABLE space (
+              id INTEGER PRIMARY KEY CHECK(id = 0),
+              name TEXT NOT NULL,
+              role TEXT NOT NULL,
+              form TEXT NOT NULL,
+              instructions TEXT NOT NULL,
+              session_id TEXT NOT NULL,
+              has_conversation INTEGER NOT NULL CHECK(has_conversation IN (0,1)),
+              ready INTEGER NOT NULL CHECK(ready IN (0,1))
+             );
+             PRAGMA user_version = 1;
+             {HISTORY_SCHEMA}{RESTART_SCHEMA}{CLI_SCHEMA}{THRESHOLD_SCHEMA}{CREATED_AT_SCHEMA}{COMMAND_SCHEMA}{NOTIFICATIONS_SCHEMA}{SUBSCRIPTIONS_SCHEMA}
+             PRAGMA user_version = 9;
+             INSERT INTO space(id,name,role,form,instructions,session_id,has_conversation,ready) VALUES (0,'Delta','Developer','{}','instructions','11111111-1111-1111-1111-111111111111',0,1);
+             COMMIT;",
+            serde_json::to_string(&form()).unwrap()
+        ))
+        .unwrap();
+        drop(conn);
+
+        let db = Db::open(&path, false).unwrap();
+        assert_eq!(schema(&db.conn), fresh_schema());
+        assert_eq!(db.load().unwrap().0.name, "Delta");
     }
 }
