@@ -96,26 +96,17 @@ impl AppLog {
     }
 }
 
-/// The messages of the errors reported to an [`AppLog`], pulled in batches.
-///
-/// A pending `next_batch` can't be cancelled from Swift, so the consumer calls `close` to end it, for good.
-#[derive(uniffi::Object)]
-pub struct ErrorSubscription {
-    inner: Subscription<String>,
-}
-
-#[uniffi::export]
-impl ErrorSubscription {
+subscription! {
+    /// The messages of the errors reported to an [`AppLog`], pulled in batches.
+    ///
+    /// A pending `next_batch` can't be cancelled from Swift, so the consumer calls `close` to end it, for good.
+    ErrorSubscription(Subscription<String>) -> String;
+    next_batch:
     /// Waits for at least one error, then returns up to `max` of them; an empty batch means the subscription is closed.
-    pub async fn next_batch(&self, max: u32) -> Result<Vec<String>, CoreError> {
-        Ok(self.inner.next_batch(max).await)
-    }
-
+    ;
+    close:
     /// Ends the subscription and wakes a pending `next_batch`, which then returns an empty batch.
-    pub fn close(&self) -> Result<(), CoreError> {
-        self.inner.close();
-        Ok(())
-    }
+    ;
 }
 
 /// A log for a test that doesn't read its file: the file is removed at once and only written to.

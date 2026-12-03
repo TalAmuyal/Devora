@@ -9,6 +9,38 @@ use std::sync::Arc;
 
 use devora_core::{config, state, workspace};
 
+/// A subscription Swift pulls in batches: a UniFFI object over a core `Subscription` of `$item`s, with `next_batch` and
+/// `close`. UniFFI can't export a generic type, so each element type gets its own; the doc comments are the macro's
+/// arguments, since the generated Swift carries them.
+macro_rules! subscription {
+    (
+        $(#[$doc:meta])*
+        $name:ident($inner:ty) -> $item:ty;
+        next_batch: $(#[$next:meta])*;
+        close: $(#[$close:meta])*;
+    ) => {
+        $(#[$doc])*
+        #[derive(uniffi::Object)]
+        pub struct $name {
+            inner: $inner,
+        }
+
+        #[uniffi::export]
+        impl $name {
+            $(#[$next])*
+            pub async fn next_batch(&self, max: u32) -> Result<Vec<$item>, CoreError> {
+                Ok(self.inner.next_batch(max).await)
+            }
+
+            $(#[$close])*
+            pub fn close(&self) -> Result<(), CoreError> {
+                self.inner.close();
+                Ok(())
+            }
+        }
+    };
+}
+
 mod agent_settings;
 mod agents;
 mod app_state;

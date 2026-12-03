@@ -231,19 +231,10 @@ pub enum CreationEvent {
 }
 use agents::CreationEvent;
 
-#[derive(uniffi::Object)]
-pub struct AgentCreationSubscription {
-    inner: Subscription<CreationEvent>,
-}
-#[uniffi::export]
-impl AgentCreationSubscription {
-    pub async fn next_batch(&self, max: u32) -> Result<Vec<CreationEvent>, CoreError> {
-        Ok(self.inner.next_batch(max).await)
-    }
-    pub fn close(&self) -> Result<(), CoreError> {
-        self.inner.close();
-        Ok(())
-    }
+subscription! {
+    AgentCreationSubscription(Subscription<CreationEvent>) -> CreationEvent;
+    next_batch: ;
+    close: ;
 }
 
 #[derive(uniffi::Record)]
@@ -530,19 +521,10 @@ pub enum PermissionAnswer {
     AllowWithSuggestedRule,
 }
 
-#[derive(uniffi::Object)]
-pub struct ChatSubscription {
-    inner: Subscription<ChatEvent>,
-}
-#[uniffi::export]
-impl ChatSubscription {
-    pub async fn next_batch(&self, max: u32) -> Result<Vec<ChatEvent>, CoreError> {
-        Ok(self.inner.next_batch(max).await)
-    }
-    pub fn close(&self) -> Result<(), CoreError> {
-        self.inner.close();
-        Ok(())
-    }
+subscription! {
+    ChatSubscription(Subscription<ChatEvent>) -> ChatEvent;
+    next_batch: ;
+    close: ;
 }
 
 #[uniffi::export]

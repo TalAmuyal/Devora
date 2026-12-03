@@ -613,6 +613,34 @@ impl Agents {
         shutdown(&self.inner, &self.state).await
     }
 
+    /// Runs `work` on the registry's runtime and waits for its answer. The work goes on to its end if the caller stops
+    /// waiting (a UI's cancelled call), so what it commits isn't cut short; one that ends without an answer (a panic,
+    /// the runtime stopping) is "channel closed".
+    async fn on_runtime<T: Send + 'static>(
+        &self,
+        work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+    ) -> Result<T, String> {
+        let (reply, received) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let _ = reply.send(work.await);
+        });
+        received.await.map_err(|e| e.to_string())?
+    }
+
+    /// Opens the agent's space on the runtime's blocking pool and runs `act` on it: what an agent that isn't running is
+    /// read and changed through.
+    async fn with_space<T: Send + 'static>(
+        &self,
+        key: &Key,
+        act: impl FnOnce(&mut Space) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let (profile, name) = (key.profile.clone(), key.name.clone());
+        self.runtime
+            .spawn_blocking(move || act(&mut Space::open(&profile, &name)?))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
     pub async fn history(
         &self,
         profile: &Path,
@@ -797,12 +825,10 @@ impl Agents {
                     }
                 }
             }
-            let (stored, event) = (key.clone(), event.clone());
+            let event = event.clone();
             let written = self
-                .runtime
-                .spawn_blocking(move || Space::open(&stored.profile, &stored.name)?.notify(&event))
-                .await
-                .map_err(|e| e.to_string())?;
+                .with_space(&key, move |space| Ok(space.notify(&event)))
+                .await?;
             match written {
                 Err(error)
                     if devora_agent_space::is_in_use(&error) && started.elapsed() < NOTIFY_WAIT =>
@@ -846,14 +872,9 @@ impl Agents {
             None => {
                 let context =
                     next_launch.ok_or("Devora doesn't know how to launch this agent yet.")?;
-                let (profile, name) = (key.profile.clone(), key.name.clone());
                 let probe = self
-                    .runtime
-                    .spawn_blocking(move || {
-                        Space::open(&profile, &name)?.own_probe_options(&context)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())??;
+                    .with_space(&key, move |space| space.own_probe_options(&context))
+                    .await?;
                 let profile = key.profile.clone();
                 self.runtime
                     .spawn(async move { models.offered(&profile, probe).await })
@@ -886,13 +907,8 @@ impl Agents {
         match running {
             Some(handle) => handle.set_model(model).await,
             None => {
-                let stored = key.clone();
-                self.runtime
-                    .spawn_blocking(move || {
-                        Space::open(&stored.profile, &stored.name)?.set_model(&model)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())??;
+                self.with_space(&key, move |space| space.set_model(&model))
+                    .await?;
                 // The levels the effort offers are the new model's.
                 self.present_paused_effort(&key).await;
                 Ok(())
@@ -949,16 +965,12 @@ impl Agents {
             None => {
                 let context =
                     next_launch.ok_or("Devora doesn't know how to launch this agent yet.")?;
-                let (profile, name) = (key.profile.clone(), key.name.clone());
                 let (model, probe) = self
-                    .runtime
-                    .spawn_blocking(move || {
-                        let space = Space::open(&profile, &name)?;
+                    .with_space(&key, move |space| {
                         let model = space.session_options(&context)?.model;
-                        Ok::<_, String>((model, space.own_probe_options(&context)?))
+                        Ok((model, space.own_probe_options(&context)?))
                     })
-                    .await
-                    .map_err(|e| e.to_string())??;
+                    .await?;
                 let profile = key.profile.clone();
                 let offered = self
                     .runtime
@@ -1003,14 +1015,10 @@ impl Agents {
         match running {
             Some(handle) => handle.set_effort(effort).await,
             None => {
-                let stored = key.clone();
-                self.runtime
-                    .spawn_blocking(move || {
-                        Space::open(&stored.profile, &stored.name)?
-                            .set_effort(effort.as_deref(), &model)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())??;
+                self.with_space(&key, move |space| {
+                    space.set_effort(effort.as_deref(), &model)
+                })
+                .await?;
                 self.present_paused_effort(&key).await;
                 Ok(())
             }
@@ -1027,18 +1035,15 @@ impl Agents {
             (owner.run_id, inner.launch.clone())
         };
         let Some(context) = context else { return };
-        let (profile, name) = (key.profile.clone(), key.name.clone());
         let options = self
-            .runtime
-            .spawn_blocking(move || {
-                let space = Space::open(&profile, &name)?;
-                Ok::<_, String>((
+            .with_space(key, move |space| {
+                Ok((
                     space.session_options(&context)?,
                     space.own_probe_options(&context)?,
                 ))
             })
             .await;
-        if let Ok(Ok((options, probe))) = options {
+        if let Ok((options, probe)) = options {
             let _ = self
                 .runtime
                 .spawn(present_stored_effort(
@@ -1096,8 +1101,7 @@ impl Agents {
         };
 
         let state = self.state.clone();
-        let (reply, received) = oneshot::channel();
-        self.runtime.spawn(async move {
+        self.on_runtime(async move {
             let result = handle.send_turn(text.clone()).await;
             if result.is_err() {
                 events::update(
@@ -1113,7 +1117,7 @@ impl Agents {
 
             // Clear only the submitted draft, independently of the caller's
             // lifetime. A newer draft in a reopened tab must remain untouched.
-            let result = result.and_then(|()| {
+            result.and_then(|()| {
                 state
                     .dispatch(Command::ClearAgentDraft {
                         profile_path: key.profile.to_string_lossy().into_owned(),
@@ -1122,19 +1126,15 @@ impl Agents {
                     })
                     .map(|_| ())
                     .map_err(|e| e.to_string())
-            });
-            let _ = reply.send(result);
-        });
-        received.await.map_err(|e| e.to_string())?
+            })
+        })
+        .await
     }
 
     pub async fn interrupt(&self, tab: u64, generation: u64) -> Result<(), String> {
         let handle = self.handle(tab, generation)?;
-        let (reply, received) = oneshot::channel();
-        self.runtime.spawn(async move {
-            let _ = reply.send(handle.interrupt().await.map(|_| ()));
-        });
-        received.await.map_err(|e| e.to_string())?
+        self.on_runtime(async move { handle.interrupt().await.map(|_| ()) })
+            .await
     }
 
     /// Sets the agent's own compaction threshold, or clears it to follow its
@@ -1146,22 +1146,16 @@ impl Agents {
         percent: Option<u8>,
     ) -> Result<(), String> {
         let handle = self.handle(tab, generation)?;
-        let (reply, received) = oneshot::channel();
-        self.runtime.spawn(async move {
-            let _ = reply.send(handle.set_compact_threshold(percent).await);
-        });
-        received.await.map_err(|e| e.to_string())?
+        self.on_runtime(async move { handle.set_compact_threshold(percent).await })
+            .await
     }
 
     /// Compacts the agent's conversation as reaching its threshold would: now,
     /// or when its running turn ends.
     pub async fn compact_now(&self, tab: u64, generation: u64) -> Result<(), String> {
         let handle = self.handle(tab, generation)?;
-        let (reply, received) = oneshot::channel();
-        self.runtime.spawn(async move {
-            let _ = reply.send(handle.compact_now().await);
-        });
-        received.await.map_err(|e| e.to_string())?
+        self.on_runtime(async move { handle.compact_now().await })
+            .await
     }
 
     pub async fn answer_permission(
@@ -1173,8 +1167,7 @@ impl Agents {
     ) -> Result<(), String> {
         let handle = self.handle(tab, generation)?;
         let state = self.state.clone();
-        let (reply, received) = oneshot::channel();
-        self.runtime.spawn(async move {
+        self.on_runtime(async move {
             let result = handle.answer_permission(request_id.clone(), answer).await;
             if result.is_ok() {
                 events::update(
@@ -1184,9 +1177,9 @@ impl Agents {
                     ChatUpdate::PermissionRemoved { request_id },
                 );
             }
-            let _ = reply.send(result);
-        });
-        received.await.map_err(|e| e.to_string())?
+            result
+        })
+        .await
     }
 }
 
