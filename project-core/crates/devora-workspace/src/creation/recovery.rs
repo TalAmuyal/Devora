@@ -157,8 +157,9 @@ mod tests {
             assert!(Command::new("git")
                 .args(args)
                 .current_dir(&repo)
-                .status()
+                .output()
                 .unwrap()
+                .status
                 .success());
         }
         assert!(cleanup_path(&ws, &["broken".into(), "good".into()], true).is_err());

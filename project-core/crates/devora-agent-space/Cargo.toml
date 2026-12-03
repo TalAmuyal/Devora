@@ -15,6 +15,7 @@ fs2.workspace = true
 base64.workspace = true
 libc.workspace = true
 rsa.workspace = true
+devora-sqlite.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -7,16 +7,14 @@
 
 use crate::model::{AppState, Pane, Session, SessionKind, Tab, Window};
 use crate::{State, StateError};
+use devora_sqlite::{Migrator, Open, Step};
 use rusqlite::{params, Connection, ErrorCode, TransactionBehavior};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-/// Entry `i` migrates the schema from version `i` to `i + 1`, the version being the database's `user_version`.
-///
-/// A new database runs them all; a released entry never changes, so a schema change appends one.
-const MIGRATIONS: &[&str] = &[
-    "
+/// The app state's schema (`devora_sqlite::Migrator`): a schema change appends a step.
+const MIGRATOR: Migrator = Migrator { steps: &[
+    Step::Sql("
     CREATE TABLE meta (
         id INTEGER PRIMARY KEY CHECK (id = 0),
         next_id INTEGER NOT NULL,
@@ -37,23 +35,23 @@ const MIGRATIONS: &[&str] = &[
         kind TEXT NOT NULL
     );
     INSERT INTO meta (id, next_id) VALUES (0, 0);
-",
-    "CREATE TABLE creation_journal (session_id INTEGER PRIMARY KEY, descriptor TEXT NOT NULL);",
-    "CREATE TABLE previews (id INTEGER PRIMARY KEY, tab_id INTEGER NOT NULL REFERENCES tabs(id), path TEXT NOT NULL, revision INTEGER NOT NULL);",
+"),
+    Step::Sql("CREATE TABLE creation_journal (session_id INTEGER PRIMARY KEY, descriptor TEXT NOT NULL);"),
+    Step::Sql("CREATE TABLE previews (id INTEGER PRIMARY KEY, tab_id INTEGER NOT NULL REFERENCES tabs(id), path TEXT NOT NULL, revision INTEGER NOT NULL);"),
     // Frozen bounds/defaults for this migration; future policy changes append another migration.
-    "ALTER TABLE previews ADD COLUMN width INTEGER NOT NULL DEFAULT 320 CHECK (width BETWEEN 200 AND 16384);
+    Step::Sql("ALTER TABLE previews ADD COLUMN width INTEGER NOT NULL DEFAULT 320 CHECK (width BETWEEN 200 AND 16384);
      ALTER TABLE previews ADD COLUMN position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0);
      UPDATE previews SET position = (SELECT COUNT(*) FROM previews AS earlier WHERE earlier.tab_id = previews.tab_id AND earlier.id < previews.id);
-     CREATE UNIQUE INDEX preview_order ON previews(tab_id, position);",
-    "CREATE TABLE agent_views (profile_path TEXT NOT NULL, name TEXT NOT NULL, draft TEXT NOT NULL, anchor_sequence INTEGER, anchor_offset INTEGER, PRIMARY KEY(profile_path, name));",
-    "ALTER TABLE meta ADD COLUMN global_paused INTEGER NOT NULL DEFAULT 0;",
-    "ALTER TABLE agent_views ADD COLUMN keep_paused INTEGER NOT NULL DEFAULT 0;",
+     CREATE UNIQUE INDEX preview_order ON previews(tab_id, position);"),
+    Step::Sql("CREATE TABLE agent_views (profile_path TEXT NOT NULL, name TEXT NOT NULL, draft TEXT NOT NULL, anchor_sequence INTEGER, anchor_offset INTEGER, PRIMARY KEY(profile_path, name));"),
+    Step::Sql("ALTER TABLE meta ADD COLUMN global_paused INTEGER NOT NULL DEFAULT 0;"),
+    Step::Sql("ALTER TABLE agent_views ADD COLUMN keep_paused INTEGER NOT NULL DEFAULT 0;"),
     // One flag for both pauses: Keep paused carries over, and every other view reads as not paused.
-    "ALTER TABLE agent_views ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+    Step::Sql("ALTER TABLE agent_views ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
      UPDATE agent_views SET paused = keep_paused;
-     ALTER TABLE agent_views DROP COLUMN keep_paused;",
-    "ALTER TABLE agent_views ADD COLUMN show_system INTEGER NOT NULL DEFAULT 0;",
-];
+     ALTER TABLE agent_views DROP COLUMN keep_paused;"),
+    Step::Sql("ALTER TABLE agent_views ADD COLUMN show_system INTEGER NOT NULL DEFAULT 0;"),
+] };
 
 pub(crate) struct Db {
     conn: Connection,
@@ -192,6 +190,20 @@ impl std::fmt::Display for Error {
     }
 }
 
+impl From<devora_sqlite::Error> for Error {
+    fn from(error: devora_sqlite::Error) -> Self {
+        match error {
+            devora_sqlite::Error::Sqlite(error) => Self::Sqlite(error),
+            devora_sqlite::Error::Unsupported { version, newest } => Self::Invalid(format!(
+                "its schema version {version} is newer than this build's {newest}"
+            )),
+            devora_sqlite::Error::NotWal { mode } => {
+                Self::Invalid(format!("journal mode is {mode}, not WAL"))
+            }
+        }
+    }
+}
+
 impl Error {
     fn is_busy(&self) -> bool {
         matches!(
@@ -216,39 +228,20 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(Error::Io)?;
     }
-    let mut conn = Connection::open(path)?;
-    // Held until the connection closes (or its process dies), so a second process fails to open the database rather than writing it too.
-    // Set before WAL mode, so that WAL keeps its index in this process's memory rather than in a shared-memory file.
-    conn.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
-    // Long enough for a quitting instance to let go of the database when the app is reopened right away.
-    conn.busy_timeout(Duration::from_secs(1))?;
-    let mode: String =
-        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
-    if !mode.eq_ignore_ascii_case("wal") {
-        return Err(Error::Invalid(format!("journal mode is {mode}, not WAL")));
-    }
-    conn.pragma_update(None, "synchronous", "NORMAL")?;
-    conn.pragma_update(None, "foreign_keys", true)?;
-    migrate(&mut conn)?;
-    Ok(conn)
-}
-
-fn migrate(conn: &mut Connection) -> Result<(), Error> {
-    // Exclusive, so that the exclusive locking mode takes its lock now, at open.
+    // Exclusive, so that a second process fails to open the database rather than writing it too; its busy timeout is
+    // long enough for a quitting instance to let go of the database when the app is reopened right away.
+    let mut conn = devora_sqlite::open(
+        path,
+        Open {
+            read_only: false,
+            exclusive: true,
+        },
+    )?;
+    // An exclusive transaction, so that the exclusive locking mode takes its lock now, at open.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    let version: usize = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > MIGRATIONS.len() {
-        return Err(Error::Invalid(format!(
-            "its schema version {version} is newer than this build's {}",
-            MIGRATIONS.len()
-        )));
-    }
-    for migration in &MIGRATIONS[version..] {
-        tx.execute_batch(migration)?;
-    }
-    tx.pragma_update(None, "user_version", MIGRATIONS.len())?;
+    MIGRATOR.migrate(&tx, 0)?;
     tx.commit()?;
-    Ok(())
+    Ok(conn)
 }
 
 fn load(conn: &Connection) -> Result<State, Error> {
@@ -661,11 +654,8 @@ mod tests {
     fn version_three_previews_gain_default_widths_without_losing_identity() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v3.db");
-        let conn = Connection::open(&path).unwrap();
-        for migration in &super::MIGRATIONS[..3] {
-            conn.execute_batch(migration).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 3).unwrap();
+        let mut conn = Connection::open(&path).unwrap();
+        super::MIGRATOR.build(&mut conn, 3).unwrap();
         conn.execute_batch(
             "UPDATE meta SET next_id=3, active_tab=1;
             INSERT INTO tabs(id,position,title,kind) VALUES(1,0,'owner','shell');
@@ -705,11 +695,8 @@ mod tests {
     fn terminal_only_schema_migrates_forward_with_ids_intact() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.db");
-        let conn = Connection::open(&path).unwrap();
-        for migration in &super::MIGRATIONS[..2] {
-            conn.execute_batch(migration).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 2).unwrap();
+        let mut conn = Connection::open(&path).unwrap();
+        super::MIGRATOR.build(&mut conn, 2).unwrap();
         conn.execute_batch("UPDATE meta SET next_id=2, active_tab=1; INSERT INTO tabs(id,position,title,kind) VALUES(1,0,'old','shell'); INSERT INTO panes(id,tab_id,kind) VALUES(2,1,'terminal');").unwrap();
         drop(conn);
         let store = Store::open(&path).unwrap();
@@ -1192,15 +1179,9 @@ mod agent_view_tests {
     fn an_upgrade_carries_keep_paused_over_and_pauses_no_other_agent() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.db");
-        let conn = Connection::open(&path).unwrap();
-        let before = MIGRATIONS
-            .iter()
-            .position(|migration| migration.contains("ADD COLUMN paused"))
-            .unwrap();
-        for migration in &MIGRATIONS[..before] {
-            conn.execute_batch(migration).unwrap();
-        }
-        conn.pragma_update(None, "user_version", before).unwrap();
+        let mut conn = Connection::open(&path).unwrap();
+        let before = MIGRATOR.before("ADD COLUMN paused").unwrap();
+        MIGRATOR.build(&mut conn, before).unwrap();
         conn.execute_batch(
             "INSERT INTO agent_views VALUES ('/p', 'Kept', 'draft', NULL, NULL, 1);
              INSERT INTO agent_views VALUES ('/p', 'Plain', '', 4, 2, 0);",
@@ -1224,15 +1205,9 @@ mod agent_view_tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.db");
-        let conn = Connection::open(&path).unwrap();
-        let before = MIGRATIONS
-            .iter()
-            .position(|migration| migration.contains("ADD COLUMN show_system"))
-            .unwrap();
-        for migration in &MIGRATIONS[..before] {
-            conn.execute_batch(migration).unwrap();
-        }
-        conn.pragma_update(None, "user_version", before).unwrap();
+        let mut conn = Connection::open(&path).unwrap();
+        let before = MIGRATOR.before("ADD COLUMN show_system").unwrap();
+        MIGRATOR.build(&mut conn, before).unwrap();
         conn.execute_batch(
             "INSERT INTO agent_views VALUES ('/p', 'Paused', 'draft', NULL, NULL, 1);
              INSERT INTO agent_views VALUES ('/p', 'Reading', '', 4, 2, 0);",
@@ -1283,12 +1258,8 @@ mod agent_view_tests {
     fn previous_state_schema_upgrades_with_empty_agent_views() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.db");
-        let conn = Connection::open(&path).unwrap();
-        for migration in &MIGRATIONS[..MIGRATIONS.len() - 1] {
-            conn.execute_batch(migration).unwrap();
-        }
-        conn.pragma_update(None, "user_version", MIGRATIONS.len() - 1)
-            .unwrap();
+        let mut conn = Connection::open(&path).unwrap();
+        MIGRATOR.build(&mut conn, MIGRATOR.version() - 1).unwrap();
         drop(conn);
         let store = Store::open(&path).unwrap();
         assert!(store.snapshot().agent_views.is_empty());
@@ -1298,7 +1269,7 @@ mod agent_view_tests {
                 .unwrap()
                 .pragma_query_value(None, "user_version", |row| row.get::<_, usize>(0))
                 .unwrap(),
-            MIGRATIONS.len()
+            MIGRATOR.version() as usize
         );
     }
 }

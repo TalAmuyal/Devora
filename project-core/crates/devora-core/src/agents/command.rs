@@ -6,7 +6,7 @@
 //! launch through a changed command may not find the conversation, when Claude Code keeps its sessions elsewhere under
 //! it: the chat then says what the agent can go back to, and the user chooses between that and a new conversation.
 
-use super::{events, lock, Agents, Key, Owner};
+use super::{events, lock, Agents, Guard, Key, Owner};
 use devora_agent::models;
 use devora_agent_space::{LaunchContext, Space, SpaceHandle};
 use devora_config::config;
@@ -192,14 +192,7 @@ impl Agents {
         generation: Option<u64>,
     ) -> Result<(Key, Option<SpaceHandle>, LaunchContext), String> {
         let inner = lock(&self.inner);
-        let (key, owner) = inner
-            .owners
-            .iter()
-            .find(|(_, owner)| owner.tab == Some(tab))
-            .ok_or("agent is not open")?;
-        if inner.closing || generation.is_some_and(|generation| owner.generation != generation) {
-            return Err("agent generation is stale".into());
-        }
+        let (key, owner) = inner.owner_for(tab, generation, Guard::Open)?;
         let running = match (owner.live, &owner.handle) {
             (false, _) => None,
             (true, Some(handle)) if !*owner.pause.borrow() => Some(handle.clone()),

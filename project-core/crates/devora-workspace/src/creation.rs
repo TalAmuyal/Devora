@@ -501,8 +501,7 @@ fn clone_and_detach(
         label: format!("Cloning {dir_name}"),
     });
     let dest_str = dest.to_string_lossy().to_string();
-    let ok = run_streamed(
-        "git",
+    let ok = git_streamed(
         &["clone", clone_url, &dest_str],
         repos_dir,
         on_event,
@@ -519,7 +518,7 @@ fn clone_and_detach(
     on_event(CreationEvent::Step {
         label: "Checking out detached".to_string(),
     });
-    let ok = run_streamed("git", &["checkout", "--detach"], dest, on_event, handle)?;
+    let ok = git_streamed(&["checkout", "--detach"], dest, on_event, handle)?;
     if !ok {
         if handle.is_cancelled() {
             return Ok(false);
@@ -722,8 +721,7 @@ fn create_worktree_for_repo(
         on_event(CreationEvent::Step {
             label: format!("Fetching {label}"),
         });
-        let ok = run_streamed(
-            "git",
+        let ok = git_streamed(
             &["fetch", "origin", &fetch_branch],
             source_repo,
             on_event,
@@ -741,8 +739,7 @@ fn create_worktree_for_repo(
         label: format!("Creating worktree {label}"),
     });
     let worktree_str = worktree_path.to_string_lossy().to_string();
-    let ok = run_streamed(
-        "git",
+    let ok = git_streamed(
         &["worktree", "add", "--detach", &worktree_str, target_ref],
         source_repo,
         on_event,
@@ -839,8 +836,7 @@ pub(crate) fn refresh_worktree(
             .unwrap_or(target_ref)
             .to_string();
 
-        let ok = run_streamed(
-            "git",
+        let ok = git_streamed(
             &["fetch", "origin", &fetch_branch],
             worktree,
             on_event,
@@ -854,7 +850,7 @@ pub(crate) fn refresh_worktree(
         }
     }
 
-    let ok = run_streamed("git", &["checkout", target_ref], worktree, on_event, handle)?;
+    let ok = git_streamed(&["checkout", target_ref], worktree, on_event, handle)?;
     if !ok {
         if handle.is_cancelled() {
             return Ok(());
@@ -980,17 +976,36 @@ fn run_streamed(
     on_event: &EventSink,
     handle: &CreationHandle,
 ) -> Result<bool, String> {
+    stream(
+        Command::new(program).args(args).current_dir(cwd),
+        on_event,
+        handle,
+    )
+}
+
+/// [`run_streamed`] for git, which never waits on a prompt (see [`crate::git::command`]).
+fn git_streamed(
+    args: &[&str],
+    cwd: &Path,
+    on_event: &EventSink,
+    handle: &CreationHandle,
+) -> Result<bool, String> {
+    stream(crate::git::command(cwd).args(args), on_event, handle)
+}
+
+fn stream(
+    command: &mut Command,
+    on_event: &EventSink,
+    handle: &CreationHandle,
+) -> Result<bool, String> {
+    let program = command.get_program().to_string_lossy().into_owned();
     let line = |on_event: &EventSink| -> Stream {
         let on_event = on_event.clone();
         Stream::Lines(Arc::new(move |line| on_event(CreationEvent::Log { line })))
     };
     // A group of its own, so a cancel kills what it spawned too (`sh -c` runs a prepare-command's children), which would otherwise hold the output pipes open until they finish.
-    let run = ChildRun::spawn(
-        Command::new(program).args(args).current_dir(cwd),
-        line(on_event),
-        line(on_event),
-    )
-    .map_err(|e| format!("failed to spawn {program}: {e}"))?;
+    let run = ChildRun::spawn(command, line(on_event), line(on_event))
+        .map_err(|e| format!("failed to spawn {program}: {e}"))?;
     *handle.current_child.lock().unwrap() = Some(run.group());
     let ended = run.wait(&handle.cancel, None);
     *handle.current_child.lock().unwrap() = None;

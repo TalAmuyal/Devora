@@ -763,6 +763,7 @@ dependencies = [
  "devora-app",
  "devora-config",
  "devora-platform",
+ "devora-sqlite",
  "devora-workspace",
  "fs2",
  "libc",
@@ -868,10 +869,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "devora-sqlite"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+]
+
+[[package]]
 name = "devora-state"
 version = "0.1.0"
 dependencies = [
  "devora-agent",
+ "devora-sqlite",
  "event-listener",
  "rusqlite",
  "serde",
