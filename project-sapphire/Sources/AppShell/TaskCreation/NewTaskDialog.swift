@@ -69,28 +69,21 @@ final class NewTaskDialogModel {
 
 	/// Without repos, there is no filter to focus.
 	func cycleFocus(backward: Bool) {
-		let order = Focus.allCases.filter { $0 != .filter || !picker.repos.isEmpty }
-		let index = order.firstIndex(of: focus) ?? 0
-		focus = order[(index + (backward ? order.count - 1 : 1)) % order.count]
+		focus = FocusRing.next(after: focus, in: Focus.allCases, backward: backward) { $0 != .filter || !picker.repos.isEmpty }
+			?? focus
 	}
 
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
 		if focus == .filter, picker.handleListKey(key) { return true }
-		switch key.keyCode {
-		case KeyCode.escape:
-			cancel()
-		case KeyCode.returnKey, KeyCode.keypadEnter:
-			create()
-		case KeyCode.space where !focus.isTextField:
-			switch focus {
-			case .create: create()
-			case .cloneRepo: cloneRepo()
-			case .title, .filter, .cancel: cancel()
-			}
-		default:
-			// Typing goes to the focused field, and nothing beneath the dialog may see a key.
-			return !focus.isTextField && key.isUnusedOnAPage
+		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField, enter: .submit) {
+		case .cancel: cancel()
+		case .submit: create()
+		case .press(.create): create()
+		case .press(.cloneRepo): cloneRepo()
+		case .press: cancel()
+		case .swallow: break
+		case .pass: return false
 		}
 		return true
 	}
@@ -154,10 +147,7 @@ struct NewTaskDialogView: View {
 			.accessibilityElement(children: .contain)
 			.accessibilityIdentifier(NewTaskDialogModel.layerName)
 		}
-		.onChange(of: model.focus, initial: true) { _, focus in field = focus.isTextField ? focus : nil }
-		.onChange(of: field) { _, field in
-			if let field { model.focus = field }
-		}
+		.syncedFocus($model.focus, $field, toField: { $0.isTextField ? $0 : nil }, toModel: { $0 })
 	}
 
 	private func fieldLabel(_ text: String) -> some View {

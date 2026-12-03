@@ -52,19 +52,20 @@ final class ConfirmationDialogModel {
 	func cancel() { onCancel() }
 
 	/// Two buttons, so either direction moves to the other one; a notice has one.
-	func cycleFocus(backward _: Bool) {
-		guard confirmation.cancelLabel != nil else { return }
-		focused = focused == .confirm ? .cancel : .confirm
+	func cycleFocus(backward: Bool) {
+		focused = FocusRing.next(after: focused, in: [.cancel, .confirm], backward: backward) {
+			$0 == .confirm || confirmation.cancelLabel != nil
+		} ?? focused
 	}
 
 	/// Escape cancels and Enter confirms, whatever has the focus; Space presses the focused button; `q` goes on to the stack's dismissal, which cancels; every other plain key is consumed, since nothing beneath may see it.
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
-		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
-		switch key.keyCode {
-		case KeyCode.escape: cancel()
-		case KeyCode.returnKey, KeyCode.keypadEnter: confirm()
-		case KeyCode.space: focused == .confirm ? confirm() : cancel()
-		default: return key.isUnusedOnAPage
+		switch DialogKeys.route(key, focus: focused, inField: false, enter: .submit) {
+		case .cancel: cancel()
+		case .submit: confirm()
+		case .press(let button): button == .confirm ? confirm() : cancel()
+		case .swallow: break
+		case .pass: return false
 		}
 		return true
 	}

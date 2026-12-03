@@ -43,8 +43,7 @@ struct AgentSettingsFields: View {
 				if model.canPreview { promptPreview }
 			}
 		}
-		.onChange(of: model.focusedKey) { _, key in focus = key }
-		.onChange(of: focus) { _, key in model.focusedKey = key }
+		.syncedFocus(Bindable(model).focusedKey, $focus)
 	}
 
 	private var promptPreview: some View {

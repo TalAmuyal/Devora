@@ -143,8 +143,7 @@ private struct WorkspaceListPanel: View {
 			Divider()
 			list
 		}
-		.onChange(of: model.filterFocused) { _, focused in filterFocused = focused }
-		.onChange(of: filterFocused) { _, focused in model.filterFocused = focused }
+		.syncedFocus(Bindable(model).filterFocused, $filterFocused)
 	}
 
 	@ViewBuilder private var list: some View {

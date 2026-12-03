@@ -37,10 +37,7 @@ struct ClaudeSettingsCard: View {
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("claude-settings-card")
-		.onChange(of: model.focusedKey, initial: true) { _, key in
-			Task { @MainActor in focus = key }
-		}
-		.onChange(of: focus) { _, key in model.focusedKey = key }
+		.syncedFocus(Bindable(model).focusedKey, $focus)
 	}
 
 	private func combo(_ key: String, _ label: String, _ detail: String, modes: [ClaudeMode]) -> some View {

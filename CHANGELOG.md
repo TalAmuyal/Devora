@@ -134,6 +134,7 @@ Types of changes:
 
 ### Fixed
 
+- In Devora Sapphire, Tab skips a disabled button in the New Agent and Repurpose dialogs, as the profile form already did, and choosing Set on an Agent setting puts the cursor in the field it shows, as the other settings cards already did
 - A quit Devora Sapphire held for an agent to stop now quits once the agent has stopped; now and then it went on waiting after the agent had stopped, until Interrupt and Quit
 - A Devora Sapphire agent whose Claude Code exits before it is ready, or crashes and can't be recovered, shows that in its chat only, no longer as an error banner too, and says why: "Claude Code exited before it was ready: …" with Claude Code's own last line
 - Devora Sapphire no longer raises an error banner for an agent whose space can't store its run (a rare database failure) when the agent's chat already says it, nor two banners for one such failure when the agent has no tab
