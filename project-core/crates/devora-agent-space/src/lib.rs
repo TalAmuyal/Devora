@@ -34,11 +34,11 @@ use db::{storage, Db};
 use devora_agent::session::{Instructions, Plugin, Resume, SessionOptions};
 use devora_app::log::Log;
 use devora_config::config;
+use devora_platform::lock::FileLock;
 use devora_workspace::{
     creation::{self, CreationHandle, EventSink},
     workspace,
 };
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -156,7 +156,7 @@ pub struct Space {
     path: PathBuf,
     profile: PathBuf,
     db: Db,
-    _ownership: Lock,
+    _ownership: FileLock,
     identity: Identity,
     form: CreationForm,
     instructions: String,
@@ -178,16 +178,6 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         return Err(format!("invalid agent space name: {name:?}"));
     }
     Ok(())
-}
-
-struct Lock(File);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        // Explicit unlock also releases a descriptor briefly inherited by a
-        // concurrent child spawn before close-on-exec takes effect.
-        let _ = FileExt::unlock(&self.0);
-    }
 }
 
 fn open_lock_file(path: &Path) -> Result<File, String> {
@@ -230,24 +220,29 @@ fn waiting_out<T>(
     }
 }
 
-fn lock(path: &Path) -> Result<Lock, String> {
-    let file = open_lock_file(path)?;
-    file.try_lock_exclusive()
-        .map_err(|e| format!("{IN_USE}: {e}"))?;
-    Ok(Lock(file))
+fn lock(path: &Path) -> Result<FileLock, String> {
+    FileLock::try_exclusive(open_lock_file(path)?).map_err(|e| format!("{IN_USE}: {e}"))
 }
 
-fn catalogue(profile: &Path) -> Result<PathBuf, String> {
-    fs::canonicalize(profile.join("agent-spaces")).map_err(storage)
+/// The directory holding `profile`'s agent spaces, the one place its path is made: resolved, through a symlink too, so
+/// that every path under it (a space's, the one its instructions name, the one `debi` finds itself in) is the same. It
+/// may not exist yet: then it is where it will be made.
+pub fn agent_spaces(profile: &Path) -> Result<PathBuf, String> {
+    let catalogue = fs::canonicalize(profile)
+        .map_err(storage)?
+        .join("agent-spaces");
+    match fs::canonicalize(&catalogue) {
+        Ok(resolved) => Ok(resolved),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(catalogue),
+        Err(error) => Err(storage(error)),
+    }
 }
 
-fn catalogue_lock(root: &Path) -> Result<Lock, String> {
-    let file = open_lock_file(&root.join(".lock"))?;
-    file.lock_exclusive().map_err(storage)?;
-    Ok(Lock(file))
+fn catalogue_lock(root: &Path) -> Result<FileLock, String> {
+    FileLock::exclusive(open_lock_file(&root.join(".lock"))?).map_err(storage)
 }
 
-fn reserve(root: &Path, path: &Path, name: &str) -> Result<Lock, String> {
+fn reserve(root: &Path, path: &Path, name: &str) -> Result<FileLock, String> {
     let _catalogue = catalogue_lock(root)?;
     match fs::create_dir(path) {
         Ok(()) => {}
@@ -309,7 +304,7 @@ impl Space {
         let mut form = form;
         form.command = Some(config::claude_command(global_config, profile.to_str()));
         fs::create_dir_all(profile.join("agent-spaces")).map_err(storage)?;
-        let root = catalogue(&profile)?;
+        let root = agent_spaces(&profile)?;
         let path = root.join(&form.name);
         {
             let _catalogue = catalogue_lock(&root)?;
@@ -388,7 +383,7 @@ impl Space {
 
     pub fn open(profile: &Path, name: &str) -> Result<Self, String> {
         let profile = fs::canonicalize(profile).map_err(storage)?;
-        let root = catalogue(&profile)?;
+        let root = agent_spaces(&profile)?;
         let (path, ownership) = waiting_out(LOCK_WAIT, || {
             // The catalogue's lock is held for one try only, so waiting here holds up no other space.
             let _catalogue = catalogue_lock(&root)?;
@@ -413,7 +408,13 @@ impl Space {
     }
 
     pub fn list(profile: &Path) -> Result<Vec<Entry>, String> {
-        let directory = match fs::read_dir(profile.join("agent-spaces")) {
+        let root = match agent_spaces(profile) {
+            Ok(root) => root,
+            // No profile, so no spaces either.
+            Err(_) if !profile.exists() => return Ok(vec![]),
+            Err(error) => return Err(error),
+        };
+        let directory = match fs::read_dir(root) {
             Ok(directory) => directory,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
             Err(error) => return Err(storage(error)),
@@ -451,7 +452,7 @@ impl Space {
     }
 
     pub fn delete(profile: &Path, name: &str) -> Result<(), String> {
-        let root = catalogue(profile)?;
+        let root = agent_spaces(profile)?;
         let (path, _ownership) = {
             let _catalogue = catalogue_lock(&root)?;
             validate_name(name)?;
@@ -480,7 +481,7 @@ impl Space {
         after: u64,
         limit: u32,
     ) -> Result<Vec<devora_agent::transcript::TranscriptItem>, String> {
-        let root = catalogue(profile)?;
+        let root = agent_spaces(profile)?;
         let path = checked_path(&root, name)?;
         let db = Db::open(&path.join(DATABASE), true)?;
         db.load()?;
@@ -493,7 +494,7 @@ impl Space {
         profile: &Path,
         name: &str,
     ) -> Result<Option<GitHubIdentity>, String> {
-        let root = catalogue(profile)?;
+        let root = agent_spaces(profile)?;
         let path = checked_path(&root, name)?;
         let db = Db::open(&path.join(DATABASE), true)?;
         db.load()?;
@@ -510,7 +511,7 @@ impl Space {
         before: Option<u64>,
         limit: u32,
     ) -> Result<Vec<devora_agent::transcript::TranscriptItem>, String> {
-        let root = catalogue(profile)?;
+        let root = agent_spaces(profile)?;
         let path = checked_path(&root, name)?;
         let db = Db::open(&path.join(DATABASE), true)?;
         db.load()?;

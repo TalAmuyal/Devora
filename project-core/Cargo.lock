@@ -538,6 +538,7 @@ dependencies = [
 name = "devora-ffi"
 version = "0.1.0"
 dependencies = [
+ "devora-agent-space",
  "devora-core",
  "futures-lite",
  "rusqlite",
@@ -573,7 +574,9 @@ name = "devora-platform"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "fs2",
  "libc",
+ "tempfile",
 ]
 
 [[package]]

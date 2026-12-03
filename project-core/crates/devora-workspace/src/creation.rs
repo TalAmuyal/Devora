@@ -501,31 +501,24 @@ fn clone_and_detach(
         label: format!("Cloning {dir_name}"),
     });
     let dest_str = dest.to_string_lossy().to_string();
-    let ok = git_streamed(
+    if !git_step(
         &["clone", clone_url, &dest_str],
         repos_dir,
         on_event,
         handle,
-    )?;
-    if !ok {
-        if handle.is_cancelled() {
-            return Ok(false);
-        }
-        return Err(format!("git clone failed for {clone_url} (see log)"));
+        || format!("git clone failed for {clone_url} (see log)"),
+    )? {
+        return Ok(false);
     }
 
     // `git clone` checks out the default branch attached; detach at that same tip.
     on_event(CreationEvent::Step {
         label: "Checking out detached".to_string(),
     });
-    let ok = git_streamed(&["checkout", "--detach"], dest, on_event, handle)?;
-    if !ok {
-        if handle.is_cancelled() {
-            return Ok(false);
-        }
-        return Err(format!(
-            "git checkout --detach failed for {dir_name} (see log)"
-        ));
+    if !git_step(&["checkout", "--detach"], dest, on_event, handle, || {
+        format!("git checkout --detach failed for {dir_name} (see log)")
+    })? {
+        return Ok(false);
     }
 
     Ok(true)
@@ -539,8 +532,6 @@ fn select_workspace(
     task_name: &str,
     on_claim: &dyn Fn(&RecoveryDescriptor) -> Result<(), String>,
 ) -> Result<(PathBuf, String, Mode), String> {
-    use fs2::FileExt;
-
     let lock_path = workspaces_dir.join(".creation-lock");
     let lock_file = fs::OpenOptions::new()
         .create(true)
@@ -548,8 +539,7 @@ fn select_workspace(
         .truncate(false)
         .open(&lock_path)
         .map_err(|e| format!("failed to open creation lock: {e}"))?;
-    lock_file
-        .lock_exclusive()
+    let _lock = devora_platform::lock::FileLock::exclusive(lock_file)
         .map_err(|e| format!("failed to acquire creation lock: {e}"))?;
 
     let result = (|| {
@@ -573,7 +563,6 @@ fn select_workspace(
         }
     })();
 
-    let _ = lock_file.unlock();
     result
 }
 
@@ -721,17 +710,14 @@ fn create_worktree_for_repo(
         on_event(CreationEvent::Step {
             label: format!("Fetching {label}"),
         });
-        let ok = git_streamed(
+        if !git_step(
             &["fetch", "origin", &fetch_branch],
             source_repo,
             on_event,
             handle,
-        )?;
-        if !ok {
-            if handle.is_cancelled() {
-                return Ok(false);
-            }
-            return Err(format!("git fetch failed for {label} (see log)"));
+            || format!("git fetch failed for {label} (see log)"),
+        )? {
+            return Ok(false);
         }
     }
 
@@ -739,17 +725,14 @@ fn create_worktree_for_repo(
         label: format!("Creating worktree {label}"),
     });
     let worktree_str = worktree_path.to_string_lossy().to_string();
-    let ok = git_streamed(
+    if !git_step(
         &["worktree", "add", "--detach", &worktree_str, target_ref],
         source_repo,
         on_event,
         handle,
-    )?;
-    if !ok {
-        if handle.is_cancelled() {
-            return Ok(false);
-        }
-        return Err(format!("git worktree add failed for {label} (see log)"));
+        || format!("git worktree add failed for {label} (see log)"),
+    )? {
+        return Ok(false);
     }
 
     drop(_repo_lock);
@@ -836,26 +819,25 @@ pub(crate) fn refresh_worktree(
             .unwrap_or(target_ref)
             .to_string();
 
-        let ok = git_streamed(
+        if !git_step(
             &["fetch", "origin", &fetch_branch],
             worktree,
             on_event,
             handle,
-        )?;
-        if !ok {
-            if handle.is_cancelled() {
-                return Ok(());
-            }
-            return Err("git fetch failed (see log)".to_string());
+            || "git fetch failed (see log)".to_string(),
+        )? {
+            return Ok(());
         }
     }
 
-    let ok = git_streamed(&["checkout", target_ref], worktree, on_event, handle)?;
-    if !ok {
-        if handle.is_cancelled() {
-            return Ok(());
-        }
-        return Err("git checkout failed (see log)".to_string());
+    if !git_step(
+        &["checkout", target_ref],
+        worktree,
+        on_event,
+        handle,
+        || "git checkout failed (see log)".to_string(),
+    )? {
+        return Ok(());
     }
 
     Ok(())
@@ -983,14 +965,20 @@ fn run_streamed(
     )
 }
 
-/// [`run_streamed`] for git, which never waits on a prompt (see [`crate::git::command`]).
-fn git_streamed(
+/// One git step of a creation, which never waits on a prompt (see [`crate::git::command`]): `Ok(true)` once it has
+/// run, `Ok(false)` when the creation was cancelled meanwhile, and its failure, `failed`, as the error otherwise.
+fn git_step(
     args: &[&str],
     cwd: &Path,
     on_event: &EventSink,
     handle: &CreationHandle,
+    failed: impl FnOnce() -> String,
 ) -> Result<bool, String> {
-    stream(crate::git::command(cwd).args(args), on_event, handle)
+    let ok = stream(crate::git::command(cwd).args(args), on_event, handle)?;
+    if !ok && !handle.is_cancelled() {
+        return Err(failed());
+    }
+    Ok(ok)
 }
 
 fn stream(
@@ -1404,6 +1392,43 @@ mod tests {
         assert!(
             dest.join("keep.txt").exists(),
             "a pre-existing destination must not be deleted"
+        );
+    }
+
+    #[test]
+    fn a_git_step_that_fails_says_so_and_one_cancelled_stops_quietly() {
+        let tmp = tempfile::tempdir().unwrap();
+        git(tmp.path(), &["init", "-q"]);
+        let channel = noop_channel();
+        let step = |handle: &CreationHandle| {
+            git_step(
+                &["checkout", "no-such-branch"],
+                tmp.path(),
+                &channel,
+                handle,
+                || "git checkout failed (see log)".to_string(),
+            )
+        };
+        assert_eq!(
+            step(&CreationHandle::new()),
+            Err("git checkout failed (see log)".to_string())
+        );
+        let cancelled = CreationHandle::new();
+        cancelled.request_cancel();
+        assert_eq!(
+            step(&cancelled),
+            Ok(false),
+            "a cancelled creation isn't a failure"
+        );
+        assert_eq!(
+            git_step(
+                &["status"],
+                tmp.path(),
+                &channel,
+                &CreationHandle::new(),
+                || unreachable!()
+            ),
+            Ok(true)
         );
     }
 

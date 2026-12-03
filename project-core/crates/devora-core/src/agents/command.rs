@@ -63,38 +63,23 @@ impl Agents {
                 .map(|model| model.set_to)
                 .ok_or("Devora doesn't know this agent's model yet.")?,
             None => {
-                let (stored, launch) = (key.clone(), context.clone());
-                self.runtime
-                    .spawn_blocking(move || {
-                        Ok::<_, String>(
-                            Space::open(&stored.profile, &stored.name)?
-                                .launch_model(&launch)?
-                                .0,
-                        )
-                    })
-                    .await
-                    .map_err(|e| e.to_string())??
+                let launch = context.clone();
+                self.with_space(&key, move |space| Ok(space.launch_model(&launch)?.0))
+                    .await?
             }
         };
         self.check_command(&key.profile, &command, &model, &context)
             .await?;
         match running {
             Some(handle) => {
-                let (reply, received) = tokio::sync::oneshot::channel();
                 let stored = command.clone();
-                self.runtime.spawn(async move {
-                    let _ = reply.send(handle.set_command(stored).await);
-                });
-                received.await.map_err(|e| e.to_string())??;
+                self.on_runtime(async move { handle.set_command(stored).await })
+                    .await?;
             }
             None => {
-                let (stored, set) = (key.clone(), command.clone());
-                self.runtime
-                    .spawn_blocking(move || {
-                        Space::open(&stored.profile, &stored.name)?.set_command(&set)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())??;
+                let set = command.clone();
+                self.with_space(&key, move |space| space.set_command(&set))
+                    .await?;
             }
         }
         if let Some(owner) = lock(&self.inner).owners.get_mut(&key) {
@@ -174,11 +159,7 @@ impl Agents {
         if running.is_some() {
             return Err("This agent is running.".into());
         }
-        let stored = key.clone();
-        self.runtime
-            .spawn_blocking(move || change(&mut Space::open(&stored.profile, &stored.name)?))
-            .await
-            .map_err(|e| e.to_string())??;
+        self.with_space(&key, change).await?;
         self.open(&key.profile, &key.name, context)
             .await
             .map(|_| ())

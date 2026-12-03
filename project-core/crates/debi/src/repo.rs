@@ -149,7 +149,14 @@ fn find_target(profiles: &[PathBuf], cwd: &Path) -> Result<Option<Target>, Failu
             ("workspaces", AddRepoTargetKind::Workspace),
             ("agent-spaces", AddRepoTargetKind::AgentSpace),
         ] {
-            let root = profile.join(folder);
+            // `cwd` is resolved, so the root it's under has to be too: agent spaces' through `agent_spaces`, which
+            // follows a symlinked `agent-spaces`.
+            let root = match kind {
+                AddRepoTargetKind::Workspace => profile.join(folder),
+                AddRepoTargetKind::AgentSpace => {
+                    devora_agent_space::agent_spaces(profile).map_err(Failure::Operation)?
+                }
+            };
             let Ok(relative) = cwd.strip_prefix(&root) else {
                 continue;
             };

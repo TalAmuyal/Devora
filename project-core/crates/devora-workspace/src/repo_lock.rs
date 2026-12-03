@@ -1,11 +1,14 @@
 //! A cooperative, cross-process lock for mutations of one Git common directory.
-use fs2::FileExt;
-use std::fs::{File, OpenOptions};
+use devora_platform::lock::FileLock;
+use std::fs::OpenOptions;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-pub struct RepoLock(File);
+/// Held until dropped.
+pub struct RepoLock {
+    _held: FileLock,
+}
 
 impl RepoLock {
     pub fn acquire(
@@ -30,8 +33,9 @@ impl RepoLock {
             if cancelled() {
                 return Ok(None);
             }
-            match file.try_lock_exclusive() {
-                Ok(()) => return Ok(Some(Self(file))),
+            let attempt = file.try_clone().and_then(FileLock::try_exclusive);
+            match attempt {
+                Ok(lock) => return Ok(Some(Self { _held: lock })),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     if !announced {
                         on_wait();
@@ -42,11 +46,5 @@ impl RepoLock {
                 Err(error) => return Err(format!("locking {}: {error}", path.display())),
             }
         }
-    }
-}
-
-impl Drop for RepoLock {
-    fn drop(&mut self) {
-        let _ = FileExt::unlock(&self.0);
     }
 }

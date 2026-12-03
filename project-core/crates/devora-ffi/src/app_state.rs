@@ -306,26 +306,17 @@ pub(crate) fn open(path: String) -> Result<state::Store, CoreError> {
     })
 }
 
-/// A stream of the app state's events, pulled in batches; its first event is a `Snapshot`.
-///
-/// A pending `next_batch` can't be cancelled from Swift, so the consumer calls `close` to end it.
-#[derive(uniffi::Object)]
-pub struct StateSubscription {
-    inner: state::Subscription<Event>,
-}
-
-#[uniffi::export]
-impl StateSubscription {
+subscription! {
+    /// A stream of the app state's events, pulled in batches; its first event is a `Snapshot`.
+    ///
+    /// A pending `next_batch` can't be cancelled from Swift, so the consumer calls `close` to end it.
+    StateSubscription(state::Subscription<Event>) -> Event;
+    next_batch:
     /// Waits for at least one event, then returns up to `max` of them; an empty batch means the subscription is closed.
-    pub async fn next_batch(&self, max: u32) -> Result<Vec<Event>, CoreError> {
-        Ok(self.inner.next_batch(max).await)
-    }
-
+    ;
+    close:
     /// Ends the subscription and wakes a pending `next_batch`, which then returns an empty batch.
-    pub fn close(&self) -> Result<(), CoreError> {
-        self.inner.close();
-        Ok(())
-    }
+    ;
 }
 
 #[uniffi::export]

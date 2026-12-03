@@ -51,12 +51,8 @@ final class Surfaces {
 	@ObservationIgnored private(set) var addRepo: AddRepoDialogModel?
 	/// The open Clone Repo dialog; nil while none is.
 	@ObservationIgnored private(set) var cloneRepo: CloneRepoDialogModel?
-	/// From the New Task dialog's opening until its repos have loaded, so that a held or repeated `n` opens one dialog.
-	@ObservationIgnored private var newTaskOpening = false
-	/// The same for the Add Repo and Clone Repo dialogs.
-	@ObservationIgnored private var addRepoOpening = false
-	@ObservationIgnored private var cloneRepoOpening = false
-	@ObservationIgnored private var newAgentOpening = false
+	/// The dialogs opening (`openDialog`), by layer name, from the key that opens one until it is up.
+	@ObservationIgnored private var opening: Set<String> = []
 	@ObservationIgnored private var hubMenu: LayerHandle?
 	@ObservationIgnored private let store: Store
 
@@ -154,15 +150,11 @@ final class Surfaces {
 			      windowStack.find(RepurposeDialogModel.layerName) == nil else { return }
 			let model = RepurposeDialogModel(title: title)
 			model.clearFocus = { [unowned self] in router.clearFocus() }
-			var spec = modalLayer(LayerSpec(name: RepurposeDialogModel.layerName) { RepurposeDialogView(model: model) })
-			spec.onKey = model.handleKey
-			spec.cycleFocus = { model.cycleFocus(backward: $0) }
-			spec.focus = { model.focus = .title }
-			spec.onCleanup = { [unowned self] in if repurposeDialog === model { repurposeDialog = nil } }
-			let handle = windowStack.push(spec)
+			let handle = pushModal(model, in: \.repurposeDialog, focus: { model.focus = .title }) {
+				RepurposeDialogView(model: model)
+			}
 			model.close = { [unowned self] in windowStack.remove(handle) }
 			model.submit = { [store] title in Task { await store.repurpose(workspacePath: path, title: title, tab: id) } }
-			repurposeDialog = model
 		}
 	}
 
@@ -318,32 +310,20 @@ final class Surfaces {
 
 	/// Opens the New Agent dialog over the Agent Hub once the profile's repos have loaded; a created agent opens in its tab, closing the hub.
 	private func openNewAgentDialog() {
-		guard windowStack.find(NewAgentDialogModel.layerName) == nil, !newAgentOpening else { return }
-		newAgentOpening = true
-		Task { [unowned self, store] in
-			defer { newAgentOpening = false }
+		openDialog(NewAgentDialogModel.layerName) { [unowned self, store] in
 			guard let repos = await store.registeredRepos() else { return }
 			let model = NewAgentDialogModel(store: store, repos: repos, clearFocus: { [unowned self] in router.clearFocus() })
-			var spec = modalLayer(LayerSpec(name: NewAgentDialogModel.layerName) { NewAgentDialogView(model: model) })
-			spec.onKey = model.handleKey
-			spec.cycleFocus = { model.cycleFocus(backward: $0) }
-			spec.focus = { model.focus = .name }
-			spec.onUserDismissRequest = {
-				model.cancel()
-				return .handled
+			let handle = pushModal(
+				model, in: \.newAgent, focus: { model.focus = .name }, dismiss: model.cancel, onCleanup: model.dismissed
+			) {
+				NewAgentDialogView(model: model)
 			}
-			spec.onCleanup = { [unowned self] in
-				model.dismissed()
-				if newAgent === model { newAgent = nil }
-			}
-			let handle = windowStack.push(spec)
 			model.close = { [unowned self] in windowStack.remove(handle) }
 			model.opened = { [unowned self, store] name in
 				windowStack.remove(handle)
 				if let hub = windowStack.find(AgentHubModel.layerName) { windowStack.remove(hub) }
 				Task { await store.openAgentSpace(name) }
 			}
-			newAgent = model
 			model.refreshFields()
 		}
 	}
@@ -366,6 +346,45 @@ final class Surfaces {
 		if let hubMenu { windowStack.remove(hubMenu) }
 	}
 
+	/// Opens a dialog on the main actor's next turn, once `open` has loaded what it needs (a profile's repos): from the
+	/// key that asks for it until then, and while it is up, asking again (a held or repeated key) opens no second one.
+	private func openDialog(_ layer: String, _ open: @escaping @MainActor () async -> Void) {
+		guard !opening.contains(layer), windowStack.find(layer) == nil else { return }
+		opening.insert(layer)
+		Task { [unowned self] in
+			defer { opening.remove(layer) }
+			await open()
+		}
+	}
+
+	/// Pushes a modal dialog over the window: its keys and its focus ring, `focus` when its layer gets the focus,
+	/// `dismiss` for the user's own dismissal (a click outside it), `onCleanup` for whatever the dialog does when its
+	/// layer goes, however it goes, and `slot`, which holds the model while its layer is up and is cleared when the layer
+	/// goes, unless another dialog of its kind has taken it meanwhile. Returns the layer, which the dialog's close removes.
+	@discardableResult
+	private func pushModal<Model: ModalDialogModel>(
+		_ model: Model, in slot: ReferenceWritableKeyPath<Surfaces, Model?>, focus: (() -> Void)? = nil,
+		dismiss: (() -> Void)? = nil, onCleanup: (() -> Void)? = nil, view: () -> some View
+	) -> LayerHandle {
+		var spec = modalLayer(LayerSpec(name: Model.layerName, content: view))
+		spec.onKey = model.handleKey
+		spec.cycleFocus = { model.cycleFocus(backward: $0) }
+		spec.focus = focus
+		if let dismiss {
+			spec.onUserDismissRequest = {
+				dismiss()
+				return .handled
+			}
+		}
+		spec.onCleanup = { [unowned self] in
+			onCleanup?()
+			if self[keyPath: slot] === model { self[keyPath: slot] = nil }
+		}
+		let handle = windowStack.push(spec)
+		self[keyPath: slot] = model
+		return handle
+	}
+
 	/// Shows a confirmation dialog as a modal layer over the window, and runs `action` once the user confirms; cancelling it changes nothing.
 	func confirm(_ confirmation: Confirmation, then action: @escaping () -> Void) {
 		var handle: LayerHandle?
@@ -373,14 +392,7 @@ final class Surfaces {
 			if let handle { windowStack.remove(handle) }
 		}
 		let model = ConfirmationDialogModel(confirmation, onConfirm: { close(); action() }, onCancel: close)
-		var spec = modalLayer(LayerSpec(name: ConfirmationDialogModel.layerName) { ConfirmationDialogView(model: model) })
-		spec.onKey = model.handleKey
-		spec.cycleFocus = { model.cycleFocus(backward: $0) }
-		spec.onCleanup = { [unowned self] in
-			if dialog === model { dialog = nil }
-		}
-		handle = windowStack.push(spec)
-		dialog = model
+		handle = pushModal(model, in: \.dialog) { ConfirmationDialogView(model: model) }
 	}
 
 	/// Shows who the global hold still waits for, in the toolbar's popover, replacing what it showed.
@@ -480,10 +492,8 @@ final class Surfaces {
 	/// Opens the New Task dialog over the hub, once the selected profile's repos have loaded; with a `source`, it duplicates that workspace's task, with its title and its repos selected.
 	/// Creating the task closes the dialog and the hub, then hands the creation to its own tab (`Command.createTask`), as Ember's hand-off does.
 	private func openNewTaskDialog(duplicating source: Workspace?) {
-		guard store.selectedProfilePath != nil, !newTaskOpening, windowStack.find(NewTaskDialogModel.layerName) == nil else { return }
-		newTaskOpening = true
-		Task { [unowned self, store] in
-			defer { newTaskOpening = false }
+		guard store.selectedProfilePath != nil else { return }
+		openDialog(NewTaskDialogModel.layerName) { [unowned self, store] in
 			// A failed call has its banner; the dialog still opens, as Ember's does.
 			let repos = await store.registeredRepos() ?? []
 			// The hub may have closed meanwhile, and the dialog would be stranded over a terminal.
@@ -504,13 +514,6 @@ final class Surfaces {
 					store.dispatch(.createTask(title: title, repoPaths: repoPaths, sourceWorkspacePath: source?.path))
 				},
 				onCancel: close)
-			var spec = modalLayer(LayerSpec(name: NewTaskDialogModel.layerName) { NewTaskDialogView(model: model) })
-			spec.onKey = model.handleKey
-			spec.cycleFocus = { model.cycleFocus(backward: $0) }
-			spec.focus = { model.focus = .title }
-			spec.onCleanup = { [unowned self] in
-				if newTask === model { newTask = nil }
-			}
 			if let profile = store.selectedProfilePath {
 				// After a clone, the list is the profile's repos again, with the clone selected, as Ember's `refreshAfterClone` does.
 				model.cloneRepo = { [unowned self, unowned model, store] in
@@ -523,18 +526,14 @@ final class Surfaces {
 				}
 			}
 			closeHubMenu()
-			handle = windowStack.push(spec)
-			newTask = model
+			handle = pushModal(model, in: \.newTask, focus: { model.focus = .title }) { NewTaskDialogView(model: model) }
 		}
 	}
 
 	/// Opens the Add Repo dialog over the window for a workspace, once the repos of the workspace's profile have loaded; a profile with none has a banner instead, as in Ember.
 	/// `onAdded` runs once a repo was added, after the store has listed the workspaces again.
 	func openAddRepoDialog(for target: AddRepoTarget, onAdded: @escaping () -> Void) {
-		guard !addRepoOpening, windowStack.find(AddRepoDialogModel.layerName) == nil else { return }
-		addRepoOpening = true
-		Task { [unowned self, store] in
-			defer { addRepoOpening = false }
+		openDialog(AddRepoDialogModel.layerName) { [unowned self, store] in
 			guard let repos = await store.registeredRepos(inProfile: target.profilePath) else { return }
 			guard !repos.isEmpty else {
 				store.showError("No repos are registered in this profile")
@@ -547,29 +546,16 @@ final class Surfaces {
 			}
 			let model = AddRepoDialogModel(
 				target: target, repos: repos, store: store, clearFocus: { router.clearFocus() }, close: close, onAdded: onAdded)
-			var spec = modalLayer(LayerSpec(name: AddRepoDialogModel.layerName) { AddRepoDialogView(model: model) })
-			spec.onKey = model.handleKey
-			spec.onUserDismissRequest = {
-				model.dismiss()
-				return .handled
+			handle = pushModal(model, in: \.addRepo, focus: { model.focus = .filter }, dismiss: model.dismiss) {
+				AddRepoDialogView(model: model)
 			}
-			spec.cycleFocus = { model.cycleFocus(backward: $0) }
-			spec.focus = { model.focus = .filter }
-			spec.onCleanup = { [unowned self] in
-				if addRepo === model { addRepo = nil }
-			}
-			handle = windowStack.push(spec)
-			addRepo = model
 		}
 	}
 
 	/// Opens the Clone Repo dialog over the window, cloning into the profile; `onCloned` runs once the repo was cloned, with its path and name.
 	/// It opens on the main actor's next turn: a SwiftUI field made while AppKit dispatches the key that opens its dialog (Space on "+ Clone Repo") never gets the focus it is given.
 	func openCloneRepoDialog(profilePath: String, onCloned: @escaping (CreatedWorkspace) -> Void) {
-		guard !cloneRepoOpening, windowStack.find(CloneRepoDialogModel.layerName) == nil else { return }
-		cloneRepoOpening = true
-		Task { [unowned self] in
-			cloneRepoOpening = false
+		openDialog(CloneRepoDialogModel.layerName) { [unowned self] in
 			pushCloneRepoDialog(profilePath: profilePath, onCloned: onCloned)
 		}
 	}
@@ -582,19 +568,9 @@ final class Surfaces {
 		}
 		let model = CloneRepoDialogModel(
 			profilePath: profilePath, store: store, clearFocus: { router.clearFocus() }, close: close, onCloned: onCloned)
-		var spec = modalLayer(LayerSpec(name: CloneRepoDialogModel.layerName) { CloneRepoDialogView(model: model) })
-		spec.onKey = model.handleKey
-		spec.onUserDismissRequest = {
-			model.dismiss()
-			return .handled
+		handle = pushModal(model, in: \.cloneRepo, focus: { model.focus = .url }, dismiss: model.dismiss) {
+			CloneRepoDialogView(model: model)
 		}
-		spec.cycleFocus = { model.cycleFocus(backward: $0) }
-		spec.focus = { model.focus = .url }
-		spec.onCleanup = { [unowned self] in
-			if cloneRepo === model { cloneRepo = nil }
-		}
-		handle = windowStack.push(spec)
-		cloneRepo = model
 	}
 
 	/// Opens the Settings Hub over the Workspace Hub, a page, so that closing it reloads the hub, which lists the active profile's workspaces.
@@ -724,3 +700,18 @@ struct KeyRouterInstaller: NSViewRepresentable {
 		}
 	}
 }
+
+/// What a modal dialog's model gives the layer `Surfaces.pushModal` pushes it on.
+@MainActor
+protocol ModalDialogModel: AnyObject {
+	static var layerName: String { get }
+	func handleKey(_ key: Layers.KeyPress) -> Bool
+	func cycleFocus(backward: Bool)
+}
+
+extension RepurposeDialogModel: ModalDialogModel {}
+extension NewAgentDialogModel: ModalDialogModel {}
+extension ConfirmationDialogModel: ModalDialogModel {}
+extension NewTaskDialogModel: ModalDialogModel {}
+extension AddRepoDialogModel: ModalDialogModel {}
+extension CloneRepoDialogModel: ModalDialogModel {}
