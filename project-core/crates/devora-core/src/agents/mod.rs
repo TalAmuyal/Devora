@@ -826,16 +826,20 @@ impl Agents {
                 }
             }
             let event = event.clone();
+            // The open's refusal (another holder has the space) stays in `written`, to be retried as the write's is.
             let written = self
-                .with_space(&key, move |space| Ok(space.notify(&event)))
-                .await?;
+                .with_space(&key, move |space| space.notify(&event))
+                .await;
             match written {
                 Err(error)
                     if devora_agent_space::is_in_use(&error) && started.elapsed() < NOTIFY_WAIT =>
                 {
+                    // Made on the runtime: a sleep needs its timer, which a UI's caller thread doesn't have.
                     let _ = self
                         .runtime
-                        .spawn(tokio::time::sleep(std::time::Duration::from_millis(20)))
+                        .spawn(async {
+                            tokio::time::sleep(std::time::Duration::from_millis(20)).await
+                        })
                         .await;
                 }
                 outcome => return outcome,

@@ -2819,6 +2819,28 @@ fn notifications(chat: &Chat) -> Vec<String> {
 // A notification is stored whatever its agent is doing, by whoever holds the agent's space then (the registry for one
 // that isn't running, its task while it is held before a launch, its actor while it runs), and never opens or
 // launches it. The agent gets what was stored once it runs.
+/// Another holder (a paused agent's model being stored, another notification) has the space for a moment: a
+/// notification waits it out, rather than failing.
+#[test]
+fn a_notification_waits_out_a_moment_another_holder_has_the_space() {
+    let f = Fixture::new(true);
+    f.create("Busy");
+    let held = devora_agent_space::Space::open(&f.profile.path, "Busy").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    block_on(f.core.notify_agent(
+        f.profile.path_string(),
+        "Busy".into(),
+        "PR #7".into(),
+        "while it was held".into(),
+        None,
+    ))
+    .unwrap();
+    release.join().unwrap();
+}
+
 #[test]
 fn a_notification_is_stored_however_its_agent_stands_and_delivered_once_it_runs() {
     let mut f = Fixture::new(true);
