@@ -52,6 +52,8 @@ final class AgentPanelModel {
 			globallyPaused: chat.globallyPaused, turnRunning: chat.chat?.turnRunning == true)
 	}
 
+	/// Focuses the editor, refreshing the settings first, so a change to `agent.enter-sends` (resolved against the
+	/// agent's owning profile) applies when the editor regains focus.
 	func focus() {
 		Task { await chat.refreshSettings() }
 		if let editor { editor.window?.makeFirstResponder(editor) }
@@ -204,6 +206,8 @@ struct AgentPrompt: NSViewRepresentable {
 	}
 }
 
+/// Enter and Shift+Enter insert newlines; Command+Enter and Control+Enter send, and so does unmodified Enter with
+/// `agent.enter-sends`.
 final class PromptTextView: NSTextView {
 	var enterSends = false
 	var onSend: (() -> Void)?
@@ -290,6 +294,10 @@ struct AgentWidgetBar: View {
 /// The chat's "Messages only" switch: on hides the system messages (tool calls, thinking, the session's notes), off
 /// shows them. Its glyph and a native switch are held together in a capsule, with what it does in the tooltip. What
 /// needs the user (errors, permission requests) shows either way.
+///
+/// What is stored is the inverse, whether the chat shows its system messages: the agent's choice (`AgentChat.showsSystem`,
+/// the core's `agent_views.show_system` through `SetAgentShowSystem`), which can be changed on a paused agent;
+/// `messagesOnly` is the one place that inverts it.
 struct AgentMessagesOnlyToggle: View {
 	/// The agent's stored choice, which the switch shows inverted.
 	let showsSystem: Bool

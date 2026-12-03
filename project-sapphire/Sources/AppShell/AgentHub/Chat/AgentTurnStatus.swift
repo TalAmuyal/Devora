@@ -2,7 +2,8 @@ import CoreBindings
 import SwiftUI
 
 /// Under the transcript while a turn runs: a spinner, the step the turn is on (the core's `ChatStep`), and how long it
-/// has been on it, ticking once a second in the view from the step's start, in Devora's shorthand for a duration.
+/// has been on it, ticking once a second in the view from the step's start, in Devora's shorthand for a duration (the
+/// core's `format_duration`). The core takes the start when the step changes and sends nothing per second.
 struct AgentTurnStatus: View {
 	let step: ChatStep
 

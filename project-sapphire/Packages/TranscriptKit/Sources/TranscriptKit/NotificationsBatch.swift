@@ -3,7 +3,10 @@ import SwiftUI
 /// A batch of notifications Devora delivered to the agent, as its row's detail carries it (`SystemKind.notifications`):
 /// the events in the order they came, whether some may repeat an earlier batch, and how many more the batch left in the
 /// queue, having reached its limit. An event's text is whatever its source wrote, so it is drawn as it is, never as
-/// Markdown.
+/// Markdown, and a pointer is no link.
+///
+/// The row's text for the bridge and for Copy is the core's, the whole batch, whichever way the row shows; a batch
+/// whose detail doesn't say what it held shows as that text, like any system row.
 struct NotificationsBatch: Equatable {
 	struct Event: Equatable {
 		let subject: String

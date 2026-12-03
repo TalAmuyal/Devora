@@ -7,7 +7,8 @@ import TranscriptKit
 
 extension TranscriptKit.TranscriptItem {
 	/// `name` names a model by its full ID (the core's rule, `ModelSuggestions.name(of:)`), which a model-change row shows
-	/// instead of the IDs the core gives it.
+	/// instead of the IDs the core gives it; a dated snapshot is its undated model, so a row and the model widget name a
+	/// model alike.
 	init(_ item: CoreBindings.TranscriptItem, name: (String) -> String?) {
 		self.init(
 			sequence: item.sequence, cliSession: item.cliSession, parentToolUseId: item.parentToolUseId,

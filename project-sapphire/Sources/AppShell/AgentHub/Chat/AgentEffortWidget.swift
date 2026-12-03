@@ -4,6 +4,9 @@ import SwiftUI
 /// What the Effort widget shows and offers, from the core's `ChatEffort`: the level the agent runs at (Claude Code's
 /// words, or "default"), the levels its model takes, and when a pick applies. A pick is stored with the agent at once; a
 /// running agent's CLI takes it between turns, and a paused one runs it when it resumes.
+///
+/// When the model doesn't take the stored level (after a model change), the level stays stored, and the widget shows
+/// in orange the one Claude Code runs instead (`ChatEffort.runs_as`, the nearest one below).
 struct AgentEffortPresentation: Equatable {
 	static let defaultLabel = "default"
 	static let noEffort = "—"

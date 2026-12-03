@@ -3,6 +3,10 @@ import SwiftUI
 
 /// What the model widget shows for an agent: the model its latest reply came from (the core's `ChatModel`), grayed
 /// while that's pending or the agent is paused, with an orange glyph when the reply isn't from what it's set to.
+///
+/// After a pick, until a reply comes from it (`ChatModel.awaiting_change`), it shows the chosen model in orange; a pick
+/// Claude Code refused (`change_not_taken`) leaves the label on the model still answering and says what was refused on
+/// the glyph, the pick staying stored for the next launch. Neither mark survives a relaunch.
 struct AgentModelPresentation: Equatable {
 	/// The model's name, else its ID as it is; "Pending" before a reply is known.
 	let label: String

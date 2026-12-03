@@ -30,7 +30,9 @@ pub enum SystemKind {
     /// Devora restarted the agent's session and asked it to re-check its waits.
     RestartNotice,
     /// The agent's replies now come from another model: `detail_json` is `{"from", "to", "fallback"}`, the two full
-    /// IDs and whether the CLI fell back to it, in which case `text` is the CLI's own sentence for it.
+    /// IDs and whether the CLI fell back to it, in which case `text` is the CLI's own sentence for it (its
+    /// `model_fallback` in the same turn; the fixtures' `claude-2.1.326/model-fallback.jsonl`), else "Model changed:
+    /// A → B". Once per switch of the main thread's replies; `api_retry` and `model_fallback` add no row by themselves.
     ModelChanged,
     /// A batch of notifications Devora delivered to the agent as one prompt: `detail_json` is `{"turn", "events",
     /// "resent", "waiting"}`, the events each `{"subject", "line", "pointer"}` in the order they came, whether some

@@ -814,7 +814,8 @@ public final class Store {
 		return true
 	}
 
-	/// A core call, whose failure is shown as `<name> failed: <error>`, then rethrown for the caller's flow.
+	/// A core call, whose failure is shown as `<name> failed: <error>` (by the core call's Rust name, as Ember's `invoke` does), then rethrown for the caller's flow.
+	/// There is no log-only variant, as Ember's `invokeLogOnly` is for its frequent calls: a call that mustn't banner calls the core directly and handles its failure itself.
 	func call<T>(_ name: String, _ body: () throws -> T) throws -> T {
 		do {
 			return try body()

@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The transcript's colors: the system's semantic colors, which follow the view's appearance (light or dark, and
-/// increased contrast) and the user's accent color by themselves.
+/// increased contrast) and the user's accent color by themselves. The page is the window's background; the Judgess
+/// badges keep their own colors.
 struct TranscriptTheme: Equatable {
 	var text: Color = .primary
 	/// Collapsed summaries, quotes and other quieter text.

@@ -118,7 +118,9 @@ public struct TranscriptRowModel: Equatable {
 	}
 }
 
-/// One transcript item, as the web transcript draws it, with no bubbles yet.
+/// One transcript item, placed in the conversation by its kind (`placed`). For VoiceOver it is one element in reading
+/// order: its kind and state as the label, its shown text as the value, and Expand or Collapse, its links and its code
+/// blocks' copies as actions. Nothing in it takes the keyboard focus.
 struct TranscriptRow: View {
 	let model: TranscriptRowModel
 	/// Expands or collapses a thinking or tool row.
