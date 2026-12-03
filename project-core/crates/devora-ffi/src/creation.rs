@@ -46,26 +46,17 @@ pub struct WorkspaceCreation {
     pub events: Arc<CreationSubscription>,
 }
 
-/// A creation's progress, pulled in batches: steps and output lines, then one last event (`Done`, `Failed` or `Cancelled`), sent once the app state has recorded the outcome.
-///
-/// A pending `next_batch` can't be cancelled from Swift, so the consumer calls `close` to end it.
-#[derive(uniffi::Object)]
-pub struct CreationSubscription {
-    inner: Subscription<CreationEvent>,
-}
-
-#[uniffi::export]
-impl CreationSubscription {
+subscription! {
+    /// A creation's progress, pulled in batches: steps and output lines, then one last event (`Done`, `Failed` or `Cancelled`), sent once the app state has recorded the outcome.
+    ///
+    /// A pending `next_batch` can't be cancelled from Swift, so the consumer calls `close` to end it.
+    CreationSubscription(Subscription<CreationEvent>) -> CreationEvent;
+    next_batch:
     /// Waits for at least one event, then returns up to `max` of them; an empty batch means the subscription is closed.
-    pub async fn next_batch(&self, max: u32) -> Result<Vec<CreationEvent>, CoreError> {
-        Ok(self.inner.next_batch(max).await)
-    }
-
+    ;
+    close:
     /// Ends the subscription and wakes a pending `next_batch`, which then returns an empty batch; the creation goes on.
-    pub fn close(&self) -> Result<(), CoreError> {
-        self.inner.close();
-        Ok(())
-    }
+    ;
 }
 
 /// The creations in flight, by id, for cancelling.
