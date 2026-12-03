@@ -29,14 +29,26 @@ fn string_field<'a>(input: &'a Value, name: &str) -> Option<&'a str> {
     input.get(name)?.as_str()
 }
 
-/// A subscription to a command runs it, again and again, so the command is judged as a Bash call of it would be; a
-/// timer runs nothing.
+/// A subscription to a command runs it, again and again, so the command is judged as a Bash call of it would be; so is
+/// a pull request's, by the `gh api` call Devora makes for it; a timer runs nothing.
 fn devora_subscribe(input: &Value) -> Verdict {
-    match input.get("command") {
-        None | Some(Value::Null) => Verdict::Approve,
-        Some(Value::String(command)) => bash::decide(command),
-        Some(_) => Verdict::unknown("Devora subscription with a command that isn't text"),
+    match (input.get("command"), input.get("pull_request")) {
+        (Some(Value::String(command)), _) => bash::decide(command),
+        (None | Some(Value::Null), Some(Value::String(pull))) => match input.get("gh") {
+            None | Some(Value::Null) => bash::decide(&format!("gh api {}", quoted(pull))),
+            Some(Value::String(gh)) => {
+                bash::decide(&format!("{} api {}", quoted(gh), quoted(pull)))
+            }
+            Some(_) => Verdict::unknown("Devora subscription with a gh that isn't text"),
+        },
+        (None | Some(Value::Null), None | Some(Value::Null)) => Verdict::Approve,
+        _ => Verdict::unknown("Devora subscription with a command or pull request that isn't text"),
     }
+}
+
+/// `text` as one shell word.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Claude Code asks only for paths outside the workspace; of those, the temp directories are approved.

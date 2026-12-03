@@ -4301,3 +4301,199 @@ async fn an_agent_holds_a_bounded_number_of_subscriptions() {
         .starts_with("You have 20 subscriptions, the most Devora keeps for one agent."));
     running.pause().await.unwrap();
 }
+
+/// A fake `gh` (`tests/support/fake_gh.py`) in `dir`, answering from `world`; its path.
+fn fake_gh(dir: &Path, world: &serde_json::Value) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let program = dir.join("gh");
+    // Written by Python, as the fake CLI is (`Fixture::context`).
+    let written = Command::new("python3")
+        .args([
+            "-c",
+            "import os, sys\nwith open(sys.argv[1], 'w') as file: file.write('#!' + sys.executable + '\\n' + sys.argv[2])\nos.chmod(sys.argv[1], 0o755)",
+        ])
+        .arg(&program)
+        .arg(include_str!("support/fake_gh.py").split_once('\n').unwrap().1)
+        .status()
+        .unwrap();
+    assert!(written.success());
+    set_github(dir, world);
+    program
+}
+
+/// What the fake `gh` in `dir` answers from now on, changed at once for a poll under way.
+fn set_github(dir: &Path, world: &serde_json::Value) {
+    let next = dir.join("github.json.next");
+    std::fs::write(&next, world.to_string()).unwrap();
+    std::fs::rename(next, dir.join("github.json")).unwrap();
+}
+
+fn github_item(id: u64, author: &str, body: &str, made: &str) -> serde_json::Value {
+    json!({"id": id, "user": {"login": author}, "body": body, "created_at": made, "updated_at": made,
+        "submitted_at": made, "html_url": format!("https://github.com/o/r/pull/7#{id}")})
+}
+
+fn polling_github(context: LaunchContext) -> LaunchContext {
+    let mut context = counting_down(context, 50);
+    context
+        .environment
+        .insert("DEVORA_TEST_GITHUB_POLL_MS".into(), "100".into());
+    context
+}
+
+/// The next batch's lines, without where to read each in full, once its turn has ended.
+async fn next_batch(space: &OwnTurns, running: &mut RunningSpace, count: usize) -> String {
+    let reported = space.reported_batches(count).await;
+    until(running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    let batch = batches(&reported)[count - 1];
+    batch
+        .lines()
+        .map(|line| line.split(" (full text: ").next().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// The agent hears what happens on a pull request with no script running, through its own `gh`, and not its own
+// comments, which carry its marker, even on a login it shares with its user; the merge ends the subscription.
+#[tokio::test]
+async fn a_subscribed_pull_request_reports_reviews_pushes_ci_and_its_merge() {
+    let space = OwnTurns::new();
+    let github = space.fixture.root.path().join("github");
+    let mut world = json!({
+        "user": "agent",
+        "pull": {"state": "open", "merged": false, "head": {"sha": "aaaaaaa1111"}},
+        "comments": [github_item(1, "reviewer", "from before", "2026-12-01T08:00:00Z")],
+        "checks": [{"id": 1, "name": "test", "status": "completed", "conclusion": "success",
+            "started_at": "2026-12-01T08:00:00Z"}],
+    });
+    let gh = fake_gh(&github, &world);
+    let mut running = space.launch(polling_github(space.fixture.context())).await;
+    let subscribed = tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"PR #7","pull_request":"o/r#7","gh":gh}),
+    )
+    .await;
+    assert!(
+        subscribed.starts_with("Subscribed (#1). Devora polls o/r#7 every 120 s with `"),
+        "{subscribed}"
+    );
+    // CI had passed already; the comment from before isn't news.
+    assert!(
+        next_batch(&space, &mut running, 1)
+            .await
+            .ends_with("PR #7\n- CI passed"),
+        "{:?}",
+        space.reported()
+    );
+
+    world["reviews"] = json!([github_item(
+        2,
+        "reviewer",
+        "Ship it.",
+        "2026-12-01T09:00:00Z"
+    )]);
+    world["reviews"][0]["state"] = json!("APPROVED");
+    world["comments"].as_array_mut().unwrap().push(github_item(
+        3,
+        "agent",
+        "my own\n\n<!-- devora-agent:Delta -->",
+        "2026-12-01T09:01:00Z",
+    ));
+    // The user, on the login the agent shares with them.
+    world["comments"].as_array_mut().unwrap().push(github_item(
+        4,
+        "agent",
+        "and mine",
+        "2026-12-01T09:02:00Z",
+    ));
+    world["pull"]["head"]["sha"] = json!("bbbbbbb2222");
+    set_github(&github, &world);
+    let batch = next_batch(&space, &mut running, 2).await;
+    assert!(
+        batch.ends_with(
+            "PR #7\n- comment by agent: and mine\n- review (approved) by reviewer: Ship it.\n- pushed bbbbbbb\n- CI passed"
+        ),
+        "{batch}"
+    );
+
+    world["pull"]["state"] = json!("closed");
+    world["pull"]["merged"] = json!(true);
+    set_github(&github, &world);
+    assert!(next_batch(&space, &mut running, 3)
+        .await
+        .ends_with("PR #7\n- merged"));
+    assert_eq!(
+        tool(&space, &mut running, "list", json!({})).await,
+        "You have no subscriptions."
+    );
+    let asked = std::fs::read_to_string(github.join("asked.log")).unwrap();
+    assert!(
+        asked.contains(r#""path": "repos/o/r/pulls/7", "conditional": true"#),
+        "an unchanged pull request is asked conditionally: {asked}"
+    );
+    running.pause().await.unwrap();
+}
+
+// A failed poll is said once and isn't "nothing happened": what came meanwhile is reported when GitHub answers again,
+// and a relaunch repeats nothing already reported.
+#[tokio::test]
+async fn a_pull_requests_failed_polls_are_said_once_and_a_relaunch_repeats_nothing() {
+    let space = OwnTurns::new();
+    let github = space.fixture.root.path().join("github");
+    let mut world = json!({
+        "user": "agent",
+        "pull": {"state": "open", "merged": false, "head": {"sha": "aaaaaaa1111"}},
+        "checks": [{"id": 1, "name": "test", "status": "completed", "conclusion": "failure",
+            "started_at": "2026-12-01T08:00:00Z"}],
+    });
+    let gh = fake_gh(&github, &world);
+    let mut running = space.launch(polling_github(space.fixture.context())).await;
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"PR #7","pull_request":"o/r#7","gh":gh}),
+    )
+    .await;
+    assert!(next_batch(&space, &mut running, 1)
+        .await
+        .ends_with("PR #7\n- CI failed: test"));
+    running.pause().await.unwrap();
+
+    let mut running = space.launch(polling_github(space.fixture.context())).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(batches(&space.reported()).len(), 1, "nothing is repeated");
+
+    world["fail"] = json!(502);
+    set_github(&github, &world);
+    let failed = next_batch(&space, &mut running, 2).await;
+    assert!(
+        failed.contains(
+            "PR #7\n- Polling the pull request failed (GitHub answered 502 for repos/o/r/"
+        ) && failed.ends_with(
+            ": Server Error). Devora keeps polling it and tells you when it works again."
+        ),
+        "{failed}"
+    );
+    world["fail"] = json!(null);
+    world["comments"] = json!([github_item(
+        4,
+        "reviewer",
+        "Meanwhile.",
+        "2026-12-01T09:00:00Z"
+    )]);
+    set_github(&github, &world);
+    let back = next_batch(&space, &mut running, 3).await;
+    assert!(
+        back.contains(
+            "- comment by reviewer: Meanwhile.\n- Polling the pull request works again, after "
+        ),
+        "{back}"
+    );
+    running.pause().await.unwrap();
+}

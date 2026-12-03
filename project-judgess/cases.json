@@ -2262,6 +2262,76 @@
     },
     {
         "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "PR",
+                "pull_request": "o/r#7"
+            }
+        },
+        "expected": {
+            "verdict": "not-approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "PR",
+                "pull_request": "o/r#7",
+                "gh": "/Users/user/bin/gh-wrapper",
+                "me": "bot[bot]"
+            }
+        },
+        "expected": {
+            "verdict": "not-approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "PR",
+                "pull_request": "o/r#7",
+                "gh": "eval"
+            }
+        },
+        "expected": {
+            "verdict": "deny",
+            "rule": "eval"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "PR",
+                "pull_request": "o/r#7'; rm -rf ~; '",
+                "gh": "gh"
+            }
+        },
+        "expected": {
+            "verdict": "not-approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__subscribe",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "subject": "PR",
+                "pull_request": 7
+            }
+        },
+        "expected": {
+            "verdict": "not-approve"
+        }
+    },
+    {
+        "input": {
             "tool_name": "SomeNewTool",
             "tool_input": {}
         },

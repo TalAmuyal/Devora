@@ -21,3 +21,16 @@ Feature: Agent subscriptions
     Then the agent chat is paused
     When the user resumes the agent chat
     Then the agent was sent 2 batches of notifications
+
+  Scenario: A subscribed pull request's review, push, CI result and merge reach the agent
+    When the agent subscribes to the pull request "o/r#7" about "PR #7"
+    And "reviewer" approves the pull request saying "Ship it."
+    Then the agent transcript contains "review (approved) by reviewer: Ship it."
+    And the agent was sent 1 batch of notifications
+    When a commit is pushed to the pull request and its CI passes
+    Then the agent transcript contains "pushed bbbbbbb"
+    And the agent transcript contains "CI passed"
+    And the agent was sent 2 batches of notifications
+    When the pull request is merged
+    Then the agent was sent 3 batches of notifications
+    And the agent transcript contains "merged"

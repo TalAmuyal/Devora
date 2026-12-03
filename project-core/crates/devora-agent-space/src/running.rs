@@ -469,6 +469,7 @@ pub(crate) async fn start(
     let (sources, reports) = Sources::new(
         space.path.clone(),
         options.environment.clone(),
+        &space.identity.name,
         Arc::new(WallClock),
     );
     let started =
@@ -1386,7 +1387,7 @@ fn called(
                 ));
             }
             let subscription = space.db.add_subscription(&asked)?;
-            let confirmed = asked.confirmed(subscription.id);
+            let confirmed = asked.confirmed(subscription.id, &space.identity.name);
             if !stopping {
                 sources.start(subscription);
             }

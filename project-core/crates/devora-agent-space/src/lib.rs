@@ -7,6 +7,7 @@
 //! (`LOCK_WAIT`) for a holder that only writes to it, and fails for one that keeps it.
 mod compaction;
 mod db;
+mod github;
 mod inputs;
 mod notifications;
 mod restart_notice;
