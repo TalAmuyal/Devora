@@ -1227,7 +1227,7 @@ async fn shutdown(inner: &Mutex<Inner>, state: &Store) -> Vec<String> {
     // A thread of its own, since this may run on the caller's executor rather than the registry's runtime.
     let (shut_down, creations) = oneshot::channel();
     std::thread::spawn(move || {
-        operations.shut_down();
+        operations.shut_down(None);
         let _ = shut_down.send(());
     });
     for mut done in waits {

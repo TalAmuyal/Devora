@@ -189,11 +189,12 @@ extension Store {
 			|| (app.globalPaused && !runningAgents.running.isEmpty)
 	}
 
-	/// Stops the repo updates and every agent, interrupting live turns, and returns what went wrong; it calls the core directly, so it can run while the main actor is busy, as it is during a quit.
+	/// Cancels the task creations, add-repos and clones in flight and waits for them to undo their work, then stops the repo updates and every agent, interrupting live turns, and returns what went wrong; it calls the core directly, so it can run while the main actor is busy, as it is during a quit.
 	public func agentShutdown() -> (@Sendable () async -> [String])? {
 		guard let core else { return nil }
 		return {
 			var problems: [String] = []
+			do { try core.shutdownWorkspaceOperations() } catch { problems.append(Store.describe(error)) }
 			do { try core.shutdownRepoUpdates() } catch { problems.append(Store.describe(error)) }
 			do { try await core.shutdownAgents() } catch { problems.append(Store.describe(error)) }
 			return problems

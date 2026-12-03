@@ -63,6 +63,6 @@ The User Defaults Repository Updates card uses core validation, defaults off wit
 Run Repo Updates runs manually even while periodic updates are disabled.
 Pause Devora and Resume Devora share this hold, projected as the tab bar's Paused hint.
 The shared worker checks continuous-clock deadlines at least every minute while enabled.
-Quit holds the exit request while a background thread runs the core's bounded shutdown, then exits with the requested code.
+Quit holds the exit request while a background thread runs the core's bounded shutdown (first cancelling the task creations, add-repos and clones in flight and waiting up to ten seconds for them to undo their work), then exits with the requested code.
 Acceptance launches use an isolated state directory and can restart the real app while retaining it.
 Updater scenarios restore periodic updates off and resume the hold before teardown.

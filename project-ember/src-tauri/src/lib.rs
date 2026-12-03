@@ -154,9 +154,23 @@ pub fn run() {
                             .state::<Arc<devora_core::agents::ModelOptions>>()
                             .inner()
                             .clone();
+                        let operations = app
+                            .state::<Arc<workspace_creation::Operations>>()
+                            .inner()
+                            .clone();
+                        let log = app.state::<Arc<logging::Log>>().inner().clone();
                         let done = shutdown_done.clone();
                         let app = app.clone();
                         std::thread::spawn(move || {
+                            // A task creation, an add-repo or a clone in flight is cancelled and undone, as an agent creation is.
+                            let running = operations
+                                .shut_down(Some(devora_core::workspace_operation::QUIT_BOUND));
+                            if running > 0 {
+                                log.write(
+                                    logging::Level::Warn,
+                                    &format!("{running} task creation or repo operation still undoing its work at exit"),
+                                );
+                            }
                             background.shutdown();
                             // A model lookup still asking the CLI would otherwise outlive the app.
                             tauri::async_runtime::block_on(

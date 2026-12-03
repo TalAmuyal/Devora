@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::creation::CreationHandle;
 
@@ -54,6 +55,9 @@ impl<T> Ending<T> {
 
 /// What a body returns to stop at a cancel; [`run`] reads the cancel from the handle, so this is never shown.
 pub const STOPPED: &str = "stopped by a cancel";
+
+/// How long a quit waits for the operations in flight to roll back.
+pub const QUIT_BOUND: Duration = Duration::from_secs(10);
 
 /// What a failure (not a cancel) does to the operation's work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,19 +150,34 @@ impl Operations {
         }
     }
 
-    /// Takes no new operations, cancels those in flight, and waits until each has ended (rolled back).
-    pub fn shut_down(&self) {
+    /// Takes no new operations, cancels those in flight, and waits until each has ended (rolled back), for at most `bound` when given.
+    /// Returns how many were still running when the wait ended.
+    pub fn shut_down(&self, bound: Option<Duration>) -> usize {
+        let deadline = bound.map(|bound| Instant::now() + bound);
         let mut registry = self.registry();
         registry.shutting_down = true;
         for handle in registry.running.values() {
             handle.request_cancel();
         }
         while !registry.running.is_empty() {
-            registry = self
-                .ended
-                .wait(registry)
-                .unwrap_or_else(PoisonError::into_inner);
+            registry = match deadline {
+                None => self
+                    .ended
+                    .wait(registry)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    self.ended
+                        .wait_timeout(registry, left)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+            };
         }
+        registry.running.len()
     }
 
     fn remove(&self, id: u64) {
@@ -218,7 +237,6 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
 
     fn cancelled() -> CreationHandle {
         let handle = CreationHandle::new();
@@ -389,7 +407,7 @@ mod tests {
             operation.end(());
         });
 
-        operations.shut_down();
+        assert_eq!(operations.shut_down(None), 0);
 
         assert_eq!(rolling_back.try_recv(), Ok(()));
         assert!(matches!(operations.start(|_: ()| {}), Err(ShuttingDown)));
@@ -402,6 +420,14 @@ mod tests {
         let operation = operations.start(|_: ()| {}).unwrap();
         drop(operation);
 
-        operations.shut_down();
+        assert_eq!(operations.shut_down(None), 0);
+    }
+
+    #[test]
+    fn a_bounded_shutdown_gives_up_on_an_operation_that_outlasts_it() {
+        let operations = Arc::new(Operations::default());
+        let _stuck = operations.start(|_: ()| {}).unwrap();
+
+        assert_eq!(operations.shut_down(Some(Duration::from_millis(50))), 1);
     }
 }

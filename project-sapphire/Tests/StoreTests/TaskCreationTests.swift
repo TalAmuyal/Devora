@@ -84,6 +84,22 @@ struct TaskCreationTests {
 		#expect(store.scrapeErrors() == [])
 	}
 
+	@Test func aQuitCancelsACreationInFlightAndWaitsForItToBeUndone() async throws {
+		let fixture = try Fixture()
+		let (profile, repo) = try await fixture.originBackedProfile(prepare: "echo preparing; sleep 30")
+		let store = try await loadedStore(fixture)
+		await store.dispatch(.createTask(title: "Quit during", repoPaths: [repo], sourceWorkspacePath: nil)).value
+		try await eventually { store.creations.values.first?.output.contains("preparing") == true }
+
+		let shutdown = try #require(store.agentShutdown())
+		let problems = await shutdown()
+
+		#expect(problems == [])
+		#expect(!FileManager.default.fileExists(atPath: "\(profile)/workspaces/ws-1"), "undone before the quit goes on")
+		try await eventually { store.app.window.tabs.isEmpty }
+		#expect(store.scrapeErrors() == [])
+	}
+
 	@Test func aCancelAskedForBeforeTheCreationStartedIsAppliedOnceItHas() async throws {
 		let fixture = try Fixture()
 		let (profile, repo) = try await fixture.originBackedProfile(prepare: "sleep 30")
