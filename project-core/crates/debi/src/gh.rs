@@ -46,18 +46,146 @@ pub fn run(args: &[OsString]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let Some(post) = Post::of(&words) else {
-        return exec(&gh, args, token.as_deref());
+    if token.is_some() && shows_token(&words) {
+        eprintln!(
+            "debi gh: this would print the token of the GitHub identity your user set for you, so it is refused; \
+             `gh` itself uses it for everything else"
+        );
+        return ExitCode::FAILURE;
+    }
+    let post = Post::of(&words);
+    if token.is_none() && post.is_none() {
+        return exec(&gh, args, None);
+    }
+    let body = match &post {
+        Some(Post::Comment { body } | Post::Review { body }) => body,
+        _ => &Body::None,
     };
-    posting(&gh, args, token.as_deref(), &app, post, repo)
+    let fed = (*body == Body::Stdin).then(|| {
+        let mut text = String::new();
+        let _ = std::io::stdin().read_to_string(&mut text);
+        text
+    });
+    let ran = match run_gh(&gh, args, token.as_deref(), fed.as_deref()) {
+        Ok(ran) => ran,
+        Err(error) => {
+            eprintln!("debi gh: couldn't run {}: {error}", gh.display());
+            return ExitCode::from(crate::EXIT_CANNOT_RUN);
+        }
+    };
+    if ran.unauthorized && token.is_some() {
+        // A token revoked or expired early: the next request gets a fresh one.
+        let _ = app.refused(repo.as_deref().unwrap_or_default());
+    }
+    if let (Some(post), true) = (&post, ran.status.success()) {
+        record(&app, post, body, fed.as_deref(), &ran.printed, repo);
+    }
+    crate::exit_code(ran.status)
 }
 
-/// The real `gh`: the first on `PATH` outside the agents' shims.
+/// Whether `words` ask `gh` to print its token.
+fn shows_token(words: &[String]) -> bool {
+    match (
+        words.first().map(String::as_str),
+        words.get(1).map(String::as_str),
+    ) {
+        (Some("auth"), Some("token")) => true,
+        (Some("auth"), Some("status")) => words
+            .iter()
+            .any(|word| word == "-t" || word == "--show-token" || word == "--show-token=true"),
+        _ => false,
+    }
+}
+
+/// What a run of the real `gh` printed, how it ended, and whether GitHub refused its credentials (401).
+struct Ran {
+    status: std::process::ExitStatus,
+    printed: Vec<u8>,
+    unauthorized: bool,
+}
+
+/// Runs the real `gh` as `token`, with `fed` as its stdin when given (else this one's), its stdout and stderr passed
+/// through as they come and kept to read.
+fn run_gh(
+    gh: &Path,
+    args: &[OsString],
+    token: Option<&str>,
+    fed: Option<&str>,
+) -> std::io::Result<Ran> {
+    let mut command = Command::new(gh);
+    command
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(if fed.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        });
+    if let Some(token) = token {
+        command.env("GH_TOKEN", token);
+    }
+    let mut child = command.spawn()?;
+    if let (Some(text), Some(mut stdin)) = (fed, child.stdin.take()) {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let stderr = child
+        .stderr
+        .take()
+        .map(|stderr| std::thread::spawn(move || tee(stderr, std::io::stderr())));
+    let printed = child
+        .stdout
+        .take()
+        .map(|stdout| tee(stdout, std::io::stdout()))
+        .unwrap_or_default();
+    let said = stderr
+        .and_then(|reading| reading.join().ok())
+        .unwrap_or_default();
+    let said = String::from_utf8_lossy(&said);
+    Ok(Ran {
+        status: child.wait()?,
+        printed,
+        unauthorized: said.contains("HTTP 401") || said.contains("Bad credentials"),
+    })
+}
+
+/// Copies `from` to `to` as it comes, and returns what it copied.
+fn tee(mut from: impl Read, mut to: impl Write) -> Vec<u8> {
+    let mut copied = Vec::new();
+    let mut buffer = [0; 8192];
+    while let Ok(read) = from.read(&mut buffer) {
+        if read == 0 {
+            break;
+        }
+        let _ = to.write_all(&buffer[..read]);
+        let _ = to.flush();
+        copied.extend_from_slice(&buffer[..read]);
+    }
+    copied
+}
+
+/// The real `gh`: the first on `PATH` outside the agents' shims, those the launch named and this bundle's own (beside
+/// its `bundled-apps`), so that the shim never finds itself.
 fn real_gh() -> Option<PathBuf> {
     let path = std::env::var("PATH").ok()?;
-    match std::env::var(devora_agent_space::SHIMS) {
-        Ok(shims) => devora_agent::program::resolve_past_shims("gh", &path, Path::new(&shims)),
-        Err(_) => devora_agent::program::resolve("gh", Some(&path), None),
+    let own =
+        crate::own_dir().and_then(|dir| dir.parent().map(|bundle| bundle.join("agent-shims")));
+    let named = std::env::var(devora_agent_space::SHIMS)
+        .ok()
+        .map(PathBuf::from);
+    let path = match &own {
+        Some(own) => path
+            .split(':')
+            .filter(|directory| {
+                Path::new(directory).canonicalize().ok() != own.canonicalize().ok() || !own.exists()
+            })
+            .collect::<Vec<_>>()
+            .join(":"),
+        None => path,
+    };
+    match named {
+        Some(shims) => devora_agent::program::resolve_past_shims("gh", &path, &shims),
+        None => devora_agent::program::resolve("gh", Some(&path), None),
     }
 }
 
@@ -90,6 +218,12 @@ impl App {
         let answer =
             self.ask(serde_json::json!({"ask": "token", "key": self.key, "repo": repo}))?;
         Ok(answer["token"].as_str().map(str::to_owned))
+    }
+
+    /// Says GitHub refused the token the agent's `gh` ran with for `repo`, so that the next is minted afresh.
+    fn refused(&self, repo: &str) -> Result<(), String> {
+        self.ask(serde_json::json!({"ask": "refused", "key": self.key, "repo": repo}))
+            .map(|_| ())
     }
 
     fn posted(&self, repo: &str, id: Option<u64>, text: Option<&str>) -> Result<(), String> {
@@ -250,46 +384,18 @@ fn value(words: &[String], flags: &[&str]) -> Option<String> {
 
 /// `gh api`'s endpoint: its first word that isn't a flag or a flag's value, without a leading `/` or a query.
 fn api_path(words: &[String]) -> Option<String> {
-    let taking_value = [
-        "-X",
-        "--method",
-        "-H",
-        "--header",
-        "-f",
-        "-F",
-        "--field",
-        "--raw-field",
-        "--input",
-        "-q",
-        "--jq",
-        "-t",
-        "--template",
-        "--hostname",
-        "--cache",
-        "-p",
-        "--preview",
-    ];
-    let mut skip = false;
-    for word in &words[1..] {
-        if skip {
-            skip = false;
-        } else if taking_value.contains(&word.as_str()) {
-            skip = true;
-        } else if !word.starts_with('-') {
-            let path = word.trim_start_matches('/');
-            return Some(path.split('?').next().unwrap_or(path).to_owned());
-        }
-    }
-    None
+    let path = positional(&words[1..]).next()?.trim_start_matches('/');
+    Some(path.split('?').next().unwrap_or(path).to_owned())
 }
 
-/// The repository (`owner/name`) a `gh` command acts on: its `--repo`, a github.com URL among its arguments, an
-/// `api` path's, or else the current directory's `origin`, as `gh` itself would pick.
+/// The repository (`owner/name`) a `gh` command acts on: its `--repo`, a github.com URL among its positional
+/// arguments (never a flag's value, such as a comment's text that links another repository), an `api` path's, or
+/// else the current directory's `origin`, as `gh` itself would pick.
 fn repository(words: &[String]) -> Option<String> {
     if let Some(repo) = value(words, &["-R", "--repo"]) {
         return Some(repo.trim_start_matches("https://github.com/").to_owned());
     }
-    if let Some(repo) = words.iter().find_map(|word| from_url(word)) {
+    if let Some(repo) = positional(words).find_map(|word| from_url(word)) {
         return Some(repo);
     }
     if words.first().map(String::as_str) == Some("api") {
@@ -302,6 +408,60 @@ fn repository(words: &[String]) -> Option<String> {
         }
     }
     origin()
+}
+
+/// The flags of `gh`'s commands that take a value, which a positional argument isn't.
+const TAKING_VALUE: &[&str] = &[
+    "-b",
+    "--body",
+    "-F",
+    "--body-file",
+    "-t",
+    "--title",
+    "-R",
+    "--repo",
+    "-f",
+    "--field",
+    "--raw-field",
+    "-H",
+    "--header",
+    "-X",
+    "--method",
+    "-q",
+    "--jq",
+    "--template",
+    "--input",
+    "-m",
+    "--milestone",
+    "-a",
+    "--assignee",
+    "-l",
+    "--label",
+    "-B",
+    "--base",
+    "--head",
+    "-p",
+    "--project",
+    "-r",
+    "--reviewer",
+    "--hostname",
+    "--cache",
+    "--preview",
+];
+
+/// `words` that are neither flags nor a flag's value.
+fn positional(words: &[String]) -> impl Iterator<Item = &String> {
+    let mut taking = false;
+    words.iter().filter(move |word| {
+        if std::mem::take(&mut taking) {
+            return false;
+        }
+        if word.starts_with('-') {
+            taking = TAKING_VALUE.contains(&word.as_str());
+            return false;
+        }
+        true
+    })
 }
 
 /// `owner/name` of a github.com URL, in its HTTPS or SSH form.
@@ -325,88 +485,39 @@ fn origin() -> Option<String> {
     from_url(String::from_utf8_lossy(&output.stdout).trim())
 }
 
-/// Runs a post through the real `gh`, its stdout passed through as it comes, and records it once `gh` confirmed it.
-fn posting(
-    gh: &Path,
-    args: &[OsString],
-    token: Option<&str>,
+/// Tells the app what `gh` confirmed it posted: by the ID its answer gave, else by the post's text.
+fn record(
     app: &App,
-    post: Post,
+    post: &Post,
+    body: &Body,
+    fed: Option<&str>,
+    printed: &[u8],
     repo: Option<String>,
-) -> ExitCode {
-    let body = match &post {
-        Post::Comment { body } | Post::Review { body } => body,
-        Post::Api => &Body::None,
-    };
-    let mut fed = None;
-    if *body == Body::Stdin {
-        let mut text = String::new();
-        let _ = std::io::stdin().read_to_string(&mut text);
-        fed = Some(text);
-    }
-    let mut command = Command::new(gh);
-    command
-        .args(args)
-        .stdout(Stdio::piped())
-        .stdin(if fed.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::inherit()
-        });
-    if let Some(token) = token {
-        command.env("GH_TOKEN", token);
-    }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            eprintln!("debi gh: couldn't run {}: {error}", gh.display());
-            return ExitCode::from(crate::EXIT_CANNOT_RUN);
+) {
+    let printed = String::from_utf8_lossy(printed);
+    let (repo, id, text) = match post {
+        Post::Comment { .. } => {
+            // `gh` ends with the comment's URL.
+            let url = printed
+                .lines()
+                .rev()
+                .find(|line| line.contains("github.com/"));
+            (
+                url.and_then(from_url).or(repo),
+                url.and_then(comment_id),
+                text_of(body, fed),
+            )
         }
+        Post::Review { .. } => (repo, None, text_of(body, fed)),
+        Post::Api => (repo, answer_id(&printed), None),
     };
-    if let (Some(text), Some(mut stdin)) = (&fed, child.stdin.take()) {
-        let _ = stdin.write_all(text.as_bytes());
-    }
-    let mut printed = Vec::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let mut buffer = [0; 8192];
-        let mut out = std::io::stdout();
-        while let Ok(read) = stdout.read(&mut buffer) {
-            if read == 0 {
-                break;
-            }
-            let _ = out.write_all(&buffer[..read]);
-            let _ = out.flush();
-            printed.extend_from_slice(&buffer[..read]);
+    if let Some(repo) = repo.filter(|_| id.is_some() || text.is_some()) {
+        if let Err(error) = app.posted(&repo, id, text.as_deref()) {
+            eprintln!(
+                "debi gh: couldn't tell Devora what was posted, so it may report it back: {error}"
+            );
         }
     }
-    let Ok(status) = child.wait() else {
-        return ExitCode::FAILURE;
-    };
-    if status.success() {
-        let printed = String::from_utf8_lossy(&printed);
-        let (repo, id, text) = match &post {
-            Post::Comment { .. } => {
-                // `gh` ends with the comment's URL.
-                let url = printed
-                    .lines()
-                    .rev()
-                    .find(|line| line.contains("github.com/"));
-                (
-                    url.and_then(from_url).or(repo),
-                    url.and_then(comment_id),
-                    text_of(body, fed.as_deref()),
-                )
-            }
-            Post::Review { .. } => (repo, None, text_of(body, fed.as_deref())),
-            Post::Api => (repo, answer_id(&printed), None),
-        };
-        if let Some(repo) = repo.filter(|_| id.is_some() || text.is_some()) {
-            if let Err(error) = app.posted(&repo, id, text.as_deref()) {
-                eprintln!("debi gh: couldn't tell Devora what was posted, so it may report it back: {error}");
-            }
-        }
-    }
-    crate::exit_code(status)
 }
 
 fn text_of(body: &Body, fed: Option<&str>) -> Option<String> {
@@ -501,7 +612,32 @@ mod tests {
             repository(&words("api /repos/o/r/pulls/7")).as_deref(),
             Some("o/r")
         );
+        assert_eq!(
+            repository(&words(
+                "pr comment https://github.com/o/r/pull/7 --body https://github.com/x/y/pull/1"
+            ))
+            .as_deref(),
+            Some("o/r"),
+            "a link in the comment's text isn't where it goes"
+        );
+        assert_eq!(
+            positional(&words(
+                "api -X POST -f body=https://github.com/x/y repos/o/r/issues/7/comments"
+            ))
+            .collect::<Vec<_>>(),
+            ["api", "repos/o/r/issues/7/comments"]
+        );
         assert_eq!(from_url("git@github.com:o/r.git").as_deref(), Some("o/r"));
+    }
+
+    #[test]
+    fn only_the_commands_that_print_the_token_are_refused() {
+        assert!(shows_token(&words("auth token")));
+        assert!(shows_token(&words("auth status --show-token")));
+        assert!(shows_token(&words("auth status -t")));
+        assert!(!shows_token(&words("auth status")));
+        assert!(!shows_token(&words("auth git-credential get")));
+        assert!(!shows_token(&words("pr view 7")));
     }
 
     #[test]

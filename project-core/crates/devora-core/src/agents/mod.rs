@@ -817,7 +817,6 @@ impl Agents {
         identity: GitHubIdentity,
         repo: Option<String>,
         context: LaunchContext,
-        keychain: Arc<dyn devora_platform::credentials::Keychain>,
     ) -> Result<String, String> {
         self.runtime
             .spawn(async move {
@@ -825,7 +824,7 @@ impl Agents {
                     &identity,
                     repo.as_deref(),
                     &context.environment,
-                    keychain.as_ref(),
+                    context.keychain.clone(),
                 )
                 .await
             })
@@ -843,7 +842,9 @@ impl Agents {
     /// `gh` runs with (`{"token": …}`, null when it acts as the user), or `{}` once what it posted is recorded.
     pub async fn agent_github(&self, request: AgentGitHub) -> Result<serde_json::Value, String> {
         let asked = match &request {
-            AgentGitHub::Token { key, .. } | AgentGitHub::Posted { key, .. } => key.clone(),
+            AgentGitHub::Token { key, .. }
+            | AgentGitHub::Refused { key, .. }
+            | AgentGitHub::Posted { key, .. } => key.clone(),
         };
         let found = {
             let inner = lock(&self.inner);
@@ -864,8 +865,13 @@ impl Agents {
         match request {
             AgentGitHub::Token { repo, .. } => {
                 let handle = handle.ok_or("the agent isn't running")?;
-                let token = handle.github_token(repo).await?;
+                let token = handle.github_token(repo, false).await?;
                 Ok(serde_json::json!({ "token": token }))
+            }
+            AgentGitHub::Refused { repo, .. } => {
+                let handle = handle.ok_or("the agent isn't running")?;
+                handle.github_token(repo, true).await?;
+                Ok(serde_json::json!({}))
             }
             AgentGitHub::Posted { repo, id, text, .. } => {
                 let posted = devora_agent_space::github::Posted {
@@ -1409,6 +1415,7 @@ async fn run(
             owner.handle = None;
             owner.live = false;
             owner.launched_command = None;
+            owner.github_key = None;
             inner.changed.notify_one();
             if let Err(error) = outcome {
                 // The agent's chat says it, beside Retry, so it gets no error banner too; with no tab to say it, it

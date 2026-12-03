@@ -10,9 +10,9 @@ import { captureLaunchFailure } from './launch-evidence';
 const PROJECT_DIR = path.resolve(import.meta.dirname, '../..');
 export const APP_BINARY = path.join(path.resolve(PROJECT_DIR, process.env.SAPPHIRE_APP!), 'Contents/MacOS/Devora Sapphire');
 export const BUNDLED_APP_BINARY = path.join(PROJECT_DIR, 'build/bundle/Devora Sapphire.app/Contents/MacOS/Devora Sapphire');
-/** The core's deterministic fake Claude CLI, which agents run instead of Claude (`devora-core`'s `agents/launch.rs`). */
 /** How long after its latest notification a batch waits for more, in the app the harness launches. */
 export const NOTIFICATION_QUIET_MS = 300;
+/** The core's deterministic fake Claude CLI, which agents run instead of Claude (`devora-core`'s `agents/launch.rs`). */
 const FAKE_CLAUDE = path.resolve(PROJECT_DIR, '../project-core/crates/devora-agent/tests/support/fake_cli.py');
 const FAKE_CLAUDE_FIXTURES = path.resolve(PROJECT_DIR, '../project-core/crates/devora-agent/tests/fixtures/claude-2.1.312');
 

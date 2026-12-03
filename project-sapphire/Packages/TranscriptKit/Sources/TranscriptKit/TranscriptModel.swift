@@ -53,7 +53,7 @@ public enum Delivery: Equatable, Hashable, Sendable {
 	/// Its session ended first: the agent never got it.
 	case notDelivered
 
-	/// What the row says of it.
+	/// What the row says of it, in place of its time, as VoiceOver's label and the bridge's row text do.
 	public var note: String {
 		switch self {
 		case .waiting: "Not yet received"

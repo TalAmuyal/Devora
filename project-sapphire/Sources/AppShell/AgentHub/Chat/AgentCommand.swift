@@ -83,7 +83,8 @@ struct AgentCommandCard: View {
 }
 
 /// The icon-only widget at the far left of an agent's widget bar, for what's changed rarely: a click opens a native menu,
-/// whose "Claude Code command" sub-menu holds the card. More such settings join the menu as they come.
+/// whose "Claude Code command" sub-menu holds the card. More such settings join the menu as they come. An `NSMenu`
+/// popped up from an `NSButton`, since a SwiftUI `Menu` can't hold a view.
 struct AgentMoreWidget: NSViewRepresentable {
 	static let cardWidth: CGFloat = 320
 
@@ -156,6 +157,10 @@ struct AgentCommandRestartLine: View {
 /// The chat's failure line: what failed, with Retry. When it's a launch that couldn't resume the conversation through a
 /// changed command (`previousCommand`), it also offers to revert to the command that last ran, or to clear the
 /// conversation, which asks first, since it's the one that can't be undone.
+///
+/// A failed launch (a command that isn't found or isn't Claude Code, or any other) shows only here and as ⚠️ on its tab,
+/// with no error banner: the core only logs a failure the chat shows. Retry launches the agent again in the same tab,
+/// looking its command up afresh; a successful launch clears the line, and a relaunch of the app tries the launch again.
 struct AgentFailureLine: View {
 	let error: String
 	let previousCommand: String?

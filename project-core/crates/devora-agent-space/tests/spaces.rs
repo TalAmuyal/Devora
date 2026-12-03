@@ -139,6 +139,7 @@ impl Fixture {
             global_config: self.global.clone(),
             plugins: vec![],
             settings: json!({"env":{"SPACE_CONFIG":"explicit"}}),
+            keychain: Arc::new(devora_platform::credentials::MemoryKeychain::default()),
             environment: BTreeMap::from([
                 (
                     "PATH".into(),
@@ -4541,7 +4542,8 @@ async fn a_pull_request_is_polled_as_the_agents_identity_and_submit_pr_subscribe
     });
     fake_gh(&github, &world);
     let worktree = space.fixture.profile.join("agent-spaces/Delta/Devora");
-    std::fs::create_dir_all(worktree.join(".git")).unwrap();
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
     let debi = github.join("debi");
     std::fs::write(
         &debi,
@@ -4553,7 +4555,17 @@ async fn a_pull_request_is_polled_as_the_agents_identity_and_submit_pr_subscribe
     .unwrap();
     std::fs::set_permissions(&debi, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let mut running = space
-        .launch(polling_github(space.fixture.context(), &github))
+        .launch({
+            // The user's own tokens, which an agent with an identity mustn't act as.
+            let mut context = polling_github(space.fixture.context(), &github);
+            context
+                .environment
+                .insert("GH_TOKEN".into(), "ghp_the_users".into());
+            context
+                .environment
+                .insert("GITHUB_TOKEN".into(), "ghp_the_users_too".into());
+            context
+        })
         .await;
 
     let submitted = tool(
@@ -4617,4 +4629,91 @@ async fn a_pull_request_is_polled_as_the_agents_identity_and_submit_pr_subscribe
         "every request is the identity's: {asked}"
     );
     running.pause().await.unwrap();
+    let started = report(&space.fixture)
+        .into_iter()
+        .find(|entry| entry["kind"] == "start")
+        .unwrap();
+    assert!(
+        started["environment"].get("GH_TOKEN").is_none()
+            && started["environment"].get("GITHUB_TOKEN").is_none(),
+        "the agent's CLI has none of the user's tokens"
+    );
+}
+
+// A pull request `submit_pr` opens after its agent was paused isn't lost: it is subscribed to, and the agent is told
+// by a notification, since its call's answer can't reach it.
+#[tokio::test]
+async fn a_pull_request_opened_after_the_agent_paused_is_subscribed_to_and_told() {
+    let space = OwnTurns::new();
+    let github = space.fixture.root.path().join("github");
+    fake_gh(
+        &github,
+        &json!({"user": "agent", "pull": {"state": "open", "merged": false, "head": {"sha": "a1"}}}),
+    );
+    let worktree = space.fixture.profile.join("agent-spaces/Delta/Devora");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+    let debi = github.join("debi");
+    let release = github.join("release");
+    std::fs::write(
+        &debi,
+        format!(
+            "#!/bin/sh\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\necho '{{\"number\": 8, \"url\": \"https://github.com/o/r/pull/8\", \"title\": \"Late\"}}'\n",
+            github.join("started").display(),
+            release.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&debi, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut running = space
+        .launch(polling_github(space.fixture.context(), &github))
+        .await;
+    running
+        .handle()
+        .send_turn(format!(
+            "devora-tool:submit_pr {}",
+            json!({"directory": "Devora", "message": "Late"})
+        ))
+        .await
+        .unwrap();
+    // `debi` runs, held until released, while the agent pauses.
+    while !github.join("started").exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    running.pause().await.unwrap();
+    std::fs::write(&release, "").unwrap();
+    let database = space
+        .fixture
+        .profile
+        .join("agent-spaces/Delta/.agent-space.db");
+    let stored = || {
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        connection
+            .query_row("SELECT count(*) FROM subscriptions", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let started = std::time::Instant::now();
+    while stored() == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the opened pull request was lost"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let queued = Space::open(&space.fixture.profile, "Delta")
+        .unwrap()
+        .queued_notifications()
+        .unwrap();
+    assert!(
+        queued
+            .iter()
+            .any(|event| event.line().contains("ended after you were paused")
+                && event
+                    .line()
+                    .contains("Opened https://github.com/o/r/pull/8 (\"Late\")")
+                && event.line().contains("Subscribed (#1)")),
+        "{queued:?}"
+    );
 }

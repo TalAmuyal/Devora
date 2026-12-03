@@ -57,6 +57,9 @@ pub(crate) enum Report {
     State(i64, State),
     /// The subscription is over, and leaves the table.
     Ended(i64),
+    /// A `submit_pr` that an earlier actor of this agent ran opened this, which the pump subscribes the agent to,
+    /// telling it by a notification, since the call's own answer can't reach it (`submit::orphaned`).
+    Opened(Submitted),
     /// A `submit_pr` call (`crate::submit`) ran: the pull request it opened, which the pump subscribes the agent to
     /// before answering the call, or why it failed.
     Submitted {
@@ -115,6 +118,7 @@ impl Sources {
     pub fn github_token(
         &self,
         repo: String,
+        stale: bool,
     ) -> impl std::future::Future<Output = Result<Option<String>, String>> + Send + 'static {
         let (access, directory, environment) = (
             self.github.clone(),
@@ -132,7 +136,8 @@ impl Sources {
             let home = environment.get("HOME").map(String::as_str);
             let secret = identity
                 .secret()
-                .read(home, access.keychain.as_ref())
+                .read_apart(home, access.keychain.clone())
+                .await
                 .map_err(|error| format!("the agent's GitHub identity's secret: {error}"))?;
             let mut fetch = Gh {
                 program: &gh,
@@ -140,14 +145,15 @@ impl Sources {
                 environment: &environment,
                 token: None,
             };
-            github_identity::acting(&identity, &repo, &mut fetch, &secret, now, false)
+            github_identity::acting(&identity, &repo, &mut fetch, &secret, now, stale)
                 .await
                 .map(|acting| Some(acting.token))
         }
     }
 
-    /// Runs a `submit_pr` call apart, reporting how it went (`Report::Submitted`). It isn't stopped with the agent:
-    /// a push cut short would leave a branch half there, so a pause lets it finish, and its report goes nowhere.
+    /// Runs a `submit_pr` call apart, reporting how it went (`Report::Submitted`). It isn't stopped with the agent,
+    /// since a push cut short would leave a branch half there: what it opens after its actor stopped is stored all the
+    /// same (`submit::orphaned`).
     pub fn submit(&self, request_id: String, call: Call, mut submission: Submission) {
         // A GitHub App's installation token can't assign the pull request to itself.
         if matches!(
@@ -157,13 +163,21 @@ impl Sources {
             submission.arguments.push("--no-assignee".into());
         }
         let (reports, environment) = (self.reports.clone(), self.environment.clone());
+        let directory = self.directory.clone();
         tokio::spawn(async move {
             let outcome = crate::submit::run(&submission, &environment).await;
-            let _ = reports.send(Report::Submitted {
+            let report = Report::Submitted {
                 request_id,
                 call,
                 outcome,
-            });
+            };
+            if let Err(mpsc::error::SendError(Report::Submitted {
+                outcome: Ok(opened),
+                ..
+            })) = reports.send(report)
+            {
+                crate::submit::orphaned(directory, opened).await;
+            }
         });
     }
 
@@ -182,6 +196,10 @@ impl Sources {
         clock: Arc<dyn Clock>,
     ) -> (Self, mpsc::UnboundedReceiver<Report>) {
         let (reports, received) = mpsc::unbounded_channel();
+        live()
+            .lock()
+            .unwrap()
+            .insert(directory.clone(), reports.clone());
         let sources = Self {
             directory,
             environment,
@@ -236,7 +254,28 @@ impl Sources {
 impl Drop for Sources {
     fn drop(&mut self) {
         self.stop_all();
+        let mut live = live().lock().unwrap();
+        if live
+            .get(&self.directory)
+            .is_some_and(|reports| reports.same_channel(&self.reports))
+        {
+            live.remove(&self.directory);
+        }
     }
+}
+
+/// The pumps of the agents running in this process, by space directory, for a `submit_pr` that outlives the actor
+/// that ran it.
+fn live() -> &'static Mutex<HashMap<PathBuf, mpsc::UnboundedSender<Report>>> {
+    static LIVE: std::sync::OnceLock<Mutex<HashMap<PathBuf, mpsc::UnboundedSender<Report>>>> =
+        std::sync::OnceLock::new();
+    LIVE.get_or_init(Default::default)
+}
+
+/// Hands what a `submit_pr` opened to the running actor of the agent in `directory`; false when none runs.
+pub(crate) fn hand_to_live(directory: &Path, opened: &Submitted) -> bool {
+    let reports = live().lock().unwrap().get(directory).cloned();
+    reports.is_some_and(|reports| reports.send(Report::Opened(opened.clone())).is_ok())
 }
 
 /// Sleeps until the wall clock reaches `at`, however long the machine sleeps meanwhile.
@@ -432,7 +471,8 @@ impl Task {
         let home = self.environment.get("HOME").map(String::as_str);
         let secret = identity
             .secret()
-            .read(home, self.github.keychain.as_ref())
+            .read_apart(home, self.github.keychain.clone())
+            .await
             .map_err(|error| Failed::from(format!("your GitHub identity's secret: {error}")))?;
         let mut stale = false;
         loop {
@@ -604,11 +644,11 @@ pub async fn check_github_identity(
     identity: &GitHubIdentity,
     repo: Option<&str>,
     environment: &BTreeMap<String, String>,
-    keychain: &dyn Keychain,
+    keychain: Arc<dyn Keychain>,
 ) -> Result<String, String> {
     let gh = real_gh(environment).ok_or("there is no `gh` on your PATH")?;
     let home = environment.get("HOME").map(String::as_str);
-    let secret = identity.secret().read(home, keychain)?;
+    let secret = identity.secret().read_apart(home, keychain).await?;
     let directory = std::env::temp_dir();
     let mut fetch = Gh {
         program: &gh,

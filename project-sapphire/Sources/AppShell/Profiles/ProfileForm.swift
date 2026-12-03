@@ -145,7 +145,7 @@ final class ProfileFormModel {
 	/// Moves the focus to the next control, or to the previous one when `backward`; from none, to the first or the last.
 	/// A locked name and a disabled submit button are skipped, as a browser skips disabled controls.
 	func cycleFocus(backward: Bool) {
-		let order = Focus.allCases.filter { control in
+		focus = FocusRing.next(after: focus, in: Focus.allCases, backward: backward) { control in
 			switch control {
 			case .name: !isNameLocked
 			case .submit: canSubmit
@@ -153,25 +153,17 @@ final class ProfileFormModel {
 			case .path, .browse: true
 			}
 		}
-		guard let current = focus, let index = order.firstIndex(of: current) else {
-			focus = backward ? order.last : order.first
-			return
-		}
-		focus = order[(index + (backward ? order.count - 1 : 1)) % order.count]
 	}
 
 	/// Enter submits from a field or the submit button, and presses the other buttons; Space presses the focused button.
 	/// Tab and Escape are the container's; typing goes to the focused field, and nothing beneath the form may see a plain key.
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
-		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
-		switch key.keyCode {
-		case KeyCode.returnKey, KeyCode.keypadEnter:
-			guard let focus else { return true }
-			press(focus == .name || focus == .path ? .submit : focus)
-		case KeyCode.space where focus.map { !$0.isTextField } ?? false:
-			press(focus!)
-		default:
-			return focus?.isTextField != true && key.isUnusedOnAPage
+		switch DialogKeys.route(key, focus: focus, inField: focus?.isTextField == true, enter: .pressFocused) {
+		case .submit: press(.submit)
+		case .press(let control): press(control)
+		case .swallow: break
+		// Escape is the container's.
+		case .cancel, .pass: return false
 		}
 		return true
 	}
@@ -264,10 +256,7 @@ struct ProfileFormView: View {
 				}
 			}
 		}
-		.onChange(of: model.focus, initial: true) { _, focus in field = focus?.isTextField == true ? focus : nil }
-		.onChange(of: field) { _, field in
-			if let field { model.focus = field }
-		}
+		.syncedFocus($model.focus, $field, toField: { $0?.isTextField == true ? $0 : nil }, toModel: { $0.map(Optional.some) })
 	}
 
 	private func label(_ text: String) -> some View {

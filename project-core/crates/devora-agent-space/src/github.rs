@@ -275,9 +275,13 @@ pub(crate) trait Fetch {
 /// What the polls of one pull request have seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Cursor {
-    /// The agent's login, whose comments aren't reported.
+    /// The login the last poll acted as, for `list` to say. (A cursor from before identities has its `me` instead,
+    /// which the agent named then and which isn't read.)
     #[serde(default)]
-    pub me: Option<String>,
+    pub acting_as: Option<String>,
+    /// The login the user's own `gh` acts as, as `gh api user` answered it: what a poll acts as without an identity.
+    #[serde(default)]
+    pub user: Option<String>,
     /// Whether a poll has gone through: the first reports nothing that came before it.
     #[serde(default)]
     pub primed: bool,
@@ -513,22 +517,26 @@ impl<F: Fetch> Poll<'_, F> {
         me: Option<&str>,
         own: &Own<'_>,
     ) -> Result<Polled, Failed> {
-        let me = match me.map(str::to_owned).or(self.seen.me.clone()) {
-            Some(me) => me,
-            None => {
+        // The identity's login, given at each poll; else the user's, asked once.
+        let me = match (me, self.seen.user.clone()) {
+            (Some(me), _) => me.to_owned(),
+            (None, Some(user)) => user,
+            (None, None) => {
                 let answer = self.answer("user", false).await?;
                 let login = (answer.status == 200)
                     .then(|| answer.body["login"].as_str().map(str::to_owned))
-                    .flatten();
-                login.ok_or(
-                    "Devora can't tell which GitHub login your `gh` acts as (`gh api user` didn't say, as for a GitHub \
-                     App), so it can't tell your own comments from others'. Unsubscribe, and subscribe again with \
-                     `me`: that login exactly as GitHub shows it."
-                        .to_owned(),
-                )?
+                    .flatten()
+                    .ok_or(
+                        "Devora can't tell which GitHub login your `gh` acts as (`gh api user` didn't say, as for a \
+                         GitHub App), so it can't tell your own comments from others'. Ask your user to set a GitHub \
+                         identity for you, or to log `gh` in as a user."
+                            .to_owned(),
+                    )?;
+                self.seen.user = Some(login.clone());
+                login
             }
         };
-        self.seen.me = Some(me.clone());
+        self.seen.acting_as = Some(me.clone());
         let path = format!("repos/{}/pulls/{}", pull.repo, pull.number);
         let latest = match self.get(&path, self.seen.pull.is_some()).await? {
             Some(body) => Pull {
@@ -1138,7 +1146,7 @@ mod tests {
             lines(&polled(&mut github, &mut cursor).await),
             ["CI passed"]
         );
-        assert_eq!(cursor.me.as_deref(), Some("agent"));
+        assert_eq!(cursor.user.as_deref(), Some("agent"));
         // A list asked `since` the newest item asks a new path once that item is new, so the first poll after it is
         // unconditional there.
         polled(&mut github, &mut cursor).await;
@@ -1454,7 +1462,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_agents_login_is_given_or_asked_of_gh_and_without_one_the_poll_says_to_give_it() {
+    async fn the_identitys_login_is_given_at_each_poll_the_users_is_asked_and_neither_lingers() {
         let mut github = GitHub::new();
         github.user = None;
         let mut cursor = Cursor::default();
@@ -1462,7 +1470,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            failed.reason.contains("subscribe again with `me`"),
+            failed.reason.contains("set a GitHub identity for you"),
             "{}",
             failed.reason
         );
@@ -1492,5 +1500,18 @@ mod tests {
         .await
         .unwrap();
         assert!(found.events.is_empty(), "{found:?}");
+        // The identity removed: the bot's login isn't kept for the user, whose `gh` still can't say.
+        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 0)
+            .await
+            .unwrap_err();
+        assert!(
+            failed.reason.contains("set a GitHub identity"),
+            "{}",
+            failed.reason
+        );
+        // A cursor from before identities kept the `me` the agent named, which no poll reads.
+        let old: Cursor =
+            serde_json::from_value(json!({"me": "named-once", "primed": true})).unwrap();
+        assert_eq!((old.user, old.acting_as), (None, None));
     }
 }

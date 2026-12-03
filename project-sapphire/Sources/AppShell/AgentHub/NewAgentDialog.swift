@@ -185,8 +185,8 @@ final class NewAgentDialogModel {
 		if !picker.repos.isEmpty { order.append(.filter) }
 		order.append(.model)
 		order += [.cancel, .create]
-		let index = order.firstIndex(of: focus) ?? 0
-		focus = order[(index + (backward ? order.count - 1 : 1)) % order.count]
+		// A disabled Create is skipped, as a browser skips disabled controls.
+		focus = FocusRing.next(after: focus, in: order, backward: backward) { $0 != .create || canCreate } ?? focus
 	}
 
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
@@ -200,19 +200,12 @@ final class NewAgentDialogModel {
 			return true
 		}
 		if focus == .filter, picker.handleListKey(key) { return true }
-		switch key.keyCode {
-		case KeyCode.escape:
-			cancel()
-		case KeyCode.returnKey, KeyCode.keypadEnter:
-			if focus == .cancel {
-				cancel()
-			} else {
-				create()
-			}
-		case KeyCode.space where !focus.isTextField:
-			if focus == .create { create() } else { cancel() }
-		default:
-			return !focus.isTextField && key.isUnusedOnAPage
+		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField, enter: .pressFocused) {
+		case .cancel: cancel()
+		case .submit: create()
+		case .press(let button): button == .create ? create() : cancel()
+		case .swallow: break
+		case .pass: return false
 		}
 		return true
 	}
@@ -284,10 +277,7 @@ struct NewAgentDialogView: View {
 			.accessibilityIdentifier(NewAgentDialogModel.layerName)
 			.padding(40)
 		}
-		.onChange(of: model.focus, initial: true) { _, focus in field = focus.isTextField ? focus : nil }
-		.onChange(of: field) { _, field in
-			if let field { model.focus = field }
-		}
+		.syncedFocus($model.focus, $field, toField: { $0.isTextField ? $0 : nil }, toModel: { $0 })
 	}
 
 	@ViewBuilder private var form: some View {

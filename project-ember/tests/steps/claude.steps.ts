@@ -12,14 +12,14 @@ import {
 
 const HOOK_LOG_TIMEOUT_MS = 20_000;
 
-async function pollForHookLog(logPath: string, timeoutMs: number): Promise<Map<string, string>> {
+async function pollForHookLog(logPath: string, key: string, timeoutMs: number): Promise<Map<string, string>> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const entries = readHookLog(logPath);
-    if (entries.size > 0) return entries;
+    if (entries.has(key)) return entries;
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error(`Hook log not written within ${timeoutMs}ms at ${logPath}`);
+  throw new Error(`${key} not in the hook log within ${timeoutMs}ms at ${logPath}`);
 }
 
 Given(
@@ -62,9 +62,7 @@ Then(
   'the hook script should have received DEVORA_PTY_ID',
   { timeout: 30_000 },
   async function (this: EmberWorld) {
-    const entries = await pollForHookLog(this.hookLogPath!, HOOK_LOG_TIMEOUT_MS);
-    const ptyId = entries.get('PTY_ID');
-    if (ptyId === undefined) throw new Error('PTY_ID not found in hook log');
+    const ptyId = (await pollForHookLog(this.hookLogPath!, 'PTY_ID', HOOK_LOG_TIMEOUT_MS)).get('PTY_ID')!;
     assert.notStrictEqual(ptyId.trim(), '', 'PTY_ID is empty');
     assert.match(ptyId, /^\d+$/, 'PTY_ID is not a number');
   },
@@ -72,10 +70,9 @@ Then(
 
 Then(
   'the hook script should have received DEVORA_IPC_PORT',
+  { timeout: 30_000 },
   async function (this: EmberWorld) {
-    const entries = readHookLog(this.hookLogPath!);
-    const ipcPort = entries.get('IPC_PORT');
-    if (ipcPort === undefined) throw new Error('IPC_PORT not found in hook log');
+    const ipcPort = (await pollForHookLog(this.hookLogPath!, 'IPC_PORT', HOOK_LOG_TIMEOUT_MS)).get('IPC_PORT')!;
     assert.notStrictEqual(ipcPort.trim(), '', 'IPC_PORT is empty');
     assert.match(ipcPort, /^\d+$/, 'IPC_PORT is not a number');
   },
@@ -150,7 +147,7 @@ When(
 
     // Wait for the PostToolUse hook to fire (confirmed by the hook log appearing) before switching back to the previous session.
     if (this.hookLogPath) {
-      await pollForHookLog(this.hookLogPath, HOOK_LOG_TIMEOUT_MS);
+      await pollForHookLog(this.hookLogPath, 'PTY_ID', HOOK_LOG_TIMEOUT_MS);
     }
 
     if (previousSessionId !== null && previousSessionId !== sessionId) {

@@ -3,9 +3,11 @@
 //!
 //! - A token (a personal access token): `gh` runs with `GH_TOKEN` set to it.
 //! - A GitHub App, by its ID and private key: Devora signs a JWT with the key, finds the App's installation for the
-//!   repository's owner, and mints an installation token, which `gh` runs with as `GH_TOKEN`. Minted tokens are kept
-//!   in memory for the process, one per App and owner (so every agent with that App shares it), and minted again
-//!   [`RENEW_BEFORE`] seconds before they expire, or once on a 401.
+//!   repository's owner (the repository validated first, since the agent names it and it goes into an API path),
+//!   and mints an installation token, which `gh` runs with as `GH_TOKEN`. Minted tokens are kept in memory for the
+//!   process, one per App and installation (so every agent with that App shares it), and minted again
+//!   [`RENEW_BEFORE`] seconds before they expire, or after GitHub refused one (a 401, from a poll or the agent's
+//!   `gh`).
 //!
 //! The secret is a file, which must be the user's and readable by no one else (as ssh wants of a key), or a keychain
 //! item (`devora_platform::credentials`). Neither it nor a token minted from it is written anywhere: not the space's
@@ -86,8 +88,23 @@ impl Secret {
                     }
                     (None, _) => path.clone(),
                 };
-                let metadata =
-                    std::fs::metadata(&path).map_err(|error| format!("{path}: {error}"))?;
+                // One handle, checked and then read, so the file checked is the file read; non-blocking, so a pipe
+                // in its place can't hold the read up.
+                use std::io::Read;
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&path)
+                    .map_err(|error| format!("{path}: {error}"))?;
+                let metadata = file
+                    .metadata()
+                    .map_err(|error| format!("{path}: {error}"))?;
+                if !metadata.is_file() {
+                    return Err(format!(
+                        "{path} isn't a file, so Devora won't use it as a secret"
+                    ));
+                }
                 // SAFETY: getuid can't fail.
                 let me = unsafe { libc::getuid() };
                 if metadata.uid() != me {
@@ -102,8 +119,9 @@ impl Secret {
                         metadata.mode() & 0o777
                     ));
                 }
-                let secret =
-                    std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
+                let mut secret = String::new();
+                file.read_to_string(&mut secret)
+                    .map_err(|error| format!("{path}: {error}"))?;
                 nonempty(secret.trim(), &path)
             }
             Secret::Keychain { service, account } => {
@@ -121,6 +139,20 @@ impl Secret {
     }
 }
 
+impl Secret {
+    /// [`Secret::read`] on a blocking thread, since it reads a file or runs `security`.
+    pub async fn read_apart(
+        &self,
+        home: Option<&str>,
+        keychain: std::sync::Arc<dyn Keychain>,
+    ) -> Result<String, String> {
+        let (secret, home) = (self.clone(), home.map(str::to_owned));
+        tokio::task::spawn_blocking(move || secret.read(home.as_deref(), keychain.as_ref()))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+}
+
 fn nonempty(secret: &str, named: &str) -> Result<String, String> {
     if secret.is_empty() {
         return Err(format!("{named} is empty"));
@@ -133,6 +165,18 @@ fn nonempty(secret: &str, named: &str) -> Result<String, String> {
 /// own pushes over HTTPS go as its identity too. Given through `GIT_CONFIG_*`, after any the user's environment gives,
 /// so no git config file holds it; the helpers configured before it for github.com are reset. Without the shims (a
 /// launch from outside the bundle) there is nothing to point at, and git is left as it is.
+/// The user's own GitHub credentials in an environment, which `gh` and other tools would act as.
+const USERS_TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
+
+/// Makes the launch `environment` of an agent with an identity act as the identity only: the user's own tokens go,
+/// and git's credentials for github.com come from the agent's `gh` (`credential_helper`).
+pub fn launch_as_identity(environment: &mut BTreeMap<String, String>) {
+    for variable in USERS_TOKENS {
+        environment.remove(variable);
+    }
+    credential_helper(environment);
+}
+
 pub fn credential_helper(environment: &mut BTreeMap<String, String>) {
     let Some(shims) = environment.get(crate::SHIMS).cloned() else {
         return;
@@ -182,8 +226,17 @@ struct Minted {
 /// The tokens minted in this process, by App and owner, and the logins of tokens, by the token's hash.
 #[derive(Default)]
 struct Cache {
-    minted: HashMap<(u64, String), Minted>,
+    /// By App and the repository owner it is installed for, which a validated `owner/name` names.
+    installations: HashMap<(u64, String), Installation>,
+    /// By App and installation.
+    minted: HashMap<(u64, u64), Minted>,
     logins: HashMap<[u8; 32], String>,
+}
+
+#[derive(Clone)]
+struct Installation {
+    id: u64,
+    slug: String,
 }
 
 fn cache() -> &'static Mutex<Cache> {
@@ -202,14 +255,30 @@ pub(crate) async fn acting(
     now: u64,
     stale: bool,
 ) -> Result<Acting, String> {
-    let owner = repo.split('/').next().unwrap_or(repo).to_owned();
     let result = match identity {
         GitHubIdentity::Token { .. } => token_login(fetch, secret, stale).await,
         GitHubIdentity::App { app_id, .. } => {
-            minted(fetch, *app_id, secret, &owner, repo, now, stale).await
+            // It goes into an API path, and the agent names it.
+            let (owner, _) = repository(repo)
+                .ok_or_else(|| format!("{repo:?} isn't a repository's owner/name"))?;
+            minted(fetch, *app_id, secret, owner, repo, now, stale).await
         }
     };
     result.map_err(|error| redacted(&error, &[secret]))
+}
+
+/// `repo`'s owner and name, when it is one: `owner/name` as GitHub allows them, and nothing else.
+pub(crate) fn repository(repo: &str) -> Option<(&str, &str)> {
+    let (owner, name) = repo.split_once('/')?;
+    let owner_ok =
+        !owner.is_empty() && owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let name_ok = !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    (owner_ok && name_ok).then_some((owner, name))
 }
 
 async fn token_login(fetch: &mut impl Fetch, token: &str, stale: bool) -> Result<Acting, String> {
@@ -248,41 +317,67 @@ async fn minted(
     now: u64,
     stale: bool,
 ) -> Result<Acting, String> {
-    let key_of = (app_id, owner.to_owned());
-    {
+    let installed_for = (app_id, owner.to_owned());
+    let known = {
         let mut cache = cache().lock().unwrap();
         if stale {
-            cache.minted.remove(&key_of);
-        }
-        if let Some(minted) = cache.minted.get(&key_of) {
-            if now + RENEW_BEFORE * 1000 < minted.expires {
-                return Ok(minted.acting.clone());
+            if let Some(installation) = cache.installations.remove(&installed_for) {
+                cache.minted.remove(&(app_id, installation.id));
             }
         }
+        cache
+            .installations
+            .get(&installed_for)
+            .cloned()
+            .and_then(|installation| {
+                let minted = cache.minted.get(&(app_id, installation.id))?;
+                (now + RENEW_BEFORE * 1000 < minted.expires).then(|| minted.acting.clone())
+            })
+    };
+    if let Some(acting) = known {
+        return Ok(acting);
     }
     let jwt = jwt(app_id, key, now / 1000)?;
     let result = async {
-        let app = fetch.as_app("GET", "app", &jwt).await?;
-        let slug = (app.status == 200)
-            .then(|| app.body["slug"].as_str().map(str::to_owned))
-            .flatten()
-            .ok_or_else(|| format!("GitHub refused the App's key: {}", refusal(&app)))?;
-        let installation = fetch
-            .as_app("GET", &format!("repos/{repo}/installation"), &jwt)
-            .await?;
-        let id = (installation.status == 200)
-            .then(|| installation.body["id"].as_u64())
-            .flatten()
-            .ok_or_else(|| {
-                format!(
-                    "the App {slug} isn't installed for {repo}: {}",
-                    refusal(&installation)
-                )
-            })?;
+        let installation = cache()
+            .lock()
+            .unwrap()
+            .installations
+            .get(&installed_for)
+            .cloned();
+        let installation = match installation {
+            Some(installation) => installation,
+            None => {
+                let app = fetch.as_app("GET", "app", &jwt).await?;
+                let slug = (app.status == 200)
+                    .then(|| app.body["slug"].as_str().map(str::to_owned))
+                    .flatten()
+                    .ok_or_else(|| format!("GitHub refused the App's key: {}", refusal(&app)))?;
+                let found = fetch
+                    .as_app("GET", &format!("repos/{repo}/installation"), &jwt)
+                    .await?;
+                let id = (found.status == 200)
+                    .then(|| found.body["id"].as_u64())
+                    .flatten()
+                    .ok_or_else(|| {
+                        format!(
+                            "the App {slug} isn't installed for {repo}: {}",
+                            refusal(&found)
+                        )
+                    })?;
+                let installation = Installation { id, slug };
+                cache()
+                    .lock()
+                    .unwrap()
+                    .installations
+                    .insert(installed_for.clone(), installation.clone());
+                installation
+            }
+        };
         let access = fetch
             .as_app(
                 "POST",
-                &format!("app/installations/{id}/access_tokens"),
+                &format!("app/installations/{}/access_tokens", installation.id),
                 &jwt,
             )
             .await?;
@@ -291,7 +386,8 @@ async fn minted(
             .flatten()
             .ok_or_else(|| {
                 format!(
-                    "GitHub didn't mint a token for {slug}: {}",
+                    "GitHub didn't mint a token for {}: {}",
+                    installation.slug,
                     refusal(&access)
                 )
             })?;
@@ -299,18 +395,26 @@ async fn minted(
             .as_str()
             .and_then(crate::subscriptions::unix_ms)
             .ok_or("GitHub's token has no expiry")?;
-        Ok::<_, String>(Minted {
-            acting: Acting {
-                token,
-                login: format!("{slug}[bot]"),
+        Ok::<_, String>((
+            installation.id,
+            Minted {
+                acting: Acting {
+                    token,
+                    login: format!("{}[bot]", installation.slug),
+                },
+                expires,
             },
-            expires,
-        })
+        ))
     }
     .await
     .map_err(|error| redacted(&error, &[&jwt]))?;
-    let acting = result.acting.clone();
-    cache().lock().unwrap().minted.insert(key_of, result);
+    let (installation, minted) = result;
+    let acting = minted.acting.clone();
+    cache()
+        .lock()
+        .unwrap()
+        .minted
+        .insert((app_id, installation), minted);
     Ok(acting)
 }
 
@@ -334,6 +438,34 @@ pub(crate) fn jwt(app_id: u64, key: &str, now: u64) -> Result<String, String> {
         .sign(payload.as_bytes())
         .to_bytes();
     Ok(format!("{payload}.{}", URL_SAFE_NO_PAD.encode(signature)))
+}
+
+/// `text` with whatever looks like a GitHub token (`ghp_…`, `ghs_…`, `github_pat_…`, …) or a JWT replaced, for what
+/// another program said, whose secrets Devora doesn't know.
+pub(crate) fn without_tokens(text: &str) -> String {
+    const PREFIXES: [&str; 7] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "eyJ"];
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.';
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((at, prefix)) = PREFIXES
+        .iter()
+        .filter_map(|prefix| rest.find(prefix).map(|at| (at, *prefix)))
+        .min()
+    {
+        let starts_word = rest[..at].chars().next_back().is_none_or(|c| !word(c));
+        let length = rest[at..]
+            .find(|c: char| !word(c))
+            .unwrap_or(rest.len() - at);
+        let long_enough = length >= prefix.len() + 16;
+        kept.push_str(&rest[..at]);
+        kept.push_str(if starts_word && long_enough {
+            "[redacted]"
+        } else {
+            &rest[at..at + length]
+        });
+        rest = &rest[at + length..];
+    }
+    kept + rest
 }
 
 /// `text` with each of `secrets` replaced, so that an error can be shown or logged.
@@ -408,6 +540,14 @@ pub(crate) mod tests {
         assert!(Secret::File("token".into())
             .read(Some(&home), &keychain)
             .is_err());
+        let fifo = directory.path().join("fifo");
+        let made = std::ffi::CString::new(fifo.display().to_string()).unwrap();
+        // SAFETY: a valid path.
+        assert_eq!(unsafe { libc::mkfifo(made.as_ptr(), 0o600) }, 0);
+        let refused = Secret::File(fifo.display().to_string())
+            .read(None, &keychain)
+            .unwrap_err();
+        assert!(refused.contains("isn't a file"), "{refused}");
 
         let item = Secret::Keychain {
             service: "devora-github".into(),
@@ -582,6 +722,30 @@ pub(crate) mod tests {
         .await
         .unwrap();
         assert_eq!(refused.token, "ghs_minted_3");
+        let asked = github.asked.len();
+        for steering in [
+            "x/../../app/installations/1?",
+            "o",
+            "o/r/extra",
+            "o/r?per_page=1",
+            "../r",
+        ] {
+            let refused = super::acting(
+                &app,
+                steering,
+                &mut github,
+                KEY,
+                at("2026-12-01T09:57:00Z"),
+                false,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                refused.contains("isn't a repository's owner/name"),
+                "{refused}"
+            );
+        }
+        assert_eq!(github.asked.len(), asked, "nothing was asked for them");
         let elsewhere = super::acting(
             &app,
             "p/q",
@@ -652,6 +816,18 @@ pub(crate) mod tests {
         assert_eq!(
             environment["GIT_CONFIG_KEY_3"],
             "credential.https://github.com.useHttpPath"
+        );
+    }
+
+    #[test]
+    fn what_looks_like_a_token_or_a_jwt_is_redacted_and_ordinary_words_are_not() {
+        assert_eq!(
+            without_tokens("push failed: https://x-access-token:ghs_abcdefghijklmnop1234@github.com/o/r and eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiI0MiJ9.c2lnbmF0dXJlc2ln"),
+            "push failed: https://x-access-token:[redacted]@github.com/o/r and [redacted]"
+        );
+        assert_eq!(
+            without_tokens("ghp_ is a prefix; myghp_abcdefghijklmnopqrst"),
+            "ghp_ is a prefix; myghp_abcdefghijklmnopqrst"
         );
     }
 

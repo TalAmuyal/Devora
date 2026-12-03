@@ -72,24 +72,17 @@ final class CloneRepoDialogModel {
 
 	func cycleFocus(backward: Bool) {
 		guard operation == nil else { return }
-		let order = Focus.allCases
-		let index = order.firstIndex(of: focus) ?? 0
-		focus = order[(index + (backward ? order.count - 1 : 1)) % order.count]
+		focus = FocusRing.next(after: focus, in: Focus.allCases, backward: backward) ?? focus
 	}
 
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		if let operation { return operation.handleKey(key) }
-		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
-		switch key.keyCode {
-		case KeyCode.escape:
-			close()
-		case KeyCode.returnKey, KeyCode.keypadEnter:
-			submit()
-		case KeyCode.space where focus != .url:
-			focus == .clone ? submit() : close()
-		default:
-			// Typing goes to the field, and nothing beneath the dialog may see a key.
-			return focus != .url && key.isUnusedOnAPage
+		switch DialogKeys.route(key, focus: focus, inField: focus == .url, enter: .submit) {
+		case .cancel: close()
+		case .submit: submit()
+		case .press(let button): button == .clone ? submit() : close()
+		case .swallow: break
+		case .pass: return false
 		}
 		return true
 	}
@@ -107,10 +100,7 @@ struct CloneRepoDialogView: View {
 				form
 			}
 		}
-		.onChange(of: model.focus, initial: true) { _, focus in isURLFocused = focus == .url }
-		.onChange(of: isURLFocused) { _, focused in
-			if focused { model.focus = .url }
-		}
+		.syncedFocus($model.focus, $isURLFocused, toField: { $0 == .url }, toModel: { $0 ? .url : nil })
 	}
 
 	@ViewBuilder private var form: some View {

@@ -250,7 +250,7 @@ impl Subscription {
                 self.state
                     .github
                     .as_ref()
-                    .and_then(|cursor| cursor.me.as_deref())
+                    .and_then(|cursor| cursor.acting_as.as_deref())
                     .unwrap_or("the login `gh` uses")
             ),
         };

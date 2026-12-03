@@ -4,7 +4,8 @@ import Foundation
 /// buttons come on screen, clicks on them are dropped, as browsers do for their permission prompts. A card can land
 /// under the pointer as it's clicked, when its row is inserted or scrolled into view.
 ///
-/// The keys that answer (⌘Y, ⌘N, ⌘⇧Y) are deliberate and don't come through here.
+/// The keys that answer (⌘Y, ⌘N, ⌘⇧Y) are deliberate and don't come through here. A card on screen for a while that
+/// something pushes under the pointer isn't guarded.
 @MainActor
 final class PermissionClickGuard {
 	/// How long a card's buttons ignore clicks after they come on screen.

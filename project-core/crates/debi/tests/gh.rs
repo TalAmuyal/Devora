@@ -94,6 +94,7 @@ impl Agent {
              echo \"token: ${GH_TOKEN:-none}\"\n\
              if [ \"$1 $2\" = \"pr comment\" ]; then echo https://github.com/o/r/pull/7#issuecomment-123; fi\n\
              if [ \"$1\" = stdin ]; then echo \"stdin: $(cat)\"; fi\n\
+             if [ -n \"$FAKE_401\" ]; then echo 'gh: Bad credentials (HTTP 401)' >&2; fi\n\
              exit ${FAKE_EXIT:-0}\n",
         )
         .unwrap();
@@ -201,6 +202,41 @@ fn an_agents_gh_is_the_real_one_as_its_identity_with_arguments_stdin_and_exit_co
         text(&unreachable.stderr).contains("can't reach Devora"),
         "{}",
         text(&unreachable.stderr)
+    );
+}
+
+// With an identity, `gh` won't print its token, and a token GitHub refuses is reported so the next is minted afresh;
+// as the user, `gh auth token` is the user's own business.
+#[test]
+fn an_identitys_token_is_never_printed_and_one_github_refuses_is_reported() {
+    let app = App::start();
+    let agent = Agent::new();
+    let environment = agent.environment(app.port, "right");
+    for line in ["gh auth token", "gh auth status --show-token"] {
+        let refused = agent.run(&environment, line, "");
+        assert_eq!(refused.status.code(), Some(1), "{line}");
+        assert_eq!(text(&refused.stdout), "", "{line}: the real gh doesn't run");
+        assert!(
+            text(&refused.stderr).contains("so it is refused"),
+            "{}",
+            text(&refused.stderr)
+        );
+    }
+    let as_user = agent.run(&agent.environment(app.port, "user"), "gh auth token", "");
+    assert!(as_user.status.success());
+    let mut refusing = environment.clone();
+    refusing.insert("FAKE_401".into(), "1".into());
+    refusing.insert("FAKE_EXIT".into(), "1".into());
+    let ran = agent.run(&refusing, "gh pr view 7 -R o/r", "");
+    assert_eq!(ran.status.code(), Some(1));
+    assert!(
+        text(&ran.stderr).contains("HTTP 401"),
+        "gh's own stderr passes through"
+    );
+    let asked = app.asked.lock().unwrap();
+    assert_eq!(
+        asked.last().unwrap(),
+        &serde_json::json!({"ask": "refused", "key": "right", "repo": "o/r"})
     );
 }
 

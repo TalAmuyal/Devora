@@ -265,7 +265,13 @@ impl Transcript {
     }
 
     /// Devora is interrupting the running turn itself: the error result that ends it is a stop ("Turn stopped", with
-    /// `stopped` in its detail), not a failure. Recording an interruption's intention does this too.
+    /// `stopped` in its detail), so a UI shows it as the session's note. Recording an interruption's intention (the
+    /// user's Stop) does this too; the agent space also asks for it on a pause cutting a stopped subagent's
+    /// notification turn short, and before any pause of the session (the host's `SpaceHandle::pause`, the actor's own
+    /// when its consumer goes away, and its stop after a failure). The next result spends it and a session's end (or a
+    /// new session) drops it, so it never marks a later session's error. It rests on what Devora did, not on the CLI's
+    /// reason strings (`error_during_execution`, `terminal_reason: "aborted_streaming"`; the fixtures'
+    /// `claude-2.1.312/interrupt.jsonl`).
     pub fn expect_stop(&mut self) {
         self.stop_requested = true;
     }

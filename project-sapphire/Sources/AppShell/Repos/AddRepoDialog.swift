@@ -75,25 +75,19 @@ final class AddRepoDialogModel {
 
 	func cycleFocus(backward: Bool) {
 		guard operation == nil else { return }
-		let order = Focus.allCases
-		let index = order.firstIndex(of: focus) ?? 0
-		focus = order[(index + (backward ? order.count - 1 : 1)) % order.count]
+		focus = FocusRing.next(after: focus, in: Focus.allCases, backward: backward) ?? focus
 	}
 
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		if let operation { return operation.handleKey(key) }
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
 		if focus == .filter, picker.handleListKey(key) { return true }
-		switch key.keyCode {
-		case KeyCode.escape:
-			close()
-		case KeyCode.returnKey, KeyCode.keypadEnter:
-			submit()
-		case KeyCode.space where !focus.isTextField:
-			focus == .add ? submit() : close()
-		default:
-			// Typing goes to the focused field, and nothing beneath the dialog may see a key.
-			return !focus.isTextField && key.isUnusedOnAPage
+		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField, enter: .submit) {
+		case .cancel: close()
+		case .submit: submit()
+		case .press(let button): button == .add ? submit() : close()
+		case .swallow: break
+		case .pass: return false
 		}
 		return true
 	}
@@ -111,10 +105,7 @@ struct AddRepoDialogView: View {
 				form
 			}
 		}
-		.onChange(of: model.focus, initial: true) { _, focus in field = focus.isTextField ? focus : nil }
-		.onChange(of: field) { _, field in
-			if let field { model.focus = field }
-		}
+		.syncedFocus($model.focus, $field, toField: { $0.isTextField ? $0 : nil }, toModel: { $0 })
 	}
 
 	@ViewBuilder private var form: some View {

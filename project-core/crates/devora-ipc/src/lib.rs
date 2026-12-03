@@ -33,6 +33,8 @@ pub struct PreviewOpen {
 pub enum AgentGitHub {
     /// The token its `gh` runs with for `repo` (`owner/name`); none when the agent acts as the user.
     Token { key: String, repo: String },
+    /// GitHub refused the token its `gh` ran with for `repo` (a 401), so the next is minted afresh.
+    Refused { key: String, repo: String },
     /// What its `gh` posted on `repo`: the item's ID where `gh`'s answer gave one, else its text.
     Posted {
         key: String,
@@ -47,6 +49,10 @@ impl std::fmt::Debug for AgentGitHub {
         match self {
             AgentGitHub::Token { repo, .. } => f
                 .debug_struct("Token")
+                .field("repo", repo)
+                .finish_non_exhaustive(),
+            AgentGitHub::Refused { repo, .. } => f
+                .debug_struct("Refused")
                 .field("repo", repo)
                 .finish_non_exhaustive(),
             AgentGitHub::Posted { repo, id, .. } => f
@@ -203,11 +209,14 @@ async fn handle(
     }
 }
 
+/// The largest request body the server reads: any local process can reach it.
+const BODY_LIMIT: usize = 1024 * 1024;
+
 async fn parse_json_body<T: serde::de::DeserializeOwned>(body: Incoming) -> Result<T, String> {
-    let bytes = body
+    let bytes = http_body_util::Limited::new(body, BODY_LIMIT)
         .collect()
         .await
-        .map_err(|_| "failed to read body".to_string())?
+        .map_err(|_| format!("failed to read body (at most {BODY_LIMIT} bytes)"))?
         .to_bytes();
     serde_json::from_slice(&bytes).map_err(|e| format!("invalid json: {e}"))
 }
@@ -326,6 +335,17 @@ mod tests {
             (status, body.as_str()),
             (500, r#"{"error":"failed to emit event"}"#)
         );
+    }
+
+    #[test]
+    fn a_body_past_the_limit_is_refused_before_any_handler() {
+        let (server, opened) = server(Ok(()));
+        let huge = format!(
+            r#"{{"ptyId":1,"path":"{}","stack":false}}"#,
+            "x".repeat(BODY_LIMIT)
+        );
+        assert_eq!(send(&server, "POST", "/preview/open", &huge).0, 400);
+        assert!(opened.lock().unwrap().is_empty());
     }
 
     #[test]

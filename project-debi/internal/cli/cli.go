@@ -207,6 +207,7 @@ Flags:
       --auto-merge       Enable auto-merge for this PR (overrides config)
   -o, --open-browser     Open PR in browser after creation
       --skip-tracker     Skip tracker task creation even if configured
+      --no-assignee      Don't assign the PR to its author (a GitHub App can't assign itself)
       --json             Output result as JSON
   -v, --verbose          Show live git/gh subprocess output
   -q, --quiet            Print only the final PR URL

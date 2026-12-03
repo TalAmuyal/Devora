@@ -4,7 +4,7 @@ The native macOS build (ADR-006, ADR-010): SwiftUI and AppKit over the shared Ru
 The app is one window: the active tab's terminal (libghostty) over a tab bar, under the window's surfaces: the Agent Hub (`Ctrl+S`), the Workspace Hub (`Ctrl+S` again) and the others.
 It reopens the tabs it had when it last quit, crashed or was killed, without the Workspace Hub; with no tabs to reopen, it opens on the Workspace Hub, as Ember always does.
 `+` opens a shell tab, and the Workspace Hub opens a workspace in a new tab, or creates a task in one.
-Keys go through one key router, which borrows ADR-003's routing model from Ember (`Sources/Layers/CLAUDE.md`); surfaces use native controls where macOS has them (ADR-010): `Ctrl+S` opens the Agent Hub, and inside either hub switches to the other, `Ctrl+←/→` switch tabs, `Ctrl+Shift+←/→` move the active tab, `Ctrl+Shift+S` opens a shell, and `Ctrl+1/2/3`, `Ctrl+=` and `Ctrl+Shift+=`/`-` set the terminals' font size; every other key reaches the terminal.
+Keys go through one key router, which borrows ADR-003's routing model from Ember (`Sources/Layers/CLAUDE.md`); surfaces use native controls where macOS has them (ADR-010). A few `Ctrl` chords are app-wide shortcuts (hubs, tabs, a new shell, font size); every other key reaches the terminal.
 `F1` opens the User Guide above any window surface; it renders Markdown in the shared, local-only web renderer and closes with `q` or Escape.
 Double-tapping Shift opens the searchable Command Palette when no window surface is open; it offers workspace, session, profile and settings actions, including repurposing an idle workspace.
 Closing the window quits the app.
@@ -19,7 +19,7 @@ Each subsystem's current behavior is in a `CLAUDE.md` at its own root, which loa
 - `Sources/Layers/`: the layer system.
 - `Sources/TerminalKit/`: libghostty's app, its config and the terminals' colors.
 - `Packages/TranscriptKit/`: the native agent transcript.
-- `acceptance/`: the acceptance harness and the test bridge's routes.
+- `acceptance/`: the acceptance harness and the test bridge.
 - `UITests/`: the XCUITests and their input rules.
 - `Tests/`: the unit tests' own rules.
 
@@ -27,51 +27,41 @@ Each subsystem's current behavior is in a `CLAUDE.md` at its own root, which loa
 
 Sapphire follows Ember's error reporting (ADR-002).
 
-- The log is `/tmp/devora-sapphire-<YYYYMMDD-HHMMSS>.log`, `[timestamp] [LEVEL] message` lines, opened at launch through `AppLog.openSession()` (`devora-ffi`, over `devora-app`), which prints its path to stderr and writes every Rust panic to it as a `[CRASH]` line.
-	The core writes its own warnings to it (a terminal setting that couldn't be read); the store's `logWarning` and libghostty's config diagnostics (`TerminalRuntime.logWarning`) go there too.
-- `Store.showError` is THE way to surface an error: it records it for the tests (`scrapeErrors`), writes it to the log, and shows it on a banner.
-	Banners stack at the top of the window above everything else, the layer stacks and the startup problem included (`ErrorBannerStack`); an identical message counts on its banner (×N) while it is up, and × dismisses it (`Command.dismissError`).
-- A failing core call shows `<call> failed: <error>`, by the core call's Rust name (`list_workspaces failed: …`), as Ember's `invoke` does; the store's `call` wraps every one.
-	Nothing opts out to log-only yet, as Ember's `invokeLogOnly` does for its frequent calls.
-- An error the core reports (`AppLog::report_error`, e.g. a corrupt `task.json` while listing workspaces) is already in the log, so it only gets its banner.
-	It reaches the store through `AppLog.errors()`, a subscription pulled in batches like the state's events (ADR-010's facade rules), not a callback; one stream per log, so errors reported before the store pulls wait for it.
-- A Swift error has no uncaught path: every core call is wrapped, and the store's event pulls show their own failure.
+- The log is `/tmp/devora-sapphire-<YYYYMMDD-HHMMSS>.log`, `[timestamp] [LEVEL] message` lines, opened at launch (`AppLog.openSession()`), with every Rust panic in it as a `[CRASH]` line.
+	The core writes its own warnings to it; the store's `logWarning` and libghostty's config diagnostics (`TerminalRuntime.logWarning`) go there too.
+- `Store.showError` is THE way to surface an error: it records it for the tests (`scrapeErrors`), writes it to the log, and shows it on a banner (`ErrorBannerStack`, above everything else, the startup problem included).
+	The store's `call` wraps core calls, so a failing one shows `<call> failed: <error>`; the few that don't banner (a preview reads its error into its pane, settings that degrade quietly) handle their failure themselves.
+- An error the core reports (`AppLog::report_error`, e.g. a corrupt `task.json` while listing workspaces) is already in the log, so it only gets its banner, pulled from `AppLog.errors()` in batches like the state's events.
+- A Swift error has no uncaught path: core calls are wrapped or handled, and the store's event pulls show their own failure.
 
 ## Layout
 
 - `Sources/CoreBindings`: the Swift bindings for `devora-ffi`, generated by `mise run core` (gitignored).
 - `Sources/Store`: the one `@MainActor @Observable` store; views dispatch `Command`s to it, and only it calls `DevoraCore`.
 - `Sources/TerminalKit`: the terminal, over Ghostty's internal embedding API; the only module that imports `GhosttyKit`, with `TerminalPane` as its view entry point, `TerminalSession` as its model and `TerminalLaunch` as what it runs.
-- `Sources/Layers`: the layer system (ADR-003's routing model; ADR-010 decides which surfaces are layers): the stacks, the key router and the presets, with no surface or domain knowledge; its `CLAUDE.md` is the current reference.
-- `Packages/TranscriptKit`: a local package of its own, so that it builds and tests without the core's and Ghostty's binaries (`mise run test-transcript`), which SwiftPM checks for every target of a package:
-	- `Sources/TranscriptKit`: the native agent transcript (ADR-014), with `TranscriptView` as its view entry point; it knows no store, no app shell and no core, only its own value types (`TranscriptModel.swift`), which AppShell maps the core's into (`TranscriptAdapter.swift`).
-	- `Sources/WebRendering`: the bundled web renderer's local scheme (`RendererSchemeHandler`), shared by the web views and the transcript's diagram drawer.
-	- `Tests/TranscriptKitTests`: the transcript in an offscreen window (following the bottom, keeping the reader's place, row heights, the wheel), its Markdown, Mermaid drawing, permission cards and theme; `mise run test-unit` runs them too.
+- `Sources/Layers`: the layer system (ADR-003's routing model; ADR-010 decides which surfaces are layers): the stacks, the key router and the presets, with no surface or domain knowledge.
+- `Packages/TranscriptKit`: a local package of its own, so that it builds and tests without the core's and Ghostty's binaries, which SwiftPM checks for every target of a package (`mise run test-transcript`; `test-unit` runs it too): the native agent transcript (ADR-014), which knows no store, app shell or core, only its own value types, and `WebRendering`, the bundled web renderer's local scheme, shared by the web views and the transcript's diagram drawer.
 - `Sources/AppShell`: the views, the tab bar, the terminals, the app-wide shortcuts, the layer stacks' wiring and the display-link fold.
 - `App/`: the thin app target; `project.yml` is its XcodeGen spec (the `.xcodeproj` is gitignored).
-- `Tests/StoreTests`: the store and the event fold against the real core, over a fixture config, task creation, Add Repo and Clone Repo over real git repos, and the creation progress's fold.
-- `Tests/TerminalKitTests`: the command line libghostty runs.
-- `Tests/LayersTests`: the routing and focus rules, on stand-in layers.
-- `Packages/TestSupport`: what the test targets of both packages share, how they wait for asynchronous work (`eventually`; see Waiting in tests).
-- `Tests/AppShellTests`: which key-downs are app-wide shortcuts, the Workspace Hub's list, cursor, scrolling and keys, the Remove Task decision, the confirmation dialog's keys, the repo picker the New Task, New Agent and Add Repo dialogs share and how each dialog's keys reach it, the New Task dialog's keys, the repo dialogs' forms, keys and clone hint, the profile form's validation and keys, and the Settings Hub's commit rules, inherited hints and list keys.
-- `acceptance/`: the acceptance scenarios' Cucumber.js harness (steps, hooks, the bridge client) and Sapphire-only features; `../acceptance/features/` holds those shared with Ember.
+- `Tests/StoreTests` (the store and the event fold against the real core, over a fixture config and real git repos), `Tests/AppShellTests` (the shell's decisions that need no window: shortcuts, hub and dialog keys, forms and their validation), `Tests/LayersTests` (routing and focus, on stand-in layers) and `Tests/TerminalKitTests` (the command line libghostty runs).
+- `Packages/TestSupport`: what the test targets of both packages share, `eventually` among it.
+- `acceptance/`: the acceptance scenarios' Cucumber.js harness and Sapphire-only features; `../acceptance/features/` holds those shared with Ember.
 - `UITests/`: the XCUITests, a UI-test target in `App/project.yml`.
 - `scripts/build-core.sh`: `devora-ffi` → static library → bindings → `build/DevoraCoreFFI.xcframework`.
 - `build/` and `vendor/` (gitignored): the xcframeworks, DerivedData, and the Ghostty checkout.
 
 ## Commands
 
-- `mise run bundle` (or root `sapphire-bundle`) builds the signed distribution with the shared tool/plugin/resource manifest into `build/bundle/Devora Sapphire.app`. Root `sapphire-install --path <directory> --suffix <name>` installs it; the suffix changes the visible name and core state directory. Plain `build` remains the development app, without the distribution resources. Health retains the core's PATH fallback and the guide retains its checkout fallback there.
-- `mise run test-bundle` packages the existing `build`/`test-tools` outputs, runs shared `@bundled-tools` acceptance against that signed app, then smoke-tests the distribution through the existing acceptance launcher and bridge: signatures, core launch PATH prefixes, real shell tool resolution, suffix state/name and F1 loading a uniquely marked bundled guide in an isolated copy. It uses a temporary HOME and does not touch developer state. It is the last stage of `mise run test` (also CI), packaging with `--prebuilt` to reuse its app and Debi test-tools. Login shells' `path_helper` may put system directories first, which is accepted (#277); the smoke checks core launch-spec prefixes and actual command resolution without asserting login-shell PATH order. `GET /test/guide` observes the open guide's DOM text/error.
-- From the repository root, `mise run lint` checks handwritten Swift for tab indentation (including new, nonignored files) as well as Rust formatting and clippy. Generated bindings and ignored build/vendor files are excluded.
-
 - `mise run build`: the core, the bindings, the Xcode project and `build/DerivedData/Build/Products/Release/Devora Sapphire.app`; it builds GhosttyKit first if `build/GhosttyKit.xcframework` is missing.
-	The development app's bundle id is `dev.devora.sapphire.dev`, so the XCUITests, which quit every running instance of their target's bundle id, never quit an installed Sapphire (`dev.devora.sapphire`, stamped by `populate-app-resources.sh` and checked by `test-bundle`'s smoke).
+	The development app's bundle id is `dev.devora.sapphire.dev`, so the XCUITests, which quit every running instance of their target's bundle id, never quit an installed Sapphire.
 - `mise run run`: launches the app through LaunchServices (`open -n`); arguments are `--flag value` pairs, since a bare argument makes AppKit open no window.
 	`--open-workspace <path>` opens a workspace of the selected profile in a new tab; `--surface workspace-hub` opens the Workspace Hub.
 	`--snapshot <out.png>` types a command into the first shell tab, if there is one, captures the window to `<out.png>` and the active tab's text to `<out.png>.txt`, then quits.
-- `mise run test`: every test, in order: `test-unit` (`swift test`, the store against the real core), `test-agent-cli` (the pinned Claude CLI against the offline backend), `test-hang-watchdog` (the acceptance runs' hang watchdog, on real hangs, and what the harness does with a launch that fails, without the app), `test-acceptance` (the scenarios over the test bridge), `test-ui` (the XCUITests), then `test-bundle` (package and smoke). Acceptance/UI build the app first; packaging reuses it. `test-acceptance` excludes `@bundled-tools`: those scenarios run in `test-bundle`, after packaging once. Git shortcuts and `@real-health` use the bundle binary through the same launcher/bridge, isolated HOME/config/state and the core-built PATH; no dev shim path is injected. Only `@real-health` omits the health report fixture, so it executes the bundled Rust Debi and its real Go health fallback. Ember's normal e2e suite includes `@bundled-tools` unchanged; see `../acceptance/CLAUDE.md` before tagging shared scenarios.
-- `mise run test-agent-cli` runs the ignored-by-default Rust agent integration target with this project's Node environment and npm dependencies. `scripts/test-agent-cli.ts` reads the exact Claude CLI version in `.github/workflows/ci.yml`, provisions it with mise Node/npm into the versioned `build/agent-cli/` cache, and passes its absolute path through `DEVORA_TEST_CLAUDE_PROGRAM`. It uses isolated test homes/workspaces and Ember's fake backend, and exercises inline prompt/configuration and compaction contracts. It is a required stage of the standard test command, including the existing Sapphire CI job. Ordinary shared `cargo test` stays CLI-independent.
+- `mise run bundle` (or root `sapphire-bundle`) builds the signed distribution, with the shared tools, plugins and resources, into `build/bundle/Devora Sapphire.app`; root `sapphire-install --path <directory> --suffix <name>` installs it, the suffix changing its visible name and its state directory. Plain `build` is the development app, without the distribution resources.
+- `mise run test`: every test, in order: `test-unit` (`swift test`, the store against the real core, then the transcript's), `test-agent-cli`, `test-hang-watchdog` (the acceptance runs' hang watchdog, on real hangs, and what the harness does with a launch that fails, without the app), `test-acceptance` (the scenarios over the test bridge), `test-ui` (the XCUITests), then `test-bundle`. CI runs it.
+	`test-acceptance` excludes `@bundled-tools`, which `test-bundle` runs against the signed distribution (packaged with `--prebuilt`, reusing the built app and test tools) before smoke-testing it in a temporary HOME (`scripts/bundle-smoke.ts`). Ember's normal suite runs `@bundled-tools` unchanged; see `../acceptance/CLAUDE.md` before tagging a shared scenario.
+- `mise run test-agent-cli` runs the core's ignored-by-default `session_cli` tests against the real Claude CLI at CI's pinned version (`../scripts/ci/tools/package.json`), installed into `build/agent-cli/<version>/` and passed as `DEVORA_TEST_CLAUDE_PROGRAM` (`scripts/test-agent-cli.ts`). Plain `cargo test` stays CLI-independent.
+- From the repository root, `mise run lint` checks handwritten Swift for tab indentation, alongside shellcheck and Rust formatting and clippy.
 - `mise run core`, `mise run generate`, `mise run ghostty-fetch`, `mise run ghostty-build`: the build's steps.
 	`ghostty-build` needs Xcode's Metal Toolchain and gettext's `msgfmt` (`mise run ghostty-prereqs` installs whichever is missing; it is meant for CI, since it installs system-wide, so ask before running it on a developer's Mac); set `GHOSTTY_CLONE_SOURCE` to clone Ghostty from a local copy instead of GitHub.
 - `mise run ghostty-cache-key`: the key CI caches `build/GhosttyKit.xcframework` under (the `sapphire` job in `.github/workflows/ci.yml`).
@@ -88,16 +78,13 @@ Real input (key events, focus, the IME, libghostty's key path) is what the bridg
 
 A test that waits decides on what it waits for, never on the clock: the unit tests share the one main actor with every other suite running at once, so on a busy machine (a CI runner) a suite can wait seconds for a turn, and a deadline in time expires with the work still queued behind it.
 
-- Await the event when there is one: an observer's callback, a continuation, an async result. `MermaidRendererTests`' `Announced` turns the renderer's `observe` into awaitable "done" states, and their `Gate` holds a fake's work open until the test releases it.
-- Otherwise use `eventually` (`Packages/TestSupport`, shared by the test targets; one overload takes an async condition): its budget is a number of looks, 10 ms apart while the main actor is free, so a busy machine only makes the looks come later.
+- Await the event when there is one: an observer's callback, a continuation, an async result (as `MermaidRendererTests`' `Announced` and `Gate` do).
+- Otherwise use `eventually` (`Packages/TestSupport`), whose budget is a number of looks, not a time.
 - Never `Task.sleep` to let work happen, nor to show that something doesn't: assert the synchronous state that would show it (nothing asked for, nothing queued), or wait for a later event that would have come after it.
 - Code under test that times out takes its wait as a parameter (`MermaidRenderer`'s `sleep`), so a test fires the timeout when it says (`TimeoutClock`), and other tests never time out on their own.
 - A suite that waits has a `.timeLimit`, which is what catches a real hang.
 - Load reproduces CI's contention: `taskpolicy -c background swift test --filter AppShellTests` runs on the efficiency cores only, where a wall-clock wait fails within a run or two.
 - A PR that adds or changes an XCUITest, or an acceptance scenario or step, runs those tests 10 times under load first, and its description reports the tally ("10 of 10 passed under load"), or says why it couldn't: flakes are cheapest to catch when they're written.
-	`mise run stress-ui --only <Class or Class/test>` runs XCUITests with `-test-iterations` (no retries, so every failing iteration counts). testmanagerd launches their runner and the app, beyond `taskpolicy`'s reach, so it keeps every core busy for as long as they run: it loads the whole machine, other agents' work on it included.
-	`mise run stress-acceptance --name <regex>` runs the matching scenarios under `taskpolicy -c background`, which reaches the app since the harness spawns it (`../acceptance/stress.sh`).
-	Both default to 10 runs (`--times`) and fail when nothing matches. For a changed shared step, run the scenarios that use it, up to its feature file, not the whole suite.
-- Runs that launch an app or drive the real pointer and keyboard (`test-ui`, `stress-ui`, `test-acceptance`, `stress-acceptance`, and `test-bundle`'s scenarios and smoke) take a host-wide lock through `../scripts/with-ui-lock.sh`, since agents share one Mac and two such runs at once break each other.
-	A run that finds it held says what holds it (worktree, command, since when) and waits; it never fails for it, and the holder's exit, kill -9 included, frees it at once.
-	The lock is `/tmp/devora-ui-tests.lock`, which assumes every agent runs as the same macOS user (if not, it would need to be group-writable). Unit tests, Rust and lint don't take it, and in CI it's always free.
+	`mise run stress-ui --only <Class or Class/test>` keeps every core busy while it runs the XCUITests (it loads the whole machine, other agents' work on it included); `mise run stress-acceptance --name <regex>` runs the matching scenarios on the efficiency cores.
+	Both default to 10 runs (`--times`), with no retries, and fail when nothing matches. For a changed shared step, run the scenarios that use it, up to its feature file, not the whole suite.
+- Runs that launch an app or drive the real pointer and keyboard (`test-ui`, `stress-ui`, `test-acceptance`, `stress-acceptance` and `test-bundle`) take a host-wide lock through `../scripts/with-ui-lock.sh`, since agents share one Mac and two such runs at once break each other; a run that finds it held says what holds it and waits, never failing for it. Unit tests, Rust and lint don't take it, and in CI it's always free.

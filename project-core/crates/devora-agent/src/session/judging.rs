@@ -2,7 +2,9 @@ use judgess::{Request, Verdict};
 use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-/// A caught panic is an abstention, preserving the CLI's normal permission flow.
+/// A caught panic is an abstention, preserving the CLI's normal permission flow. The CLI reads the answer strictly: a
+/// `permissionDecisionReason` that is null counts as no answer at all (which only the pinned CLI shows), so a reason is
+/// always a string or absent.
 pub(super) fn judge(input: &Value) -> (Verdict, Value) {
     evaluate(input, judgess::decide)
 }

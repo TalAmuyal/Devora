@@ -47,7 +47,8 @@ impl Submission {
             .canonicalize()
             .map_err(|error| format!("`directory` {given}: {error}"))?;
         let space = space.canonicalize().map_err(|error| error.to_string())?;
-        if !directory.starts_with(&space) || !directory.join(".git").exists() {
+        // A worktree of the space's is one of its directories, with a `.git` file pointing to its repository.
+        if directory.parent() != Some(space.as_path()) || !directory.join(".git").is_file() {
             return Err(format!(
                 "`directory` {given} isn't a worktree in your space ({})",
                 space.display()
@@ -86,6 +87,8 @@ pub(crate) struct Submitted {
     pub pull: PullRequest,
     pub url: String,
     pub title: String,
+    /// What debi said besides (that it couldn't enable auto-merge, say), redacted.
+    pub warnings: String,
 }
 
 /// Runs `debi pr submit` for `submission` with the agent's launch `environment`.
@@ -109,12 +112,13 @@ pub(crate) async fn run(
         .await
         .map_err(|_| "`debi pr submit` took more than ten minutes, and was stopped".to_owned())?
         .map_err(|error| format!("`debi` couldn't be run: {error}"))?;
+    // What debi said may carry a token, from a push's URL or `gh`.
+    let said =
+        crate::github_identity::without_tokens(String::from_utf8_lossy(&output.stderr).trim());
     if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
         return Err(format!(
-            "`debi pr submit` failed ({}): {}",
-            output.status,
-            said.trim()
+            "`debi pr submit` failed ({}): {said}",
+            output.status
         ));
     }
     let answer: Value = serde_json::from_slice(&output.stdout)
@@ -130,7 +134,107 @@ pub(crate) async fn run(
         pull,
         url,
         title: answer["title"].as_str().unwrap_or_default().to_owned(),
+        warnings: said,
     })
+}
+
+/// Subscribes the agent `agent`, whose database is `db`, to the pull request its `submit_pr` opened, and says so; the
+/// answer names the pull request whatever happens, since it exists. The subscription, when one was made, is for its
+/// holder to start.
+pub(crate) fn subscribe_to(
+    db: &mut crate::db::Db,
+    agent: &str,
+    opened: &Submitted,
+) -> (
+    Result<String, String>,
+    Option<crate::subscriptions::Subscription>,
+) {
+    let mut said = format!("Opened {} (\"{}\").", opened.url, opened.title);
+    if !opened.warnings.is_empty() {
+        said.push_str(&format!(" `debi` said: {}", opened.warnings));
+    }
+    let subscriptions = match db.subscriptions() {
+        Ok(subscriptions) => subscriptions,
+        Err(error) => {
+            return (
+                Err(format!("{said} It couldn't be subscribed to: {error}")),
+                None,
+            )
+        }
+    };
+    if subscriptions.len() >= crate::subscriptions::LIMIT {
+        return (
+            Ok(format!(
+                "{said} You have {} subscriptions, the most Devora keeps for one agent, so it isn't subscribed to; end \
+                 one and `subscribe` to it.",
+                crate::subscriptions::LIMIT
+            )),
+            None,
+        );
+    }
+    let asked = crate::subscriptions::Asked {
+        subject: format!("PR #{}", opened.pull.number),
+        source: crate::subscriptions::Source::PullRequest {
+            pull: opened.pull.clone(),
+        },
+        once: false,
+    };
+    match db.add_subscription(&asked) {
+        Ok(subscription) => {
+            let confirmed = asked.confirmed(subscription.id, agent);
+            (Ok(format!("{said} {confirmed}")), Some(subscription))
+        }
+        Err(error) => (
+            Err(format!("{said} It couldn't be subscribed to: {error}")),
+            None,
+        ),
+    }
+}
+
+/// How long the end of a `submit_pr` whose agent stopped meanwhile keeps trying to reach the agent's space, while
+/// another holder (a launch under way) has it.
+const ORPHAN_WAIT: Duration = Duration::from_secs(120);
+
+/// Stores what a `submit_pr` opened after the actor that ran it stopped, so the pull request isn't lost: through the
+/// agent's running actor if it runs again (`sources::live`), else in its space, with a notification telling the agent,
+/// since the call's own answer can't reach it.
+pub(crate) async fn orphaned(directory: PathBuf, opened: Submitted) {
+    let started = std::time::Instant::now();
+    let (Some(name), Some(profile)) = (
+        directory
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+        directory
+            .parent()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf),
+    ) else {
+        return;
+    };
+    loop {
+        if crate::sources::hand_to_live(&directory, &opened) {
+            return;
+        }
+        let (stored_profile, stored_name, stored) = (profile.clone(), name.clone(), opened.clone());
+        let written = tokio::task::spawn_blocking(move || {
+            let mut space = crate::Space::open(&stored_profile, &stored_name)?;
+            let (said, _) = subscribe_to(&mut space.db, &stored_name, &stored);
+            let line = format!(
+                "Your `submit_pr` call ended after you were paused, so its answer is here: {}",
+                said.unwrap_or_else(|error| error)
+            );
+            let event =
+                crate::notifications::Notification::new("submit_pr", &line, Some(&stored.url))?;
+            space.notify(&event)
+        })
+        .await;
+        match written {
+            Ok(Err(error)) if crate::is_in_use(&error) && started.elapsed() < ORPHAN_WAIT => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            _ => return,
+        }
+    }
 }
 
 pub(crate) fn tool() -> Tool {
@@ -167,10 +271,19 @@ mod tests {
     fn a_submission_is_a_worktree_in_the_space_and_the_flags_debi_takes() {
         let space = tempfile::tempdir().unwrap();
         let worktree = space.path().join("Devora");
-        std::fs::create_dir_all(worktree.join(".git")).unwrap();
-        std::fs::create_dir_all(space.path().join("memory")).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(
+            worktree.join(".git"),
+            "gitdir: /repos/Devora/.git/worktrees/x\n",
+        )
+        .unwrap();
+        // The space itself, a directory in it with a repository of its own, and one deeper are no worktrees of its.
+        std::fs::create_dir_all(space.path().join("memory/.git")).unwrap();
+        std::fs::create_dir_all(worktree.join("nested")).unwrap();
+        std::fs::write(worktree.join("nested/.git"), "gitdir: x\n").unwrap();
+        std::fs::write(space.path().join(".git"), "gitdir: x\n").unwrap();
         let outside = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(outside.path().join(".git")).unwrap();
+        std::fs::write(outside.path().join(".git"), "gitdir: x\n").unwrap();
         std::os::unix::fs::symlink(outside.path(), space.path().join("elsewhere")).unwrap();
         let read = |arguments: Value| Submission::read(&arguments, space.path());
 
@@ -196,6 +309,8 @@ mod tests {
             json!({"message": "m"}),
             json!({"directory": "Devora"}),
             json!({"directory": "memory", "message": "m"}),
+            json!({"directory": ".", "message": "m"}),
+            json!({"directory": "Devora/nested", "message": "m"}),
             json!({"directory": "elsewhere", "message": "m"}),
             json!({"directory": "../", "message": "m"}),
             json!({"directory": "Devora", "message": "m", "blocked": true, "auto_merge": true}),

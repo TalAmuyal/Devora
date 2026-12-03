@@ -140,6 +140,8 @@ pub struct LaunchContext {
     pub plugins: Vec<Plugin>,
     pub settings: Value,
     pub environment: BTreeMap<String, String>,
+    /// Where a GitHub identity's keychain item is read from: the host's, so that tests never reach the login keychain.
+    pub keychain: Arc<dyn devora_platform::credentials::Keychain>,
 }
 
 #[derive(Debug)]
@@ -485,7 +487,6 @@ impl Space {
         db.history(after, limit.clamp(1, 500))
     }
 
-    /// Read an older page in chronological order. None selects the latest page.
     /// The GitHub identity of the agent `name` of `profile`, read without holding its space, so also while it runs;
     /// none for one that acts as the user, or whose space is from before identities (version 10).
     pub fn read_github_identity(
@@ -502,6 +503,7 @@ impl Space {
         db.github_identity()
     }
 
+    /// Read an older page in chronological order. None selects the latest page.
     pub fn history_before(
         profile: &Path,
         name: &str,
@@ -632,7 +634,7 @@ impl Space {
             environment: {
                 let mut environment = context.environment.clone();
                 if self.db.github_identity()?.is_some() {
-                    github_identity::credential_helper(&mut environment);
+                    github_identity::launch_as_identity(&mut environment);
                 }
                 environment
             },
@@ -759,8 +761,16 @@ impl Space {
             .unwrap_or(compaction::DEFAULT_THRESHOLD);
         let compaction =
             compaction::Compaction::new(self.db.compact_threshold()?, profile_threshold);
-        let quiet = notifications::quiet(&context.environment);
-        running::start(self, options, compaction, quiet, log, globally_paused, run).await
+        running::start(
+            self,
+            options,
+            compaction,
+            context,
+            log,
+            globally_paused,
+            run,
+        )
+        .await
     }
 }
 

@@ -264,6 +264,7 @@ fn write_keychain(item: &Item, secret: &str) -> Result<(), String> {
         shell_quote(&item.account),
         shell_quote(&encoded),
     );
+    fits_security(&command)?;
 
     let mut child = Command::new(SECURITY_BIN)
         .arg("-i")
@@ -286,6 +287,21 @@ fn write_keychain(item: &Item, secret: &str) -> Result<(), String> {
         return Err(format!(
             "failed to store the secret in the keychain: {}",
             String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// The longest command line `security -i` reads whole; past it, the line (and the secret) would be cut.
+const SECURITY_LINE: usize = 4000;
+
+/// Refuses a command `security -i` couldn't read whole, rather than store a secret cut short.
+fn fits_security(command: &str) -> Result<(), String> {
+    if command.len() > SECURITY_LINE {
+        return Err(format!(
+            "the secret is too long for the keychain's `security` tool to store ({} bytes once encoded, at most \
+             {SECURITY_LINE}); keep it in a file instead",
+            command.len()
         ));
     }
     Ok(())
@@ -353,6 +369,20 @@ mod tests {
         keychain.clear(&item("a")).unwrap();
         assert_eq!(keychain.get(&item("a")).unwrap(), None);
         assert_eq!(keychain.get(&item("b")).unwrap().as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn a_secret_security_would_cut_is_refused_and_a_github_app_key_fits() {
+        let command = |secret: &str| {
+            format!(
+                "add-generic-password -U -s 'devora-github' -a 'An agent' -w '{BASE64_PREFIX}{}'\n",
+                BASE64.encode(secret)
+            )
+        };
+        // GitHub's App keys are 2048-bit RSA: about 1.7 KB of PEM.
+        assert!(fits_security(&command(&"k".repeat(1700))).is_ok());
+        let refused = fits_security(&command(&"k".repeat(3300))).unwrap_err();
+        assert!(refused.contains("keep it in a file instead"), "{refused}");
     }
 
     #[test]

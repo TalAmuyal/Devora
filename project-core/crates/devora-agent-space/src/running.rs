@@ -162,8 +162,12 @@ enum Action {
     SetGitHubIdentity(Option<GitHubIdentity>),
     /// What the agent posted through its `gh`, for its polls to leave out.
     Posted(Posted),
-    /// The token the agent's `gh` runs with for a repository (`owner/name`), or none to act as the user.
-    GitHubToken(String),
+    /// The token the agent's `gh` runs with for a repository (`owner/name`), or none to act as the user; `stale`
+    /// mints it afresh, after GitHub refused the one before.
+    GitHubToken {
+        repo: String,
+        stale: bool,
+    },
     CompactNow,
     /// The model the agent runs from now on: stored, then told to the CLI between turns.
     SetModel(String),
@@ -293,8 +297,8 @@ impl SpaceHandle {
         self.call(Action::Posted(posted)).await.map(|_| ())
     }
     /// The token the agent's `gh` runs with for `repo` (`owner/name`), or none when it acts as the user.
-    pub async fn github_token(&self, repo: String) -> Result<Option<String>, String> {
-        let token = self.call(Action::GitHubToken(repo)).await?;
+    pub async fn github_token(&self, repo: String, stale: bool) -> Result<Option<String>, String> {
+        let token = self.call(Action::GitHubToken { repo, stale }).await?;
         Ok(token.as_str().map(str::to_owned))
     }
     /// Stores the Claude Code command the agent runs from its next launch on (`Space::set_command`); the running CLI
@@ -392,12 +396,14 @@ pub(crate) async fn start(
     mut space: Space,
     options: SessionOptions,
     mut compaction: Compaction,
-    quiet: std::time::Duration,
+    context: &crate::LaunchContext,
     log: Arc<Log>,
     globally_paused: GlobalPauseCheck,
     run: &AppRun,
 ) -> Result<RunningSpace, LaunchFailure> {
     let run = run.clone();
+    let quiet = crate::notifications::quiet(&context.environment);
+    let keychain = context.keychain.clone();
     let program = options.program.clone();
     let settings = options.settings.clone();
     let model = options.model.clone();
@@ -430,7 +436,8 @@ pub(crate) async fn start(
         }
         let history = space.history()?;
         // A CLI an earlier Devora left running (it died without stopping it) would
-        // write the same session as the one resumed now, forking it.
+        // write the same session as the one resumed now, forking it. Meanwhile it can't run tools, since its Judgess
+        // callback can't be answered.
         if let Some(cli) = space.db.cli_process()? {
             match stop_tree(&SystemProcessTable, cli, LEFT_RUNNING_WAIT) {
                 Ok(true) => launch_log.write(
@@ -495,7 +502,7 @@ pub(crate) async fn start(
     let github = GitHubAccess {
         identity: Arc::new(std::sync::RwLock::new(space.db.github_identity()?)),
         posted: Arc::new(std::sync::Mutex::new(space.db.posted(WallClock.now())?)),
-        keychain: devora_platform::credentials::keychain(),
+        keychain,
     };
     let (sources, reports) = Sources::new(
         space.path.clone(),
@@ -701,7 +708,7 @@ fn begin(
         | Action::SetCommand(_)
         | Action::SetGitHubIdentity(_)
         | Action::Posted(_)
-        | Action::GitHubToken(_)
+        | Action::GitHubToken { .. }
         | Action::CompactNow
         | Action::SetModel(_)
         | Action::SetEffort(_)
@@ -774,7 +781,7 @@ fn begin(
             | Action::SetCommand(_)
             | Action::SetGitHubIdentity(_)
             | Action::Posted(_)
-            | Action::GitHubToken(_)
+            | Action::GitHubToken { .. }
             | Action::CompactNow
             | Action::SetModel(_)
             | Action::SetEffort(_)
@@ -817,7 +824,8 @@ fn deliver(
 
 /// The turn the CLI is running, as the actor knows it: one Devora sent, or one the CLI started itself (when a background
 /// task reports, it runs a notification turn of its own). Every "between turns" check (a pause's boundary, telling the
-/// CLI a new model, starting a compaction the user asked for) waits for either kind.
+/// CLI a new model or effort, starting a compaction the user asked for) waits for either kind. The CLI's own is
+/// published (`SpaceEvent::AgentTurnStarted`, `AgentTurnEnded`) for the chat to show it running (`Chat.agent_turn`).
 ///
 /// How it moves (`observe`), so that it never sticks:
 /// - none, then `init`: the CLI started a turn itself (`Agents`);
@@ -882,8 +890,11 @@ impl ActiveTurn {
 /// A stopped subagent makes the CLI run a notification turn of its own, in
 /// which the agent could start the work again, so that turn is interrupted, and
 /// the input stays open until it has ended: once the input is closed nothing
-/// can interrupt a turn. Past `deadline`, the pause goes ahead, and the worker's
-/// grace and forced stop are the fallback.
+/// can interrupt a turn. Past `deadline`, or when a task won't stop, the pause
+/// goes ahead, and the worker's grace and forced stop are the fallback, so at
+/// worst a pause takes `PREPARE_GRACE` plus the stop's own grace, about 10 s.
+/// A process the agent daemonized isn't a task the CLI tracks, so it outlives
+/// the pause (ADR-013).
 struct Preparing {
     deadline: tokio::time::Instant,
     /// `stop_task` requests not answered yet.
@@ -1304,8 +1315,8 @@ async fn pump(
                         });
                         let _ = reply.send(outcome);
                     }
-                    Some(Command { action: Action::GitHubToken(repo), reply }) => {
-                        let token = sources.github_token(repo);
+                    Some(Command { action: Action::GitHubToken { repo, stale }, reply }) => {
+                        let token = sources.github_token(repo, stale);
                         tokio::spawn(async move {
                             let _ = reply.send(token.await.map(|token| token.map_or(Value::Null, Value::String)));
                         });
@@ -1418,6 +1429,17 @@ async fn pump(
                     space.db.remove_subscription(id)?;
                     sources.stop(id);
                 }
+                Report::Opened(opened) => {
+                    let (said, subscription) = crate::submit::subscribe_to(&mut space.db, &space.identity.name, &opened);
+                    if let (Some(subscription), false) = (subscription, stopping) {
+                        sources.start(subscription);
+                    }
+                    let line = format!("Your `submit_pr` call ended after you were paused, so its answer is here: {}", said.unwrap_or_else(|error| error));
+                    if let Ok(event) = Notification::new("submit_pr", &line, Some(&opened.url)) {
+                        space.db.queue_notification(&event)?;
+                        countdown.event(tokio::time::Instant::now());
+                    }
+                }
                 Report::Submitted { request_id, call, outcome } => {
                     let answer = call.answer(submitted(space, &mut sources, outcome, stopping));
                     let runtime = session.handle();
@@ -1449,26 +1471,12 @@ fn submitted(
     outcome: Result<crate::submit::Submitted, String>,
     stopping: bool,
 ) -> Result<String, String> {
-    let opened = outcome?;
-    let said = format!("Opened {} (\"{}\").", opened.url, opened.title);
-    if space.db.subscriptions()?.len() >= subscriptions::LIMIT {
-        return Ok(format!(
-            "{said} You have {} subscriptions, the most Devora keeps for one agent, so it isn't subscribed to; end one \
-             and `subscribe` to it.",
-            subscriptions::LIMIT
-        ));
-    }
-    let asked = Asked {
-        subject: format!("PR #{}", opened.pull.number),
-        source: subscriptions::Source::PullRequest { pull: opened.pull },
-        once: false,
-    };
-    let subscription = space.db.add_subscription(&asked)?;
-    let confirmed = asked.confirmed(subscription.id, &space.identity.name);
-    if !stopping {
+    let (said, subscription) =
+        crate::submit::subscribe_to(&mut space.db, &space.identity.name, &outcome?);
+    if let (Some(subscription), false) = (subscription, stopping) {
         sources.start(subscription);
     }
-    Ok(format!("{said} {confirmed}"))
+    said
 }
 
 /// Does what a call of one of Devora's tools asks (`crate::subscriptions`), and returns what the agent is told, or why

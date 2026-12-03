@@ -229,8 +229,8 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	// MARK: Updates
 
 	/// Shows `items` (those the chat shows: `TranscriptVisibility`, system messages only with `showsSystem`), with a
-	/// card for each of `questions`, whose answers carry `generation`. A row not shown isn't laid out, so it is never
-	/// measured.
+	/// card for each of `questions`, whose answers carry `generation`; cards always show. A row not shown isn't laid out,
+	/// so it is never measured.
 	func apply(_ items: [TranscriptItem], questions: [PermissionQuestion] = [], generation: UInt64 = 0) {
 		noteShownCardsSoon()
 		let olderArrived = items.first.map { first in firstHeld.map { first.sequence < $0 } ?? false } ?? false
@@ -528,6 +528,9 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 		}
 	}
 
+	/// "On screen" is the table's to say, not SwiftUI's `onAppear` (the scroll view prepares rows beyond what shows), and
+	/// it is the buttons', the last `cardButtonsHeight` of the card's row: a tall card with only its top showing hasn't
+	/// appeared yet.
 	func noteShownCards() {
 		clickGuard.keep(Set(entries.compactMap { if case .card(let card) = $0 { card.question.requestId } else { nil } }))
 		guard isOnScreen, window != nil else { return }
@@ -652,6 +655,11 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 		}
 	}
 
+	/// A mouse wheel's scroll (XCUITest's too: no phase, no momentum) hasn't moved the view when `scrollWheel(with:)`
+	/// returns: AppKit animates it over the next display frames (about 10 steps in 100–300 ms). Nothing the transcript
+	/// does meanwhile cancels it (a height correction, `tile`, `reflectScrolledClipView`, a scroll to the same top, a
+	/// layout); only `reloadData` cuts it short, by jumping to its end. A window that gets no display frames doesn't
+	/// scroll at all (`WheelTrace`).
 	private func takeWheel(_ event: NSEvent) -> Bool {
 		guard let window, event.windowNumber == window.windowNumber, isUnderPointer(at: event.locationInWindow) else {
 			if WheelTrace.isOn {
@@ -815,6 +823,7 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	/// What the test bridge reads: every item row's sequence, kind (the web transcript's `chat-<kind>` class), text, top
 	/// relative to the visible area's top, the time it shows and its stamp in Unix ms (null for none), the cards, every row's text in order, how many diagrams are drawn, failed,
 	/// pending or shown as their source while streaming, and the web transcript's other fields. Nothing native runs a row's content, so there are no scripts or unsafe attributes to count.
+	/// The bridge's `GET /test/agent-chat` reports it under `dom`.
 	public func observation() -> [String: Any] {
 		let top = contentView.bounds.minY
 		var rows: [[String: Any]] = []

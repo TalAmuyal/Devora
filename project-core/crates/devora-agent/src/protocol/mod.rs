@@ -75,8 +75,11 @@ pub enum KnownMessage {
         extra: Map<String, Value>,
     },
     /// Where a prompt Devora sent is, by the ID it was sent with (`command_uuid`): taken in, given to the agent, or
-    /// done. A prompt sent into a turn the agent's CLI started itself waits between "queued" and "started" until the
-    /// agent's next step (probed on the pinned CLI). The CLI sends none for a command without an ID (its schema), so
+    /// done. Sent while idle, "started" follows within milliseconds. A prompt sent into a turn the agent's CLI started
+    /// itself joins it and waits between "queued" and "started" until the agent's next step, once the tool call in
+    /// progress has its result; Stop while it waits keeps it (the interrupt's answer lists it in `still_queued`) and
+    /// starts it at once as a turn of its own (`pinned_cli_reports_when_the_agent_gets_a_prompt`). The CLI sends none
+    /// for a command without an ID (its schema), so
     /// `command_uuid` is always there.
     CommandLifecycle {
         command_uuid: String,
@@ -104,7 +107,9 @@ pub enum CommandState {
 }
 
 /// Whether a reply's `model` names the model that wrote it. Claude Code also reports some things as replies it makes up
-/// itself, named `<synthetic>`: a turn it ends after failing (the model overloaded, with no fallback), an interruption.
+/// itself, named `<synthetic>`: a turn it ends after failing (the model overloaded, with no fallback, which is what a
+/// Devora agent gets: Devora passes no `--fallback-model`, and the CLI ignores `fallbackModel` in settings here), an
+/// interruption.
 /// Those name no model, so they change none: not the model widget's, not the transcript's, not the saved session's.
 pub fn is_model(model: &str) -> bool {
     model != "<synthetic>"

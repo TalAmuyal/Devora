@@ -104,6 +104,7 @@ fn context(
         plugins,
         settings: serde_json::json!({ "env": env }),
         environment,
+        keychain: devora_platform::credentials::keychain(),
     }
 }
 
