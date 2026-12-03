@@ -51,5 +51,6 @@ Then('the hook script should have received DEVORA_PTY_ID', async function (this:
   assert.equal(entries.get('PTY_ID'), String(state.tabs.find(t => t.id === this.claudeTab)!.terminalID));
 });
 Then('the hook script should have received DEVORA_IPC_PORT', async function (this: SapphireWorld) {
-  assert.match(readHookLog(this.hookLogPath!).get('IPC_PORT') ?? '', /^[1-9][0-9]*$/);
+  const entries = await this.bridge.waitFor('hook context', async () => readHookLog(this.hookLogPath!), entries => entries.has('IPC_PORT'), 20_000);
+  assert.match(entries.get('IPC_PORT')!, /^[1-9][0-9]*$/);
 });
