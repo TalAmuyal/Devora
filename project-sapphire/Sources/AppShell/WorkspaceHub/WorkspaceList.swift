@@ -1,4 +1,5 @@
 import CoreBindings
+import SwiftUI
 
 /// Which workspaces the hub lists: `1`, `2` and `3` pick one.
 enum HubCategory: CaseIterable {
@@ -84,5 +85,21 @@ struct ListCursor: Equatable {
 	/// After the filter changed: a selection past the end goes back to the first row, as Ember's does.
 	mutating func filterChanged(count: Int) {
 		if index >= count { index = 0 }
+	}
+}
+
+/// A hub's list (the Workspace Hub's, the Agent Hub's), which scrolls the focused row into view whenever the cursor moves
+/// to another one: each row carries its own `.id`, the one `focused` names.
+struct CursorScrollView<ID: Hashable, Content: View>: View {
+	let focused: ID?
+	@ViewBuilder let content: () -> Content
+
+	var body: some View {
+		ScrollViewReader { proxy in
+			ScrollView { content() }
+				.onChange(of: focused) { _, id in
+					if let id { proxy.scrollTo(id) }
+				}
+		}
 	}
 }

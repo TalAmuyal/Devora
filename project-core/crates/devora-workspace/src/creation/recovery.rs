@@ -54,7 +54,6 @@ impl RecoveryDescriptor {
 /// Returns a warning if ownership changed or creation already completed.
 /// Errors leave recovery pending for a later restart.
 pub fn recover(descriptor: &RecoveryDescriptor) -> Result<Option<String>, String> {
-    use fs2::FileExt;
     let parent = descriptor.path.parent().ok_or("workspace has no parent")?;
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -62,7 +61,7 @@ pub fn recover(descriptor: &RecoveryDescriptor) -> Result<Option<String>, String
         .truncate(false)
         .open(parent.join(".creation-lock"))
         .map_err(|e| e.to_string())?;
-    lock.lock_exclusive().map_err(|e| e.to_string())?;
+    let _lock = devora_platform::lock::FileLock::exclusive(lock).map_err(|e| e.to_string())?;
     let staging = descriptor.staging()?;
     if descriptor.fresh && staging.exists() {
         fs::remove_dir_all(staging).map_err(|e| e.to_string())?;

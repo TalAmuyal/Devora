@@ -741,7 +741,6 @@ dependencies = [
  "devora-platform",
  "devora-sqlite",
  "devora-workspace",
- "fs2",
  "libc",
  "rusqlite",
  "serde",
@@ -831,6 +830,7 @@ name = "devora-platform"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "fs2",
  "libc",
 ]
 
@@ -878,7 +878,6 @@ version = "0.1.0"
 dependencies = [
  "devora-config",
  "devora-platform",
- "fs2",
  "libc",
  "serde",
  "serde_json",

@@ -134,6 +134,8 @@ Types of changes:
 
 ### Fixed
 
+- In Devora Sapphire's Agent Hub, moving the cursor past the agents in view scrolls the list to it, as the Workspace Hub does
+- `debi repo add` finds the agent space it runs in when the profile's `agent-spaces` is a symlink
 - `debi repo add`, and task creation in the apps, no longer wait silently when git asks for a password or an SSH passphrase: they fail at once with git's error, as the background repository update already did; an SSH command of your own (`core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`) is used as it is
 - In Devora Sapphire, Tab skips a disabled button in the New Agent and Repurpose dialogs, as the profile form already did, and choosing Set on an Agent setting puts the cursor in the field it shows, as the other settings cards already did
 - A quit Devora Sapphire held for an agent to stop now quits once the agent has stopped; now and then it went on waiting after the agent had stopped, until Interrupt and Quit

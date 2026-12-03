@@ -54,15 +54,17 @@ struct AgentHubView: View {
 				placeholder("No agents yet — press n to create one.")
 			} else {
 				let focused = model.focused?.name
-				ScrollView {
+				CursorScrollView(focused: focused) {
 					LazyVStack(spacing: 2) {
 						ForEach(items, id: \.name) { space in
 							AgentRow(space: space, isFocused: space.name == focused)
+								.id(space.name)
 								.onTapGesture { model.select(space) }
 						}
 					}
 					.padding(6)
 				}
+				.accessibilityIdentifier("agent-hub-list")
 			}
 		}
 	}

@@ -11,7 +11,6 @@ devora-app.workspace = true
 devora-platform.workspace = true
 devora-config.workspace = true
 devora-workspace.workspace = true
-fs2.workspace = true
 libc.workspace = true
 devora-sqlite.workspace = true
 rusqlite.workspace = true
@@ -21,5 +20,6 @@ tokio = { workspace = true, features = ["sync", "rt", "macros", "process", "io-u
 uuid.workspace = true
 
 [dev-dependencies]
+fs2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

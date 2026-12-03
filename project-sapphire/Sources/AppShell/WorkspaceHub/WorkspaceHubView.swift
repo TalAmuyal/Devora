@@ -154,23 +154,18 @@ private struct WorkspaceListPanel: View {
 			placeholder("No workspaces found")
 		} else {
 			let focusedPath = model.focused?.path
-			ScrollViewReader { proxy in
-				ScrollView {
-					LazyVStack(spacing: 2) {
-						ForEach(items, id: \.path) { workspace in
-							WorkspaceRow(
-								workspace: workspace, dot: workspace.dot(status: model.status(of: workspace)),
-								isFocused: workspace.path == focusedPath
-							)
-							.id(workspace.path)
-							.onTapGesture { model.select(workspace) }
-						}
+			CursorScrollView(focused: focusedPath) {
+				LazyVStack(spacing: 2) {
+					ForEach(items, id: \.path) { workspace in
+						WorkspaceRow(
+							workspace: workspace, dot: workspace.dot(status: model.status(of: workspace)),
+							isFocused: workspace.path == focusedPath
+						)
+						.id(workspace.path)
+						.onTapGesture { model.select(workspace) }
 					}
-					.padding(6)
 				}
-				.onChange(of: focusedPath) { _, path in
-					if let path { proxy.scrollTo(path) }
-				}
+				.padding(6)
 			}
 		}
 	}
