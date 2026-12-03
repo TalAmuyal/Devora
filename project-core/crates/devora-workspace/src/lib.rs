@@ -2,6 +2,7 @@
 
 pub mod creation;
 mod git;
+pub mod operation;
 pub mod repo_clone;
 pub mod workspace;
 

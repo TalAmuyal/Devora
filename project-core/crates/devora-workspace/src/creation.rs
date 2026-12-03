@@ -1,11 +1,10 @@
 //! Non-blocking, cancellable, progress-streaming task creation.
 //!
-//! A UI registers a [`CreationHandle`] with the [`WorkspaceCreationManager`] and runs [`create`], [`add_repo`] or [`clone_repo`] on a worker thread.
+//! A UI starts an [`Operation`](crate::operation::Operation) in its [`Operations`](crate::operation::Operations) and runs [`create`], [`add_repo`] or [`clone_repo`] on a worker thread with its handle.
 //! Creation reuses an inactive workspace when one matches (refreshing it to the latest default branch and re-running the prepare-command), or builds a fresh one otherwise.
 //! Every phase is reported through an [`EventSink`] (high-level steps plus streamed subprocess output), and the work can be cancelled mid-flight, even during a long prepare-command, through the handle.
-//! Sending the terminal event (`Done`, `Cancelled` or `Failed`) from the returned [`Outcome`] is left to the caller, which also reports warnings and errors its own way.
+//! Each ends by [`operation::run`]'s rule, and returns its [`Ending`]; sending the terminal event from it ([`CreationEvent::ending`]) is left to the caller, which also reports warnings and errors its own way.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -18,6 +17,7 @@ use serde::Serialize;
 
 use devora_config::config;
 
+use crate::operation::{self, Ending, OnFailure};
 use crate::workspace::{self, CreatedWorkspace};
 
 /// Where progress events go; cloned into the threads that stream subprocess output.
@@ -37,6 +37,17 @@ pub enum CreationEvent {
     Failed { message: String },
     /// Creation was cancelled by the user; the partial work has been cleaned up.
     Cancelled,
+}
+
+impl CreationEvent {
+    /// The last event of an operation that ended so.
+    pub fn ending(ending: Ending<CreatedWorkspace>) -> Self {
+        match ending {
+            Ending::Done(workspace) => CreationEvent::Done { workspace },
+            Ending::Cancelled => CreationEvent::Cancelled,
+            Ending::Failed(message) => CreationEvent::Failed { message },
+        }
+    }
 }
 
 /// Shared cancellation state for one in-flight creation.
@@ -76,61 +87,12 @@ impl CreationHandle {
     }
 }
 
-/// Registry of in-flight creations, managed as Tauri state so `cancel_workspace_creation` can find a creation by id.
-/// Mirrors the `PtyManager` pattern.
-pub struct WorkspaceCreationManager {
-    handles: HashMap<u32, CreationHandle>,
-    next_id: u32,
-}
-
-impl Default for WorkspaceCreationManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl WorkspaceCreationManager {
-    pub fn new() -> Self {
-        Self {
-            handles: HashMap::new(),
-            next_id: 1,
-        }
-    }
-
-    /// Allocate an id and a handle, retaining a clone so the creation can be cancelled later.
-    pub fn register(&mut self) -> (u32, CreationHandle) {
-        let id = self.next_id;
-        self.next_id += 1;
-        let handle = CreationHandle::new();
-        self.handles.insert(id, handle.clone());
-        (id, handle)
-    }
-
-    pub fn remove(&mut self, id: u32) {
-        self.handles.remove(&id);
-    }
-
-    /// Signal cancellation for the given creation.
-    /// Unknown ids are ignored (the creation already finished and deregistered).
-    pub fn cancel(&mut self, id: u32) {
-        if let Some(handle) = self.handles.get(&id) {
-            handle.request_cancel();
-        }
-    }
-}
-
 mod recovery;
 pub use recovery::{recover, RecoveryDescriptor};
 
 enum Mode {
     Fresh,
     Reuse,
-}
-
-#[derive(Debug)]
-pub enum Outcome {
-    Done(CreatedWorkspace),
-    Cancelled,
 }
 
 /// One repo to materialise as a worktree, with its checkout target resolved up front so the worktree is created/checked-out exactly once (and the prepare-command runs on the intended commit).
@@ -153,7 +115,7 @@ pub fn create(
     source_workspace_path: Option<&str>,
     on_event: &EventSink,
     warnings: &mut Vec<String>,
-) -> Result<Outcome, String> {
+) -> Ending<CreatedWorkspace> {
     create_with_claim(
         handle,
         profile_path,
@@ -177,61 +139,63 @@ pub fn create_with_claim(
     on_event: &EventSink,
     warnings: &mut Vec<String>,
     on_claim: &dyn Fn(&RecoveryDescriptor) -> Result<(), String>,
-) -> Result<Outcome, String> {
-    let workspaces_dir = Path::new(profile_path).join("workspaces");
-    fs::create_dir_all(&workspaces_dir)
-        .map_err(|e| format!("failed to create workspaces dir: {e}"))?;
+) -> Ending<CreatedWorkspace> {
+    let claimed = (|| {
+        let workspaces_dir = Path::new(profile_path).join("workspaces");
+        fs::create_dir_all(&workspaces_dir)
+            .map_err(|e| format!("failed to create workspaces dir: {e}"))?;
 
-    let repos = resolve_repos(repo_paths, source_workspace_path)?;
-    let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
+        let repos = resolve_repos(repo_paths, source_workspace_path)?;
+        let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
 
-    on_event(CreationEvent::Step {
-        label: "Resolving workspace".to_string(),
-    });
+        on_event(CreationEvent::Step {
+            label: "Resolving workspace".to_string(),
+        });
 
-    let (ws_path, ws_name, mode) =
-        select_workspace(&workspaces_dir, &repo_names, task_name, on_claim)?;
+        let (ws_path, ws_name, mode) =
+            select_workspace(&workspaces_dir, &repo_names, task_name, on_claim)?;
+        Ok((repos, repo_names, ws_path, ws_name, mode))
+    })();
+    let (repos, repo_names, ws_path, ws_name, mode) = match claimed {
+        Ok(claimed) => claimed,
+        Err(message) => return Ending::Failed(message),
+    };
 
-    let body = run_body(
+    operation::run(
         handle,
-        profile_path,
-        &repos,
-        &ws_path,
-        &mode,
-        on_event,
-        warnings,
-    );
-
-    match body {
-        Ok(()) if handle.is_cancelled() => {
+        || {
+            run_body(
+                handle,
+                profile_path,
+                &repos,
+                &ws_path,
+                &mode,
+                on_event,
+                warnings,
+            )
+        },
+        || {
             cleanup_aborted(&ws_path, &repo_names, &mode);
-            Ok(Outcome::Cancelled)
+            Ok(())
+        },
+        OnFailure::RollBack,
+    )
+    .and_then(|()| {
+        if matches!(mode, Mode::Fresh) {
+            finalize_fresh(&ws_path, task_name)?;
         }
-        Ok(()) => {
-            if matches!(mode, Mode::Fresh) {
-                finalize_fresh(&ws_path, task_name)?;
-            }
-            if matches!(mode, Mode::Reuse) {
-                workspace::write_task_json(&ws_path, task_name)?;
-            }
-            // Duplication overwrites the new workspace's CLAUDE.md with the source's (for both fresh and reused workspaces), so it carries the source's workspace-level guidance.
-            if let Some(src) = source_workspace_path {
-                copy_source_claude_md(Path::new(src), &ws_path)?;
-            }
-            Ok(Outcome::Done(CreatedWorkspace {
-                path: ws_path.to_string_lossy().into_owned(),
-                name: ws_name,
-            }))
+        if matches!(mode, Mode::Reuse) {
+            workspace::write_task_json(&ws_path, task_name)?;
         }
-        Err(message) => {
-            cleanup_aborted(&ws_path, &repo_names, &mode);
-            if handle.is_cancelled() {
-                Ok(Outcome::Cancelled)
-            } else {
-                Err(message)
-            }
+        // Duplication overwrites the new workspace's CLAUDE.md with the source's (for both fresh and reused workspaces), so it carries the source's workspace-level guidance.
+        if let Some(src) = source_workspace_path {
+            copy_source_claude_md(Path::new(src), &ws_path)?;
         }
-    }
+        Ok(CreatedWorkspace {
+            path: ws_path.to_string_lossy().into_owned(),
+            name: ws_name,
+        })
+    })
 }
 
 fn resolve_repos(
@@ -283,7 +247,7 @@ pub fn create_worktrees(
         warnings,
     )?;
     if handle.is_cancelled() {
-        return Err("agent space creation cancelled".into());
+        return Err(operation::STOPPED.into());
     }
     Ok(())
 }
@@ -304,7 +268,7 @@ pub fn add_repo(
     worktree_dir_name: &str,
     on_event: &EventSink,
     warnings: &mut Vec<String>,
-) -> Result<Outcome, String> {
+) -> Ending<CreatedWorkspace> {
     add_repo_with_kind(
         handle,
         workspace_path,
@@ -326,37 +290,38 @@ pub fn add_repo_with_kind(
     kind: AddRepoTargetKind,
     on_event: &EventSink,
     warnings: &mut Vec<String>,
-) -> Result<Outcome, String> {
-    validate_worktree_name(worktree_dir_name)?;
+) -> Ending<CreatedWorkspace> {
     let ws_path = Path::new(workspace_path);
     let target = ws_path.join(worktree_dir_name);
+    if let Err(message) = validate_worktree_name(worktree_dir_name) {
+        return Ending::Failed(message);
+    }
     if target.exists() {
-        return Err(format!(
+        return Ending::Failed(format!(
             "Directory '{worktree_dir_name}' already exists. Use a different postfix."
         ));
     }
 
     // Past the check above, `target` is ours: rolling it back on a cancel can never touch a pre-existing directory.
-    match add_worktree(
+    operation::run(
         handle,
-        ws_path,
-        &target,
-        source_repo_path,
-        kind,
-        on_event,
-        warnings,
-    ) {
-        Ok(Outcome::Cancelled) => {
+        || {
+            add_worktree(
+                handle,
+                ws_path,
+                &target,
+                source_repo_path,
+                kind,
+                on_event,
+                warnings,
+            )
+        },
+        || {
             cleanup_added_worktree(&target);
-            Ok(Outcome::Cancelled)
-        }
-        // A failure after a cancel is what killing the running process looks like.
-        Err(_) if handle.is_cancelled() => {
-            cleanup_added_worktree(&target);
-            Ok(Outcome::Cancelled)
-        }
-        result => result,
-    }
+            Ok(())
+        },
+        OnFailure::Keep,
+    )
 }
 
 /// A worktree directory name must be one nonempty path component.
@@ -380,7 +345,7 @@ fn add_worktree(
     kind: AddRepoTargetKind,
     on_event: &EventSink,
     warnings: &mut Vec<String>,
-) -> Result<Outcome, String> {
+) -> Result<CreatedWorkspace, String> {
     let worktree_dir_name = target
         .file_name()
         .and_then(|name| name.to_str())
@@ -398,7 +363,7 @@ fn add_worktree(
         handle,
         warnings,
     )? {
-        return Ok(Outcome::Cancelled);
+        return Err(operation::STOPPED.into());
     }
 
     // The profile root is the grandparent of the workspace (`<profile-root>/workspaces/<ws>`), so the prepare-command resolves with the same profile → user precedence as the main creation path.
@@ -420,7 +385,7 @@ fn add_worktree(
         warnings,
     )?;
     if handle.is_cancelled() {
-        return Ok(Outcome::Cancelled);
+        return Err(operation::STOPPED.into());
     }
 
     if kind == AddRepoTargetKind::Workspace {
@@ -431,10 +396,10 @@ fn add_worktree(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok(Outcome::Done(CreatedWorkspace {
+    Ok(CreatedWorkspace {
         path: ws_path.to_string_lossy().into_owned(),
         name,
-    }))
+    })
 }
 
 pub fn clone_repo(
@@ -442,53 +407,57 @@ pub fn clone_repo(
     profile_path: &str,
     url: &str,
     on_event: &EventSink,
-) -> Result<Outcome, String> {
-    let target = crate::repo_clone::parse_clone_target(url)?;
+) -> Ending<CreatedWorkspace> {
+    let destination = (|| {
+        let target = crate::repo_clone::parse_clone_target(url)?;
+        let profile = config::expand_tilde(profile_path)?;
+        let repos_dir = Path::new(&profile).join("repos");
+        fs::create_dir_all(&repos_dir)
+            .map_err(|e| format!("failed to create repos directory: {e}"))?;
+        let dest = repos_dir.join(&target.dir_name);
+        // Bail before creating anything so a pre-existing directory is never deleted by the rollback below.
+        if dest.exists() {
+            return Err(format!(
+                "'{}' already exists at {}",
+                target.dir_name,
+                dest.display()
+            ));
+        }
+        Ok((target, repos_dir, dest))
+    })();
+    let (target, repos_dir, dest) = match destination {
+        Ok(destination) => destination,
+        Err(message) => return Ending::Failed(message),
+    };
 
-    let profile = config::expand_tilde(profile_path)?;
-    let repos_dir = Path::new(&profile).join("repos");
-    fs::create_dir_all(&repos_dir).map_err(|e| format!("failed to create repos directory: {e}"))?;
-
-    let dest = repos_dir.join(&target.dir_name);
-    // Bail before creating anything so a pre-existing directory is never deleted by the cleanup below.
-    if dest.exists() {
-        return Err(format!(
-            "'{}' already exists at {}",
-            target.dir_name,
-            dest.display()
-        ));
-    }
-
-    // Cleanup lives here (not in the wrapper): past this point `dest` is our own creation, so removing it on cancel or a post-clone failure can never touch a pre-existing directory.
-    match clone_and_detach(
-        &target.clone_url,
-        &dest,
-        &repos_dir,
-        &target.dir_name,
-        on_event,
+    // Past this point `dest` is our own creation, so removing it on a cancel or a failure can never touch a pre-existing directory.
+    operation::run(
         handle,
-    ) {
-        Ok(true) => Ok(Outcome::Done(CreatedWorkspace {
+        || {
+            clone_and_detach(
+                &target.clone_url,
+                &dest,
+                &repos_dir,
+                &target.dir_name,
+                on_event,
+                handle,
+            )
+        },
+        || {
+            let _ = fs::remove_dir_all(&dest);
+            Ok(())
+        },
+        OnFailure::RollBack,
+    )
+    .and_then(|()| {
+        Ok(CreatedWorkspace {
             path: dest.to_string_lossy().to_string(),
             name: target.dir_name,
-        })),
-        Ok(false) => {
-            let _ = fs::remove_dir_all(&dest);
-            Ok(Outcome::Cancelled)
-        }
-        Err(message) => {
-            let _ = fs::remove_dir_all(&dest);
-            if handle.is_cancelled() {
-                Ok(Outcome::Cancelled)
-            } else {
-                Err(message)
-            }
-        }
-    }
+        })
+    })
 }
 
 /// Clone `clone_url` into `dest` (created under `repos_dir`), then detach HEAD at the cloned default-branch tip.
-/// Returns `Ok(true)` on success, `Ok(false)` if cancelled mid-flight, `Err` on hard failure.
 fn clone_and_detach(
     clone_url: &str,
     dest: &Path,
@@ -496,7 +465,7 @@ fn clone_and_detach(
     dir_name: &str,
     on_event: &EventSink,
     handle: &CreationHandle,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     on_event(CreationEvent::Step {
         label: format!("Cloning {dir_name}"),
     });
@@ -508,7 +477,7 @@ fn clone_and_detach(
         handle,
         || format!("git clone failed for {clone_url} (see log)"),
     )? {
-        return Ok(false);
+        return Err(operation::STOPPED.into());
     }
 
     // `git clone` checks out the default branch attached; detach at that same tip.
@@ -518,10 +487,10 @@ fn clone_and_detach(
     if !git_step(&["checkout", "--detach"], dest, on_event, handle, || {
         format!("git checkout --detach failed for {dir_name} (see log)")
     })? {
-        return Ok(false);
+        return Err(operation::STOPPED.into());
     }
 
-    Ok(true)
+    Ok(())
 }
 
 /// Critical section (under the workspaces creation lock): pick a reusable inactive workspace and claim it by writing `task.json`, or allocate a fresh `ws-N` directory.
@@ -1321,7 +1290,7 @@ mod tests {
         let dest = repos_dir.join("repo");
         let url = format!("file://{}", bare.to_str().unwrap());
 
-        let ok = clone_and_detach(
+        clone_and_detach(
             &url,
             &dest,
             &repos_dir,
@@ -1331,7 +1300,6 @@ mod tests {
         )
         .unwrap();
 
-        assert!(ok);
         assert!(
             dest.join(".git").exists(),
             "clone should produce a .git dir"
@@ -1360,7 +1328,7 @@ mod tests {
         fs::create_dir_all(&profile).unwrap();
         let url = format!("file://{}", bare.to_str().unwrap());
 
-        let outcome = clone_repo(
+        let cloned = clone_repo(
             &CreationHandle::new(),
             profile.to_str().unwrap(),
             &url,
@@ -1368,10 +1336,7 @@ mod tests {
         )
         .unwrap();
 
-        match outcome {
-            Outcome::Done(ws) => assert_eq!(ws.name, "repo"),
-            other => panic!("expected Done, got {other:?}"),
-        }
+        assert_eq!(cloned.name, "repo");
         assert!(profile.join("repos").join("repo").join(".git").exists());
     }
 
@@ -1715,7 +1680,7 @@ mod tests {
         let ws = root.join("ws-1");
         fs::create_dir_all(ws.join("existing")).unwrap(); // a pre-existing repo dir
 
-        let outcome = add_repo(
+        add_repo(
             &CreationHandle::new(),
             ws.to_str().unwrap(),
             source.to_str().unwrap(),
@@ -1725,7 +1690,6 @@ mod tests {
         )
         .unwrap();
 
-        assert!(matches!(outcome, Outcome::Done(_)));
         assert!(
             ws.join("source").join(".git").exists(),
             "worktree should be created"
@@ -1942,7 +1906,7 @@ mod tests {
             repo_added.to_string_lossy().into_owned(),
         ];
 
-        let outcome = create(
+        let created = create(
             &CreationHandle::new(),
             profile.to_str().unwrap(),
             &repo_paths,
@@ -1953,10 +1917,7 @@ mod tests {
         )
         .unwrap();
 
-        let ws_path = match outcome {
-            Outcome::Done(ws) => PathBuf::from(ws.path),
-            other => panic!("expected Done, got {other:?}"),
-        };
+        let ws_path = PathBuf::from(created.path);
 
         let pinned_wt = ws_path.join("pinned");
         assert_eq!(
@@ -1979,5 +1940,102 @@ mod tests {
             "SOURCE CLAUDE\n",
             "the source workspace CLAUDE.md should overwrite the generated one"
         );
+    }
+
+    /// A sink that cancels `handle` as the step `label` starts, so the cancel lands in that phase.
+    fn cancelling_at(handle: &CreationHandle, label: &'static str) -> EventSink {
+        let handle = handle.clone();
+        Arc::new(move |event| {
+            if matches!(&event, CreationEvent::Step { label: started } if started == label) {
+                handle.request_cancel();
+            }
+        })
+    }
+
+    fn registered_worktrees(repo: &Path) -> String {
+        String::from_utf8_lossy(&git(repo, &["worktree", "list", "--porcelain"]).stdout)
+            .into_owned()
+    }
+
+    #[test]
+    fn a_cancel_while_adding_a_repo_rolls_the_worktree_back_in_each_phase() {
+        for phase in ["Fetching source", "Creating worktree source"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let source = make_origin_and_source(root);
+            let ws = root.join("ws-1");
+            fs::create_dir_all(ws.join("existing")).unwrap();
+            let handle = CreationHandle::new();
+
+            let ending = add_repo(
+                &handle,
+                ws.to_str().unwrap(),
+                source.to_str().unwrap(),
+                "source",
+                &cancelling_at(&handle, phase),
+                &mut Vec::new(),
+            );
+
+            assert!(matches!(ending, Ending::Cancelled), "{phase}: {ending:?}");
+            assert!(!ws.join("source").exists(), "{phase}");
+            assert!(!registered_worktrees(&source).contains("ws-1"), "{phase}");
+            assert!(ws.join("existing").exists(), "{phase}");
+        }
+    }
+
+    #[test]
+    fn a_cancel_while_checking_out_a_clone_removes_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let bare = make_bare_with_commit(root);
+        let profile = root.join("profile");
+        fs::create_dir_all(&profile).unwrap();
+        let handle = CreationHandle::new();
+
+        let ending = clone_repo(
+            &handle,
+            profile.to_str().unwrap(),
+            &format!("file://{}", bare.display()),
+            &cancelling_at(&handle, "Checking out detached"),
+        );
+
+        assert!(matches!(ending, Ending::Cancelled), "{ending:?}");
+        assert!(!profile.join("repos").join("repo").exists());
+    }
+
+    #[test]
+    fn a_cancel_while_refreshing_a_reused_workspace_makes_it_inactive_again_keeping_its_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = make_origin_and_source(root);
+        let profile = root.join("profile");
+        let repos = [source.to_string_lossy().into_owned()];
+        let created = create(
+            &CreationHandle::new(),
+            profile.to_str().unwrap(),
+            &repos,
+            "First task",
+            None,
+            &noop_channel(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let ws = PathBuf::from(created.path);
+        fs::remove_file(ws.join("task.json")).unwrap();
+        let handle = CreationHandle::new();
+
+        let ending = create(
+            &handle,
+            profile.to_str().unwrap(),
+            &repos,
+            "Second task",
+            None,
+            &cancelling_at(&handle, "Refreshing source"),
+            &mut Vec::new(),
+        );
+
+        assert!(matches!(ending, Ending::Cancelled), "{ending:?}");
+        assert!(!ws.join("task.json").exists());
+        assert!(ws.join("source").join("file.txt").exists());
     }
 }

@@ -20,7 +20,7 @@ It is being extracted from Ember's `src-tauri/` area by area (TalAmuyal/Devora#2
 - `crates/devora-sqlite`: what the core's SQLite databases share (the app state, each agent space's): opening and configuring one, and its schema as one list of steps (`Migrator`), which a new database runs in full and an older one from its version on.
 - `crates/devora-state`: the app-state model the UIs render (tabs, the session behind each, the active profile), changed only by named commands through one reducer, with events pulled from batched subscriptions; a store opened on a path holds that SQLite file exclusively and commits every command to it before its events go out.
 - `crates/devora-terminal`: what a terminal session runs (program, arguments, cwd, the environment to set and to remove), built once for every PTY owner: Ember's `devora-pty` and Sapphire's libghostty.
-- `crates/devora-workspace`: workspaces, their repos and status, worktree tasks, and cancellable workspace creation with streamed progress.
+- `crates/devora-workspace`: workspaces, their repos and status, worktree tasks, and cancellable workspace creation with streamed progress. `operation` is how every cancellable operation (task creation, adding and cloning a repo, Agent Space creation) ends: `run`'s rule (a cancel wins and rolls back; a failure rolls back where the operation says so), and the `Operations` registry a host cancels and shuts them down through, whose sink sends nothing after an operation's last event.
 - `crates/devora-theme`: theme files to CSS custom properties.
 
 ## Rules

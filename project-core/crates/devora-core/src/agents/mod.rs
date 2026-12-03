@@ -25,6 +25,7 @@ pub use devora_config::agent::Scope;
 use devora_state::{
     AgentPause, ChatCommand, ChatPhase, ChatUpdate, Command, Event, SessionKind, Store,
 };
+use devora_workspace::operation::Operations;
 pub use models::{ModelOptions, MODEL_LOOKUP_GRACE};
 pub use operations::{Creation, CreationEvent};
 use std::collections::BTreeMap;
@@ -83,7 +84,7 @@ struct Inner {
     owners: BTreeMap<Key, Owner>,
     generation: u64,
     closing: bool,
-    operations: BTreeMap<u64, operations::Operation>,
+    operations: Arc<Operations>,
     deletions: BTreeMap<Key, watch::Sender<bool>>,
     /// Woken whenever an owner's runtime starts or stops, for `running::track`.
     changed: Arc<Notify>,
@@ -204,7 +205,7 @@ impl Agents {
             owners: BTreeMap::new(),
             generation: 0,
             closing: false,
-            operations: BTreeMap::new(),
+            operations: Arc::new(Operations::default()),
             deletions: BTreeMap::new(),
             changed: Arc::new(Notify::new()),
             shutdown_problems: Vec::new(),
@@ -1205,18 +1206,15 @@ fn phase(state: &Store, owner: &Owner, phase: ChatPhase) {
 }
 
 async fn shutdown(inner: &Mutex<Inner>, state: &Store) -> Vec<String> {
-    let waits: Vec<_> = {
+    let (operations, waits) = {
         let mut inner = lock(inner);
         inner.closing = true;
+        let operations = inner.operations.clone();
         let mut waits: Vec<_> = inner
-            .operations
+            .deletions
             .values()
-            .map(|operation| {
-                operation.cancel.request_cancel();
-                operation.done.subscribe()
-            })
+            .map(|done| done.subscribe())
             .collect();
-        waits.extend(inner.deletions.values().map(|done| done.subscribe()));
         waits.extend(inner.owners.values().map(|owner| {
             if !*owner.done.borrow() {
                 phase(state, owner, ChatPhase::Pausing);
@@ -1224,11 +1222,18 @@ async fn shutdown(inner: &Mutex<Inner>, state: &Store) -> Vec<String> {
             }
             owner.done.subscribe()
         }));
-        waits
+        (operations, waits)
     };
+    // A thread of its own, since this may run on the caller's executor rather than the registry's runtime.
+    let (shut_down, creations) = oneshot::channel();
+    std::thread::spawn(move || {
+        operations.shut_down();
+        let _ = shut_down.send(());
+    });
     for mut done in waits {
         let _ = done.wait_for(|done| *done).await;
     }
+    let _ = creations.await;
     std::mem::take(&mut lock(inner).shutdown_problems)
 }
 

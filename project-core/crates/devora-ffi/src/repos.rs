@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use devora_core::config;
 use devora_core::repo_clone;
-use devora_core::workspace_creation::{self as creation, CreationEvent, Outcome};
+use devora_core::workspace::CreatedWorkspace;
+use devora_core::workspace_creation::{self as creation, CreationEvent};
+use devora_core::workspace_operation::Ending;
 
 use crate::creation::CreationSubscription;
 use crate::{CoreError, DevoraCore};
@@ -33,7 +35,7 @@ impl DevoraCore {
     ) -> Result<RepoOperation, CoreError> {
         let (id, events) = self.start_creation(move |core, handle, sink| {
             let mut warnings = Vec::new();
-            let result = creation::add_repo(
+            let ending = creation::add_repo(
                 handle,
                 &workspace_path,
                 &source_repo_path,
@@ -41,8 +43,8 @@ impl DevoraCore {
                 sink,
                 &mut warnings,
             );
-            core.finish_repo_operation(result, &warnings)
-        });
+            core.finish_repo_operation(ending, &warnings)
+        })?;
         Ok(RepoOperation { id, events })
     }
 
@@ -54,9 +56,9 @@ impl DevoraCore {
         url: String,
     ) -> Result<RepoOperation, CoreError> {
         let (id, events) = self.start_creation(move |core, handle, sink| {
-            let result = creation::clone_repo(handle, &profile_path, &url, sink);
-            core.finish_repo_operation(result, &[])
-        });
+            let ending = creation::clone_repo(handle, &profile_path, &url, sink);
+            core.finish_repo_operation(ending, &[])
+        })?;
         Ok(RepoOperation { id, events })
     }
 
@@ -79,20 +81,16 @@ impl DevoraCore {
     /// Reports the operation's warnings and its failure to the log, as Ember reports them, and returns its last event.
     fn finish_repo_operation(
         &self,
-        result: Result<Outcome, String>,
+        ending: Ending<CreatedWorkspace>,
         warnings: &[String],
     ) -> CreationEvent {
         for warning in warnings {
             self.log.report(warning);
         }
-        match result {
-            Ok(Outcome::Done(workspace)) => CreationEvent::Done { workspace },
-            Ok(Outcome::Cancelled) => CreationEvent::Cancelled,
-            Err(message) => {
-                self.log.report(&message);
-                CreationEvent::Failed { message }
-            }
+        if let Ending::Failed(message) = &ending {
+            self.log.report(message);
         }
+        CreationEvent::ending(ending)
     }
 }
 

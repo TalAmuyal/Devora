@@ -1,148 +1,45 @@
-//! Ember's entry points for task creation: run the core's creation work on a worker thread, then deregister it, surface warnings and errors through the error banner (ADR-002), and send the terminal event.
+//! Ember's entry points for task creation, adding a repo and cloning one: each runs the core's work on a worker thread, surfaces warnings and a failure through the error banner (ADR-002), and ends with its terminal event.
 //!
-//! The work itself (worktrees, prepare-command, cancellation, streamed progress) lives in the core's `devora_core::workspace_creation`.
+//! The work itself (worktrees, prepare-command, cancellation, rollback, streamed progress) lives in the core's `devora_core::workspace_creation`, and how an operation ends in `devora_core::workspace_operation`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tauri::ipc::Channel;
-use tauri::Manager;
 
-use devora_core::workspace_creation::{self as creation, EventSink, Outcome};
-pub use devora_core::workspace_creation::{
-    CreationEvent, CreationHandle, WorkspaceCreationManager,
-};
+use devora_core::workspace::CreatedWorkspace;
+pub use devora_core::workspace_creation::CreationEvent;
+use devora_core::workspace_creation::{CreationHandle, EventSink};
+use devora_core::workspace_operation::Ending;
+pub use devora_core::workspace_operation::Operations;
 
-/// Adapts the frontend's channel to the core's event sink; a send that fails (the frontend went away) is dropped, as before.
-fn sink(on_event: &Channel<CreationEvent>) -> EventSink {
-    let channel = on_event.clone();
-    Arc::new(move |event| {
-        let _ = channel.send(event);
-    })
-}
-
-/// Worker-thread entry point: run the creation, deregister, report warnings, and emit the terminal event.
-/// Spawned by the `create_workspace` command.
-#[allow(clippy::too_many_arguments)] // The `create_workspace` command's IPC parameters, forwarded as-is.
-pub fn run(
+/// Registers an operation whose events go to `on_event` (a send that fails, the frontend gone, is dropped), runs `work` on a worker thread, reports its warnings and failure, and sends its last event.
+/// Returns its id, for `cancel_workspace_creation`.
+pub fn start(
     app: tauri::AppHandle,
-    id: u32,
-    handle: CreationHandle,
-    profile_path: String,
-    repo_paths: Vec<String>,
-    task_name: String,
-    source_workspace_path: Option<String>,
+    operations: &Arc<Operations>,
     on_event: Channel<CreationEvent>,
-) {
-    let mut warnings = Vec::new();
-    let result = creation::create(
-        &handle,
-        &profile_path,
-        &repo_paths,
-        &task_name,
-        source_workspace_path.as_deref(),
-        &sink(&on_event),
-        &mut warnings,
-    );
-
-    if let Some(state) = app.try_state::<Mutex<WorkspaceCreationManager>>() {
-        if let Ok(mut manager) = state.lock() {
-            manager.remove(id);
+    work: impl FnOnce(&CreationHandle, &EventSink, &mut Vec<String>) -> Ending<CreatedWorkspace>
+        + Send
+        + 'static,
+) -> Result<u32, String> {
+    let operation = operations
+        .start(move |event| {
+            let _ = on_event.send(event);
+        })
+        .map_err(|_| "Devora is quitting".to_string())?;
+    // The frontend's ids are u32; a process would need four billion operations to run out.
+    let id = u32::try_from(operation.id).map_err(|_| "too many operations".to_string())?;
+    std::thread::spawn(move || {
+        let sink: EventSink = operation.sink();
+        let mut warnings = Vec::new();
+        let ending = work(&operation.handle, &sink, &mut warnings);
+        for warning in &warnings {
+            crate::logging::report_error(&app, warning);
         }
-    }
-
-    for warning in &warnings {
-        crate::logging::report_error(&app, warning);
-    }
-
-    match result {
-        Ok(Outcome::Done(workspace)) => {
-            let _ = on_event.send(CreationEvent::Done { workspace });
+        if let Ending::Failed(message) = &ending {
+            crate::logging::report_error(&app, message);
         }
-        Ok(Outcome::Cancelled) => {
-            let _ = on_event.send(CreationEvent::Cancelled);
-        }
-        Err(message) => {
-            crate::logging::report_error(&app, &message);
-            let _ = on_event.send(CreationEvent::Failed { message });
-        }
-    }
-}
-
-/// Worker-thread entry point for adding a single repo as a worktree to an existing workspace.
-/// Spawned by the `add_repo_to_workspace` command.
-/// Mirrors [`run`]: do the work, deregister, report warnings, then emit the terminal event.
-/// The core rolls a cancelled add back, so the workspace returns to its prior state.
-pub fn run_add_repo(
-    app: tauri::AppHandle,
-    id: u32,
-    handle: CreationHandle,
-    workspace_path: String,
-    source_repo_path: String,
-    worktree_dir_name: String,
-    on_event: Channel<CreationEvent>,
-) {
-    let mut warnings = Vec::new();
-    let result = creation::add_repo(
-        &handle,
-        &workspace_path,
-        &source_repo_path,
-        &worktree_dir_name,
-        &sink(&on_event),
-        &mut warnings,
-    );
-
-    if let Some(state) = app.try_state::<Mutex<WorkspaceCreationManager>>() {
-        if let Ok(mut manager) = state.lock() {
-            manager.remove(id);
-        }
-    }
-
-    for warning in &warnings {
-        crate::logging::report_error(&app, warning);
-    }
-
-    match result {
-        Ok(Outcome::Done(workspace)) => {
-            let _ = on_event.send(CreationEvent::Done { workspace });
-        }
-        Ok(Outcome::Cancelled) => {
-            let _ = on_event.send(CreationEvent::Cancelled);
-        }
-        Err(message) => {
-            crate::logging::report_error(&app, &message);
-            let _ = on_event.send(CreationEvent::Failed { message });
-        }
-    }
-}
-
-/// Spawned by the `clone_repo_into_profile` command.
-/// Clones a git repo into `<profile>/repos/<name>`, detached, streaming progress; deregisters, then emits the terminal event.
-pub fn run_clone_repo(
-    app: tauri::AppHandle,
-    id: u32,
-    handle: CreationHandle,
-    profile_path: String,
-    url: String,
-    on_event: Channel<CreationEvent>,
-) {
-    let result = creation::clone_repo(&handle, &profile_path, &url, &sink(&on_event));
-
-    if let Some(state) = app.try_state::<Mutex<WorkspaceCreationManager>>() {
-        if let Ok(mut manager) = state.lock() {
-            manager.remove(id);
-        }
-    }
-
-    match result {
-        Ok(Outcome::Done(workspace)) => {
-            let _ = on_event.send(CreationEvent::Done { workspace });
-        }
-        Ok(Outcome::Cancelled) => {
-            let _ = on_event.send(CreationEvent::Cancelled);
-        }
-        Err(message) => {
-            crate::logging::report_error(&app, &message);
-            let _ = on_event.send(CreationEvent::Failed { message });
-        }
-    }
+        operation.end(CreationEvent::ending(ending));
+    });
+    Ok(id)
 }

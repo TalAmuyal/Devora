@@ -26,9 +26,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(pty::PtyManager::new()))
-        .manage(Mutex::new(
-            workspace_creation::WorkspaceCreationManager::new(),
-        ))
+        .manage(Arc::new(workspace_creation::Operations::default()))
         .manage(Arc::new(devora_core::agents::ModelOptions::new(
             log.clone(),
         )))
