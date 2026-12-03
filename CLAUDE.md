@@ -33,11 +33,8 @@ Below are terms that have a specific meaning in the context of Devora:
 
 ## Development and Testing
 
-Dependencies like Python and Go are managed using Mise.
-To run Go/Python commands, use `mise exec -- go ...` or `mise exec -- python ...` to ensure the correct environment is used.
-Repeating tasks should be added to `mise.toml` for easier execution.
-
-Inspect the root `mise.toml` (or the project-specific one) for available commands and tasks.
+Toolchains (Rust, Go, Python, ...) are pinned with Mise: run them through it (e.g. `mise exec -- go ...`) to get the project's versions.
+Tasks live in the root `mise.toml` and in each project's own; a repeating task belongs there.
 
 ## CLAUDE.md files
 
@@ -54,8 +51,7 @@ Don't tell an agent to go and read a specific `CLAUDE.md`: if that seems needed,
 
 ## Architecture Decision Records
 
-ADRs document significant architectural decisions.
-They are stored in `docs/adrs/` and listed below.
+ADRs, stored in `docs/adrs/` and listed below, document significant architectural decisions.
 
 An ADR is for a decision that is expensive to reverse, so that it isn't argued again; not every feature needs one, and nothing a `CLAUDE.md` or a code comment can say belongs in one.
 The maintainer signs off an ADR before it is executed.
@@ -68,7 +64,7 @@ Reference those homes rather than restating them.
 
 - [ADR-001: Ember Acceptance Testing Framework](docs/adrs/ADR-001-ember-bdd-testing-framework.md) — Eval bridge + Gherkin acceptance tests + Fake Claude API for testing the Tauri app
 - [ADR-002: Ember Centralized Error Reporting](docs/adrs/ADR-002-ember-centralized-error-reporting.md) — Single showError/report_error path, invoke wrapper with surfaced-by-default errors, ACL completeness test
-- [ADR-003: Ember Layer System (Stacked Surfaces)](docs/adrs/ADR-003-ember-layer-system.md) — Surfaces routed and focused by stack position, with extent from which stack (one per tab, plus one for the window); shortcuts routed before any surface; paint order from DOM order. Current behavior is documented in [`project-ember/src/ui/layers/CLAUDE.md`](project-ember/src/ui/layers/CLAUDE.md). Ember's; Sapphire borrows only its key-routing model
+- [ADR-003: Ember Layer System (Stacked Surfaces)](docs/adrs/ADR-003-ember-layer-system.md) — Surfaces routed and focused by stack position, with extent from which stack (one per tab, plus one for the window); shortcuts routed before any surface; paint order from DOM order. Ember's; Sapphire borrows only its key-routing model
 - [ADR-004: Ember Vim-Inspired Navigation](docs/adrs/ADR-004-ember-vim-inspired-navigation.md) — Vim/Neovim as the explicit keyboard-navigation model; reusable primitives (`createVimScroll` for viewport scroll: j/k, Ctrl+D/U, gg/G; `createListCursor` for list selection)
 - [ADR-005: Judgess](docs/adrs/ADR-005-judgess.md) — Rust rewrite of the permission hook: a real shell parser, a four-way verdict collapsed to three on the wire, and a raw → labelled → redacted-cases pipeline
 - [ADR-006: Two Builds Side by Side](docs/adrs/ADR-006-two-builds-side-by-side.md) — Ember stays the general Mac/Linux build (shipped as `Devora Ember.app`); Sapphire is a native macOS-only build (`Devora Sapphire.app`); features land in the core first and Ember opts in
@@ -91,4 +87,4 @@ Vision documents are stored at @docs/vision/
 
 When submitting a PR, update the `## Unreleased` section in `CHANGELOG.md` with a brief description of the change.
 Add plain bullet points under the right type/category heading of Unreleased.
-Add a type/category sub-headings like Added/Changed/Fixed if it doesn't already exist.
+Add the type/category sub-heading (Added, Changed, Fixed, ...) if it doesn't exist yet.

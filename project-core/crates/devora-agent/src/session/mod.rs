@@ -98,6 +98,8 @@ pub struct StopInfo {
     /// True after a result or successful resume. Persist alongside the ID so
     /// an unfinished first session can reopen with a fresh UUID.
     pub has_conversation: bool,
+    /// The CLI exited by itself within the stop's grace, whatever its exit code (it exits 1 after an interrupted turn),
+    /// which it does once its background work has ended. Otherwise its whole process tree was stopped (`stop_tree`).
     pub graceful: bool,
     /// The stop interrupted a running turn.
     pub interrupted_turn: bool,
@@ -178,7 +180,10 @@ impl SessionHandle {
             .await
     }
 
-    /// End one of the CLI's background tasks (`BackgroundTasksChanged`).
+    /// End one of the CLI's background tasks (`BackgroundTasksChanged`: a background shell, `local_bash`, or a
+    /// subagent, `local_agent`) through the CLI: its processes stop, with no model turn for a shell, while a stopped
+    /// subagent makes the CLI run a notification turn of its own. The pinned-CLI suite asserts both, and that the
+    /// interrupted turn runs no tool.
     pub async fn stop_task(&self, task_id: String) -> Result<Value, String> {
         self.call(|reply| {
             Command::Control(
@@ -208,7 +213,8 @@ impl SessionHandle {
 
     /// Change the effort of subsequent turns, or with none go back to the model's default. Queued at once, as `set_model`
     /// is. A level the model doesn't take runs at the nearest one below it, and a model that takes none gets none: the CLI
-    /// answers success either way (the pinned-CLI suite).
+    /// answers success either way (the pinned-CLI suite, from each request's `output_config.effort`), so a caller
+    /// offers only the model's own levels (`ModelList::effort_levels`).
     pub fn set_effort(
         &self,
         effort: Option<String>,

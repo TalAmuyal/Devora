@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// One app process's identity. An agent whose CLI last ran in another run was
 /// stopped by a restart, which background work and its notifications don't
-/// survive.
+/// survive. The registry makes one per process and passes it to every launch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppRun(String);
 
@@ -37,11 +37,13 @@ impl Default for AppRun {
 ///   restart, and every stopped task is kept.
 ///   A launch in the same run (a resume, a crash-restart) owes none of its own,
 ///   and a notice still owed covers whatever comes after it.
-/// - **Attempt:** the notice's transcript row and the ID it is sent with commit
-///   together, before the send (`attempt`).
+/// - **Attempt:** the notice is the first turn its launch admits. Its transcript
+///   row (`SystemKind::RestartNotice`) and the ID it is sent with commit
+///   together, before the send (`attempt`). The user's draft is untouched.
 /// - **Delivered:** the result naming that ID clears the notice. If the process
-///   ends first, the next launch reads Claude's saved session, the only evidence
-///   that the CLI accepted it: an entry with that uuid means it was delivered.
+///   ends first, the next launch reads Claude's saved session
+///   (`devora_agent::session::saved_turn`), the only evidence that the CLI
+///   accepted it: an entry with that uuid means it was delivered.
 /// - **Recovery:** an attempt missing from the saved session is owed again,
 ///   marked as a recovery, whose wording allows that it may repeat one already
 ///   seen. That includes a crash between the commit and the send, after which
@@ -50,8 +52,8 @@ impl Default for AppRun {
 /// So delivery is at least once, by the agent's next launch. A CLI that
 /// crashes during the notice's turn and restarts within the same run doesn't
 /// resend it: if Claude saved it, the resumed model still sees it, and if not,
-/// the next launch sends it. Global and individual pauses only defer it: the
-/// notice goes out when the agent next launches.
+/// the next launch sends it. Holds (and Keep paused during one) and individual
+/// pauses only defer it: the notice goes out when the agent next launches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RestartNotice {
     pub attempt: Option<String>,

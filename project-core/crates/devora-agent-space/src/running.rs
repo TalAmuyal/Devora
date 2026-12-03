@@ -404,7 +404,8 @@ pub(crate) async fn start(
         }
         let history = space.history()?;
         // A CLI an earlier Devora left running (it died without stopping it) would
-        // write the same session as the one resumed now, forking it.
+        // write the same session as the one resumed now, forking it. Meanwhile it can't run tools, since its Judgess
+        // callback can't be answered.
         if let Some(cli) = space.db.cli_process()? {
             match stop_tree(&SystemProcessTable, cli, LEFT_RUNNING_WAIT) {
                 Ok(true) => launch_log.write(
@@ -779,7 +780,8 @@ fn deliver(
 
 /// The turn the CLI is running, as the actor knows it: one Devora sent, or one the CLI started itself (when a background
 /// task reports, it runs a notification turn of its own). Every "between turns" check (a pause's boundary, telling the
-/// CLI a new model, starting a compaction the user asked for) waits for either kind.
+/// CLI a new model or effort, starting a compaction the user asked for) waits for either kind. The CLI's own is
+/// published (`SpaceEvent::AgentTurnStarted`, `AgentTurnEnded`) for the chat to show it running (`Chat.agent_turn`).
 ///
 /// How it moves (`observe`), so that it never sticks:
 /// - none, then `init`: the CLI started a turn itself (`Agents`);
@@ -844,8 +846,11 @@ impl ActiveTurn {
 /// A stopped subagent makes the CLI run a notification turn of its own, in
 /// which the agent could start the work again, so that turn is interrupted, and
 /// the input stays open until it has ended: once the input is closed nothing
-/// can interrupt a turn. Past `deadline`, the pause goes ahead, and the worker's
-/// grace and forced stop are the fallback.
+/// can interrupt a turn. Past `deadline`, or when a task won't stop, the pause
+/// goes ahead, and the worker's grace and forced stop are the fallback, so at
+/// worst a pause takes `PREPARE_GRACE` plus the stop's own grace, about 10 s.
+/// A process the agent daemonized isn't a task the CLI tracks, so it outlives
+/// the pause (ADR-013).
 struct Preparing {
     deadline: tokio::time::Instant,
     /// `stop_task` requests not answered yet.

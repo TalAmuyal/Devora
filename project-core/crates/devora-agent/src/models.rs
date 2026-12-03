@@ -2,7 +2,11 @@
 //! [`discover`] asks for with an initialize-only launch when no session has.
 //!
 //! It's the CLI's aliases (`opus`, `sonnet`, ...) and what each resolves to today for this account and CLI version, not
-//! every model ID the API accepts: older IDs stay free text.
+//! every model ID the API accepts: older IDs stay free text. A real login's list has the aliases first, then full IDs
+//! of other models, older ones included; an API-key-only setup gets just the aliases.
+//!
+//! Everything that reads an entry goes through [`variant`], since an entry may carry a suffix that asks for a variant
+//! of its model (`opus[1m]`).
 
 use crate::protocol::InitializeResponse;
 use crate::session::SessionOptions;
@@ -390,7 +394,8 @@ pub struct ModelRow {
     pub model_id: String,
 }
 
-/// A model list as every model field shows it ([`ModelList::sections`]).
+/// A model list as every model field shows it ([`ModelList::sections`]). An agent's model field is offered both
+/// sections; a model tier's field only `model_ids`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelSections {
     pub aliases: Vec<ModelRow>,
@@ -510,7 +515,10 @@ impl Generation {
 
 /// Launches the CLI as `options` describe a session (its program, directory, environment and settings, so its login and
 /// tier settings are the ones an agent would have), asks only for its initialize reply, and closes its input, after which
-/// it exits by itself. The launch starts none of the user's MCP servers or hooks and saves no session.
+/// it exits by itself. The launch starts none of the user's MCP servers, plugins' servers or hooks
+/// (`--strict-mcp-config`, `disableAllHooks`) and saves no session (`--no-session-persistence`); not `--bare`, which
+/// ignores the OAuth login. The pinned-CLI suite proves all of that against a setup where a plain launch starts each
+/// one.
 pub async fn discover(options: &SessionOptions) -> Result<ModelList, String> {
     let mut settings = options
         .settings
@@ -617,6 +625,10 @@ pub async fn cli_version(options: &SessionOptions) -> Result<String, String> {
 ///
 /// The suffix is what asks for the variant, so whatever is stored or passed to Claude Code keeps the entry as listed;
 /// this only reads it.
+///
+/// To an API-key login the pinned CLI lists no entry with a suffix: only what an alias resolves to carries one, when
+/// its tier points at another provider's `[1m]` model (the pinned-CLI suite asserts both). So a suffixed entry rests on
+/// listings recorded from a subscription login (the fixtures' `claude-2.1.328/models-*.json`).
 pub fn variant(entry: &str) -> (&str, Option<&str>) {
     let Some(open) = entry.find('[') else {
         return (entry, None);

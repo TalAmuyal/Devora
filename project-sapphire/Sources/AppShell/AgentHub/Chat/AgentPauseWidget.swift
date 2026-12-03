@@ -1,7 +1,12 @@
 import CoreBindings
 import SwiftUI
 
-/// The chat projection's pause controls, including the distinction between a global and an individual hold.
+/// The chat projection's pause controls, including the distinction between a global and an individual hold: Pause,
+/// a disabled Pausing…, Resume, or, while Devora is paused, a Paused capsule whose tooltip says to resume Devora.
+///
+/// During a global hold, Keep paused is a reversible switch for whether this agent stays paused when Devora resumes. An
+/// agent paused before the hold shows it on; once it has stopped, turning it off makes it resume with the others (the
+/// core keeps one pause flag).
 struct AgentPausePresentation {
 	enum Action: Equatable { case pause, resume, none }
 

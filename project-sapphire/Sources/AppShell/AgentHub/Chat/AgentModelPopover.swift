@@ -64,7 +64,7 @@ struct AgentModelPickerPresentation {
 }
 
 /// The Model widget's popover: a search field (focused when it opens), the aliases and the model IDs, and the note.
-/// ↑/↓ move the highlight, Return picks it, Escape closes.
+/// ↑/↓ move the highlight, Return picks it, Escape closes. It keeps one size, so narrowing the list doesn't move it.
 struct AgentModelPopover: View {
 	static let width: CGFloat = 340
 

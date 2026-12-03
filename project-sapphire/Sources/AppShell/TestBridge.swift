@@ -11,7 +11,8 @@ import TerminalKit
 
 /// The acceptance tests' way into the app, as Ember's test harness is: a loopback HTTP server, started only when `DEVORA_TEST_MODE=1`.
 ///
-/// It dispatches the store's commands and reads back the store's state and the terminals' text; the routes are listed in `CLAUDE.md`.
+/// It dispatches the store's commands and reads back the store's state and the terminals' text; its routes are `respond`'s cases.
+/// A 409 means what a route acts on isn't there, is disabled, or isn't ready yet, so that callers poll.
 @MainActor
 final class TestBridge {
 	static var isEnabled: Bool { ProcessInfo.processInfo.environment["DEVORA_TEST_MODE"] == "1" }
@@ -377,6 +378,7 @@ final class TestBridge {
 	}
 
 	/// Presses a key in the window: a key-down event enters the router as AppKit's would, and, unless it is consumed, goes on to the window, which dispatches it to its first responder; returns whether the router consumed it.
+	/// It skips the event monitor's plumbing and the menu's key equivalents, which the XCUITests cover.
 	private func press(_ body: [String: Any]) throws -> Bool {
 		guard let name = body["key"] as? String, let key = TestKey(name) else {
 			throw BridgeError(status: 400, "unknown key \(String(describing: body["key"]))")
