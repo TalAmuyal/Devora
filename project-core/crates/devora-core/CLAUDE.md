@@ -38,7 +38,7 @@ Creation, refresh and add-repo share that lock around fetch/worktree mutations, 
 Creation and refresh report the first lock contention as a progress step.
 Eligibility requires a clean index/worktree including untracked files, detached HEAD and no Git operation or leftover Git lock.
 Git locks are logged and retained.
-Fetch is non-interactive with a 120-second timeout and BatchMode SSH unless a configured core.sshCommand supplies the command.
+Fetch is non-interactive (`devora-workspace`'s `git::command`, which creation's git commands share) with a 120-second timeout.
 Eligibility is checked again after fetch, then checkout uses the resolved origin default branch without forcing.
 Each outcome and round summary is log-only.
 
