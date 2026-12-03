@@ -833,6 +833,48 @@ fn the_form_starts_with_opus_and_only_an_effort_the_user_set() {
 }
 
 #[test]
+fn a_symlinked_agent_spaces_gives_every_path_under_it_through_its_target() {
+    let fixture = Fixture::new();
+    assert!(
+        Space::list(&fixture.profile).unwrap().is_empty(),
+        "no agent-spaces yet: no spaces, not an error"
+    );
+    let elsewhere = fixture
+        .root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("spaces-elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, fixture.profile.join("agent-spaces")).unwrap();
+    std::fs::write(fixture.profile.join("instructions.md"), "{{space.path}}").unwrap();
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"prepare-command":"true","agent":{"template-file":"instructions.md"}}).to_string(),
+    )
+    .unwrap();
+    let named = devora_agent_space::preview(
+        &fixture.profile,
+        &fixture.global,
+        BTreeMap::new(),
+        &fixture.form("Delta"),
+    )
+    .unwrap();
+
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    assert_eq!(space.path(), elsewhere.join("Delta"));
+    assert_eq!(
+        named.trim_end(),
+        space.path().display().to_string(),
+        "the instructions name the space's own path"
+    );
+    let listed = Space::list(&fixture.profile).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].path, space.path());
+    assert_eq!(listed[0].identity.as_ref().unwrap().name, "Delta");
+}
+
+#[test]
 fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources() {
     let fixture = Fixture::new();
     std::fs::write(

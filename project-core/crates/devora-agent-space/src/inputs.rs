@@ -126,7 +126,7 @@ pub fn preview(
     if form.name.trim().is_empty() {
         form.name = "<name>".into();
     }
-    let space = profile.join("agent-spaces").join(&form.name);
+    let space = crate::agent_spaces(&profile)?.join(&form.name);
     render(
         prefilled(&profile, global_config, launch_inputs)?,
         &form,
@@ -147,7 +147,8 @@ pub fn fields(
     let profile = std::fs::canonicalize(profile).map_err(crate::db::storage)?;
     let inputs = prefilled(&profile, global_config, launch_inputs)?;
     let derived = (!form.name.is_empty())
-        .then(|| derived(&profile.join("agent-spaces").join(&form.name), form));
+        .then(|| crate::agent_spaces(&profile).map(|root| derived(&root.join(&form.name), form)))
+        .transpose()?;
     let mut fields: Vec<Field> = template::placeholders(&inputs.template)?
         .into_iter()
         .map(|key| {

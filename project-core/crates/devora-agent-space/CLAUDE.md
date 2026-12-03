@@ -1,6 +1,6 @@
 # Agent Spaces
 
-`lib.rs` owns a space's directory, lock and `Space`; `running.rs` its actor (`RunningSpace`, `SpaceHandle`), which owns the space's database while the agent runs, so every write to a running agent's space goes through the actor; `db.rs` the database, its schema and migrations. Each lifecycle below has its owner, whose comment states its rules.
+`lib.rs` owns a space's directory, lock and `Space`, and `agent_spaces`, the one place a profile's `agent-spaces` path is made (resolved through a symlink, so every path under it agrees, `debi`'s included); `running.rs` its actor (`RunningSpace`, `SpaceHandle`), which owns the space's database while the agent runs, so every write to a running agent's space goes through the actor; `db.rs` the database, its schema and migrations. Each lifecycle below has its owner, whose comment states its rules.
 
 ## The restart notice
 

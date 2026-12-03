@@ -9,3 +9,5 @@ pub mod clock;
 pub mod processes;
 
 pub mod child;
+
+pub mod lock;
