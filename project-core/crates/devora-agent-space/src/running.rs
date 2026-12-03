@@ -549,6 +549,7 @@ pub(crate) async fn start(
     };
     let launch_model = model.clone();
     let worker = tokio::spawn(async move {
+        let mut reports = reports;
         let result = pump(
             &mut space,
             &mut session,
@@ -560,10 +561,23 @@ pub(crate) async fn start(
             &launch_model,
             quiet,
             sources,
-            reports,
+            &mut reports,
             &log,
         )
         .await;
+        // What a `submit_pr` opened that the pump never read: once the channel is closed, a late one finds no one
+        // here and stores itself (`submit::orphaned`), and those already sent are handed over the same way.
+        reports.close();
+        while let Ok(report) = reports.try_recv() {
+            if let Report::Submitted {
+                outcome: Ok(opened),
+                ..
+            }
+            | Report::Opened(opened) = report
+            {
+                tokio::spawn(crate::submit::orphaned(space.path.clone(), opened));
+            }
+        }
         if let Err(error) = &result {
             // The failure goes on as `SessionEvent::Failed`, to the space's owner, which shows it in the agent's chat or
             // reports it when there's no tab to: reporting it here too would raise a second banner.
@@ -925,7 +939,7 @@ async fn pump(
     launch_model: &str,
     quiet: std::time::Duration,
     mut sources: Sources,
-    mut reports: mpsc::UnboundedReceiver<Report>,
+    reports: &mut mpsc::UnboundedReceiver<Report>,
     log: &Arc<Log>,
 ) -> Result<Option<StopInfo>, String> {
     // A stop's steps are logged, so one that never finishes names the step it's in.
@@ -1441,7 +1455,16 @@ async fn pump(
                     }
                 }
                 Report::Submitted { request_id, call, outcome } => {
-                    let answer = call.answer(submitted(space, &mut sources, outcome, stopping));
+                    let opened = outcome.as_ref().ok().map(|opened| opened.url.clone());
+                    let said = submitted(space, &mut sources, outcome, stopping);
+                    // A pausing CLI may never read the answer, so the agent hears it again when it runs.
+                    if let (Some(url), true) = (opened, stopping) {
+                        let line = format!("Your `submit_pr` call ended as you were pausing: {}", said.clone().unwrap_or_else(|error| error));
+                        if let Ok(event) = Notification::new("submit_pr", &line, Some(&url)) {
+                            space.db.queue_notification(&event)?;
+                        }
+                    }
+                    let answer = call.answer(said);
                     let runtime = session.handle();
                     tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
                 }

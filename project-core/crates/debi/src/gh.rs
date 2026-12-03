@@ -7,9 +7,13 @@
 //! - recording what it posted: a comment or a review on a pull request or an issue, once the real `gh` confirmed it
 //!   (exit 0), is told to the app, by the ID `gh`'s answer gave where it gave one, else by its text, so that the
 //!   agent's subscriptions leave it out (`devora_agent_space::github::Posted`).
+//!   Only a post runs as a child, to read what it printed (and a 401 on it, which the app is told of so the next token
+//!   is minted afresh); every other command is the real `gh` itself (`exec`).
 //! - answering git's credential requests for github.com (`auth git-credential get`), which an agent with an identity
 //!   is launched with (`devora_agent_space::github_identity::credential_helper`), with the identity's token for the
-//!   repository git names.
+//!   repository git names; git's `erase`, after GitHub refused it, marks it stale.
+//! - not printing the identity's token on its own commands (`auth token`, `auth status --show-token`). That keeps it
+//!   out of a transcript by accident, not from the agent: it runs as the user, and could still obtain it.
 //!
 //! Outside an agent (no key), it is the real `gh`.
 
@@ -53,13 +57,13 @@ pub fn run(args: &[OsString]) -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
-    let post = Post::of(&words);
-    if token.is_none() && post.is_none() {
-        return exec(&gh, args, None);
-    }
+    // Only a post is run as a child, to read what it printed; everything else is the real `gh` itself.
+    let Some(post) = Post::of(&words) else {
+        return exec(&gh, args, token.as_deref());
+    };
     let body = match &post {
-        Some(Post::Comment { body } | Post::Review { body }) => body,
-        _ => &Body::None,
+        Post::Comment { body } | Post::Review { body } => body,
+        Post::Api => &Body::None,
     };
     let fed = (*body == Body::Stdin).then(|| {
         let mut text = String::new();
@@ -77,8 +81,8 @@ pub fn run(args: &[OsString]) -> ExitCode {
         // A token revoked or expired early: the next request gets a fresh one.
         let _ = app.refused(repo.as_deref().unwrap_or_default());
     }
-    if let (Some(post), true) = (&post, ran.status.success()) {
-        record(&app, post, body, fed.as_deref(), &ran.printed, repo);
+    if ran.status.success() {
+        record(&app, &post, body, fed.as_deref(), &ran.printed, repo);
     }
     crate::exit_code(ran.status)
 }
@@ -90,9 +94,10 @@ fn shows_token(words: &[String]) -> bool {
         words.get(1).map(String::as_str),
     ) {
         (Some("auth"), Some("token")) => true,
-        (Some("auth"), Some("status")) => words
-            .iter()
-            .any(|word| word == "-t" || word == "--show-token" || word == "--show-token=true"),
+        (Some("auth"), Some("status")) => words.iter().skip(2).any(|word| {
+            word.starts_with("--show-token")
+                || (word.starts_with('-') && !word.starts_with("--") && word.contains('t'))
+        }),
         _ => false,
     }
 }
@@ -273,11 +278,15 @@ fn credential(gh: &Path, args: &[OsString], operation: &str, app: &App) -> ExitC
         .lines()
         .filter_map(|line| line.split_once('='))
         .collect();
+    let repo = fields
+        .get("path")
+        .map(|path| path.trim_end_matches(".git").trim_matches('/'))
+        .unwrap_or_default();
+    // git erases credentials GitHub refused: the next `get` gets a token minted afresh.
+    if operation == "erase" && fields.get("host") == Some(&"github.com") {
+        let _ = app.refused(repo);
+    }
     if operation == "get" && fields.get("host") == Some(&"github.com") {
-        let repo = fields
-            .get("path")
-            .map(|path| path.trim_end_matches(".git").trim_matches('/'))
-            .unwrap_or_default();
         match app.token(repo) {
             Ok(Some(token)) => {
                 println!(
@@ -395,8 +404,12 @@ fn repository(words: &[String]) -> Option<String> {
     if let Some(repo) = value(words, &["-R", "--repo"]) {
         return Some(repo.trim_start_matches("https://github.com/").to_owned());
     }
-    if let Some(repo) = positional(words).find_map(|word| from_url(word)) {
-        return Some(repo);
+    // A URL is where `gh` takes one, the first argument after `pr` or `issue` and its subcommand; never a flag's
+    // value, such as a comment's text that links another repository.
+    if matches!(words.first().map(String::as_str), Some("pr" | "issue")) {
+        if let Some(repo) = words.get(2).and_then(|word| from_url(word)) {
+            return Some(repo);
+        }
     }
     if words.first().map(String::as_str) == Some("api") {
         if let Some(path) = api_path(words) {
@@ -620,6 +633,20 @@ mod tests {
             Some("o/r"),
             "a link in the comment's text isn't where it goes"
         );
+        for line in [
+            "pr close 5 -c https://github.com/x/y/pull/1",
+            "issue close 5 --comment https://github.com/x/y/issues/1",
+            "pr merge 5 --subject https://github.com/x/y",
+        ] {
+            assert_ne!(repository(&words(line)).as_deref(), Some("x/y"), "{line}");
+        }
+        assert_eq!(
+            repository(&words(
+                "pr close https://github.com/o/r/pull/5 -c https://github.com/x/y"
+            ))
+            .as_deref(),
+            Some("o/r")
+        );
         assert_eq!(
             positional(&words(
                 "api -X POST -f body=https://github.com/x/y repos/o/r/issues/7/comments"
@@ -635,6 +662,8 @@ mod tests {
         assert!(shows_token(&words("auth token")));
         assert!(shows_token(&words("auth status --show-token")));
         assert!(shows_token(&words("auth status -t")));
+        assert!(shows_token(&words("auth status -at")));
+        assert!(shows_token(&words("auth status --show-token=1")));
         assert!(!shows_token(&words("auth status")));
         assert!(!shows_token(&words("auth git-credential get")));
         assert!(!shows_token(&words("pr view 7")));

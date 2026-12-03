@@ -251,7 +251,7 @@ An agent's `gh` is Devora's (`debi gh`, first on the agent's `PATH`), which runs
 
 The secret (the token, or the App's private key) is a file, which must be yours and readable by no one else (`chmod 600`, as ssh wants of a key), or a keychain item; Devora can store a pasted secret in the keychain for you (service `devora-github`, the agent's name as its account).
 
-What this protects, and no more: the secret, and any token minted from it, never lands in the transcript, a notification, a tool's answer, the agent's database or the log (the agent's `gh` refuses to print it, as `gh auth token` would), and the agent can't switch its identity through Devora. The agent runs as you, though, so its own shell could read the secret's file or keychain item. With an identity, the agent's launch drops your own `GH_TOKEN` and `GITHUB_TOKEN`, so nothing it runs acts as you through them.
+What this protects, and no more: the secret, and any token minted from it, never lands in the transcript, a notification, a tool's answer, the agent's database or the log, and the agent can't switch its identity through Devora. The agent's `gh` won't print the token on its own commands (`gh auth token`, `gh auth status --show-token`), but the agent runs as you, so it can still obtain the token, or read the secret's file or keychain item itself. With an identity, the agent's launch drops your own `GH_TOKEN` and `GITHUB_TOKEN`, so nothing it runs acts as you through them.
 
 A repository whose remote is SSH is still pushed with your SSH key, while the pull request is opened by the identity. An identity's pushes take effect from the agent's next launch; its `gh` calls and subscriptions, at once.
 

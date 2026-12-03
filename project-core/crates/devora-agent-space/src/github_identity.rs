@@ -160,11 +160,6 @@ fn nonempty(secret: &str, named: &str) -> Result<String, String> {
     Ok(secret.to_owned())
 }
 
-/// Points git's credentials for github.com, in the agent's launch `environment`, at the agent's `gh` shim (`debi gh
-/// auth git-credential`, which answers with the identity's token for the repository git names), so that the agent's
-/// own pushes over HTTPS go as its identity too. Given through `GIT_CONFIG_*`, after any the user's environment gives,
-/// so no git config file holds it; the helpers configured before it for github.com are reset. Without the shims (a
-/// launch from outside the bundle) there is nothing to point at, and git is left as it is.
 /// The user's own GitHub credentials in an environment, which `gh` and other tools would act as.
 const USERS_TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
@@ -177,6 +172,11 @@ pub fn launch_as_identity(environment: &mut BTreeMap<String, String>) {
     credential_helper(environment);
 }
 
+/// Points git's credentials for github.com, in the agent's launch `environment`, at the agent's `gh` shim (`debi gh
+/// auth git-credential`, which answers with the identity's token for the repository git names), so that the agent's
+/// own pushes over HTTPS go as its identity too. Given through `GIT_CONFIG_*`, after any the user's environment gives,
+/// so no git config file holds it; the helpers configured before it for github.com are reset. Without the shims (a
+/// launch from outside the bundle) there is nothing to point at, and git is left as it is.
 pub fn credential_helper(environment: &mut BTreeMap<String, String>) {
     let Some(shims) = environment.get(crate::SHIMS).cloned() else {
         return;
@@ -258,6 +258,12 @@ pub(crate) async fn acting(
     let result = match identity {
         GitHubIdentity::Token { .. } => token_login(fetch, secret, stale).await,
         GitHubIdentity::App { app_id, .. } => {
+            if repo.is_empty() {
+                return Err(
+                    "a GitHub App acts per repository, and this names none: run it in a repository, or pass --repo"
+                        .into(),
+                );
+            }
             // It goes into an API path, and the agent names it.
             let (owner, _) = repository(repo)
                 .ok_or_else(|| format!("{repo:?} isn't a repository's owner/name"))?;

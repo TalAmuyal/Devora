@@ -227,7 +227,7 @@ fn an_identitys_token_is_never_printed_and_one_github_refuses_is_reported() {
     let mut refusing = environment.clone();
     refusing.insert("FAKE_401".into(), "1".into());
     refusing.insert("FAKE_EXIT".into(), "1".into());
-    let ran = agent.run(&refusing, "gh pr view 7 -R o/r", "");
+    let ran = agent.run(&refusing, "gh pr comment 7 -R o/r --body Done.", "");
     assert_eq!(ran.status.code(), Some(1));
     assert!(
         text(&ran.stderr).contains("HTTP 401"),
@@ -299,5 +299,16 @@ fn git_gets_the_identitys_token_for_the_repository_through_the_agents_gh() {
     assert_eq!(
         app.asked.lock().unwrap().as_slice(),
         [serde_json::json!({"ask": "token", "key": "right", "repo": "o/r"})]
+    );
+    // git erases the credentials GitHub refused, which marks the token stale.
+    let rejected = agent.run(
+        &environment,
+        "git credential reject",
+        "protocol=https\nhost=github.com\npath=o/r.git\nusername=x-access-token\npassword=ghs_from_the_app\n\n",
+    );
+    assert!(rejected.status.success(), "{}", text(&rejected.stderr));
+    assert_eq!(
+        app.asked.lock().unwrap().last().unwrap(),
+        &serde_json::json!({"ask": "refused", "key": "right", "repo": "o/r"})
     );
 }
