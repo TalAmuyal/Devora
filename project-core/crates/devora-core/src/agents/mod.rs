@@ -98,6 +98,66 @@ struct Inner {
     run: AppRun,
 }
 
+/// What a setter needs of the agent it acts on, besides being on its tab, of the generation the caller saw, while the
+/// registry isn't closing.
+#[derive(Clone, Copy)]
+enum Guard {
+    /// Whatever its runtime is doing.
+    Open,
+    /// Not pausing: its runtime still takes commands.
+    Running,
+}
+
+impl Inner {
+    /// The agent on `tab`, as `guard` needs it: every setter finds its agent here. `generation` is the one the caller
+    /// saw; `None` for a caller that saw none.
+    fn owner_for(
+        &self,
+        tab: u64,
+        generation: Option<u64>,
+        guard: Guard,
+    ) -> Result<(&Key, &Owner), String> {
+        let closing = self.closing;
+        let found = self.owners.iter().find(|(_, owner)| owner.tab == Some(tab));
+        admit(closing, found, generation, guard)
+    }
+
+    /// `owner_for`, for a setter that changes the owner.
+    fn owner_for_mut(
+        &mut self,
+        tab: u64,
+        generation: Option<u64>,
+        guard: Guard,
+    ) -> Result<(&Key, &mut Owner), String> {
+        let closing = self.closing;
+        let found = self
+            .owners
+            .iter_mut()
+            .find(|(_, owner)| owner.tab == Some(tab));
+        admit(closing, found, generation, guard)
+    }
+}
+
+fn admit<O: std::ops::Deref<Target = Owner>>(
+    closing: bool,
+    found: Option<(&Key, O)>,
+    generation: Option<u64>,
+    guard: Guard,
+) -> Result<(&Key, O), String> {
+    if closing {
+        return Err("agents are shutting down".into());
+    }
+    let (key, owner) = found.ok_or("agent is not open")?;
+    let stale = generation.is_some_and(|generation| owner.generation != generation);
+    match guard {
+        Guard::Open if stale => Err("agent generation is stale".into()),
+        Guard::Running if stale || *owner.pause.borrow() => {
+            Err("agent generation is stale or pausing".into())
+        }
+        _ => Ok((key, owner)),
+    }
+}
+
 /// Each facade has one event-loop thread. UI async exports need no Tokio context.
 /// Explicit shutdown awaits all pauses. Drop also joins the same shutdown path.
 pub struct Agents {
@@ -420,20 +480,10 @@ impl Agents {
     ) -> Result<(), String> {
         let reopen = {
             let mut inner = lock(&self.inner);
-            if inner.closing {
-                return Err("agents are shutting down".into());
-            }
+            let launch = inner.launch.clone();
+            let (key, owner) = inner.owner_for_mut(tab, Some(generation), Guard::Running)?;
             if !self.state.global_paused() {
                 return Err("Keep paused requires an active global hold".into());
-            }
-            let launch = inner.launch.clone();
-            let (key, owner) = inner
-                .owners
-                .iter_mut()
-                .find(|(_, owner)| owner.tab == Some(tab))
-                .ok_or("agent is not open")?;
-            if owner.generation != generation || *owner.pause.borrow() {
-                return Err("agent generation is stale or pausing".into());
             }
             if *owner.done.borrow() {
                 // Paused before the hold, so already stopped and kept paused.
@@ -499,15 +549,8 @@ impl Agents {
     /// and Stop remain available, while further sends are rejected immediately.
     pub fn pause_after_turn(&self, tab: u64, generation: u64) -> Result<(), String> {
         let mut inner = lock(&self.inner);
-        if inner.closing {
-            return Err("agents are shutting down".into());
-        }
-        let (key, owner) = inner
-            .owners
-            .iter_mut()
-            .find(|(_, o)| o.tab == Some(tab))
-            .ok_or("agent is not open")?;
-        if owner.generation != generation || *owner.pause.borrow() || *owner.done.borrow() {
+        let (key, owner) = inner.owner_for_mut(tab, Some(generation), Guard::Running)?;
+        if *owner.done.borrow() {
             return Err("agent generation is stale or pausing".into());
         }
         if owner.paused == AgentPause::ByUser {
@@ -781,14 +824,7 @@ impl Agents {
     pub async fn set_model(&self, tab: u64, generation: u64, model: String) -> Result<(), String> {
         let (key, running, next_launch) = {
             let inner = lock(&self.inner);
-            let (key, owner) = inner
-                .owners
-                .iter()
-                .find(|(_, o)| o.tab == Some(tab))
-                .ok_or("agent is not open")?;
-            if inner.closing || owner.generation != generation {
-                return Err("agent generation is stale".into());
-            }
+            let (key, owner) = inner.owner_for(tab, Some(generation), Guard::Open)?;
             let running = match (owner.live, &owner.handle, &owner.launched) {
                 (false, ..) => None,
                 (true, Some(handle), Some(launched)) if !*owner.pause.borrow() => {
@@ -880,14 +916,7 @@ impl Agents {
     ) -> Result<(), String> {
         let (key, running, next_launch) = {
             let inner = lock(&self.inner);
-            let (key, owner) = inner
-                .owners
-                .iter()
-                .find(|(_, o)| o.tab == Some(tab))
-                .ok_or("agent is not open")?;
-            if inner.closing || owner.generation != generation {
-                return Err("agent generation is stale".into());
-            }
+            let (key, owner) = inner.owner_for(tab, Some(generation), Guard::Open)?;
             let running = match (owner.live, &owner.handle, &owner.launched) {
                 (false, ..) => None,
                 (true, Some(handle), Some(launched)) if !*owner.pause.borrow() => {
@@ -1026,14 +1055,7 @@ impl Agents {
 
     fn handle(&self, tab: u64, generation: u64) -> Result<SpaceHandle, String> {
         let inner = lock(&self.inner);
-        let owner = inner
-            .owners
-            .values()
-            .find(|o| o.tab == Some(tab))
-            .ok_or("agent is not open")?;
-        if inner.closing || owner.generation != generation || *owner.pause.borrow() {
-            return Err("agent generation is stale or pausing".into());
-        }
+        let (_, owner) = inner.owner_for(tab, Some(generation), Guard::Running)?;
         owner
             .handle
             .clone()
@@ -1046,15 +1068,8 @@ impl Agents {
         }
         let (handle, key) = {
             let inner = lock(&self.inner);
-            let (key, owner) = inner
-                .owners
-                .iter()
-                .find(|(_, o)| o.tab == Some(tab))
-                .ok_or("agent is not open")?;
-            if inner.closing
-                || owner.generation != generation
-                || (*owner.pause.borrow() || owner.paused == AgentPause::ByUser)
-            {
+            let (key, owner) = inner.owner_for(tab, Some(generation), Guard::Running)?;
+            if owner.paused == AgentPause::ByUser {
                 return Err("agent generation is stale or pausing".into());
             }
             let handle = owner.handle.clone().ok_or("agent is not ready")?;
@@ -1651,6 +1666,94 @@ fn publish(inner: &Mutex<Inner>, state: &Store, key: &Key, run_id: u64, event: S
     if let Some(owner) = inner.owners.get(key).filter(|o| o.run_id == run_id) {
         if let Some(tab) = owner.tab {
             events::publish(state, tab, owner.generation, event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owner(generation: u64, pausing: bool) -> Owner {
+        Owner {
+            run_id: 1,
+            tab: Some(7),
+            generation,
+            handle: None,
+            pause: watch::channel(pausing).0,
+            paused: AgentPause::None,
+            done: watch::channel(false).0,
+            live: true,
+            launched: None,
+            command: None,
+            launched_command: None,
+            inbox: None,
+        }
+    }
+
+    fn admitted(
+        closing: bool,
+        owner: Option<&Owner>,
+        generation: Option<u64>,
+        guard: Guard,
+    ) -> Result<(), String> {
+        let key = Key {
+            profile: PathBuf::from("/profile"),
+            name: "Agent".into(),
+        };
+        admit(closing, owner.map(|owner| (&key, owner)), generation, guard).map(|_| ())
+    }
+
+    #[test]
+    fn a_setter_reaches_the_agent_of_the_generation_it_saw() {
+        let current = owner(3, false);
+        for guard in [Guard::Open, Guard::Running] {
+            assert_eq!(admitted(false, Some(&current), Some(3), guard), Ok(()));
+            assert_eq!(
+                admitted(false, Some(&current), None, guard),
+                Ok(()),
+                "a caller that saw no generation"
+            );
+        }
+        assert_eq!(
+            admitted(false, Some(&current), Some(2), Guard::Open),
+            Err("agent generation is stale".into())
+        );
+        assert_eq!(
+            admitted(false, Some(&current), Some(2), Guard::Running),
+            Err("agent generation is stale or pausing".into())
+        );
+    }
+
+    #[test]
+    fn only_a_setter_that_needs_the_runtime_is_refused_while_the_agent_pauses() {
+        let pausing = owner(3, true);
+        assert_eq!(
+            admitted(false, Some(&pausing), Some(3), Guard::Open),
+            Ok(())
+        );
+        assert_eq!(
+            admitted(false, Some(&pausing), Some(3), Guard::Running),
+            Err("agent generation is stale or pausing".into())
+        );
+    }
+
+    #[test]
+    fn every_setter_says_so_while_the_agents_shut_down_or_when_the_agent_isnt_open() {
+        let current = owner(3, false);
+        for guard in [Guard::Open, Guard::Running] {
+            assert_eq!(
+                admitted(true, Some(&current), Some(3), guard),
+                Err("agents are shutting down".into())
+            );
+            assert_eq!(
+                admitted(true, None, Some(3), guard),
+                Err("agents are shutting down".into())
+            );
+            assert_eq!(
+                admitted(false, None, Some(3), guard),
+                Err("agent is not open".into())
+            );
         }
     }
 }
