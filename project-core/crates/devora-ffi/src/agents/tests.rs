@@ -2925,4 +2925,28 @@ fn an_agents_github_identity_is_set_read_and_removed_whether_it_runs_or_not() {
     assert_eq!(read(), Some(app));
     set(None);
     assert_eq!(read(), None);
+
+    // Save's check reads the secret as the polls will, and refuses what they couldn't use.
+    let file = f.profile.root.path().join("token");
+    fs::write(&file, "ghp_x\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let path = file.display().to_string();
+    let refused = block_on(
+        f.core
+            .check_github_secret(AgentSecret::File { path: path.clone() }),
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("chmod 600"), "{refused}");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    block_on(f.core.check_github_secret(AgentSecret::File { path })).unwrap();
+    let pasted = AgentSecret::Keychain {
+        service: GITHUB_SECRET_SERVICE.into(),
+        account: "Delta".into(),
+    };
+    block_on(f.core.check_github_secret(pasted.clone())).unwrap();
+    // A dialog given up before its agent exists removes the item it made.
+    f.core.remove_github_secret("Delta".into()).unwrap();
+    let gone = block_on(f.core.check_github_secret(pasted)).unwrap_err();
+    assert!(gone.to_string().contains("there is no"), "{gone}");
 }

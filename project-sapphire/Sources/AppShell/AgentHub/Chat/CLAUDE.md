@@ -17,7 +17,7 @@ Pause reserves a stop after the running turn, rejects new sends while pending, a
 The facade queues `SpaceHandle::pause_after_turn` before returning, and the space actor makes the pause-versus-compaction decision.
 A running turn the user sent replaces Send with Stop; during a turn the agent started itself (`Chat.agent_turn`, as when a background task reports) both show and a prompt joins that turn (`AgentWidgetBar.actions`).
 
-`AgentWidgetBar`, below the editor, holds the agent's controls: More (the Claude Code command), Context (usage and compaction), Model, Effort, Messages only and Pause, then the turn action.
+`AgentWidgetBar`, below the editor, holds the agent's controls: More (the Claude Code command, and "GitHub identity…", which opens the GitHub identity sheet, with what it is now under it), Context (usage and compaction), Model, Effort, Messages only and Pause, then the turn action.
 They are native macOS controls in system colors, each exposing its state and actions to accessibility.
 Context, Model and Effort keep a fixed width whatever they show, so they don't move their neighbors; for Context and Model, which anchor popovers, this is required, since a moved anchor makes SwiftUI present the popover anew, as a new window.
 A setting picked on a running agent is stored at once and taken by its CLI between turns (a paused agent's when it resumes); a pick still waiting, or one Claude Code refused, shows in orange.
@@ -25,4 +25,4 @@ A setting picked on a running agent is stored at once and taken by its CLI betwe
 A failed launch stays in the chat as `AgentFailureLine` just above the prompt; while a running agent's CLI still runs another command than the one it's set to, `AgentCommandRestartLine` shows there instead.
 
 The bridge's `GET /test/agent-chat` (`TestBridge.swift`) reports the transcript under `dom` and the panel beside it: `showsSystem`, `actions`, `turnStatus` (the step's name and start, or null) and `command`.
-Its `showSystem`, `setCommand`, `restart`, `revertCommand` and `clearConversation` actions do what the switch, the command card's Apply and the lines' buttons do.
+Its `showSystem`, `setCommand`, `restart`, `revertCommand` and `clearConversation` actions do what the switch, the command card's Apply and the lines' buttons do; `githubIdentity` opens the GitHub identity sheet, and the state's `githubIdentity` is what the menu says of it.

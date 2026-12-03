@@ -811,6 +811,21 @@ impl Agents {
             .await
     }
 
+    /// Whether `secret` can be read as an agent's polls will read it, from `keychain`, asking GitHub nothing: why not,
+    /// when it can't. Run on a blocking thread, since it reads a file or runs `security`, which may wait on macOS's
+    /// prompt for an item Devora didn't make.
+    pub async fn check_github_secret(
+        &self,
+        secret: Secret,
+        keychain: Arc<dyn devora_platform::credentials::Keychain>,
+    ) -> Result<(), String> {
+        let home = std::env::var("HOME").ok();
+        self.runtime
+            .spawn_blocking(move || secret.read(home.as_deref(), keychain.as_ref()).map(|_| ()))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
     /// Who `identity` acts as on GitHub, as an agent launched with `context` would (`check_github_identity`).
     pub async fn check_github_identity(
         &self,

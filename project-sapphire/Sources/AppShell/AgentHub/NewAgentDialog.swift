@@ -62,6 +62,13 @@ final class NewAgentDialogModel {
 	private(set) var saved: Set<String> = []
 	/// The creation, once started; the dialog shows its progress instead of the form.
 	private(set) var run: AgentCreationRun?
+	/// Who the agent will act as on GitHub (nil: as the user), set in the GitHub identity sheet.
+	private(set) var githubIdentity: AgentGitHubIdentity?
+	/// The GitHub identity sheet, while it's open.
+	var identitySheet: GitHubIdentitySheetModel?
+	/// The keychain items the sheet stored for this agent, which go if the agent is never created, and which the
+	/// created agent doesn't use.
+	@ObservationIgnored private var storedItems: Set<String> = []
 
 	@ObservationIgnored let store: Store
 	@ObservationIgnored var close: () -> Void = {}
@@ -162,19 +169,61 @@ final class NewAgentDialogModel {
 		Task { [weak self, store] in
 			await store.createAgentSpace(form, into: run)
 			switch run.outcome {
-			case .done(let name): self?.opened(name)
-			case .cancelled: self?.close()
+			case .done(let name):
+				self?.releaseStoredItems(keepingUsed: true)
+				self?.opened(name)
+			case .cancelled:
+				self?.releaseStoredItems(keepingUsed: false)
+				self?.close()
 			case .failed, nil: break
 			}
 		}
 	}
 
-	/// Before the creation: closes the dialog; during it: cancels it; after a failure: closes the dialog.
+	/// Before the creation: closes the dialog; during it: cancels it; after a failure: closes the dialog. Closing before
+	/// the agent exists removes the keychain items the GitHub identity sheet stored for it.
 	func cancel() {
 		if let run, run.isRunning {
 			store.cancelAgentCreation(run)
 		} else {
+			releaseStoredItems(keepingUsed: false)
 			close()
+		}
+	}
+
+	/// Opens the GitHub identity sheet for the agent named so far, whose name a pasted secret's item takes.
+	func editGitHubIdentity() {
+		guard !trimmedName.isEmpty else { return }
+		let sheet = GitHubIdentitySheetModel(agent: trimmedName, running: false, current: githubIdentity, store: store) {
+			[weak self] identity in
+			self?.githubIdentity = identity
+			return nil
+		}
+		sheet.close = { [weak self, weak sheet] in
+			if let stored = sheet?.stored { self?.storedItems.formUnion(stored) }
+			self?.identitySheet = nil
+		}
+		identitySheet = sheet
+	}
+
+	/// Removes the keychain items the sheet stored that the agent won't use: all of them when it isn't created.
+	private func releaseStoredItems(keepingUsed: Bool) {
+		var used: String?
+		if keepingUsed, case .keychain(let service, let account)? = githubIdentity.map(Self.secret(of:)),
+		   service == GitHubIdentitySheetModel.devorasService {
+			used = account
+		}
+		let unused = storedItems.filter { $0 != used }
+		storedItems = []
+		guard !unused.isEmpty else { return }
+		Task { [store] in
+			for account in unused { await store.removeGitHubSecret(account: account) }
+		}
+	}
+
+	private static func secret(of identity: AgentGitHubIdentity) -> AgentSecret {
+		switch identity {
+		case .token(let secret), .app(_, let secret): secret
 		}
 	}
 
@@ -210,7 +259,7 @@ final class NewAgentDialogModel {
 		return true
 	}
 
-	private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+	var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
 	private var trimmedModel: String { model.trimmingCharacters(in: .whitespaces) }
 
 	/// The form as it stands: the editable fields' values over their listed ones.
@@ -218,7 +267,7 @@ final class NewAgentDialogModel {
 		let inputs = Dictionary(uniqueKeysWithValues: editableFields.map { ($0.key, value(of: $0)) })
 		return AgentCreationForm(
 			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: inputs, keepCodingInstructions: keepCodingInstructions,
-			model: AgentModelChoice(model: trimmedModel, effort: effort), githubIdentity: nil)
+			model: AgentModelChoice(model: trimmedModel, effort: effort), githubIdentity: githubIdentity)
 	}
 
 	private var selectedRepoPaths: [String] { picker.selectedPaths }
@@ -278,6 +327,7 @@ struct NewAgentDialogView: View {
 			.padding(40)
 		}
 		.syncedFocus($model.focus, $field, toField: { $0.isTextField ? $0 : nil }, toModel: { $0 })
+		.sheet(item: $model.identitySheet) { sheet in GitHubIdentitySheet(model: sheet) }
 	}
 
 	@ViewBuilder private var form: some View {
@@ -345,6 +395,7 @@ struct NewAgentDialogView: View {
 		}
 		.id(NewAgentDialogModel.Focus.model)
 		effortSlider
+		githubIdentityRow
 		Toggle("Include coding instructions", isOn: $model.keepCodingInstructions)
 			.help("On: the instructions are appended to Claude Code's own system prompt, with its coding instructions. Off: they replace it.")
 			.accessibilityIdentifier("new-agent-keep-coding-instructions")
@@ -381,6 +432,21 @@ struct NewAgentDialogView: View {
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("new-agent-preview")
+	}
+
+	/// Who the agent will act as on GitHub, and Set…, which opens the sheet; a name comes first, since a pasted secret's
+	/// keychain item takes it.
+	private var githubIdentityRow: some View {
+		HStack(alignment: .firstTextBaseline) {
+			label("GitHub identity")
+			Spacer()
+			Text(GitHubIdentitySummary.text(model.githubIdentity))
+				.font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+				.accessibilityIdentifier("new-agent-github-identity")
+			Button("Set…") { model.editGitHubIdentity() }
+				.disabled(model.trimmedName.isEmpty)
+				.accessibilityIdentifier("new-agent-github-identity-set")
+		}
 	}
 
 	/// "Claude Code default", then each effort level, as one stepped slider.

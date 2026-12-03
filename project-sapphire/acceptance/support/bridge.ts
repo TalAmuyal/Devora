@@ -5,6 +5,8 @@ const SETTINGS_SETTLE_MS = 20_000;
 /** A client for the app's test bridge (`Sources/AppShell/TestBridge.swift`). */
 
 export interface AgentChatState {
+  /** Who the agent acts as on GitHub, in a line, as the More menu says it. */
+  githubIdentity: string;
   globallyPaused: boolean;
   globallyHeld: boolean;
   pauseWidget: { label: string; tooltip: string; enabled: boolean; keepPaused: boolean; keptPaused: boolean };
@@ -311,6 +313,8 @@ export interface NewAgentState {
   name: string;
   focus: string;
   canCreate: boolean;
+  /** Who the agent will act as on GitHub, in a line. */
+  githubIdentity: string;
   /** The template's fields; `source` is null for a field only the form fills. */
   fields: { key: string; value: string | null; source: string | null; saved: boolean }[];
   repos: { name: string; selected: boolean }[];
@@ -336,12 +340,42 @@ export type NewAgentAction =
   | { action: 'setEffort'; value: string | null }
   | { action: 'toggleRepo'; name: string }
   | { action: 'save'; key: string }
+  | { action: 'setGitHubIdentity' }
   | { action: 'create' | 'cancel' };
+
+/** The open GitHub identity sheet, the New Agent dialog's or the active agent chat's. */
+export interface GitHubIdentitySheetState {
+  agent: string;
+  kind: 'you' | 'token' | 'app';
+  appID: string;
+  home: 'file' | 'keychain';
+  path: string;
+  service: string;
+  account: string;
+  /** Whether anything pasted is still held: never once it's stored. */
+  pasting: boolean;
+  pasteRefused: string | null;
+  guide: string[];
+  itemStays: boolean;
+  nextLaunch: boolean;
+  canSave: boolean;
+  canCheck: boolean;
+  checked: 'checking' | { actsAs: string } | { refused: string } | null;
+  refused: string | null;
+}
+
+export type GitHubIdentityAction =
+  | { action: 'setKind'; value: 'you' | 'token' | 'app' }
+  | { action: 'setHome'; value: 'file' | 'keychain' }
+  | { action: 'setAppID' | 'setPath' | 'setRepo' | 'paste'; value: string }
+  | { action: 'setKeychain'; service: string; account: string }
+  | { action: 'check' | 'save' | 'cancel' };
 
 export interface AppState {
   globalPaused: boolean;
   agentHub: AgentHubState | null;
   newAgent: NewAgentState | null;
+  githubIdentitySheet: GitHubIdentitySheetState | null;
 	palette: { items: { id: string; title: string }[]; selected: string | null; filter: string; focused: boolean } | null;
 	repurpose: { title: string } | null;
   health: HealthState | null;
@@ -572,6 +606,12 @@ export class Bridge {
   /** Clicks what the open Agent Hub draws. */
   async agentHub(action: AgentHubAction): Promise<void> {
     await this.request('POST', '/test/agent-hub', action);
+  }
+
+  /** Fills in or clicks the open GitHub identity sheet; `save` resolves to why it was refused, or null. */
+  async githubIdentity(action: GitHubIdentityAction): Promise<string | null> {
+    const answer = await this.request('POST', '/test/github-identity', action) as { refused?: string | null };
+    return answer.refused ?? null;
   }
 
   /** Fills in or clicks the open New Agent dialog; a disabled Create is a 409. */

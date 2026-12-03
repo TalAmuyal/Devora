@@ -246,6 +246,8 @@ Subscriptions are the agent's and outlast restarts, but they work only while the
 
 An agent's `gh` is Devora's (`debi gh`, first on the agent's `PATH`), which runs your `gh`. Without an identity it acts as you. With one, which only you set (when creating the agent, or later), everything the agent does on GitHub goes as that identity: its `gh` calls, its pushes over HTTPS, `submit_pr`, and its pull request subscriptions.
 
+Set it in the GitHub identity sheet: **Set…** beside "GitHub identity" in the New Agent dialog (once the agent has a name), or **GitHub identity…** in the ⋯ menu at the left of an agent's widget bar, which also says what it is now. Its steps: who the agent acts as (you, a token, or a GitHub App, each with what it needs), the App's ID, where the secret is, and **Check**, which asks GitHub as the identity and shows the login it is. **Save** first reads the secret as the agent will, and refuses one it can't (a file others can read, a keychain item that isn't there), saying why. Reading a keychain item Devora didn't make makes macOS ask you, once, on Save or Check. For a running agent, the sheet notes that pushes use the identity from the agent's next launch. Removing an identity (choosing "You") leaves a keychain item Devora stored in place; remove it in Keychain Access if you no longer need it.
+
 - A **personal access token**: `gh` runs with it.
 - A **GitHub App**, by its App ID and private key: Devora mints the App's installation token for each repository's owner, keeps it in memory for the hour it lasts, and renews it before it expires. Pull requests are opened by the App, while commits stay yours as their author.
 

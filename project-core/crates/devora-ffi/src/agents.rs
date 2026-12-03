@@ -46,14 +46,20 @@ pub enum AgentSecret {
 /// The keychain service a secret pasted into Devora is stored under (`store_github_secret`).
 pub const GITHUB_SECRET_SERVICE: &str = "devora-github";
 
-impl From<AgentGitHubIdentity> for agents::GitHubIdentity {
-    fn from(identity: AgentGitHubIdentity) -> Self {
-        let secret = |secret: AgentSecret| match secret {
+impl From<AgentSecret> for agents::Secret {
+    fn from(secret: AgentSecret) -> Self {
+        match secret {
             AgentSecret::File { path } => agents::Secret::File(path),
             AgentSecret::Keychain { service, account } => {
                 agents::Secret::Keychain { service, account }
             }
-        };
+        }
+    }
+}
+
+impl From<AgentGitHubIdentity> for agents::GitHubIdentity {
+    fn from(identity: AgentGitHubIdentity) -> Self {
+        let secret = agents::Secret::from;
         match identity {
             AgentGitHubIdentity::Token { secret: given } => Self::Token {
                 secret: secret(given),
@@ -869,6 +875,23 @@ impl DevoraCore {
             service: item.service,
             account: item.account,
         })
+    }
+    /// Why `secret` can't be read as the agent's polls will read it (a file that isn't the user's alone, a keychain
+    /// item that isn't there), asking GitHub nothing; Save refuses an identity with that reason.
+    pub async fn check_github_secret(&self, secret: AgentSecret) -> Result<(), CoreError> {
+        Ok(self
+            .agents
+            .check_github_secret(secret.into(), self.keychain.clone())
+            .await?)
+    }
+    /// Removes the keychain item `store_github_secret` made for `account`, for an agent whose creation was given up
+    /// before it existed; only Devora's own service, so nothing else of the user's can be removed through it.
+    pub fn remove_github_secret(&self, account: String) -> Result<(), CoreError> {
+        let item = devora_core::credentials::Item {
+            service: GITHUB_SECRET_SERVICE.into(),
+            account,
+        };
+        Ok(self.keychain.clear(&item)?)
     }
     /// The models an agent of the profile is offered, from the CLI launched with `launch` (cached per profile and CLI
     /// version, and refreshed daily): its aliases with what each resolves to, then any other models its login offers, with

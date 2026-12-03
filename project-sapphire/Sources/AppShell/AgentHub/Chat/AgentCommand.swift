@@ -83,13 +83,17 @@ struct AgentCommandCard: View {
 }
 
 /// The icon-only widget at the far left of an agent's widget bar, for what's changed rarely: a click opens a native menu,
-/// whose "Claude Code command" sub-menu holds the card. More such settings join the menu as they come. An `NSMenu`
+/// whose "Claude Code command" sub-menu holds the card, and whose "GitHub identity…" opens the GitHub identity sheet,
+/// with what it is now under it. More such settings join the menu as they come. An `NSMenu`
 /// popped up from an `NSButton`, since a SwiftUI `Menu` can't hold a view.
 struct AgentMoreWidget: NSViewRepresentable {
 	static let cardWidth: CGFloat = 320
 
 	let command: AgentCommandPresentation?
 	let onCommand: (String) async -> String?
+	/// Who the agent acts as on GitHub, in a line, under the menu's GitHub identity item.
+	let githubIdentity: String
+	let onGitHubIdentity: () -> Void
 
 	func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -129,8 +133,16 @@ struct AgentMoreWidget: NSViewRepresentable {
 				command.submenu = submenu
 			}
 			menu.addItem(command)
+			let identity = NSMenuItem(title: "GitHub identity…", action: #selector(githubIdentity), keyEquivalent: "")
+			identity.target = self
+			menu.addItem(identity)
+			let current = NSMenuItem(title: "Currently: \(widget.githubIdentity)", action: nil, keyEquivalent: "")
+			current.isEnabled = false
+			menu.addItem(current)
 			menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
 		}
+
+		@objc func githubIdentity() { widget.onGitHubIdentity() }
 	}
 }
 
