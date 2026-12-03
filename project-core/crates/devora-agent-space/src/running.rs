@@ -1,7 +1,9 @@
 use crate::compaction::{Compaction, Context, Next, Progress, COMPACTION_FAILED};
+use crate::github::Posted;
+use crate::github_identity::GitHubIdentity;
 use crate::notifications::{Batch, Countdown, Notification};
 use crate::restart_notice::{AppRun, RestartNotice, StoppedTask};
-use crate::sources::{Report, Sources, WallClock};
+use crate::sources::{Clock, GitHubAccess, Report, Sources, WallClock};
 use crate::subscriptions::{self, Asked};
 use crate::Space;
 use devora_agent::protocol::{BackgroundTask, CommandState, KnownMessage, Message, System};
@@ -156,6 +158,12 @@ enum Action {
     /// The agent's own threshold, or none to follow the profile's.
     SetCompactThreshold(Option<u8>),
     SetCommand(String),
+    /// The GitHub identity the agent acts as from now on (`crate::github_identity`; none: as the user).
+    SetGitHubIdentity(Option<GitHubIdentity>),
+    /// What the agent posted through its `gh`, for its polls to leave out.
+    Posted(Posted),
+    /// The token the agent's `gh` runs with for a repository (`owner/name`), or none to act as the user.
+    GitHubToken(String),
     CompactNow,
     /// The model the agent runs from now on: stored, then told to the CLI between turns.
     SetModel(String),
@@ -270,6 +278,24 @@ impl SpaceHandle {
         self.call(Action::SetCompactThreshold(percent))
             .await
             .map(|_| ())
+    }
+    /// Stores the GitHub identity the agent acts as, which its polls use from the next one on.
+    pub async fn set_github_identity(
+        &self,
+        identity: Option<GitHubIdentity>,
+    ) -> Result<(), String> {
+        self.call(Action::SetGitHubIdentity(identity))
+            .await
+            .map(|_| ())
+    }
+    /// Records what the agent posted through its `gh`.
+    pub async fn posted(&self, posted: Posted) -> Result<(), String> {
+        self.call(Action::Posted(posted)).await.map(|_| ())
+    }
+    /// The token the agent's `gh` runs with for `repo` (`owner/name`), or none when it acts as the user.
+    pub async fn github_token(&self, repo: String) -> Result<Option<String>, String> {
+        let token = self.call(Action::GitHubToken(repo)).await?;
+        Ok(token.as_str().map(str::to_owned))
     }
     /// Stores the Claude Code command the agent runs from its next launch on (`Space::set_command`); the running CLI
     /// keeps the one it was launched with.
@@ -466,10 +492,16 @@ pub(crate) async fn start(
     .await
     .map_err(|e| e.to_string())??;
     // The agent's subscriptions run where its CLI does, with what it was launched with.
+    let github = GitHubAccess {
+        identity: Arc::new(std::sync::RwLock::new(space.db.github_identity()?)),
+        posted: Arc::new(std::sync::Mutex::new(space.db.posted(WallClock.now())?)),
+        keychain: devora_platform::credentials::keychain(),
+    };
     let (sources, reports) = Sources::new(
         space.path.clone(),
         options.environment.clone(),
         &space.identity.name,
+        github,
         Arc::new(WallClock),
     );
     let started =
@@ -667,6 +699,9 @@ fn begin(
         | Action::ExpectStop
         | Action::SetCompactThreshold(_)
         | Action::SetCommand(_)
+        | Action::SetGitHubIdentity(_)
+        | Action::Posted(_)
+        | Action::GitHubToken(_)
         | Action::CompactNow
         | Action::SetModel(_)
         | Action::SetEffort(_)
@@ -737,6 +772,9 @@ fn begin(
             | Action::ExpectStop
             | Action::SetCompactThreshold(_)
             | Action::SetCommand(_)
+            | Action::SetGitHubIdentity(_)
+            | Action::Posted(_)
+            | Action::GitHubToken(_)
             | Action::CompactNow
             | Action::SetModel(_)
             | Action::SetEffort(_)
@@ -1091,9 +1129,19 @@ async fn pump(
                 // A call of one of Devora's tools, which this actor answers: they act on the agent's subscriptions.
                 if let SessionEvent::McpRequested { request_id, server_name, message } = &event {
                     if let Some(call) = Call::read(server_name, message) {
-                        let answer = call.answer(called(space, &mut sources, &call, stopping));
-                        let (runtime, request_id) = (session.handle(), request_id.clone());
-                        tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
+                        match (call.tool.as_str(), crate::submit::Submission::read(&call.arguments, &space.path)) {
+                            // It runs apart, and is answered once it has (`Report::Submitted`).
+                            ("submit_pr", Ok(submission)) => sources.submit(request_id.clone(), call, submission),
+                            (tool, refused) => {
+                                let outcome = match (tool, refused) {
+                                    ("submit_pr", Err(refused)) => Err(refused),
+                                    _ => called(space, &mut sources, &call, stopping),
+                                };
+                                let answer = call.answer(outcome);
+                                let (runtime, request_id) = (session.handle(), request_id.clone());
+                                tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
+                            }
+                        }
                     }
                 }
                 if let SessionEvent::Message(Message::Known(KnownMessage::System(System::BackgroundTasksChanged { tasks, .. }))) = &event {
@@ -1249,6 +1297,26 @@ async fn pump(
                     Some(Command { action: Action::SetCommand(command), reply }) => {
                         let _ = reply.send(space.set_command(&command).map(|()| Value::Null));
                     }
+                    Some(Command { action: Action::SetGitHubIdentity(identity), reply }) => {
+                        let outcome = space.db.set_github_identity(identity.as_ref()).map(|()| {
+                            sources.set_github_identity(identity);
+                            Value::Null
+                        });
+                        let _ = reply.send(outcome);
+                    }
+                    Some(Command { action: Action::GitHubToken(repo), reply }) => {
+                        let token = sources.github_token(repo);
+                        tokio::spawn(async move {
+                            let _ = reply.send(token.await.map(|token| token.map_or(Value::Null, Value::String)));
+                        });
+                    }
+                    Some(Command { action: Action::Posted(posted), reply }) => {
+                        let outcome = space.db.record_posted(&posted).map(|()| {
+                            sources.posted(posted);
+                            Value::Null
+                        });
+                        let _ = reply.send(outcome);
+                    }
                     Some(Command { action: Action::SetModel(model), reply }) => {
                         let outcome = space.set_model(&model).map(|()| {
                             chosen = ChosenModel { set_to: Some(model.clone()), awaiting_reply: true, not_taken: None };
@@ -1350,6 +1418,11 @@ async fn pump(
                     space.db.remove_subscription(id)?;
                     sources.stop(id);
                 }
+                Report::Submitted { request_id, call, outcome } => {
+                    let answer = call.answer(submitted(space, &mut sources, outcome, stopping));
+                    let runtime = session.handle();
+                    tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
+                }
             },
             _ = tokio::time::sleep_until(countdown.due().unwrap_or_else(tokio::time::Instant::now)), if deliverable => {
                 countdown.sent();
@@ -1367,6 +1440,35 @@ async fn pump(
             }
         }
     }
+}
+
+/// Subscribes the agent to the pull request its `submit_pr` call opened, and says what it did, or why it failed.
+fn submitted(
+    space: &mut Space,
+    sources: &mut Sources,
+    outcome: Result<crate::submit::Submitted, String>,
+    stopping: bool,
+) -> Result<String, String> {
+    let opened = outcome?;
+    let said = format!("Opened {} (\"{}\").", opened.url, opened.title);
+    if space.db.subscriptions()?.len() >= subscriptions::LIMIT {
+        return Ok(format!(
+            "{said} You have {} subscriptions, the most Devora keeps for one agent, so it isn't subscribed to; end one \
+             and `subscribe` to it.",
+            subscriptions::LIMIT
+        ));
+    }
+    let asked = Asked {
+        subject: format!("PR #{}", opened.pull.number),
+        source: subscriptions::Source::PullRequest { pull: opened.pull },
+        once: false,
+    };
+    let subscription = space.db.add_subscription(&asked)?;
+    let confirmed = asked.confirmed(subscription.id, &space.identity.name);
+    if !stopping {
+        sources.start(subscription);
+    }
+    Ok(format!("{said} {confirmed}"))
 }
 
 /// Does what a call of one of Devora's tools asks (`crate::subscriptions`), and returns what the agent is told, or why

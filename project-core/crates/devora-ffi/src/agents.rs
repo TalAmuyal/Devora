@@ -23,6 +23,73 @@ pub struct AgentCreationForm {
     pub keep_coding_instructions: bool,
     /// The model and effort for every launch; `None` follows the profile's Claude settings.
     pub model: Option<AgentModelChoice>,
+    /// Who the agent acts as on GitHub; `None`: as the user.
+    pub github_identity: Option<AgentGitHubIdentity>,
+}
+
+/// Who an agent acts as on GitHub (`devora_agent_space::github_identity`), set by the user only.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum AgentGitHubIdentity {
+    /// A personal access token.
+    Token { secret: AgentSecret },
+    /// A GitHub App, by its ID; its secret is its private key (PEM).
+    App { app_id: u64, secret: AgentSecret },
+}
+
+/// Where a secret is: a file of the user's alone (absolute or `~/…`), or a keychain item.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum AgentSecret {
+    File { path: String },
+    Keychain { service: String, account: String },
+}
+
+/// The keychain service a secret pasted into Devora is stored under (`store_github_secret`).
+pub const GITHUB_SECRET_SERVICE: &str = "devora-github";
+
+impl From<AgentGitHubIdentity> for agents::GitHubIdentity {
+    fn from(identity: AgentGitHubIdentity) -> Self {
+        let secret = |secret: AgentSecret| match secret {
+            AgentSecret::File { path } => agents::Secret::File(path),
+            AgentSecret::Keychain { service, account } => {
+                agents::Secret::Keychain { service, account }
+            }
+        };
+        match identity {
+            AgentGitHubIdentity::Token { secret: given } => Self::Token {
+                secret: secret(given),
+            },
+            AgentGitHubIdentity::App {
+                app_id,
+                secret: given,
+            } => Self::App {
+                app_id,
+                secret: secret(given),
+            },
+        }
+    }
+}
+
+impl From<agents::GitHubIdentity> for AgentGitHubIdentity {
+    fn from(identity: agents::GitHubIdentity) -> Self {
+        let secret = |secret: agents::Secret| match secret {
+            agents::Secret::File(path) => AgentSecret::File { path },
+            agents::Secret::Keychain { service, account } => {
+                AgentSecret::Keychain { service, account }
+            }
+        };
+        match identity {
+            agents::GitHubIdentity::Token { secret: given } => Self::Token {
+                secret: secret(given),
+            },
+            agents::GitHubIdentity::App {
+                app_id,
+                secret: given,
+            } => Self::App {
+                app_id,
+                secret: secret(given),
+            },
+        }
+    }
 }
 
 /// An agent's model, and its effort; no effort leaves it to Claude Code.
@@ -67,6 +134,7 @@ impl AgentCreationForm {
                 effort: choice.effort,
             }),
             command: None,
+            github_identity: self.github_identity.map(Into::into),
         }
     }
 }
@@ -740,6 +808,62 @@ impl DevoraCore {
             .notify(Path::new(&profile_path), &name, event)
             .await?;
         Ok(())
+    }
+    /// The GitHub identity of the agent `name` of `profile_path`; nil when it acts as the user.
+    pub async fn agent_github_identity(
+        &self,
+        profile_path: String,
+        name: String,
+    ) -> Result<Option<AgentGitHubIdentity>, CoreError> {
+        let identity = self
+            .agents
+            .github_identity(Path::new(&profile_path), &name)
+            .await?;
+        Ok(identity.map(Into::into))
+    }
+    /// Sets who the agent `name` of `profile_path` acts as on GitHub (nil: as the user), whatever it is doing: its
+    /// polls use it from the next one, its own `gh` from its next call, and its pushes from its next launch.
+    pub async fn set_agent_github_identity(
+        &self,
+        profile_path: String,
+        name: String,
+        identity: Option<AgentGitHubIdentity>,
+    ) -> Result<(), CoreError> {
+        self.agents
+            .set_github_identity(Path::new(&profile_path), &name, identity.map(Into::into))
+            .await?;
+        Ok(())
+    }
+    /// Who `identity` acts as on GitHub (its login, a bot's `name[bot]`), asked as an agent launched with `launch`
+    /// would; with `repo` (`owner/name`), an App's installation there is checked too. The error says why it can't act.
+    pub async fn check_github_identity(
+        &self,
+        identity: AgentGitHubIdentity,
+        repo: Option<String>,
+        launch: AgentLaunch,
+    ) -> Result<String, CoreError> {
+        let context = launch.context(self.config_path.clone())?;
+        Ok(self
+            .agents
+            .check_github_identity(identity.into(), repo, context, self.keychain.clone())
+            .await?)
+    }
+    /// Stores `secret` (a token, or an App's private key) in the keychain for `account` (the agent's name), so the
+    /// user needs no file, and answers where it is.
+    pub fn store_github_secret(
+        &self,
+        account: String,
+        secret: String,
+    ) -> Result<AgentSecret, CoreError> {
+        let item = devora_core::credentials::Item {
+            service: GITHUB_SECRET_SERVICE.into(),
+            account,
+        };
+        self.keychain.set(&item, &secret)?;
+        Ok(AgentSecret::Keychain {
+            service: item.service,
+            account: item.account,
+        })
     }
     /// The models an agent of the profile is offered, from the CLI launched with `launch` (cached per profile and CLI
     /// version, and refreshed daily): its aliases with what each resolves to, then any other models its login offers, with

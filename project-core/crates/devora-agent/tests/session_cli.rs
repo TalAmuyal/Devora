@@ -2450,3 +2450,63 @@ async fn pinned_cli_marks_a_subagents_call_of_devoras_tools_which_the_hook_refus
     session.pause().await.unwrap();
     backend.stop().await;
 }
+
+// The agent's `gh` is Devora's shim only if the shim's directory, which the launch puts first on PATH, is still first
+// for the agent's Bash commands. Claude Code runs them in a snapshot of the user's shell profile; every zsh startup
+// file here puts a decoy `gh` first, and the snapshot still keeps the CLI's own PATH, so nothing more is needed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_runs_bash_with_the_launchs_path_first_whatever_the_profile_does() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let gh = |directory: &str| {
+        let directory = root.join(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let gh = directory.join("gh");
+        std::fs::write(&gh, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        (directory, gh)
+    };
+    let (decoys, _) = gh("decoy");
+    let (shims, shim) = gh("shim directory");
+    let read = root.join("profiles-read");
+    for profile in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+        std::fs::write(
+            fixture.home.join(profile),
+            format!(
+                "echo {profile} >> '{}'; path=('{}' $path); export PATH\n",
+                read.display(),
+                decoys.display()
+            ),
+        )
+        .unwrap();
+    }
+    let answer = root.join("answer");
+    let mut backend = Backend::start(root).await;
+    backend
+        .command(json!({"action":"configure",
+            "toolCommand": format!("command -v gh > '{}'", answer.display())}))
+        .await;
+    let mut options = fixture.options(backend.port, Instructions::Append("PATH probe".into()));
+    options.settings["permissions"] = json!({"allow":["Bash"]});
+    let path = format!("{}:{}", shims.display(), options.environment["PATH"]);
+    options.environment.insert("PATH".into(), path);
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    session
+        .handle()
+        .send_turn(turn_id(), "Run the command.".into())
+        .await
+        .unwrap();
+    result(&mut session).await;
+    let read = std::fs::read_to_string(&read).unwrap();
+    for profile in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+        assert!(read.contains(profile), "{profile} was read: {read}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&answer).unwrap(),
+        format!("{}\n", shim.display())
+    );
+    session.pause().await.unwrap();
+    backend.stop().await;
+}

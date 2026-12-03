@@ -10,6 +10,7 @@ devora-agent.workspace = true
 devora-agent-space.workspace = true
 devora-config.workspace = true
 devora-workspace.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["signal", "macros"] }
 
 [dev-dependencies]

@@ -5,10 +5,12 @@ GitHub would answer it, from `github.json` beside this script, which a test edit
     {"user": "agent", "pull": {...}, "comments": [...], "reviews": [...], "review_comments": [...],
      "checks": [...], "workflows": [...], "statuses": [...], "fail": null}
 
-The pull request is `o/r#7`. `fail`, when set, is the status every request is answered with. Each request is appended
-to `asked.log` beside it: the path, and whether it was conditional."""
+The pull request is `o/r#7`. `fail`, when set, is the status every request is answered with. `user` is the login of
+`gh`'s own; a request made with `GH_TOKEN` is that token's, `tokens[GH_TOKEN]`. Each request is appended to `asked.log`
+beside it: the path, whether it was conditional, and its token."""
 import hashlib
 import json
+import os
 import pathlib
 import sys
 
@@ -20,7 +22,7 @@ if "-H" in args:
     etag = header.split(":", 1)[1].strip()
 path = args[-1]
 with open(here / "asked.log", "a") as log:
-    log.write(json.dumps({"path": path, "conditional": etag is not None}) + "\n")
+    log.write(json.dumps({"path": path, "conditional": etag is not None, "token": os.environ.get("GH_TOKEN")}) + "\n")
 world = json.loads((here / "github.json").read_text())
 
 
@@ -49,7 +51,8 @@ def listed(items):
 
 
 routes = {
-    "user": (lambda: {"login": world["user"]}) if world.get("user") else None,
+    "user": (lambda: {"login": login}) if (login := world.get("tokens", {}).get(os.environ["GH_TOKEN"])
+                                             if "GH_TOKEN" in os.environ else world.get("user")) else None,
     "repos/o/r/pulls/7": lambda: world["pull"],
     "repos/o/r/issues/7/comments": lambda: listed(world.get("comments", [])),
     "repos/o/r/pulls/7/reviews": lambda: listed(world.get("reviews", [])),

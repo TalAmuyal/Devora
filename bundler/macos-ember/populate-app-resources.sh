@@ -193,6 +193,7 @@ copy_built       "project-judgess/target/release/judgess"     "$BUNDLED_CC_PLUGI
 copy_repo        "project-detached-flow/cc-plugin"            "$BUNDLED_CC_PLUGINS_DIR/detached-flow"
 copy_repo        "project-team-work/cc-plugin"                "$BUNDLED_CC_PLUGINS_DIR/team-work"
 copy_repo        "project-code-cleanup/cc-plugin"             "$BUNDLED_CC_PLUGINS_DIR/code-cleanup"
+copy_repo        "project-core/crates/debi/agent-shims"       "$RESOURCES_DIR/agent-shims"
 
 # --- Resources ---
 

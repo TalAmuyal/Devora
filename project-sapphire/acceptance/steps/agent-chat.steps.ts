@@ -278,8 +278,8 @@ When('the agent subscribes to the command {string} about {string}', async functi
   await this.bridge.chatAction('send');
 });
 
-// GitHub, as the fake `gh` the agent subscribes through answers for the pull request o/r#7 (`fake_gh.py`, which reads
-// `github.json` beside it at each request).
+// GitHub, as the fake `gh` first on the agent's PATH answers for the pull request o/r#7 (`fake_gh.py`, which reads
+// `github.json` beside it at each request; `app.ts` puts its directory on the app's PATH).
 const FAKE_GH = path.resolve(import.meta.dirname, '../../../project-core/crates/devora-agent-space/tests/support/fake_gh.py');
 function github(world: SapphireWorld): string {
   return path.join(world.scenarioDir, 'github');
@@ -306,7 +306,7 @@ When('the agent subscribes to the pull request {string} about {string}', async f
   fs.writeFileSync(path.join(github(this), 'github.json'), JSON.stringify({
     user: 'agent', pull: { state: 'open', merged: false, head: { sha: 'aaaaaaa1111' } }, checks: [runningCheck],
   }));
-  await this.bridge.chatAction('draft', `devora-tool:subscribe ${JSON.stringify({ subject, pull_request: pullRequest, gh })}`);
+  await this.bridge.chatAction('draft', `devora-tool:subscribe ${JSON.stringify({ subject, pull_request: pullRequest })}`);
   await this.bridge.waitFor('the agent ready to send', () => this.bridge.agentChat(), s => s.canSend);
   await this.bridge.chatAction('send');
   // What happens next must come after the first poll, which takes what it finds as what came before.

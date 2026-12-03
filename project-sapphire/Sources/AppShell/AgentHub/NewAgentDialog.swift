@@ -126,7 +126,7 @@ final class NewAgentDialogModel {
 	func refreshFields() {
 		fieldsTask?.cancel()
 		let form = AgentCreationForm(
-			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil)
+			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil, githubIdentity: nil)
 		fieldsTask = Task { [weak self, store] in
 			guard let fields = await store.agentCreationFields(form), !Task.isCancelled else { return }
 			self?.fields = fields
@@ -225,7 +225,7 @@ final class NewAgentDialogModel {
 		let inputs = Dictionary(uniqueKeysWithValues: editableFields.map { ($0.key, value(of: $0)) })
 		return AgentCreationForm(
 			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: inputs, keepCodingInstructions: keepCodingInstructions,
-			model: AgentModelChoice(model: trimmedModel, effort: effort))
+			model: AgentModelChoice(model: trimmedModel, effort: effort), githubIdentity: nil)
 	}
 
 	private var selectedRepoPaths: [String] { picker.selectedPaths }

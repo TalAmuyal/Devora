@@ -260,6 +260,8 @@ func parseSubmitFlags(args []string) (submit.Options, bool, error) {
 			opts.OpenBrowser = true
 		case arg == "--skip-tracker":
 			opts.SkipTracker = true
+		case arg == "--no-assignee":
+			opts.NoAssignee = true
 		case arg == "--json":
 			opts.JSONOutput = true
 		case arg == "-v" || arg == "--verbose":

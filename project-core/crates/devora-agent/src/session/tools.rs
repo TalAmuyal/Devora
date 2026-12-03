@@ -26,9 +26,10 @@ pub const SERVER: &str = "devora";
 
 /// What the tools are for, told to the agent by the CLI as this server's instructions.
 const INSTRUCTIONS: &str = "These tools subscribe you to notifications: a command Devora runs for you, each line it \
-    prints reaching you as a notification, or a timer. Devora keeps a subscription across pauses and restarts and \
-    delivers when you are idle. Prefer them to a background process you would have to keep alive, and to a scheduled \
-    wake-up, for anything you wait on.";
+    prints reaching you as a notification, a GitHub pull request, or a timer. Devora keeps a subscription across \
+    pauses and restarts and delivers when you are idle. Prefer them to a background process you would have to keep \
+    alive, and to a scheduled wake-up, for anything you wait on. To open a pull request, prefer `submit_pr`, which \
+    subscribes you to it at once.";
 
 const REFUSED_FOR_SUBAGENTS: &str =
     "Only the main agent may use Devora's tools; a subagent can't. Ask the agent that started you to do it.";

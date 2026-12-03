@@ -63,6 +63,9 @@ export async function launch(configPath: string, stateDir: string | undefined, o
     .filter((p) => !p.includes('.app/Contents') && !p.includes('/Devora/'))
     .join(':');
   if (options.home) env.HOME = options.home;
+  // First on the agents' PATH, where a pull request scenario puts its fake `gh` (`agent-chat.steps.ts`), which the core
+  // polls through and an agent's own `gh` finds past its shim; no other scenario has the directory.
+  env.PATH = `${path.join(path.dirname(configPath), 'github')}:${env.PATH}`;
 
   // Launched directly rather than through `open`, so the harness owns the process and its stderr; Sapphire takes no bare arguments, so a window opens.
   const app = spawn(options.binary ?? APP_BINARY, [], {

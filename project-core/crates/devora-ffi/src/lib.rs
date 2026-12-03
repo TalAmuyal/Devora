@@ -158,6 +158,9 @@ pub struct DevoraCore {
     log: Arc<AppLog>,
     creations: creation::Creations,
     credentials: Arc<dyn devora_core::credentials::TokenStore>,
+    /// Where pasted GitHub secrets go (`store_github_secret`) and identities' keychain items are read from when
+    /// checked: memory in this crate's tests, which must never touch the login keychain.
+    keychain: Arc<dyn devora_core::credentials::Keychain>,
 }
 
 impl DevoraCore {
@@ -189,8 +192,14 @@ impl DevoraCore {
             log,
             creations: Default::default(),
             credentials,
+            keychain: if cfg!(test) {
+                Arc::new(devora_core::credentials::MemoryKeychain::default())
+            } else {
+                devora_core::credentials::keychain()
+            },
         });
         let weak = Arc::downgrade(&core);
+        let agents_core = Arc::downgrade(&core);
         let error_log = Arc::clone(&core.log);
         let server = devora_core::ipc::start(devora_core::ipc::IpcHandlers {
             on_preview_open: Box::new(move |request| {
@@ -217,9 +226,17 @@ impl DevoraCore {
                     Err(error) => Err(error.to_string()),
                 }
             }),
+            on_agent_github: Some(Box::new(move |request| {
+                let core = agents_core.upgrade();
+                Box::pin(async move {
+                    let core = core.ok_or("the core has closed")?;
+                    core.agents.agent_github(request).await
+                })
+            })),
             on_error: Box::new(move |error| error_log.report(error)),
         })
         .map_err(|error| CoreError::from(format!("could not start IPC server: {error}")))?;
+        core.agents.set_ipc_port(server.port());
         core.ipc
             .set(server)
             .map_err(|_| CoreError::from("IPC already started".to_string()))?;

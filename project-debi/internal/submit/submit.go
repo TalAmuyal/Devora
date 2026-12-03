@@ -42,6 +42,7 @@ type Options struct {
 	OpenBrowser    bool   // open the PR URL in the default browser on success.
 	JSONOutput     bool   // emit a single JSON object instead of human output.
 	SkipTracker    bool   // treat as no tracker configured, even if one is.
+	NoAssignee     bool   // don't assign the PR to its author (a GitHub App can't assign itself).
 	Verbose        bool   // show live git/gh subprocess output.
 	Quiet          bool   // print only the final PR URL on stdout.
 }
@@ -294,7 +295,7 @@ func Run(w io.Writer, opts Options) error {
 	// Create the PR.
 	// Distinguish "already exists" because the error is user-actionable and we want to surface the existing URL.
 	title := getPrTitlePrefix() + opts.Message
-	prURL, err := createGHPR(title, body, opts.Draft)
+	prURL, err := createGHPR(title, body, opts.Draft, !opts.NoAssignee)
 	if err != nil {
 		var exists *gh.PRAlreadyExistsError
 		if errors.As(err, &exists) {

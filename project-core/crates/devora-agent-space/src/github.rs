@@ -4,12 +4,13 @@
 //!
 //! One poll every `POLL` seconds reads the pull request, its comments, reviews and review comments, and its head
 //! commit's CI, and reports, a notification each:
-//! - a comment, a review or a review comment that is new since the last poll, unless it is the agent's own: one that
-//!   carries the agent's `marker` and was posted by the login its `gh` acts as (`me`: exactly as GitHub gives it, a
-//!   bot's `name[bot]` included). The login alone doesn't say: the agent may share it with its user, or with another
-//!   agent, and both must still be heard. The marker alone doesn't either, or anyone who can comment could hide a
-//!   comment by adding it. Its own pushes, and its reviews with no body, can't carry the marker, so the agent hears of
-//!   them. An edit isn't new: what is new goes by ID.
+//! - a comment, a review or a review comment that is new since the last poll, unless it is the agent's own: one
+//!   posted by the login `gh` acts as (`me`: exactly as GitHub gives it, a bot's `name[bot]` included) that the agent
+//!   posted through its `gh` (`Posted`, which `debi gh` records) or that carries the agent's `marker` (what it posted
+//!   any other way). The login alone doesn't say: the agent may share it with its user, or with another agent, and
+//!   both must still be heard. The record or the marker alone doesn't either, or anyone who can comment could hide a
+//!   comment by adding the marker. Its own pushes can't be told apart, so the agent hears of them. An edit isn't new:
+//!   what is new goes by ID.
 //! - a push: the head commit changed;
 //! - CI, once it has finished (`Ci::finished`), and again whenever its outcome for the same commit changes, as a re-run
 //!   that passes after a failure does;
@@ -45,6 +46,59 @@ pub(crate) fn test_poll_ms(environment: &BTreeMap<String, String>) -> Option<u64
     let variable = |name: &str| environment.get(name).map(String::as_str);
     let ms = variable("DEVORA_TEST_GITHUB_POLL_MS").and_then(|ms| ms.parse().ok());
     ms.filter(|_| variable("DEVORA_TEST_MODE") == Some("1"))
+}
+
+/// What the agent posted through its `gh` (`debi gh`, which reports what `gh` confirmed), so that a poll leaves it
+/// out even without the marker: by its ID where `gh`'s answer gave one, else by its text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Posted {
+    /// `owner/name`.
+    pub repo: String,
+    pub id: Option<u64>,
+    /// As GitHub stores it (`normalized`).
+    pub text: Option<String>,
+    /// When it was recorded (Unix ms); a record is kept for `POSTED_KEPT`.
+    pub at: u64,
+}
+
+/// How long a record of what the agent posted is kept: past a few polls, it has done its work.
+pub const POSTED_KEPT: u64 = 24 * 60 * 60 * 1000;
+
+/// `text` as GitHub stores a comment's body, for comparing: its line endings `\n`, and no whitespace at the end of
+/// a line or of the text.
+pub fn normalized(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_end()
+        .to_owned()
+}
+
+/// How the agent's own comments and reviews are told apart, from the login it acts as.
+pub(crate) struct Own<'a> {
+    /// `marker`'s, for the agent.
+    pub marker: &'a str,
+    pub posted: &'a [Posted],
+}
+
+impl Own<'_> {
+    fn posted(&self, repo: &str, item: &Value) -> bool {
+        let body = item["body"].as_str().unwrap_or_default();
+        if body.contains(self.marker) {
+            return true;
+        }
+        let text = normalized(body);
+        let id = item["id"].as_u64();
+        self.posted
+            .iter()
+            .filter(|posted| posted.repo == repo)
+            .any(|posted| match posted.id {
+                Some(posted) => Some(posted) == id,
+                None => posted.text.as_deref() == Some(text.as_str()),
+            })
+    }
 }
 
 /// What the agent named `agent` ends each comment and review it posts with, so that it isn't told of its own.
@@ -210,7 +264,12 @@ impl Answer {
 
 /// How Devora reaches GitHub: one GET of an API path, conditional on `etag` when there is one.
 pub(crate) trait Fetch {
+    /// GETs `path` as whoever the fetch acts as, conditionally on `etag`.
     async fn get(&mut self, path: &str, etag: Option<&str>) -> Result<Answer, String>;
+    /// GETs `path` as `token` (`crate::github_identity`).
+    async fn as_token(&mut self, path: &str, token: &str) -> Result<Answer, String>;
+    /// Asks `path` with `method` as a GitHub App, by its JWT (`crate::github_identity`).
+    async fn as_app(&mut self, method: &str, path: &str, jwt: &str) -> Result<Answer, String>;
 }
 
 /// What the polls of one pull request have seen.
@@ -396,6 +455,8 @@ pub(crate) struct Failed {
     pub reason: String,
     /// GitHub refused for its rate limit: the next poll waits until then (Unix ms).
     pub not_before: Option<u64>,
+    /// GitHub refused the credentials (401), which a minted token's expiry early would explain.
+    pub unauthorized: bool,
 }
 
 impl From<String> for Failed {
@@ -403,6 +464,7 @@ impl From<String> for Failed {
         Self {
             reason,
             not_before: None,
+            unauthorized: false,
         }
     }
 }
@@ -412,7 +474,7 @@ pub(crate) async fn poll(
     fetch: &mut impl Fetch,
     pull: &PullRequest,
     me: Option<&str>,
-    marker: &str,
+    own: &Own<'_>,
     cursor: &mut Cursor,
     now: u64,
 ) -> Result<Polled, Failed> {
@@ -423,7 +485,7 @@ pub(crate) async fn poll(
         asked: BTreeSet::new(),
         not_before: None,
     };
-    let polled = poll.run(pull, me, marker).await?;
+    let polled = poll.run(pull, me, own).await?;
     let mut seen = poll.seen;
     let asked = poll.asked;
     seen.etags.retain(|path, _| asked.contains(path));
@@ -449,7 +511,7 @@ impl<F: Fetch> Poll<'_, F> {
         &mut self,
         pull: &PullRequest,
         me: Option<&str>,
-        marker: &str,
+        own: &Own<'_>,
     ) -> Result<Polled, Failed> {
         let me = match me.map(str::to_owned).or(self.seen.me.clone()) {
             Some(me) => me,
@@ -514,8 +576,7 @@ impl<F: Fetch> Poll<'_, F> {
                 pointer: item["html_url"].as_str().unwrap_or_default().to_owned(),
             };
             let theirs = |item: &&Value| {
-                item["user"]["login"].as_str() != Some(me.as_str())
-                    || !item["body"].as_str().unwrap_or_default().contains(marker)
+                item["user"]["login"].as_str() != Some(me.as_str()) || !own.posted(&pull.repo, item)
             };
             events.extend(
                 comments
@@ -695,6 +756,7 @@ impl<F: Fetch> Poll<'_, F> {
                     crate::subscriptions::rfc3339(until)
                 ),
                 not_before: Some(until),
+                unauthorized: false,
             });
         }
         if let Some(until) = answer.low_until() {
@@ -714,12 +776,14 @@ impl<F: Fetch> Poll<'_, F> {
                 };
                 Ok(Some(answer.body))
             }
-            status => Err(format!(
-                "GitHub answered {status} for {}{}",
-                path.split('?').next().unwrap_or(path),
-                answer.message()
-            )
-            .into()),
+            status => Err(Failed {
+                unauthorized: status == 401,
+                ..Failed::from(format!(
+                    "GitHub answered {status} for {}{}",
+                    path.split('?').next().unwrap_or(path),
+                    answer.message()
+                ))
+            }),
         }
     }
 }
@@ -973,14 +1037,31 @@ mod tests {
                 body,
             })
         }
+
+        async fn as_token(&mut self, _: &str, _: &str) -> Result<Answer, String> {
+            unreachable!("a poll asks as whoever the fetch acts as")
+        }
+
+        async fn as_app(&mut self, _: &str, _: &str, _: &str) -> Result<Answer, String> {
+            unreachable!("a poll asks as whoever the fetch acts as")
+        }
     }
+
+    fn own(posted: &[Posted]) -> Own<'_> {
+        Own {
+            marker: MARKER,
+            posted,
+        }
+    }
+
+    const MARKER: &str = "<!-- devora-agent:agent -->";
 
     fn pull() -> PullRequest {
         PullRequest::read("o/r#7").unwrap()
     }
 
     async fn polled(github: &mut GitHub, cursor: &mut Cursor) -> Polled {
-        poll(github, &pull(), None, &marker("agent"), cursor, 1_000)
+        poll(github, &pull(), None, &own(&[]), cursor, 1_000)
             .await
             .unwrap()
     }
@@ -1131,6 +1212,50 @@ mod tests {
         assert!(polled(&mut github, &mut cursor).await.events.is_empty());
     }
 
+    // What the agent posted through its `gh` is left out without the marker: by ID where `gh` gave one, else by its
+    // text as GitHub stores it; only from the login it acts as, and only on the same repository.
+    #[tokio::test]
+    async fn what_the_agent_posted_through_its_gh_is_left_out_by_id_or_by_text() {
+        let mut github = GitHub::new();
+        let mut cursor = Cursor::default();
+        polled(&mut github, &mut cursor).await;
+        github.comment("agent", "By ID.", "2026-12-01T09:00:00Z");
+        let by_id = github.comments.last().unwrap()["id"].as_u64();
+        github.comment("agent", "By text.\r\nTwo lines.  ", "2026-12-01T09:01:00Z");
+        github.review("agent", "COMMENTED", "Reviewed.", "2026-12-01T09:02:00Z");
+        github.comment("agent", "Typed in the browser.", "2026-12-01T09:03:00Z");
+        github.comment("stranger", "By text.\nTwo lines.", "2026-12-01T09:04:00Z");
+        let posted = |id: Option<u64>, text: Option<&str>, repo: &str| Posted {
+            repo: repo.into(),
+            id,
+            text: text.map(normalized),
+            at: 0,
+        };
+        let posted = [
+            posted(by_id, None, "o/r"),
+            posted(None, Some("By text.\nTwo lines."), "o/r"),
+            posted(None, Some("Reviewed.\n"), "o/r"),
+            posted(None, Some("Typed in the browser."), "o/other"),
+        ];
+        let found = poll(
+            &mut github,
+            &pull(),
+            None,
+            &own(&posted),
+            &mut cursor,
+            1_000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            lines(&found),
+            [
+                "comment by agent: Typed in the browser.",
+                "comment by stranger: By text. Two lines."
+            ]
+        );
+    }
+
     // GitHub lists oldest first: what is new is on the last page, which a conditional first page would hide.
     #[tokio::test]
     async fn new_items_past_the_first_page_are_reported() {
@@ -1265,16 +1390,9 @@ mod tests {
             headers: BTreeMap::new(),
             body: json!({"message": "Server Error"}),
         });
-        let failed = poll(
-            &mut github,
-            &pull(),
-            None,
-            &marker("agent"),
-            &mut cursor,
-            1_000,
-        )
-        .await
-        .unwrap_err();
+        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 1_000)
+            .await
+            .unwrap_err();
         assert_eq!(
             failed.reason,
             "GitHub answered 502 for repos/o/r/pulls/7: Server Error"
@@ -1313,16 +1431,9 @@ mod tests {
                 .collect(),
             body: json!({"message": "API rate limit exceeded"}),
         });
-        let failed = poll(
-            &mut github,
-            &pull(),
-            None,
-            &marker("agent"),
-            &mut cursor,
-            1_000,
-        )
-        .await
-        .unwrap_err();
+        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 1_000)
+            .await
+            .unwrap_err();
         assert_eq!(failed.not_before, Some(1_800_000_000_000));
         assert!(
             failed
@@ -1336,16 +1447,9 @@ mod tests {
             headers: BTreeMap::from([("retry-after".to_owned(), "30".to_owned())]),
             body: Value::Null,
         });
-        let failed = poll(
-            &mut github,
-            &pull(),
-            None,
-            &marker("agent"),
-            &mut cursor,
-            1_000,
-        )
-        .await
-        .unwrap_err();
+        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 1_000)
+            .await
+            .unwrap_err();
         assert_eq!(failed.not_before, Some(31_000));
     }
 
@@ -1354,7 +1458,7 @@ mod tests {
         let mut github = GitHub::new();
         github.user = None;
         let mut cursor = Cursor::default();
-        let failed = poll(&mut github, &pull(), None, &marker("agent"), &mut cursor, 0)
+        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 0)
             .await
             .unwrap_err();
         assert!(
@@ -1366,7 +1470,7 @@ mod tests {
             &mut github,
             &pull(),
             Some("bot[bot]"),
-            &marker("agent"),
+            &own(&[]),
             &mut cursor,
             0,
         )
@@ -1381,7 +1485,7 @@ mod tests {
             &mut github,
             &pull(),
             Some("bot[bot]"),
-            &marker("agent"),
+            &own(&[]),
             &mut cursor,
             0,
         )

@@ -1,7 +1,8 @@
 //! The app's local IPC server: an HTTP server on `127.0.0.1` through which tools inside its terminals reach the UI.
 //!
-//! Terminals find it through `DEVORA_IPC_PORT` (see `devora_terminal`).
-//! Its one route, `POST /preview/open` (sent by `debi preview`), is handed to the UI through a callback.
+//! Terminals and agents find it through `DEVORA_IPC_PORT` (see `devora_terminal`).
+//! `POST /preview/open` (sent by `debi preview`) is handed to the UI through a callback; `POST /agent/github` (sent by
+//! an agent's `debi gh`) to the agents' host, where there is one, which checks the agent's key.
 //! The server runs on its own thread, so it needs no async runtime from the UI.
 
 use std::io;
@@ -26,10 +27,53 @@ pub struct PreviewOpen {
     pub stack: bool,
 }
 
+/// What an agent's `debi gh` asks of the app, authenticated by the agent's own key (`DEVORA_AGENT_KEY`).
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", tag = "ask")]
+pub enum AgentGitHub {
+    /// The token its `gh` runs with for `repo` (`owner/name`); none when the agent acts as the user.
+    Token { key: String, repo: String },
+    /// What its `gh` posted on `repo`: the item's ID where `gh`'s answer gave one, else its text.
+    Posted {
+        key: String,
+        repo: String,
+        id: Option<u64>,
+        text: Option<String>,
+    },
+}
+
+impl std::fmt::Debug for AgentGitHub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AgentGitHub::Token { repo, .. } => f
+                .debug_struct("Token")
+                .field("repo", repo)
+                .finish_non_exhaustive(),
+            AgentGitHub::Posted { repo, id, .. } => f
+                .debug_struct("Posted")
+                .field("repo", repo)
+                .field("id", id)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+/// Answers an agent's `AgentGitHub`: the answer's JSON, or why it was refused.
+pub type AgentGitHubHandler = Box<
+    dyn Fn(
+            AgentGitHub,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>,
+        > + Send
+        + Sync,
+>;
+
 /// How the UI handles the server's requests and failures.
 pub struct IpcHandlers {
     /// Handles `POST /preview/open`; an error fails the request with a 500.
     pub on_preview_open: Box<dyn Fn(PreviewOpen) -> Result<(), String> + Send + Sync>,
+    /// Handles `POST /agent/github`, in a host that runs agents; without one it is a 404. A refusal is a 403.
+    pub on_agent_github: Option<AgentGitHubHandler>,
     /// Reports a failure that no request can carry back, such as a failed accept.
     pub on_error: Box<dyn Fn(&str) + Send + Sync>,
 }
@@ -134,6 +178,23 @@ async fn handle(
                 Err(message) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &message),
             })
         }
+        (&Method::POST, "/agent/github") => {
+            let Some(on_agent_github) = &handlers.on_agent_github else {
+                let _ = body.collect().await;
+                return Ok(error_response(
+                    StatusCode::NOT_FOUND,
+                    "this app runs no agents",
+                ));
+            };
+            let request: AgentGitHub = match parse_json_body(body).await {
+                Ok(request) => request,
+                Err(message) => return Ok(error_response(StatusCode::BAD_REQUEST, &message)),
+            };
+            Ok(match on_agent_github(request).await {
+                Ok(answer) => json_response(StatusCode::OK, &answer),
+                Err(message) => error_response(StatusCode::FORBIDDEN, &message),
+            })
+        }
         _ => {
             // Read the body even so: closing the connection with it unread makes the kernel reset it, which can discard the response before the client reads it.
             let _ = body.collect().await;
@@ -178,6 +239,7 @@ mod tests {
                 sink.lock().unwrap().push(request);
                 reply.clone()
             }),
+            on_agent_github: None,
             on_error: Box::new(|message| panic!("unexpected IPC error: {message}")),
         })
         .unwrap();
@@ -286,6 +348,47 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&request).unwrap(),
             serde_json::json!({ "ptyId": 3, "path": "/tmp/notes.md", "stack": false })
+        );
+    }
+
+    #[test]
+    fn an_agents_github_request_reaches_its_host_whose_refusal_is_a_403_and_without_one_it_is_not_found(
+    ) {
+        let (server, _) = server(Ok(()));
+        let ask = r#"{"ask":"token","key":"k","repo":"o/r"}"#;
+        assert_eq!(send(&server, "POST", "/agent/github", ask).0, 404);
+
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let sink = asked.clone();
+        let server = start(IpcHandlers {
+            on_preview_open: Box::new(|_| Ok(())),
+            on_agent_github: Some(Box::new(move |request| {
+                sink.lock().unwrap().push(format!("{request:?}"));
+                Box::pin(async move {
+                    match request {
+                        AgentGitHub::Token { key, .. } if key == "k" => {
+                            Ok(serde_json::json!({"token": "t"}))
+                        }
+                        _ => Err("not an agent's key".to_string()),
+                    }
+                })
+            })),
+            on_error: Box::new(|message| panic!("unexpected IPC error: {message}")),
+        })
+        .unwrap();
+        assert_eq!(
+            send(&server, "POST", "/agent/github", ask),
+            (200, r#"{"token":"t"}"#.into())
+        );
+        let wrong = r#"{"ask":"posted","key":"x","repo":"o/r","id":7,"text":null}"#;
+        assert_eq!(send(&server, "POST", "/agent/github", wrong).0, 403);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                r#"Token { repo: "o/r", .. }"#,
+                r#"Posted { repo: "o/r", id: Some(7), .. }"#
+            ],
+            "the key never reaches a debug print"
         );
     }
 }

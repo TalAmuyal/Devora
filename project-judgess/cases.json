@@ -2279,38 +2279,7 @@
             "cwd": "/Users/user/project",
             "tool_input": {
                 "subject": "PR",
-                "pull_request": "o/r#7",
-                "gh": "/Users/user/bin/gh-wrapper",
-                "me": "bot[bot]"
-            }
-        },
-        "expected": {
-            "verdict": "not-approve"
-        }
-    },
-    {
-        "input": {
-            "tool_name": "mcp__devora__subscribe",
-            "cwd": "/Users/user/project",
-            "tool_input": {
-                "subject": "PR",
-                "pull_request": "o/r#7",
-                "gh": "eval"
-            }
-        },
-        "expected": {
-            "verdict": "deny",
-            "rule": "eval"
-        }
-    },
-    {
-        "input": {
-            "tool_name": "mcp__devora__subscribe",
-            "cwd": "/Users/user/project",
-            "tool_input": {
-                "subject": "PR",
-                "pull_request": "o/r#7'; rm -rf ~; '",
-                "gh": "gh"
+                "pull_request": "o/r#7'; rm -rf ~; '"
             }
         },
         "expected": {
@@ -2685,5 +2654,57 @@
             "verdict": "not-approve"
         },
         "note": "no path: the workspace, which needs no approval"
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__submit_pr",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "directory": "Devora",
+                "message": "Add it"
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__submit_pr",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "directory": "Devora",
+                "message": "Add it'; rm -rf ~; '",
+                "description": "$(rm -rf ~)",
+                "draft": true
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__submit_pr",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "directory": "Devora"
+            }
+        },
+        "expected": {
+            "verdict": "not-approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "Bash",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "command": "debi pr submit -q -m \"Add it\" -d \"Why\""
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
     }
 ]

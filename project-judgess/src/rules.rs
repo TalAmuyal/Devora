@@ -115,6 +115,8 @@ pub(crate) const APPROVED_PREFIXES: &[&[&str]] = &[
     &["debi", "git", "status"],
     &["debi", "git", "ls-tree"],
     &["debi", "git", "fetch"],
+    // What `submit-pr` (approved above) runs, which Devora's `submit_pr` tool runs too.
+    &["debi", "pr", "submit"],
     &["python", "-c"],
     &["python3", "-c"],
     &["mise", "help"],
