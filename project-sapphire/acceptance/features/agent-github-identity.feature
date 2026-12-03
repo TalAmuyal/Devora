@@ -22,12 +22,12 @@ Feature: An agent's GitHub identity
     When the user opens the chat for "Echo"
     And the user opens the GitHub identity sheet from the agent chat
     And the user chooses a token in the keychain and pastes "ghp_pasted_for_echo"
-    Then the GitHub identity sheet holds nothing pasted and names the keychain item "devora-github" "Echo"
+    Then the GitHub identity sheet holds nothing pasted and names a new keychain item "devora-github" for "Echo"
     And the GitHub identity sheet says pushes use it from the agent's next launch
     When the user checks the GitHub identity
     Then the GitHub identity check says it acts as "helper"
     When the user saves the GitHub identity
-    Then the agent chat says the agent acts as "A token, from the keychain (devora-github, Echo)"
+    Then the agent chat says the agent acts as the token pasted last
 
   Scenario: A secret file others can read is refused with its reason, and nothing is saved
     Given a GitHub token file "open-token" readable by others
@@ -51,3 +51,23 @@ Feature: An agent's GitHub identity
     Then the GitHub identity sheet says Devora's keychain item stays
     When the user saves the GitHub identity
     Then the agent chat says the agent acts as "Acts as you"
+
+  Scenario: A secret pasted and then given up leaves the agent's identity and its keychain item as they were
+    Given GitHub knows the token "ghp_in_force" as "helper"
+    And an agent "Echo" was created
+    When the user opens the chat for "Echo"
+    And the user opens the GitHub identity sheet from the agent chat
+    And the user chooses a token in the keychain and pastes "ghp_in_force"
+    And the user saves the GitHub identity
+    And the user opens the GitHub identity sheet from the agent chat
+    And the user chooses a token in the keychain and pastes "ghp_given_up"
+    And the user cancels the GitHub identity sheet
+    Then the agent chat says the agent acts as the token pasted first
+    When the user opens the GitHub identity sheet from the agent chat
+    And the user checks the GitHub identity
+    Then the GitHub identity check says it acts as "helper"
+    When the user names the keychain item the given-up paste went into
+    And the user saves the GitHub identity
+    Then the GitHub identity sheet refuses it, saying "there is no keychain item"
+    When the user cancels the GitHub identity sheet
+    Then the agent chat says the agent acts as the token pasted first

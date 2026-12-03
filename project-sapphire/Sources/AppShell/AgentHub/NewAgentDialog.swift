@@ -66,9 +66,10 @@ final class NewAgentDialogModel {
 	private(set) var githubIdentity: AgentGitHubIdentity?
 	/// The GitHub identity sheet, while it's open.
 	var identitySheet: GitHubIdentitySheetModel?
-	/// The keychain items the sheet stored for this agent, which go if the agent is never created, and which the
-	/// created agent doesn't use.
-	@ObservationIgnored private var storedItems: Set<String> = []
+	/// The keychain items the sheet stored for this agent: the one it is created with stays, and the others go when the
+	/// dialog does (`dismissed`), however it goes.
+	@ObservationIgnored let pasted: PastedGitHubSecrets
+	@ObservationIgnored private var dismissedDuringCreation = false
 
 	@ObservationIgnored let store: Store
 	@ObservationIgnored var close: () -> Void = {}
@@ -82,6 +83,7 @@ final class NewAgentDialogModel {
 
 	init(store: Store, repos: [RepoInfo], clearFocus: @escaping () -> Void) {
 		self.store = store
+		pasted = PastedGitHubSecrets(store: store)
 		picker = RepoPicker(mode: .multi, repos: repos)
 		self.clearFocus = clearFocus
 		Task { [weak self, store] in
@@ -166,65 +168,57 @@ final class NewAgentDialogModel {
 		let run = AgentCreationRun()
 		self.run = run
 		focus = .cancel
-		Task { [weak self, store] in
+		Task { [weak self, store, pasted] in
 			await store.createAgentSpace(form, into: run)
 			switch run.outcome {
-			case .done(let name):
-				self?.releaseStoredItems(keepingUsed: true)
-				self?.opened(name)
-			case .cancelled:
-				self?.releaseStoredItems(keepingUsed: false)
-				self?.close()
+			case .done, .failed:
+				// A creation that failed removes its space, unless that removal failed too: the space left behind,
+				// which can then only be deleted, still names the item, so it stays (as removing an identity leaves it).
+				pasted.keep(form.githubIdentity)
+			case .cancelled, nil: break
+			}
+			guard let self, !dismissedDuringCreation else {
+				pasted.release()
+				return
+			}
+			switch run.outcome {
+			case .done(let name): opened(name)
+			case .cancelled: close()
 			case .failed, nil: break
 			}
 		}
 	}
 
-	/// Before the creation: closes the dialog; during it: cancels it; after a failure: closes the dialog. Closing before
-	/// the agent exists removes the keychain items the GitHub identity sheet stored for it.
+	/// Before the creation: closes the dialog; during it: cancels it; after a failure: closes the dialog.
 	func cancel() {
 		if let run, run.isRunning {
 			store.cancelAgentCreation(run)
 		} else {
-			releaseStoredItems(keepingUsed: false)
 			close()
+		}
+	}
+
+	/// The dialog is gone, however it went (its layer's cleanup): the keychain items the sheet stored that no agent uses go,
+	/// once a creation still running has ended and so says which one an agent uses.
+	func dismissed() {
+		if let run, run.isRunning {
+			dismissedDuringCreation = true
+		} else {
+			pasted.release()
 		}
 	}
 
 	/// Opens the GitHub identity sheet for the agent named so far, whose name a pasted secret's item takes.
 	func editGitHubIdentity() {
 		guard !trimmedName.isEmpty else { return }
-		let sheet = GitHubIdentitySheetModel(agent: trimmedName, running: false, current: githubIdentity, store: store) {
-			[weak self] identity in
+		let sheet = GitHubIdentitySheetModel(
+			agent: trimmedName, running: false, current: githubIdentity, store: store, pasted: pasted
+		) { [weak self] identity in
 			self?.githubIdentity = identity
 			return nil
 		}
-		sheet.close = { [weak self, weak sheet] in
-			if let stored = sheet?.stored { self?.storedItems.formUnion(stored) }
-			self?.identitySheet = nil
-		}
+		sheet.close = { [weak self] in self?.identitySheet = nil }
 		identitySheet = sheet
-	}
-
-	/// Removes the keychain items the sheet stored that the agent won't use: all of them when it isn't created.
-	private func releaseStoredItems(keepingUsed: Bool) {
-		var used: String?
-		if keepingUsed, case .keychain(let service, let account)? = githubIdentity.map(Self.secret(of:)),
-		   service == GitHubIdentitySheetModel.devorasService {
-			used = account
-		}
-		let unused = storedItems.filter { $0 != used }
-		storedItems = []
-		guard !unused.isEmpty else { return }
-		Task { [store] in
-			for account in unused { await store.removeGitHubSecret(account: account) }
-		}
-	}
-
-	private static func secret(of identity: AgentGitHubIdentity) -> AgentSecret {
-		switch identity {
-		case .token(let secret), .app(_, let secret): secret
-		}
 	}
 
 	func cycleFocus(backward: Bool) {

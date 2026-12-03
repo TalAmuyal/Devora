@@ -132,14 +132,46 @@ impl Secret {
                 let named = format!("the keychain item {service} ({account})");
                 let secret = keychain
                     .get(&item)?
-                    .ok_or_else(|| format!("there is no {named}"))?;
+                    .ok_or_else(|| format!("there is no keychain item {service} ({account})"))?;
                 nonempty(secret.trim(), &named)
             }
         }
     }
 }
 
+/// The keychain service a secret pasted into Devora is stored under ([`Secret::store_pasted`]).
+pub const PASTED_SERVICE: &str = "devora-github";
+
 impl Secret {
+    /// Stores a pasted secret in a keychain item of its own: Devora's service, and an account named after `agent` with
+    /// a random suffix (`Builder-7f3a`), one no item has yet. Keychain accounts are the user's across profiles, and
+    /// storing replaces, so an account taken from the name alone would let a paste for one agent replace another's
+    /// secret (a same-named agent in another profile, or the agent's own while its new identity isn't saved yet).
+    pub fn store_pasted(
+        keychain: &dyn Keychain,
+        agent: &str,
+        secret: &str,
+    ) -> Result<Secret, String> {
+        const TRIES: usize = 16;
+        for _ in 0..TRIES {
+            let suffix = uuid::Uuid::new_v4().simple().to_string();
+            let item = Item {
+                service: PASTED_SERVICE.into(),
+                account: format!("{agent}-{}", &suffix[..4]),
+            };
+            if keychain.get(&item)?.is_none() {
+                keychain.set(&item, secret)?;
+                return Ok(Secret::Keychain {
+                    service: item.service,
+                    account: item.account,
+                });
+            }
+        }
+        Err(format!(
+            "no free keychain account for {agent} after {TRIES} tries"
+        ))
+    }
+
     /// [`Secret::read`] on a blocking thread, since it reads a file or runs `security`.
     pub async fn read_apart(
         &self,
@@ -499,6 +531,33 @@ pub(crate) mod tests {
     use rsa::signature::Verifier;
 
     pub(crate) const KEY: &str = include_str!("../tests/support/test-app-key.pem");
+
+    #[test]
+    fn a_pasted_secret_gets_an_item_of_its_own_and_never_replaces_another() {
+        let keychain = MemoryKeychain::default();
+        let theirs = Item {
+            service: PASTED_SERVICE.into(),
+            account: "Builder".into(),
+        };
+        keychain.set(&theirs, "ghp_theirs").unwrap();
+        let first = Secret::store_pasted(&keychain, "Builder", "ghp_first").unwrap();
+        let second = Secret::store_pasted(&keychain, "Builder", "ghp_second").unwrap();
+        let Secret::Keychain { service, account } = &first else {
+            panic!("{first:?}")
+        };
+        assert_eq!(service, PASTED_SERVICE);
+        assert!(
+            account.starts_with("Builder-") && account.len() == "Builder-".len() + 4,
+            "{account}"
+        );
+        assert_ne!(first, second);
+        assert_eq!(first.read(None, &keychain).unwrap(), "ghp_first");
+        assert_eq!(second.read(None, &keychain).unwrap(), "ghp_second");
+        assert_eq!(
+            keychain.get(&theirs).unwrap().as_deref(),
+            Some("ghp_theirs")
+        );
+    }
 
     #[test]
     fn a_jwt_is_signed_by_the_apps_key_and_lives_two_minutes_from_a_minute_back() {

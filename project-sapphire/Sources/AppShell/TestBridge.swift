@@ -177,7 +177,6 @@ final class TestBridge {
 					"enabled": pause.action != .none, "keepPaused": pause.keepPaused, "keptPaused": pause.keptPaused,
 				] as [String: Any]
 				observation["anchor"] = panel.chat.anchor.map { String($0.sequence) as Any } ?? NSNull()
-				await panel.loadGitHubIdentity()
 				observation["githubIdentity"] = GitHubIdentitySummary.text(panel.githubIdentity)
 				observation["questions"] = panel.chat.chat?.questions.count ?? 0
 				observation["error"] = panel.chat.error.map { $0 as Any } ?? NSNull()

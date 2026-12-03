@@ -2943,16 +2943,14 @@ fn an_agents_github_identity_is_set_read_and_removed_whether_it_runs_or_not() {
             "-----BEGIN RSA PRIVATE KEY-----\n…\n".into(),
         )
         .unwrap();
-    assert_eq!(
-        stored,
-        AgentSecret::Keychain {
-            service: GITHUB_SECRET_SERVICE.into(),
-            account: "Delta".into()
-        }
-    );
+    let AgentSecret::Keychain { service, account } = stored.clone() else {
+        panic!("{stored:?}")
+    };
+    assert_eq!(service, GITHUB_SECRET_SERVICE);
+    assert!(account.starts_with("Delta-"), "{account}");
     let app = AgentGitHubIdentity::App {
         app_id: 42,
-        secret: stored,
+        secret: stored.clone(),
     };
     set(Some(app.clone()));
     assert_eq!(read(), Some(app));
@@ -2973,13 +2971,9 @@ fn an_agents_github_identity_is_set_read_and_removed_whether_it_runs_or_not() {
     assert!(refused.to_string().contains("chmod 600"), "{refused}");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     block_on(f.core.check_github_secret(AgentSecret::File { path })).unwrap();
-    let pasted = AgentSecret::Keychain {
-        service: GITHUB_SECRET_SERVICE.into(),
-        account: "Delta".into(),
-    };
-    block_on(f.core.check_github_secret(pasted.clone())).unwrap();
-    // A dialog given up before its agent exists removes the item it made.
-    f.core.remove_github_secret("Delta".into()).unwrap();
-    let gone = block_on(f.core.check_github_secret(pasted)).unwrap_err();
+    block_on(f.core.check_github_secret(stored.clone())).unwrap();
+    // A sheet cancelled, or a dialog given up before its agent exists, removes the item it made.
+    f.core.remove_github_secret(account).unwrap();
+    let gone = block_on(f.core.check_github_secret(stored)).unwrap_err();
     assert!(gone.to_string().contains("there is no"), "{gone}");
 }

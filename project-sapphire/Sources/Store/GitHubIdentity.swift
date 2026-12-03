@@ -44,15 +44,15 @@ extension Store {
 		} catch { return .failure(.init(reason: Self.describe(error))) }
 	}
 
-	/// Stores a pasted secret in the keychain, for the agent named `account`, and answers the item it is in.
-	public func storeGitHubSecret(account: String, secret: String) async -> Result<AgentSecret, GitHubCheckRefusal> {
+	/// Stores a pasted secret in a new keychain item for the agent named `agent`, and answers the item it is in.
+	public func storeGitHubSecret(agent: String, secret: String) async -> Result<AgentSecret, GitHubCheckRefusal> {
 		guard let core else { return .failure(.init(reason: "the core isn't running")) }
 		do {
-			return .success(try await Task.detached { try core.storeGithubSecret(account: account, secret: secret) }.value)
+			return .success(try await Task.detached { try core.storeGithubSecret(agent: agent, secret: secret) }.value)
 		} catch { return .failure(.init(reason: Self.describe(error))) }
 	}
 
-	/// Removes the keychain item `storeGitHubSecret` made for `account`, for an agent whose creation was given up.
+	/// Removes the keychain item `storeGitHubSecret` made as `account`, which no agent uses.
 	public func removeGitHubSecret(account: String) async {
 		guard let core else { return }
 		_ = try? await call("remove_github_secret", { try core.removeGithubSecret(account: account) })

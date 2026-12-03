@@ -3,13 +3,60 @@ import CoreBindings
 import Store
 import SwiftUI
 
-/// The GitHub identity sheet (`devora-agent-space`'s `github_identity`; the steps Tal chose): who the agent acts as on
-/// GitHub, set by the user only, from the New Agent dialog (for the agent to be created) or an agent's More menu.
+/// The keychain items pasted secrets went into (`store_github_secret`, each a new account) that no agent uses yet. Whoever
+/// opens the GitHub identity sheet owns one: the New Agent dialog for as long as it is open, an agent's chat for each
+/// sheet. An item an agent comes to use is kept (`keep`); every other one goes when its owner is done (`release`), so a
+/// paste the user gave up leaves nothing behind, and the item in force stays until the identity changes.
+@MainActor
+final class PastedGitHubSecrets {
+	/// Removes the item of an account; the store's `removeGitHubSecret`.
+	private let remove: (String) async -> Void
+	private(set) var accounts: Set<String> = []
+
+	init(remove: @escaping (String) async -> Void) {
+		self.remove = remove
+	}
+
+	convenience init(store: Store) {
+		self.init(remove: { await store.removeGitHubSecret(account: $0) })
+	}
+
+	func add(_ account: String) { accounts.insert(account) }
+
+	/// The item `identity` uses, if it is one of these, is an agent's now, and stays.
+	func keep(_ identity: AgentGitHubIdentity?) {
+		if case .keychain(GitHubIdentitySheetModel.devorasService, let account)? = identity.map(\.secret) {
+			accounts.remove(account)
+		}
+	}
+
+	/// Removes every item no agent uses. The removal runs on its own, so it also runs from a teardown.
+	func release() {
+		let unused = accounts
+		accounts = []
+		guard !unused.isEmpty else { return }
+		Task { [remove] in
+			for account in unused { await remove(account) }
+		}
+	}
+}
+
+extension AgentGitHubIdentity {
+	var secret: AgentSecret {
+		switch self {
+		case .token(let secret), .app(_, let secret): secret
+		}
+	}
+}
+
+/// The GitHub identity sheet (`devora-agent-space`'s `github_identity`): who the agent acts as on GitHub, set by the user
+/// only, from the New Agent dialog (for the agent to be created) or an agent's More menu.
 ///
 /// Every rule is the core's: Save refuses an identity whose secret can't be read, with the core's reason
 /// (`check_github_secret`, asking GitHub nothing); Check asks GitHub as the identity (`check_github_identity`). A pasted
-/// secret goes straight to the keychain (`store_github_secret`): the secure field is cleared once it is stored, and only
-/// the item's reference is kept, in the sheet and in what it saves.
+/// secret goes straight to a keychain item of its own (`store_github_secret`), which its opener's `PastedGitHubSecrets`
+/// holds until an agent uses it: the secure field is cleared once it is stored, and only the item's reference is kept, in
+/// the sheet and in what it saves.
 @MainActor
 @Observable
 final class GitHubIdentitySheetModel: Identifiable {
@@ -30,7 +77,7 @@ final class GitHubIdentitySheetModel: Identifiable {
 	}
 
 	let id = UUID()
-	/// The agent's name: the account of a pasted secret's keychain item, and what the sheet's heading names.
+	/// The agent's name: what a pasted secret's keychain account starts with, and what the sheet's heading names.
 	let agent: String
 	/// Whether the agent is running, whose pushes take a new identity only from its next launch.
 	let running: Bool
@@ -39,32 +86,38 @@ final class GitHubIdentitySheetModel: Identifiable {
 	var home: Home { didSet { if home != oldValue { forget() } } }
 	var path = "" { didSet { if path != oldValue { forget() } } }
 	/// The keychain item the secret is in: one the sheet stored, or one the user names.
-	var keychainService = ""
-	var keychainAccount = ""
+	var keychainService = "" { didSet { if keychainService != oldValue { forget() } } }
+	var keychainAccount = "" { didSet { if keychainAccount != oldValue { forget() } } }
 	/// What is being pasted, until it is stored; never kept past that.
 	var pasting = ""
 	/// The repository an App's Check also checks its installation for, optional.
 	var repo = ""
 	private(set) var checked: Checked?
+	/// Which Check is the latest: one still answering when the sheet changed has nothing to say about it.
+	@ObservationIgnored private var checking = 0
 	/// Why Save was refused.
 	private(set) var refused: String?
 	private(set) var saving = false
 	/// What a paste couldn't store, under the field.
 	private(set) var pasteRefused: String?
-	/// The keychain items this sheet stored, by account, for the New Agent dialog to remove if the agent is never made.
-	private(set) var stored: Set<String> = []
 	/// Whether the identity it started with is in a keychain item Devora made, which removing it leaves in place.
 	let startedInDevorasKeychainItem: Bool
 
 	@ObservationIgnored let store: Store
+	/// Where a pasted secret's item is recorded, for its opener to keep or remove.
+	@ObservationIgnored let pasted: PastedGitHubSecrets
 	/// Saves the identity (nil: as the user); why not, when it was refused.
 	@ObservationIgnored let onSave: (AgentGitHubIdentity?) async -> String?
 	@ObservationIgnored var close: () -> Void = {}
 
-	init(agent: String, running: Bool, current: AgentGitHubIdentity?, store: Store, onSave: @escaping (AgentGitHubIdentity?) async -> String?) {
+	init(
+		agent: String, running: Bool, current: AgentGitHubIdentity?, store: Store, pasted: PastedGitHubSecrets,
+		onSave: @escaping (AgentGitHubIdentity?) async -> String?
+	) {
 		self.agent = agent
 		self.running = running
 		self.store = store
+		self.pasted = pasted
 		self.onSave = onSave
 		var secret: AgentSecret?
 		switch current {
@@ -122,7 +175,15 @@ final class GitHubIdentitySheetModel: Identifiable {
 		}
 	}
 
-	var canSave: Bool { !saving && (kind == .you || identity != nil) }
+	/// An identity whose secret is still in the paste field can be saved: Save stores it first.
+	var canSave: Bool {
+		guard !saving else { return false }
+		switch kind {
+		case .you: return true
+		case .token: return identity != nil || (home == .keychain && canPaste)
+		case .app: return identity != nil || (home == .keychain && canPaste && UInt64(appID.trimmingCharacters(in: .whitespaces)) != nil)
+		}
+	}
 	var canCheck: Bool { identity != nil && checked != .checking }
 	var canPaste: Bool { !pasting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -130,40 +191,48 @@ final class GitHubIdentitySheetModel: Identifiable {
 	var secretStep: Int { kind == .app ? 3 : 2 }
 	var checkStep: Int { kind == .app ? 4 : 3 }
 
-	/// Stores what was pasted in the keychain, then forgets it.
-	func paste() async {
+	/// Stores what was pasted in a keychain item of its own, then forgets it; false when it couldn't be stored.
+	@discardableResult
+	func paste() async -> Bool {
 		let secret = pasting
 		pasting = ""
-		guard !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-		switch await store.storeGitHubSecret(account: agent, secret: secret) {
+		guard !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+		switch await store.storeGitHubSecret(agent: agent, secret: secret) {
 		case .success(.keychain(let service, let account)):
+			pasted.add(account)
 			keychainService = service
 			keychainAccount = account
-			stored.insert(account)
 			pasteRefused = nil
-			forget()
+			return true
 		case .success(.file):
-			break
+			return true
 		case .failure(let refusal):
 			pasteRefused = refusal.reason
+			return false
 		}
 	}
 
 	func check() async {
 		guard let identity else { return }
+		checking += 1
+		let this = checking
 		checked = .checking
 		let repo = repo.trimmingCharacters(in: .whitespaces)
-		switch await store.checkGitHubIdentity(identity, repo: repo.isEmpty ? nil : repo) {
+		let answer = await store.checkGitHubIdentity(identity, repo: repo.isEmpty ? nil : repo)
+		guard this == checking else { return }
+		switch answer {
 		case .success(let login): checked = .actsAs(login)
 		case .failure(let refusal): checked = .refused(refusal.reason)
 		}
 	}
 
-	/// Saves once the secret reads as the polls will read it; the sheet closes when saved.
+	/// Saves once the secret reads as the polls will read it; the sheet closes when saved. A paste not yet stored is
+	/// stored first, so that Return, which saves, never leaves it behind.
 	func save() async {
 		guard canSave else { return }
 		saving = true
 		defer { saving = false }
+		if kind != .you, home == .keychain, canPaste, !(await paste()) { return }
 		if let secret, kind != .you, let reason = await store.checkGitHubSecret(secret) {
 			refused = reason
 			return
@@ -177,8 +246,9 @@ final class GitHubIdentitySheetModel: Identifiable {
 
 	func cancel() { close() }
 
-	/// A change makes the last Check and refusal stale.
+	/// A change makes the last Check and refusal stale, and the answer of one still running.
 	private func forget() {
+		checking += 1
 		checked = nil
 		refused = nil
 	}
@@ -285,6 +355,7 @@ struct GitHubIdentitySheet: View {
 				TextField("e.g. 1182044", text: $model.appID)
 					.textFieldStyle(.roundedBorder)
 					.accessibilityIdentifier("github-identity-app-id")
+					.accessibilityLabel("App ID")
 			}
 		}
 		if model.kind != .you {
@@ -309,6 +380,7 @@ struct GitHubIdentitySheet: View {
 					TextField("~/keys/agent.pem", text: $model.path)
 						.textFieldStyle(.roundedBorder).font(.callout.monospaced())
 						.accessibilityIdentifier("github-identity-path")
+						.accessibilityLabel("Path")
 					Button("Choose…", action: choose).accessibilityIdentifier("github-identity-choose")
 				}
 				Text("Must be yours and readable by no one else: chmod 600.")
@@ -317,8 +389,8 @@ struct GitHubIdentitySheet: View {
 				HStack(spacing: 8) {
 					SecureField("Paste the \(model.kind == .app ? "private key" : "token") here", text: $model.pasting)
 						.textFieldStyle(.roundedBorder)
-						.onSubmit { Task { await model.paste() } }
 						.accessibilityIdentifier("github-identity-paste")
+						.accessibilityLabel(model.kind == .app ? "Private key" : "Token")
 					Button("Store in Keychain") { Task { await model.paste() } }
 						.disabled(!model.canPaste)
 						.accessibilityIdentifier("github-identity-store")
@@ -329,11 +401,13 @@ struct GitHubIdentitySheet: View {
 				HStack(spacing: 8) {
 					TextField("service", text: $model.keychainService).textFieldStyle(.roundedBorder)
 						.accessibilityIdentifier("github-identity-service")
+						.accessibilityLabel("Keychain service")
 					TextField("account", text: $model.keychainAccount).textFieldStyle(.roundedBorder)
 						.accessibilityIdentifier("github-identity-account")
+						.accessibilityLabel("Keychain account")
 				}
 				.font(.callout.monospaced())
-				Text("Pasting stores it as \(GitHubIdentitySheetModel.devorasService) (\(model.agent)); or name an item you already have. Reading one Devora didn't make asks you once, from macOS.")
+				Text("Pasting stores it in a new item, \(GitHubIdentitySheetModel.devorasService) (\(model.agent)-…), as Save does with what is still pasted; or name an item you already have. Reading one Devora didn't make asks you once, from macOS.")
 					.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 			}
 		}
@@ -345,6 +419,7 @@ struct GitHubIdentitySheet: View {
 				TextField("owner/name (optional: checks the App is installed there)", text: $model.repo)
 					.textFieldStyle(.roundedBorder).font(.callout)
 					.accessibilityIdentifier("github-identity-repo")
+					.accessibilityLabel("Repository")
 			}
 			HStack(spacing: 10) {
 				Button("Check") { Task { await model.check() } }
@@ -375,7 +450,7 @@ struct GitHubIdentitySheet: View {
 					.fixedSize(horizontal: false, vertical: true)
 					.accessibilityIdentifier("github-identity-refused")
 			}
-			Text("The secret never lands in the agent's transcript, a notification, its database or the log, and the agent can't change its identity through Devora. It runs as you, though, so it could still obtain the token or read the secret itself.")
+			Text("The secret, and any token minted from it, never lands in the transcript, a notification, a tool's answer, the agent's database or the log, and the agent can't change its identity through Devora. It runs as you, though, so it could still obtain the token or read the secret itself.")
 				.font(.caption).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
 			if model.running {
 				Text("Pushes use it from the agent's next launch.")

@@ -332,7 +332,10 @@ final class Surfaces {
 				model.cancel()
 				return .handled
 			}
-			spec.onCleanup = { [unowned self] in if newAgent === model { newAgent = nil } }
+			spec.onCleanup = { [unowned self] in
+				model.dismissed()
+				if newAgent === model { newAgent = nil }
+			}
 			let handle = windowStack.push(spec)
 			model.close = { [unowned self] in windowStack.remove(handle) }
 			model.opened = { [unowned self, store] name in

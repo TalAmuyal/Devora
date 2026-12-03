@@ -71,9 +71,23 @@ When('the user opens the GitHub identity sheet from the agent chat', async funct
   await sheet(this, 'the GitHub identity sheet', () => true);
 });
 
+async function paste(world: SapphireWorld, token: string) {
+  const before = (await sheet(world, 'the GitHub identity sheet', () => true)).account;
+  await world.bridge.githubIdentity({ action: 'paste', value: token });
+  const stored = await sheet(world, 'the pasted secret\'s keychain item', (s) => s.account !== before || s.pasteRefused !== null);
+  if (stored.pasteRefused !== null) throw new Error(`the paste was refused: ${stored.pasteRefused}`);
+  world.pastedAccounts.push(stored.account);
+}
+
 When('the user chooses a token in the keychain and pastes {string}', async function (this: SapphireWorld, token: string) {
   await chooseToken(this, 'keychain');
-  await this.bridge.githubIdentity({ action: 'paste', value: token });
+  await paste(this, token);
+});
+
+When('the user names the keychain item the given-up paste went into', async function (this: SapphireWorld) {
+  const account = this.pastedAccounts.at(-1)!;
+  await chooseToken(this, 'keychain');
+  await this.bridge.githubIdentity({ action: 'setKeychain', service: 'devora-github', account });
 });
 
 When('the user chooses a token in the file {string}', async function (this: SapphireWorld, name: string) {
@@ -85,8 +99,16 @@ When('the user chooses to act as themselves on GitHub', async function (this: Sa
   await this.bridge.githubIdentity({ action: 'setKind', value: 'you' });
 });
 
-Then('the GitHub identity sheet holds nothing pasted and names the keychain item {string} {string}', async function (this: SapphireWorld, service: string, account: string) {
-  await sheet(this, `the keychain item ${service} (${account})`, (s) => !s.pasting && s.pasteRefused === null && s.service === service && s.account === account);
+Then('the GitHub identity sheet holds nothing pasted and names a new keychain item {string} for {string}', async function (this: SapphireWorld, service: string, agent: string) {
+  const shown = await sheet(this, `a keychain item ${service} (${agent}-…)`, (s) => !s.pasting && s.pasteRefused === null && s.service === service);
+  // The account is the agent's name and a short suffix of its own, so a paste never replaces another item.
+  if (!new RegExp(`^${agent}-[0-9a-f]{4}$`).test(shown.account)) throw new Error(`the item's account is "${shown.account}"`);
+});
+
+Then('the agent chat says the agent acts as the token pasted {word}', async function (this: SapphireWorld, which: string) {
+  const account = which === 'first' ? this.pastedAccounts[0] : this.pastedAccounts.at(-1);
+  const expected = `A token, from the keychain (devora-github, ${account})`;
+  await this.bridge.waitFor(`the chat to say "${expected}"`, () => this.bridge.agentChat(), (s) => s.githubIdentity === expected);
 });
 
 Then('the GitHub identity sheet says pushes use it from the agent\'s next launch', async function (this: SapphireWorld) {

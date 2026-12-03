@@ -12,7 +12,7 @@ mod running;
 pub use devora_agent::models::{same_model, ModelRow, ModelSections};
 use devora_agent::session::SessionEvent;
 pub use devora_agent::session::{PermissionAnswer, Plugin};
-pub use devora_agent_space::github_identity::{GitHubIdentity, Secret};
+pub use devora_agent_space::github_identity::{GitHubIdentity, Secret, PASTED_SERVICE};
 use devora_agent_space::{
     ActiveModel, ChosenEffort, ChosenModel, RunningSpace, SpaceEvent, SpaceHandle,
 };

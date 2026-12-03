@@ -31,19 +31,31 @@ final class AgentPanelModel {
 		githubIdentity = await chat.store?.agentGitHubIdentity(profile: chat.profile, name: chat.name)
 	}
 
-	/// Opens the GitHub identity sheet for this agent, whatever it is doing.
+	/// Opens the GitHub identity sheet for this agent, whatever it is doing. A secret pasted in it goes to an item of its
+	/// own, so the agent's identity in force stays until Save; whatever was pasted and not saved goes when the sheet does
+	/// (`identitySheetDismissed`).
 	func editGitHubIdentity() {
 		guard let store = chat.store else { return }
 		let (profile, name) = (chat.profile, chat.name)
+		let pasted = PastedGitHubSecrets(store: store)
 		let sheet = GitHubIdentitySheetModel(
-			agent: name, running: chat.chat?.phase == .running, current: githubIdentity, store: store
+			agent: name, running: chat.chat?.phase == .running, current: githubIdentity, store: store, pasted: pasted
 		) { [weak self] identity in
 			if let refused = await store.setAgentGitHubIdentity(profile: profile, name: name, identity) { return refused }
+			pasted.keep(identity)
 			self?.githubIdentity = identity
 			return nil
 		}
-		sheet.close = { [weak self] in self?.identitySheet = nil }
+		sheet.close = { [weak self] in
+			pasted.release()
+			self?.identitySheet = nil
+		}
 		identitySheet = sheet
+	}
+
+	/// The sheet is gone, however it went: closed by its buttons, or with its panel torn down.
+	func identitySheetDismissed(_ sheet: GitHubIdentitySheetModel) {
+		sheet.pasted.release()
 	}
 
 	var pausePresentation: AgentPausePresentation {
@@ -178,7 +190,10 @@ struct AgentChatPanel: View {
 		.background(.windowBackground)
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier(Self.layerName)
-		.sheet(item: $model.identitySheet) { sheet in GitHubIdentitySheet(model: sheet) }
+		.sheet(item: $model.identitySheet) { sheet in
+			GitHubIdentitySheet(model: sheet)
+				.onDisappear { model.identitySheetDismissed(sheet) }
+		}
 		.task(id: model.chat.chat?.phase) {
 			guard let phase = model.chat.chat?.phase, phase != .opening else { return }
 			await model.chat.prepareHistory()

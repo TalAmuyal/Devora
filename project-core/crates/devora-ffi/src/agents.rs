@@ -44,7 +44,7 @@ pub enum AgentSecret {
 }
 
 /// The keychain service a secret pasted into Devora is stored under (`store_github_secret`).
-pub const GITHUB_SECRET_SERVICE: &str = "devora-github";
+pub const GITHUB_SECRET_SERVICE: &str = agents::PASTED_SERVICE;
 
 impl From<AgentSecret> for agents::Secret {
     fn from(secret: AgentSecret) -> Self {
@@ -75,14 +75,20 @@ impl From<AgentGitHubIdentity> for agents::GitHubIdentity {
     }
 }
 
-impl From<agents::GitHubIdentity> for AgentGitHubIdentity {
-    fn from(identity: agents::GitHubIdentity) -> Self {
-        let secret = |secret: agents::Secret| match secret {
+impl From<agents::Secret> for AgentSecret {
+    fn from(secret: agents::Secret) -> Self {
+        match secret {
             agents::Secret::File(path) => AgentSecret::File { path },
             agents::Secret::Keychain { service, account } => {
                 AgentSecret::Keychain { service, account }
             }
-        };
+        }
+    }
+}
+
+impl From<agents::GitHubIdentity> for AgentGitHubIdentity {
+    fn from(identity: agents::GitHubIdentity) -> Self {
+        let secret = AgentSecret::from;
         match identity {
             agents::GitHubIdentity::Token { secret: given } => Self::Token {
                 secret: secret(given),
@@ -859,22 +865,15 @@ impl DevoraCore {
             .check_github_identity(identity.into(), repo, context)
             .await?)
     }
-    /// Stores `secret` (a token, or an App's private key) in the keychain for `account` (the agent's name), so the
-    /// user needs no file, and answers where it is.
+    /// Stores `secret` (a token, or an App's private key) in a keychain item of its own for the agent named `agent`, so
+    /// the user needs no file, and answers where it is: a new account each time, never one in use
+    /// (`Secret::store_pasted`).
     pub fn store_github_secret(
         &self,
-        account: String,
+        agent: String,
         secret: String,
     ) -> Result<AgentSecret, CoreError> {
-        let item = devora_core::credentials::Item {
-            service: GITHUB_SECRET_SERVICE.into(),
-            account,
-        };
-        self.keychain.set(&item, &secret)?;
-        Ok(AgentSecret::Keychain {
-            service: item.service,
-            account: item.account,
-        })
+        Ok(agents::Secret::store_pasted(self.keychain.as_ref(), &agent, &secret)?.into())
     }
     /// Why `secret` can't be read as the agent's polls will read it (a file that isn't the user's alone, a keychain
     /// item that isn't there), asking GitHub nothing; Save refuses an identity with that reason.
@@ -884,8 +883,8 @@ impl DevoraCore {
             .check_github_secret(secret.into(), self.keychain.clone())
             .await?)
     }
-    /// Removes the keychain item `store_github_secret` made for `account`, for an agent whose creation was given up
-    /// before it existed; only Devora's own service, so nothing else of the user's can be removed through it.
+    /// Removes the keychain item `store_github_secret` made as `account`, which no agent uses (the sheet cancelled, or
+    /// the agent never created); only Devora's own service, so nothing else of the user's can be removed through it.
     pub fn remove_github_secret(&self, account: String) -> Result<(), CoreError> {
         let item = devora_core::credentials::Item {
             service: GITHUB_SECRET_SERVICE.into(),

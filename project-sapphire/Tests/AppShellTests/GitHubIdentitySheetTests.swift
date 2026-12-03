@@ -20,7 +20,9 @@ struct GitHubIdentitySheetTests {
 	}
 
 	func sheet(_ current: AgentGitHubIdentity? = nil, saved: @escaping (AgentGitHubIdentity?) -> Void = { _ in }) -> GitHubIdentitySheetModel {
-		GitHubIdentitySheetModel(agent: "Delta", running: false, current: current, store: store) { identity in
+		GitHubIdentitySheetModel(
+			agent: "Delta", running: false, current: current, store: store, pasted: PastedGitHubSecrets(remove: { _ in })
+		) { identity in
 			saved(identity)
 			return nil
 		}
@@ -80,11 +82,72 @@ struct GitHubIdentitySheetTests {
 		#expect(closed)
 	}
 
+	@Test func editingTheKeychainItemMakesARefusalStale() async {
+		let model = sheet()
+		model.kind = .token
+		model.home = .file
+		model.path = "/nowhere/at/all"
+		await model.save()
+		#expect(model.refused != nil)
+		model.keychainAccount = "Delta-0001"
+		#expect(model.refused == nil, "another item makes what was said of the last secret stale")
+	}
+
+	@Test func whatIsStillPastedCountsTowardSaving() {
+		let model = sheet()
+		model.kind = .token
+		model.home = .keychain
+		#expect(!model.canSave)
+		model.pasting = "ghp_still_in_the_field"
+		#expect(model.canSave, "Save stores what is still pasted first")
+		model.kind = .app
+		#expect(!model.canSave, "an App still needs its ID")
+		model.appID = "7"
+		#expect(model.canSave)
+	}
+
 	@Test func removingTheIdentitySavesNoneWithoutCheckingAnything() async {
 		var saved: [AgentGitHubIdentity?] = [.token(secret: .file(path: "unused"))]
 		let model = sheet(.token(secret: .file(path: "/nowhere/at/all"))) { saved = [$0] }
 		model.kind = .you
 		await model.save()
 		#expect(saved == [nil])
+	}
+}
+
+/// The keychain items pasted secrets went into: the one an agent uses stays, and every other goes once, when released.
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct PastedGitHubSecretsTests {
+	@Test func theItemAnAgentUsesStaysAndTheOthersGoOnce() async {
+		let removed = Removed()
+		let pasted = PastedGitHubSecrets(remove: { await removed.add($0) })
+		pasted.add("Echo-0a1b")
+		pasted.add("Echo-2c3d")
+		pasted.add("Echo-4e5f")
+		pasted.keep(.token(secret: .keychain(service: "devora-github", account: "Echo-2c3d")))
+		pasted.keep(.token(secret: .keychain(service: "someone-else", account: "Echo-4e5f")))
+		pasted.keep(.token(secret: .file(path: "~/Echo-0a1b")))
+		pasted.keep(nil)
+		pasted.release()
+		pasted.release()
+		await removed.waitFor(count: 2)
+		#expect(await removed.accounts.sorted() == ["Echo-0a1b", "Echo-4e5f"], "only an item of Devora's own service is an agent's")
+		#expect(pasted.accounts.isEmpty)
+	}
+
+	actor Removed {
+		private(set) var accounts: [String] = []
+		private var waiting: [(Int, CheckedContinuation<Void, Never>)] = []
+		func add(_ account: String) {
+			accounts.append(account)
+			let (ready, still) = (waiting.filter { $0.0 <= accounts.count }, waiting.filter { $0.0 > accounts.count })
+			waiting = still
+			for (_, continuation) in ready { continuation.resume() }
+		}
+		func waitFor(count: Int) async {
+			if accounts.count >= count { return }
+			await withCheckedContinuation { waiting.append((count, $0)) }
+		}
 	}
 }
