@@ -156,23 +156,20 @@ final class NewAgentDialogModel {
 	func create() {
 		guard run == nil, canCreate else { return }
 		let form = currentForm
-		let run = AgentCreationRun()
-		self.run = run
-		focus = .cancel
-		Task { [weak self, store] in
-			await store.createAgentSpace(form, into: run)
-			switch run.outcome {
+		run = store.startAgentCreation(form) { [weak self] outcome in
+			switch outcome {
 			case .done(let name): self?.opened(name)
 			case .cancelled: self?.close()
-			case .failed, nil: break
+			case .failed: break
 			}
 		}
+		focus = .cancel
 	}
 
 	/// Before the creation: closes the dialog; during it: cancels it; after a failure: closes the dialog.
 	func cancel() {
 		if let run, run.isRunning {
-			store.cancelAgentCreation(run)
+			run.cancel()
 		} else {
 			close()
 		}

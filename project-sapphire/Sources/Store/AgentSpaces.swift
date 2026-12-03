@@ -33,42 +33,6 @@ public enum AgentPreview: Equatable, Sendable {
 	case failure(String)
 }
 
-/// One Agent Space creation, from its start until it ends: its steps, then its outcome.
-@MainActor
-@Observable
-public final class AgentCreationRun {
-	public enum Outcome: Equatable, Sendable {
-		case done(name: String)
-		case failed(String)
-		case cancelled
-	}
-
-	public private(set) var steps: [String] = []
-	public private(set) var outcome: Outcome?
-	@ObservationIgnored var id: UInt64?
-	@ObservationIgnored var cancelRequested = false
-
-	public init() {}
-
-	public var isRunning: Bool { outcome == nil }
-
-	func progressed(_ events: [AgentCreationEvent]) {
-		for event in events {
-			switch event {
-			case .step(let label): steps.append(label)
-			case .log: break
-			case .done(let name, _): outcome = .done(name: name)
-			case .failed(let message): outcome = .failed(message)
-			case .cancelled: outcome = .cancelled
-			}
-		}
-	}
-
-	func end(_ outcome: Outcome) {
-		if self.outcome == nil { self.outcome = outcome }
-	}
-}
-
 /// The Agent Hub's calls (ADR-012): listing, creating, deleting and opening the selected profile's Agent Spaces.
 extension Store {
 	/// Lists the selected profile's Agent Spaces into `agentSpaces`.
@@ -115,8 +79,19 @@ extension Store {
 		})) != nil
 	}
 
-	/// Creates an Agent Space in the selected profile, following its progress into `run`.
-	public func createAgentSpace(_ form: AgentCreationForm, into run: AgentCreationRun) async {
+	/// Creates an Agent Space in the selected profile: the run it returns has its progress, then its outcome, which `onEnd` gets.
+	public func startAgentCreation(
+		_ form: AgentCreationForm, onEnd: @escaping @MainActor (AgentCreationOutcome) -> Void
+	) -> AgentCreationRun {
+		let run = AgentCreationRun { [weak self] id in self?.cancelAgentCreation(id: id) }
+		Task {
+			await drive(run, form)
+			if let outcome = run.outcome { onEnd(outcome) }
+		}
+		return run
+	}
+
+	private func drive(_ run: AgentCreationRun, _ form: AgentCreationForm) async {
 		guard let core, let profile = selectedProfilePath,
 		      let creation = try? await call("create_agent_space", {
 		      	try core.createAgentSpace(profilePath: profile, form: form, launchInputs: [:])
@@ -125,8 +100,7 @@ extension Store {
 			run.end(.failed("the creation didn't start"))
 			return
 		}
-		run.id = creation.id
-		if run.cancelRequested { cancelAgentCreation(run) }
+		run.started(id: creation.id)
 		let events = creation.events
 		do {
 			for try await batch in Batches(events) {
@@ -140,10 +114,8 @@ extension Store {
 		run.end(.failed("the progress stopped before the end"))
 	}
 
-	/// Cancels a running creation; one asked for before the core has returned its id is held until it has.
-	public func cancelAgentCreation(_ run: AgentCreationRun) {
-		run.cancelRequested = true
-		guard let core, let id = run.id else { return }
+	private func cancelAgentCreation(id: UInt64) {
+		guard let core else { return }
 		try? call("cancel_agent_creation") { try core.cancelAgentCreation(id: id) }
 	}
 

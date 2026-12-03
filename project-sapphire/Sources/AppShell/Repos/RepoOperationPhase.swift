@@ -9,7 +9,7 @@ import SwiftUI
 @MainActor
 struct RepoOperationPhase {
 	let title: String
-	let run: RepoOperationRun
+	let run: CreationRun
 	private let close: () -> Void
 
 	/// Starts the operation; `close` closes the dialog, and `onDone` runs after it once the operation is done.
@@ -31,7 +31,7 @@ struct RepoOperationPhase {
 		return RepoOperationPhase(title: title, run: run, close: close)
 	}
 
-	private init(title: String, run: RepoOperationRun, close: @escaping () -> Void) {
+	private init(title: String, run: CreationRun, close: @escaping () -> Void) {
 		self.title = title
 		self.run = run
 		self.close = close
