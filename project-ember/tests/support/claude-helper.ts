@@ -99,8 +99,8 @@ export function setupClaudeHook(
   const hookScriptPath = path.join(claudeDir, 'bdd-test-hook.sh');
   const hookScript = [
     '#!/bin/bash',
-    `echo "PTY_ID=$DEVORA_PTY_ID" >> ${JSON.stringify(logFilePath)}`,
-    `echo "IPC_PORT=$DEVORA_IPC_PORT" >> ${JSON.stringify(logFilePath)}`,
+    // One append for both lines, so a reader never sees one without the other.
+    `printf 'PTY_ID=%s\\nIPC_PORT=%s\\n' "$DEVORA_PTY_ID" "$DEVORA_IPC_PORT" >> ${JSON.stringify(logFilePath)}`,
     '',
     'if [ -n "$DEVORA_IPC_PORT" ] && [ -n "$DEVORA_PTY_ID" ]; then',
     '  curl -s -o /dev/null -X POST "http://127.0.0.1:$DEVORA_IPC_PORT/preview/open" \\',
