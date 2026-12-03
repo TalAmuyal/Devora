@@ -123,15 +123,8 @@ fn default_branch(repo: &Path) -> Result<String, String> {
 }
 
 fn fetch(repo: &Path, stop: &AtomicBool, timeout: Duration) -> Result<(), String> {
-    let mut command = Command::new("git");
-    command
-        .args(["fetch", "origin"])
-        .current_dir(repo)
-        .env("GIT_TERMINAL_PROMPT", "0");
-    // An explicit repository/user SSH command retains its configuration.
-    if git_output(repo, &["config", "--get", "core.sshCommand"]).is_err() {
-        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-    }
+    let mut command = crate::git::command(repo);
+    command.args(["fetch", "origin"]);
     // The fetch owns its process group, which a stop or the timeout kills. Checkout never uses this path.
     let run = ChildRun::spawn(&mut command, Stream::Ignored, Stream::Collected)
         .map_err(|e| e.to_string())?;

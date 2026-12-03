@@ -594,6 +594,39 @@ fn permissions_interrupt_recovery_and_owning_profile_are_projected() {
 }
 
 #[test]
+fn a_setter_refuses_a_stale_generation_and_says_when_the_agents_shut_down() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.create("Setter");
+    let tab = f.open("Setter");
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    let stale = chat.generation + 1;
+    // One setter of each kind: the model, whatever the runtime is doing; Stop, which needs the runtime.
+    let model = block_on(f.core.set_agent_model(tab, stale, "opus".into())).unwrap_err();
+    assert!(
+        model.to_string().contains("agent generation is stale"),
+        "{model}"
+    );
+    let interrupt = block_on(f.core.interrupt_agent(tab, stale)).unwrap_err();
+    assert!(
+        interrupt
+            .to_string()
+            .contains("agent generation is stale or pausing"),
+        "{interrupt}"
+    );
+    block_on(f.core.shutdown_agents()).unwrap();
+    for refused in [
+        block_on(f.core.set_agent_model(tab, chat.generation, "opus".into())).unwrap_err(),
+        block_on(f.core.interrupt_agent(tab, chat.generation)).unwrap_err(),
+    ] {
+        assert!(
+            refused.to_string().contains("agents are shutting down"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
 fn a_prompt_joins_the_agents_own_turn_and_waits_for_the_users() {
     let f = Fixture::new(false);
     f.create("Own");

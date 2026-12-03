@@ -23,76 +23,72 @@ final class NativeTranscriptUITests: XCTestCase {
 		send("small-code", from: editor, in: app)
 		let small = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Small code:")).firstMatch
 		XCTAssertTrue(small.waitForExistence(timeout: 10), "The small code block must be in the transcript")
-		let smallTop = settledTop(of: small)
+		let smallTop = try settledTop(after: ProcessInfo.processInfo.systemUptime, "the small code block's row")
 		let corner = small.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: small.frame.width - 15, dy: 37))
 		corner.hover()
+		let clicked = ProcessInfo.processInfo.systemUptime
 		corner.click()
 		let pasteboard = NSPasteboard(name: NSPasteboard.Name(try XCTUnwrap(copies)))
 		XCTAssertTrue(
 			poll(timeout: 5) { pasteboard.string(forType: .string) == "echo 'copied  as written'" },
 			"A click on the block's copy button copies exactly its text, not \(pasteboard.string(forType: .string) ?? "nothing") (clicked \(corner.screenPoint) in \(small.frame))")
-		XCTAssertEqual(settledTop(of: small), smallTop, accuracy: 1, "The click must not scroll the transcript")
+		let afterClick = try settledTop(after: clicked, "the click")
+		XCTAssertEqual(afterClick.top, smallTop.top, accuracy: 1, "The click must not scroll the transcript (\(afterClick))")
 
 		// The fake agent answers `history:240` with 240 replies, "History turn 0" to "History turn 239": past the chat's
 		// 200-row tail, in one turn rather than hundreds of typed prompts.
+		let historySent = ProcessInfo.processInfo.systemUptime
 		send("history:240", from: editor, in: app)
-		// The rows reach accessibility a frame or more after they are drawn, so the snapshot is retaken until it catches up.
+		_ = try settledTop(after: historySent, "the 240 replies")
 		var view = try TranscriptSnapshot(transcript)
-		_ = poll(timeout: 5) {
-			guard let next = try? TranscriptSnapshot(transcript) else { return false }
-			view = next
-			return next.shows("History turn 239")
-		}
 		if !view.shows("History turn 239") { attachTree(of: transcript) }
 		XCTAssertTrue(view.shows("History turn 239"), "Following the bottom shows the newest reply, not \(view.inViewSummary)")
 		capture(app, "Native transcript following the bottom")
 
 		// Over a code block, which scrolls only sideways, the wheel still scrolls the transcript up and down, and the block
 		// sideways.
+		let wideSent = ProcessInfo.processInfo.systemUptime
 		send("wide-code", from: editor, in: app)
 		// A row is one accessibility element (its kind, then its text), so the code block is found by its row's text.
 		let code = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Wide code:")).firstMatch
 		XCTAssertTrue(code.waitForExistence(timeout: 10), "The wide code block must be in the transcript")
-		// The new rows are still being measured after the turn ends; their corrections move the block, so each position is
-		// read once it holds still.
-		let codeTop = settledTop(of: code)
+		// The new rows are still being measured after the turn ends, and their corrections move the transcript.
+		let bottom = try settledTop(after: wideSent, "the wide code block's row")
 		// At an explicit point: scrolling the element itself, XCUITest picks its own point of the row, which is the row's
 		// label at its top-left (the block's centre hit-tests to the block's own scroll view), not the code block.
 		// Up by 150 over the block's centre, then back down over the label: CI's small window keeps both points in view.
 		// XCUITest's delta isn't points (150 moves the view about 85), so the check is that it moved, not how far.
 		let centre = code.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
 		let overBlock = "at \(centre.screenPoint), code frame \(code.frame), visible area \(transcript.frame)"
-		let (scrolledTop, overBlockFrames) = try wheelScroll(
+		let (scrolled, overBlockFrames) = try wheelScroll(
 			"the wheel scroll over the code block", aimed: overBlock, in: app, transcript,
-			send: { centre.scrollWithPointer(byDeltaX: 0, deltaY: 150) },
-			landing: { settledTop(of: code, movedFrom: codeTop) }, landed: { $0 > codeTop + 30 })
-		XCTAssertGreaterThan(scrolledTop, codeTop + 30, "A vertical scroll over a code block must scroll the transcript (\(overBlock))\(overBlockFrames)")
+			send: { centre.scrollWithPointer(byDeltaX: 0, deltaY: 150) }, landed: { $0 < bottom.top - 30 })
+		XCTAssertLessThan(scrolled.top, bottom.top - 30, "A vertical scroll over a code block must scroll the transcript up (\(overBlock); \(scrolled))\(overBlockFrames)")
 
 		// The row's label is part of the transcript too. The row is one accessibility element, so the label has none of its
 		// own to aim at: scrolling the element scrolls at XCUITest's own point for it, which is the label (the case that
 		// failed in CI). The app's trace records the point and the view it hit.
 		let overLabel = "XCUITest's own point for the row, code frame \(code.frame), visible area \(transcript.frame)"
-		let (backTop, overLabelFrames) = try wheelScroll(
+		let (back, overLabelFrames) = try wheelScroll(
 			"the wheel scroll over the row's label", aimed: overLabel, in: app, transcript,
-			send: { code.scrollWithPointer(byDeltaX: 0, deltaY: -150) },
-			landing: { settledTop(of: code, movedFrom: scrolledTop) }, landed: { $0 < scrolledTop - 30 })
-		XCTAssertLessThan(backTop, scrolledTop - 30, "A vertical scroll over a row's label must scroll the transcript (\(overLabel))\(overLabelFrames)")
+			send: { code.scrollWithPointer(byDeltaX: 0, deltaY: -150) }, landed: { $0 > scrolled.top + 30 })
+		XCTAssertGreaterThan(back.top, scrolled.top + 30, "A vertical scroll over a row's label must scroll the transcript down (\(overLabel); \(back))\(overLabelFrames)")
 
 		try awaitDrawing(before: "the sideways scroll over the code block")
+		let sideways = ProcessInfo.processInfo.systemUptime
 		code.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).scrollWithPointer(byDeltaX: -300, deltaY: 0)
-		XCTAssertEqual(settledTop(of: code), backTop, accuracy: 1, "A sideways scroll over a code block must not scroll the transcript")
+		let afterSideways = try settledTop(after: sideways, "the sideways scroll")
+		XCTAssertEqual(afterSideways.top, back.top, accuracy: 1, "A sideways scroll over a code block must not scroll the transcript (\(afterSideways))")
 
 		// Up through about half the 200-row tail (3,000 pt of its 5,000), so that the table reuses its cells for the rows coming
 		// into view, and short of the top, where an older page would load.
-		let bottom = try TranscriptSnapshot(transcript)
-		let (scrolledUp, upFrames) = try wheelScroll(
+		let (up, upFrames) = try wheelScroll(
 			"the wheel scrolls up the tail", aimed: "the transcript's centre, 5 × 600", in: app, transcript,
 			send: { for _ in 0..<5 { transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).scrollWithPointer(byDeltaX: 0, deltaY: 600) } },
-			landing: { try settledSnapshot(of: transcript, after: bottom) },
-			landed: { $0.distanceFromTop < bottom.distanceFromTop - 2_000 })
-		view = scrolledUp
+			landed: { $0 < afterSideways.top - 2_000 })
 		capture(app, "Native transcript scrolled up")
-		XCTAssertLessThan(view.distanceFromTop, bottom.distanceFromTop - 2_000, "The wheel must scroll the transcript up (from \(Int(bottom.distanceFromTop)) to \(Int(view.distanceFromTop)) below its top)\(upFrames)")
+		XCTAssertLessThan(up.top, afterSideways.top - 2_000, "The wheel must scroll the transcript up (\(up))\(upFrames)")
+		view = try TranscriptSnapshot(transcript)
 		// `NSTableView` exposes every row, in view or not, so that VoiceOver can reach it; what a reused cell must not leave
 		// behind is a row's text twice, or at another row's place.
 		XCTAssertEqual(Set(view.turns.map(\.text)).count, view.turns.count, "No row text twice: \(view.turns.map(\.number).sorted())")
@@ -183,44 +179,40 @@ final class NativeTranscriptUITests: XCTestCase {
 		return (app, editor, transcript)
 	}
 
-	/// The transcript once a scroll from `before` has landed: first moved (its position or its rows differ from `before`,
-	/// unless `before` was already at the top, where a scroll up can't move it), then the same position and rows in two
-	/// snapshots 100 ms apart (or after 5 s each). Holding still alone isn't enough: on a slow machine the view also holds
-	/// still before a scroll starts, and the next step would then carry two scrolls.
-	@MainActor
-	private func settledSnapshot(of transcript: XCUIElement, after before: TranscriptSnapshot) throws -> TranscriptSnapshot {
-		if before.distanceFromTop > 0 {
-			_ = poll(timeout: 5) {
-				guard let now = try? TranscriptSnapshot(transcript) else { return false }
-				return now.distanceFromTop != before.distanceFromTop || now.rows != before.rows
-			}
-		}
-		var last = try TranscriptSnapshot(transcript)
-		var result: TranscriptSnapshot? = nil
-		_ = poll(timeout: 5) {
-			RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-			guard let next = try? TranscriptSnapshot(transcript) else { return false }
-			defer { last = next }
-			guard next.distanceFromTop == last.distanceFromTop, next.rows == last.rows else { return false }
-			result = next
-			return true
-		}
-		return try result ?? TranscriptSnapshot(transcript)
+	/// Where the transcript's top was (the app's own `bounds:` trace lines), and the line it was read from.
+	struct Top: CustomStringConvertible {
+		let top: CGFloat
+		let line: String
+		var description: String { "the transcript's top \(Int(top)), from the trace's last bounds line: \(line)" }
 	}
 
-	/// `element`'s top once it has held still for 250 ms (or after 5 s); with `movedFrom`, only once it has left that top
-	/// first, since it also holds still before a scroll starts.
+	/// The transcript's top once it has held still after `start`, read from the app's trace and never from accessibility:
+	/// reading a long transcript's accessibility tree takes the app's main thread half a second or more each time, which
+	/// starves the window of the display frames a wheel's scroll is animated over. Still is no `bounds:` line for 0.5 s,
+	/// over which the window drew (two `drawing:` lines with frames), so a frozen window isn't taken for a still one. With
+	/// `moved`, only once a top that passes it was reached. After 15 s it returns the last top it saw, for the assertion to
+	/// fail on.
 	@MainActor
-	private func settledTop(of element: XCUIElement, movedFrom start: CGFloat? = nil) -> CGFloat {
-		if let start { _ = poll(timeout: 5) { element.frame.minY != start } }
-		var top = element.frame.minY
-		var still = Date()
-		_ = poll(timeout: 5) {
-			let now = element.frame.minY
-			if now != top { top = now; still = Date() }
-			return Date().timeIntervalSince(still) >= 0.25
+	private func settledTop(after start: TimeInterval, _ what: String, moved: ((CGFloat) -> Bool)? = nil) throws -> Top {
+		var result: Top?
+		_ = poll(timeout: 15) {
+			let entries = traceEntries(since: 0)
+			let bounds = entries.filter { $0.text.hasPrefix("bounds: ") }
+			// No bounds line yet: the transcript hasn't moved from its top.
+			result = bounds.last.flatMap { last in Self.top(of: last.text).map { Top(top: $0, line: last.text) } }
+				?? Top(top: 0, line: "none yet, so still at its top")
+			if let moved, !bounds.contains(where: { $0.stamp >= start && Self.top(of: $0.text).map(moved) == true }) { return false }
+			let quietSince = max(start, bounds.last?.stamp ?? start)
+			let drew = entries.filter { $0.stamp > quietSince && $0.text.hasPrefix("drawing: ") && !$0.text.hasPrefix("drawing: 0 ") }
+			return ProcessInfo.processInfo.systemUptime - quietSince >= 0.5 && drew.count >= 2
 		}
-		return top
+		return try XCTUnwrap(result, "The app's trace must be readable by \(what)")
+	}
+
+	/// The top a `bounds: top 7932.0, …` trace line gives.
+	private static func top(of line: String) -> CGFloat? {
+		guard line.hasPrefix("bounds: top ") else { return nil }
+		return Double(line.dropFirst("bounds: top ".count).prefix { $0 != "," }).map { CGFloat($0) }
 	}
 
 	/// Sends `prompt` and waits for its turn to end.
@@ -268,17 +260,17 @@ final class NativeTranscriptUITests: XCTestCase {
 	/// more, recorded as a retry, after the window draws again. Returns the landing and, for a scroll that didn't land, what
 	/// the assertion's message adds: every wheel event's frame count, per attempt, and whether that was the runner.
 	@MainActor
-	private func wheelScroll<Landing>(
+	private func wheelScroll(
 		_ what: String, aimed aim: String, in app: XCUIApplication, _ transcript: XCUIElement,
-		send: () -> Void, landing: () throws -> Landing, landed: (Landing) -> Bool
-	) throws -> (Landing, String) {
+		send: () -> Void, landed: @escaping (CGFloat) -> Bool
+	) throws -> (Top, String) {
 		var attempts: [[String]] = []
 		while true {
 			try awaitDrawing(before: what)
 			let start = ProcessInfo.processInfo.systemUptime
 			send()
-			let result = try landing()
-			if landed(result) { return (result, "") }
+			let result = try settledTop(after: start, what, moved: landed)
+			if landed(result.top) { return (result, "") }
 			let counts = wheelFrames(since: start)
 			attempts.append(counts)
 			let starved = counts.contains { $0.hasPrefix("0 in ") }
@@ -324,11 +316,15 @@ final class NativeTranscriptUITests: XCTestCase {
 	/// The app's wheel trace from `start` on, each line without its time stamp. The app stamps lines with the system's
 	/// uptime, the clock this process reads too.
 	private func traceLines(since start: TimeInterval) -> [String] {
+		traceEntries(since: start).map(\.text)
+	}
+
+	private func traceEntries(since start: TimeInterval) -> [(stamp: TimeInterval, text: String)] {
 		let trace = wheelTrace.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
 		return trace.split(separator: "\n").compactMap { line in
 			let parts = line.split(separator: " ", maxSplits: 1)
 			guard parts.count == 2, let stamp = TimeInterval(parts[0]), stamp >= start else { return nil }
-			return String(parts[1])
+			return (stamp, String(parts[1]))
 		}
 	}
 
@@ -374,22 +370,13 @@ private struct TranscriptSnapshot {
 	/// The transcript's visible area, and the turns it has (in view or not), with their frames.
 	let visibleArea: CGRect
 	let turns: [Turn]
-	let rows: Int
-	/// How far the visible area's top is below the first row's, the transcript's top (every row is in the snapshot).
-	let distanceFromTop: CGFloat
 
 	@MainActor
 	init(_ scrollView: XCUIElement) throws {
 		let snapshot = try scrollView.snapshot()
 		visibleArea = snapshot.frame
 		var turns: [Turn] = []
-		var rows = 0
-		var contentTop = CGFloat.infinity
 		func walk(_ element: XCUIElementSnapshot) {
-			if element.elementType == .tableRow {
-				rows += 1
-				contentTop = min(contentTop, element.frame.minY)
-			}
 			// A row is one element: its kind as the label, its text as the value.
 			let text = element.value as? String ?? element.label
 			if text.hasPrefix("History turn ") {
@@ -399,8 +386,6 @@ private struct TranscriptSnapshot {
 		}
 		walk(snapshot)
 		self.turns = turns
-		self.rows = rows
-		distanceFromTop = contentTop.isFinite ? visibleArea.minY - contentTop : 0
 	}
 
 	private func inView(_ turn: Turn) -> Bool {
@@ -414,3 +399,4 @@ private struct TranscriptSnapshot {
 	/// The turns in view, top to bottom, as `<number>@<top>`: what a failure shows.
 	var inViewSummary: String { turnsInView.sorted { $0.top < $1.top }.map { "\($0.number)@\(Int($0.top))" }.joined(separator: ", ") }
 }
+
