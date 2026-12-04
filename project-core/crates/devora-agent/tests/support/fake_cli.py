@@ -8,6 +8,9 @@ import re
 import sys
 import time
 
+# A prompt by its short name: what the UI tests type, the prompt it stands for.
+SHORTHANDS = {"subscribe-nightly": 'devora-tool:subscribe {"subject":"Nightly build","command":"sleep 600","every_seconds":3600}'}
+
 args = sys.argv[1:]
 def argument(name):
     return args[args.index(name) + 1]
@@ -317,6 +320,8 @@ for line in sys.stdin:
             continue
         sent_turn = message.get("uuid")
         text = message["message"]["content"]
+        # Short names for long prompts, since XCUITest's typing of a long line can time out on a busy machine.
+        text = SHORTHANDS.get(text, text) if isinstance(text, str) else text
         # A batch of notifications Devora delivers.
         batch = isinstance(text, str) and re.match(r"\d+ notifications? for you\.", text) is not None
         # Dies once on Devora's restart notice or on a batch of notifications, before or after saving it, as a crash

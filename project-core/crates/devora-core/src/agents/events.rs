@@ -1,5 +1,6 @@
 use devora_agent::models::ModelList;
 use devora_agent::session::SessionEvent;
+use devora_agent_space::inbox::InboxSummary;
 use devora_agent_space::{ActiveModel, ChosenEffort, ChosenModel, CompactionProgress, SpaceEvent};
 use devora_state::{ChatCommand, ChatEffort, ChatModel, ChatUpdate, PermissionQuestion, Store};
 
@@ -9,6 +10,21 @@ pub(super) fn update(state: &Store, tab: u64, generation: u64, update: ChatUpdat
         tab,
         generation,
         update,
+    });
+}
+
+/// Publishes what the agent `name` of `profile`'s subscriptions and queue come to, for its widget and the Agent Hub.
+pub(super) fn inbox(state: &Store, profile: &std::path::Path, name: &str, summary: InboxSummary) {
+    let _ = state.dispatch_chat(ChatCommand::Inbox {
+        inbox: devora_state::AgentInbox {
+            profile_path: profile.display().to_string(),
+            name: name.to_owned(),
+            summary: devora_state::InboxSummary {
+                subscriptions: summary.subscriptions,
+                queued: summary.queued,
+                attention: summary.attention,
+            },
+        },
     });
 }
 
@@ -44,6 +60,8 @@ pub(super) fn publish(state: &Store, tab: u64, generation: u64, event: SpaceEven
         ),
         // The registry presents it, with the model list its launch was offered (`model`).
         SpaceEvent::Model(_) | SpaceEvent::ChosenModel(_) | SpaceEvent::ChosenEffort(_) => {}
+        // Not the tab's: the registry publishes it by the agent's profile and name (`inbox`), tab or no tab.
+        SpaceEvent::Inbox(_) => {}
         SpaceEvent::TurnStarted => update(
             state,
             tab,

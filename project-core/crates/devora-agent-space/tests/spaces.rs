@@ -1,6 +1,7 @@
 use devora_agent::protocol::{KnownMessage, Message};
 use devora_agent::session::{stop_tree, CliProcess, SessionEvent};
 use devora_agent::transcript::{ItemState, SystemKind, TranscriptChange, TranscriptContent};
+use devora_agent_space::inbox::{SubscriptionHealth, SubscriptionKind};
 use devora_agent_space::{
     model_defaults, template, AppRun, ChosenEffort, ChosenModel, CreationForm, LaunchContext,
     ModelChoice, Notification, RunningSpace, Space, SpaceEvent,
@@ -4758,4 +4759,251 @@ async fn a_pull_request_opened_after_the_agent_paused_is_subscribed_to_and_told(
                 && event.line().contains("Subscribed (#1)")),
         "{queued:?}"
     );
+}
+
+/// Waits until `alive` is false for `pid`, or fails saying what outlived its subscription.
+async fn gone(pid: &str, what: &str) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while alive(pid) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what} outlived its subscription"));
+}
+
+/// The pids a command or a fake `gh` wrote to `file`, a line each, once there is one.
+async fn pids(file: &Path) -> Vec<String> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let pids: Vec<String> = std::fs::read_to_string(file)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            if !pids.is_empty() {
+                return pids;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("it ran")
+}
+
+// The user sees a running agent's subscriptions and removes one in the middle of a long run: the removal doesn't
+// wait for the run, kills what it started, and nothing it printed after is queued; the agent is told, with the
+// user's message, and the view's summary follows.
+#[tokio::test]
+async fn the_user_removes_a_running_agents_subscription_mid_run_and_the_agent_is_told() {
+    let space = OwnTurns::new();
+    // Nothing is sent while the test looks at the queue.
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 60_000))
+        .await;
+    let command = "echo $$ > pid; while true; do echo tick; sleep 0.05; done";
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"Nightly build","command":command,"every_seconds":3600}),
+    )
+    .await;
+    let pid = pids(&space.fixture.profile.join("agent-spaces/Delta/pid")).await[0].clone();
+    let inbox = running.handle().inbox().await.unwrap();
+    assert_eq!(inbox.subscriptions.len(), 1);
+    let seen = &inbox.subscriptions[0];
+    assert_eq!(
+        (
+            seen.id,
+            seen.kind,
+            seen.subject.as_str(),
+            seen.watches.as_str()
+        ),
+        (1, SubscriptionKind::Command, "Nightly build", command)
+    );
+    assert_eq!(
+        (seen.every_seconds, seen.once, &seen.health),
+        (Some(3600), false, &SubscriptionHealth::Ok)
+    );
+
+    let asked = std::time::Instant::now();
+    running
+        .handle()
+        .remove_subscription(1, Some("it's broken\nfor now".into()))
+        .await
+        .unwrap();
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        asked.elapsed()
+    );
+    gone(&pid, "the command").await;
+    let after = running.handle().inbox().await.unwrap();
+    assert!(after.subscriptions.is_empty());
+    let notice = after.queued.last().unwrap();
+    assert_eq!(
+        (notice.subject.as_str(), notice.line.as_str()),
+        (
+            "Nightly build",
+            "The user removed your subscription #1 (Nightly build): it's broken for now"
+        )
+    );
+    assert!(after.queued[..after.queued.len() - 1]
+        .iter()
+        .all(|queued| queued.line == "tick"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        running.handle().inbox().await.unwrap(),
+        after,
+        "nothing more is queued for it"
+    );
+    until(&mut running, "the summary without the subscription", |update| {
+        matches!(update, SpaceEvent::Inbox(summary) if summary.subscriptions == 0 && summary.queued as usize == after.queued.len())
+    })
+    .await;
+    assert_eq!(
+        running.handle().remove_subscription(1, None).await,
+        Err("There is no subscription #1 any more.".into())
+    );
+    running.pause().await.unwrap();
+}
+
+// A pull request's poll waiting on `gh` doesn't hold a removal up either: `gh` is killed with it.
+#[tokio::test]
+async fn removing_a_pull_request_subscription_mid_poll_kills_its_gh() {
+    let space = OwnTurns::new();
+    let github = space.fixture.root.path().join("github");
+    std::fs::create_dir_all(&github).unwrap();
+    let program = github.join("gh");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho $$ >> {}\nexec sleep 600\n",
+            github.join("pids").display()
+        ),
+    )
+    .unwrap();
+    Command::new("chmod")
+        .arg("755")
+        .arg(&program)
+        .status()
+        .unwrap();
+    let mut running = space
+        .launch(polling_github(space.fixture.context(), &github))
+        .await;
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"PR #7","pull_request":"o/r#7"}),
+    )
+    .await;
+    let pid = pids(&github.join("pids")).await[0].clone();
+    let asked = std::time::Instant::now();
+    running.handle().remove_subscription(1, None).await.unwrap();
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        asked.elapsed()
+    );
+    gone(&pid, "gh").await;
+    let inbox = running.handle().inbox().await.unwrap();
+    assert!(inbox.subscriptions.is_empty());
+    assert_eq!(
+        inbox
+            .queued
+            .iter()
+            .map(|queued| queued.line.as_str())
+            .collect::<Vec<_>>(),
+        ["The user removed your subscription #1 (PR #7)."]
+    );
+    running.pause().await.unwrap();
+}
+
+// A paused agent's subscriptions are read and removed through its space; it hears of the removal at its next launch.
+#[tokio::test]
+async fn the_user_sees_and_removes_a_paused_agents_subscription() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"Stand-up","in_seconds":3600}),
+    )
+    .await;
+    running.pause().await.unwrap();
+    {
+        let mut paused = Space::open(&space.fixture.profile, "Delta").unwrap();
+        let inbox = paused.inbox().unwrap();
+        assert_eq!(inbox.subscriptions.len(), 1);
+        assert_eq!(inbox.subscriptions[0].kind, SubscriptionKind::Timer);
+        assert!(inbox.subscriptions[0].due_at.is_some());
+        assert_eq!(inbox.summary().subscriptions, 1);
+        paused.remove_subscription(1, Some("not needed")).unwrap();
+        assert_eq!(paused.inbox().unwrap().summary().queued, 1);
+        assert_eq!(
+            paused.remove_subscription(1, None),
+            Err("There is no subscription #1 any more.".into())
+        );
+    }
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    let reported = space.reported_batches(1).await;
+    assert!(
+        batches(&reported)[0]
+            .contains("The user removed your subscription #1 (Stand-up): not needed"),
+        "{reported:?}"
+    );
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+}
+
+// A subscription failing while online asks for the user once it has failed long enough, without waiting for its next
+// run (an hour away here): the actor publishes the summary at the crossing.
+#[tokio::test]
+async fn a_failing_subscription_needs_attention_at_the_crossing_without_another_run() {
+    let space = OwnTurns::new();
+    let mut context = counting_down(space.fixture.context(), 60_000);
+    context
+        .environment
+        .insert("DEVORA_TEST_WARN_AFTER_MS".into(), "400".into());
+    let mut running = space.launch(context).await;
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"Nightly build","command":"echo no >&2; exit 1","every_seconds":3600}),
+    )
+    .await;
+    until(&mut running, "the failing summary", |update| {
+        matches!(update, SpaceEvent::Inbox(summary) if summary.subscriptions == 1 && summary.attention == 0)
+    })
+    .await;
+    let failing = running.handle().inbox().await.unwrap();
+    assert_eq!(failing.subscriptions[0].health, SubscriptionHealth::Failing);
+    assert_eq!(
+        failing.subscriptions[0].last_failure.as_deref(),
+        Some("exit code 1: no")
+    );
+    until(
+        &mut running,
+        "the summary asking for the user",
+        |update| matches!(update, SpaceEvent::Inbox(summary) if summary.attention == 1),
+    )
+    .await;
+    let warning = running.handle().inbox().await.unwrap();
+    assert_eq!(warning.subscriptions[0].health, SubscriptionHealth::Warning);
+    assert_eq!(
+        warning.subscriptions[0].failed_runs, 1,
+        "no other run made it so"
+    );
+    running.pause().await.unwrap();
 }

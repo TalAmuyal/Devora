@@ -4,7 +4,14 @@ const SETTINGS_SETTLE_MS = 20_000;
 
 /** A client for the app's test bridge (`Sources/AppShell/TestBridge.swift`). */
 
+export interface AgentInbox {
+  subscriptions: { id: number; subject: string; watches: string; health: string; status: string }[];
+  queued: { subject: string; line: string }[];
+}
+
 export interface AgentChatState {
+  /** The inbox widget's label and what it says needs attention; null while it's hidden. */
+  inboxWidget: { label: string; attention: string | null } | null;
   /** Who the agent acts as on GitHub, in a line, as the More menu says it. */
   githubIdentity: string;
   globallyPaused: boolean;
@@ -477,6 +484,21 @@ export class Bridge {
 
   async setKeepPaused(value: boolean): Promise<void> {
     await this.request('POST', '/test/agent-chat', { action: 'keepPaused', value });
+  }
+
+  /** What the inbox popover shows, read afresh. */
+  agentInbox(): Promise<AgentInbox> {
+    return this.request('POST', '/test/agent-chat', { action: 'inbox' });
+  }
+
+  /** The inbox popover's Remove for subscription `id`, then its form's Remove, with `message` typed into it. */
+  async removeSubscription(id: number, message: string): Promise<void> {
+    await this.request('POST', '/test/agent-chat', { action: 'removeSubscription', id, text: message });
+  }
+
+  /** What macOS would say of the Mac, which decides whether a failing subscription asks for the user. */
+  async setSystemState(online: boolean, attended = true): Promise<void> {
+    await this.request('POST', '/test/system-state', { online, attended });
   }
 
   guide(): Promise<{ text: string; background: string; error: string | null }> {

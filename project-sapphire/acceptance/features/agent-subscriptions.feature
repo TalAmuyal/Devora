@@ -34,3 +34,25 @@ Feature: Agent subscriptions
     When the pull request is merged
     Then the agent was sent 3 batches of notifications
     And the agent transcript contains "merged"
+
+  Scenario: The user sees the agent's subscription, removes it with a message, and the agent is told
+    When the agent subscribes to the command "echo started; sleep 600" about "Nightly build"
+    Then the agent was sent 1 batch of notifications
+    And the agent's inbox widget reads "1 subscribed"
+    And the agent's subscription 1 about "Nightly build" is "ok"
+    When the user removes the agent's subscription 1 saying "not needed any more"
+    Then the agent has no subscriptions
+    And the agent was sent 2 batches of notifications
+    And the agent transcript contains "The user removed your subscription #1 (Nightly build): not needed any more"
+    And the agent's inbox widget is hidden
+
+  Scenario: A command failing while the Mac is online asks for the user, and one that failed offline doesn't
+    When the Mac goes offline
+    And the agent subscribes to the command "exit 1" about "Offline build"
+    Then the agent's subscription 1 about "Offline build" is "offline"
+    When the Mac is back online
+    Then the agent's subscription 1 about "Offline build" is "failing"
+    When the agent subscribes to the command "exit 2" about "Broken build"
+    Then the agent's subscription 2 about "Broken build" is "warning"
+    And the agent's inbox widget warns "1 needs attention"
+    And the agent's subscription 1 about "Offline build" is "failing"

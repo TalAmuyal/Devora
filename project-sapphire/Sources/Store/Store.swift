@@ -85,6 +85,13 @@ public final class Store {
 	public internal(set) var runningAgents = RunningAgents(total: 0, running: [])
 	/// Called each time `runningAgents` changes, once it holds the new value, so app logic waiting on agents to stop (a held quit) hears of every change, the last one included. A view's `onChange` only runs when SwiftUI next updates that view, coalesced, and may miss the last change.
 	@ObservationIgnored public var runningAgentsChanged: (@MainActor () -> Void)?
+	/// What each agent's subscriptions and queue come to, as the core last published (`ChatEvent::Inbox`), by its canonical profile and name (`AgentInboxes.swift`).
+	public internal(set) var agentInboxes: [AgentInboxKey: InboxSummary] = [:]
+	/// Each profile path an inbox was looked up by, resolved once to the core's canonical one (`AgentInboxes.swift`).
+	@ObservationIgnored var canonicalProfiles: [String: String] = [:]
+	/// What the Mac's state was last told to the core (`watchSystem`); nil before.
+	public internal(set) var systemState: SystemState?
+	@ObservationIgnored var systemMonitor: SystemMonitor?
 	@ObservationIgnored var agentModels: [UInt64: WeakAgentChat] = [:]
 	@ObservationIgnored var agentChats: Task<Void, Never>?
 

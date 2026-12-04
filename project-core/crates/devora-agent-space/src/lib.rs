@@ -9,6 +9,7 @@ mod compaction;
 mod db;
 pub mod github;
 pub mod github_identity;
+pub mod inbox;
 use github_identity::GitHubIdentity;
 mod inputs;
 mod notifications;
@@ -562,6 +563,16 @@ impl Space {
     /// through `SpaceHandle::notify`, which also starts its countdown.
     pub fn notify(&mut self, event: &Notification) -> Result<(), String> {
         self.db.queue_notification(event)
+    }
+    /// The agent's subscriptions and the notifications waiting for it, as the user sees them (`inbox`). A running
+    /// agent's go through `SpaceHandle::inbox`.
+    pub fn inbox(&self) -> Result<inbox::Inbox, String> {
+        inbox::read(&self.db, &Default::default(), inbox::WARN_AFTER)
+    }
+    /// Removes the agent's subscription `id` for the user, telling the agent in its queue, with the user's `message`
+    /// if they gave one. A running agent's goes through `SpaceHandle::remove_subscription`.
+    pub fn remove_subscription(&mut self, id: i64, message: Option<&str>) -> Result<(), String> {
+        inbox::remove(&mut self.db, id, message)
     }
     /// The events queued for the agent and not yet sent, oldest first.
     pub fn queued_notifications(&self) -> Result<Vec<Notification>, String> {

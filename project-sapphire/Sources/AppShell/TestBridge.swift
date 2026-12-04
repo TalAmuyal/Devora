@@ -16,6 +16,8 @@ import TerminalKit
 @MainActor
 final class TestBridge {
 	static var isEnabled: Bool { ProcessInfo.processInfo.environment["DEVORA_TEST_MODE"] == "1" }
+	/// What the app copied in a test run, which the state reports as `copied`, in place of the user's clipboard.
+	static let pasteboard = RecordingPasteboard()
 
 	/// Keeps the bridge alive for the rest of the process.
 	private static var running: TestBridge?
@@ -179,6 +181,13 @@ final class TestBridge {
 				observation["anchor"] = panel.chat.anchor.map { String($0.sequence) as Any } ?? NSNull()
 				observation["githubIdentity"] = GitHubIdentitySummary.text(panel.githubIdentity)
 				observation["questions"] = panel.chat.chat?.questions.count ?? 0
+				// The inbox widget: its label and what it says needs attention, as the core words the agent's summary; null while hidden.
+				observation["copied"] = TestBridge.pasteboard.copied
+				observation["inboxWidget"] = panel.inbox?.summary.flatMap { summary in
+					(try? inboxWidgetLabel(summary: summary)).flatMap { $0 }.map { label in
+						["label": label, "attention": ((try? inboxAttentionLabel(summary: summary)) ?? nil) ?? NSNull()] as [String: Any]
+					}
+				} ?? NSNull()
 				observation["error"] = panel.chat.error.map { $0 as Any } ?? NSNull()
 				// What the chat's failure line says, beside its Retry: a failed launch, or a failed call of the chat's own.
 				observation["failure"] = (panel.chat.chat?.error ?? panel.chat.error).map { $0 as Any } ?? NSNull()
@@ -220,6 +229,30 @@ final class TestBridge {
 					return .init(status: 200, body: ["refused": refused ?? NSNull()])
 				// The More menu's GitHub identity…, which opens the sheet.
 				case "githubIdentity": panel.editGitHubIdentity()
+				// What the inbox popover shows once it has read the inbox: each subscription and each queued notification.
+				case "inbox":
+					guard let inbox = panel.inbox else { throw BridgeError(status: 409, "the agent has no inbox") }
+					await inbox.load()
+					guard let read = inbox.inbox, let wording = inbox.wording(at: AgentInboxModel.wallClock()) else {
+						throw BridgeError(status: 409, "the inbox couldn't be read")
+					}
+					let subscriptions = read.subscriptions.enumerated().map { index, subscription in
+						[
+							"id": subscription.id, "subject": subscription.subject, "watches": subscription.watches,
+							"health": "\(subscription.health)".components(separatedBy: "(").first ?? "", "status": wording.statuses[safe: index] ?? "",
+						] as [String: Any]
+					}
+					return .init(status: 200, body: ["subscriptions": subscriptions, "queued": read.queued.map { ["subject": $0.subject, "line": $0.line] }])
+				// The popover's Remove, then the form's Remove, with the message typed into it.
+				case "removeSubscription":
+					guard let inbox = panel.inbox, let id = body["id"] as? Int else { throw BridgeError(status: 400, "missing subscription id") }
+					await inbox.load()
+					guard let subscription = inbox.inbox?.subscriptions.first(where: { $0.id == Int64(id) }) else {
+						throw BridgeError(status: 409, "no subscription #\(id)")
+					}
+					inbox.startRemoving(subscription)
+					inbox.message = body["text"] as? String ?? ""
+					await inbox.confirmRemoval()
 				// The restart line's Restart Now, and the failure line's Revert and (confirmed) Clear conversation.
 				case "restart": await panel.chat.restart()
 				case "revertCommand": await panel.chat.revertCommand()
@@ -230,6 +263,12 @@ final class TestBridge {
 				case "scrollTop": panel.transcript?.scrollToTop()
 				default: throw BridgeError(status: 400, "unknown chat action")
 				}
+				return .init(status: 200, body: [:])
+			// What macOS would say of the Mac (`MacSystemMonitor`, which a test run doesn't start): online, and attended.
+			case ("POST", "/test/system-state"):
+				let body = try request.json()
+				guard let online = body["online"] as? Bool else { throw BridgeError(status: 400, "missing online") }
+				try setSystemState(state: SystemState(online: online, attended: body["attended"] as? Bool ?? true))
 				return .init(status: 200, body: [:])
 			// A notification for an agent, as a source in the core would queue it; the agent needs no tab.
 			case ("POST", "/test/agent-notify"):
