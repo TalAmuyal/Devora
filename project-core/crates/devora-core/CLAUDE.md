@@ -43,6 +43,6 @@ Eligibility is checked again after fetch, then checkout uses the resolved origin
 Each outcome and round summary is log-only.
 
 Shutdown stops admission and cancels fetch, while an admitted checkout runs to completion.
-The host waits up to thirty seconds.
+The host waits only while a repo's update runs, up to thirty seconds; each update is admitted under the lock the stop is set under, so none starts after it. An idle worker is never waited for: it runs at background priority, which a machine with every core busy may not schedule for seconds, and it ends on its own.
 If that wait expires, the worker retains its child and cooperative lock until checkout finishes, with a warning in the log.
 No checkout process is killed.

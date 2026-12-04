@@ -90,7 +90,36 @@ struct Work {
     requested: AtomicBool,
     stop: AtomicBool,
     wake: Notify,
-    done: (Mutex<bool>, Condvar),
+    progress: (Mutex<Progress>, Condvar),
+}
+
+/// What a shutdown waits on: a repo's update while it runs, which is admitted under this lock so that none starts
+/// after the stop, and whether the worker has ended.
+#[derive(Default)]
+struct Progress {
+    updating: bool,
+    finished: bool,
+}
+
+impl Work {
+    fn progress(&self) -> std::sync::MutexGuard<'_, Progress> {
+        self.progress.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether the next repo's update may start: never once the stop is set.
+    fn admit(&self) -> bool {
+        let mut progress = self.progress();
+        if self.stop.load(Ordering::Acquire) {
+            return false;
+        }
+        progress.updating = true;
+        true
+    }
+
+    fn release(&self) {
+        self.progress().updating = false;
+        self.progress.1.notify_all();
+    }
 }
 
 pub struct RepoUpdater {
@@ -133,7 +162,7 @@ impl RepoUpdater {
             requested: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             wake: Notify::new(),
-            done: (Mutex::new(false), Condvar::new()),
+            progress: Default::default(),
         });
         let (settings, changes) = watch::channel(settings);
         let run = work.clone();
@@ -153,8 +182,8 @@ impl RepoUpdater {
                 }
                 // Never wait indefinitely for a checkout on runtime destruction.
                 runtime.shutdown_timeout(Duration::ZERO);
-                *run.done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                run.done.1.notify_all();
+                run.progress().finished = true;
+                run.progress.1.notify_all();
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
@@ -184,23 +213,29 @@ impl RepoUpdater {
     }
 
     /// Fails when the admitted checkout outlives the wait; it then finishes on its own.
+    /// Waits only while a repo's update runs: an idle worker, a background-priority thread that a busy machine may not
+    /// schedule for seconds, ends on its own, and a quit never waits for it.
     pub fn shutdown(&self) -> Result<(), String> {
+        let progress = self.work.progress();
         self.work.stop.store(true, Ordering::Release);
         self.work.wake.notify_one();
-        let done = self.work.done.0.lock().unwrap_or_else(|e| e.into_inner());
-        let (done, _) = self
+        let (progress, _) = self
             .work
-            .done
+            .progress
             .1
-            .wait_timeout_while(done, SHUTDOWN_WAIT, |done| !*done)
+            .wait_timeout_while(progress, SHUTDOWN_WAIT, |progress| progress.updating)
             .unwrap_or_else(|e| e.into_inner());
-        if !*done {
+        if progress.updating {
             let message = "repo-update shutdown wait expired after 30 seconds; admitted checkout will finish without interruption";
             self.work.log.write(Level::Warn, message);
             return Err(message.into());
         }
-        if let Some(thread) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = thread.join();
+        let finished = progress.finished;
+        drop(progress);
+        if finished {
+            if let Some(thread) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = thread.join();
+            }
         }
         Ok(())
     }
@@ -316,7 +351,7 @@ async fn run_round(work: Arc<Work>, changes: &Subscription<bool>) {
         while work.pause.paused() && !work.stop.load(Ordering::Acquire) {
             tokio::select! { _ = changes.next_batch(32) => {}, _ = work.wake.notified() => {} }
         }
-        if work.stop.load(Ordering::Acquire) {
+        if !work.admit() {
             break;
         }
         let update = work.clone();
@@ -328,6 +363,7 @@ async fn run_round(work: Arc<Work>, changes: &Subscription<bool>) {
             (update.update)(&path, &update.stop)
         })
         .await;
+        work.release();
         let (level, detail) = match outcome {
             Ok(Ok(repo_update::Outcome::Updated(target))) => {
                 (Level::Info, format!("updated to {target}"))
@@ -599,7 +635,7 @@ mod tests {
             requested: AtomicBool::new(true),
             stop: AtomicBool::new(false),
             wake: Notify::new(),
-            done: (Mutex::new(false), Condvar::new()),
+            progress: Default::default(),
         });
         let (_settings, changes) = watch::channel(Settings {
             enabled: true,
@@ -625,6 +661,117 @@ mod tests {
         work.wake.notify_one();
         worker.await.unwrap().unwrap();
         assert!(received.try_recv().is_err());
+    }
+
+    /// A gate a test opens: what waits on it blocks until then.
+    #[derive(Default)]
+    struct Gate(Mutex<bool>, Condvar);
+    impl Gate {
+        fn wait(&self) {
+            let open = self.0.lock().unwrap();
+            drop(self.1.wait_while(open, |open| !*open).unwrap());
+        }
+        fn open(&self) {
+            *self.0.lock().unwrap() = true;
+            self.1.notify_all();
+        }
+    }
+
+    #[test]
+    fn shutdown_of_an_idle_worker_never_waits_for_its_thread() {
+        // The worker's thread stops at its next clock read once `stuck` is set, as a background thread a busy machine
+        // doesn't schedule would: the shutdown returns at once anyway.
+        struct Clock {
+            stuck: AtomicBool,
+            gate: Arc<Gate>,
+            reads: mpsc::Sender<()>,
+        }
+        impl MonotonicClock for Clock {
+            fn now(&self) -> std::io::Result<Duration> {
+                if self.stuck.load(Ordering::Acquire) {
+                    self.gate.wait();
+                }
+                let _ = self.reads.send(());
+                Ok(Duration::from_secs(100))
+            }
+        }
+        let (root, config, _) = fixture();
+        let (read, observed) = mpsc::channel();
+        let gate = Arc::new(Gate::default());
+        let clock = Arc::new(Clock {
+            stuck: AtomicBool::new(false),
+            gate: gate.clone(),
+            reads: read,
+        });
+        let worker = RepoUpdater::with_update(
+            config,
+            Settings {
+                enabled: false,
+                interval_minutes: 60,
+            },
+            Arc::new(Store::new()),
+            Arc::new(Log::open(&root.path().join("idle.log")).unwrap()),
+            Arc::new(|_, _| panic!("no round was asked for")),
+            clock.clone(),
+        )
+        .unwrap();
+        // The worker has read its clock and waits.
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        clock.stuck.store(true, Ordering::Release);
+        let started = std::time::Instant::now();
+        worker.shutdown().unwrap();
+        assert!(
+            started.elapsed() < SHUTDOWN_WAIT / 2,
+            "the shutdown waited for the idle worker"
+        );
+        gate.open();
+    }
+
+    #[test]
+    fn shutdown_waits_for_the_update_under_way_and_admits_no_other() {
+        let (root, config, _) = fixture();
+        let gate = Arc::new(Gate::default());
+        let release = gate.clone();
+        let (started, running) = mpsc::channel();
+        let update: Update = Arc::new(move |path, _| {
+            started.send(path.to_owned()).unwrap();
+            gate.wait();
+            Ok(repo_update::Outcome::Updated("test".into()))
+        });
+        let worker = Arc::new(
+            RepoUpdater::with_update(
+                config,
+                Settings {
+                    enabled: false,
+                    interval_minutes: 60,
+                },
+                Arc::new(Store::new()),
+                Arc::new(Log::open(&root.path().join("busy.log")).unwrap()),
+                update,
+                Arc::new(ContinuousClock),
+            )
+            .unwrap(),
+        );
+        worker.run_now();
+        running.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (stopped, shut) = mpsc::channel();
+        let stopping = worker.clone();
+        std::thread::spawn(move || stopped.send(stopping.shutdown()).unwrap());
+        // The shutdown has set the stop once the worker admits nothing more; it is still waiting for the update.
+        while !worker.work.stop.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        assert!(
+            shut.try_recv().is_err(),
+            "the shutdown didn't wait for the update"
+        );
+        release.open();
+        shut.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert!(
+            running.try_recv().is_err(),
+            "the fixture's second repo was admitted after the stop"
+        );
     }
 
     #[test]
