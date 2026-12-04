@@ -325,3 +325,33 @@ When("a commit is pushed to the pull request and its CI passes", async function 
 When('the pull request is merged', async function (this: SapphireWorld) {
   editGitHub(this, (state) => { state.pull.state = 'closed'; state.pull.merged = true; });
 });
+
+// The user's view of the agent's subscriptions and queue: the inbox widget and its popover (`AgentInbox.swift`).
+Then('the agent\'s inbox widget reads {string}', async function (this: SapphireWorld, label: string) {
+  await this.bridge.waitFor(`the inbox widget reading ${label}`, () => this.bridge.agentChat(), s => s.inboxWidget?.label === label);
+});
+Then('the agent\'s inbox widget warns {string}', async function (this: SapphireWorld, attention: string) {
+  await this.bridge.waitFor(`the inbox widget saying ${attention}`, () => this.bridge.agentChat(), s => s.inboxWidget?.attention === attention);
+});
+Then('the agent\'s inbox widget is hidden', async function (this: SapphireWorld) {
+  await this.bridge.waitFor('the inbox widget hidden', () => this.bridge.agentChat(), s => s.inboxWidget === null);
+});
+Then('the agent\'s subscription {int} about {string} is {string}', async function (this: SapphireWorld, id: number, subject: string, health: string) {
+  const inbox = await this.bridge.waitFor(`subscription ${id} ${health}`, () => this.bridge.agentInbox(),
+    read => read.subscriptions.some(s => s.id === id && s.health === health));
+  const seen = inbox.subscriptions.find(s => s.id === id)!;
+  assert.equal(seen.subject, subject);
+  assert.ok(seen.status.length > 0, 'the core words its status');
+});
+When('the user removes the agent\'s subscription {int} saying {string}', async function (this: SapphireWorld, id: number, message: string) {
+  await this.bridge.removeSubscription(id, message);
+});
+Then('the agent has no subscriptions', async function (this: SapphireWorld) {
+  await this.bridge.waitFor('no subscriptions', () => this.bridge.agentInbox(), read => read.subscriptions.length === 0);
+});
+When('the Mac goes offline', async function (this: SapphireWorld) {
+  await this.bridge.setSystemState(false);
+});
+When('the Mac is back online', async function (this: SapphireWorld) {
+  await this.bridge.setSystemState(true);
+});

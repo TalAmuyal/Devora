@@ -108,6 +108,8 @@ private struct AgentDetail: View {
 					Text(space.path).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
 					if let error = space.error {
 						Text(error).font(.callout.monospaced()).foregroundStyle(.red).textSelection(.enabled)
+					} else if let profile = model.store.selectedProfilePath {
+						AgentInboxLine(store: model.store, profile: profile, name: space.name)
 					}
 					HStack {
 						if space.error == nil {
@@ -141,5 +143,24 @@ struct HubSwitcher: View {
 		.fixedSize()
 		.help("Switch hubs (⌃S)")
 		.accessibilityIdentifier("hub-switcher")
+	}
+}
+
+/// What an agent's subscriptions and queue come to, in the detail: the core's line, in orange when some ask for the
+/// user. Read once when the agent is shown, which also keeps it fresh from then on (`ChatEvent::Inbox`).
+private struct AgentInboxLine: View {
+	let store: Store
+	let profile: String
+	let name: String
+
+	var body: some View {
+		Group {
+			if let summary = store.inboxSummary(profile: profile, name: name), let line = try? inboxSummaryLine(summary: summary) {
+				Label(line, systemImage: "tray.full")
+					.foregroundStyle(summary.attention > 0 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+					.accessibilityIdentifier("agent-hub-inbox")
+			}
+		}
+		.task(id: name) { _ = await store.agentInbox(profile: profile, name: name) }
 	}
 }

@@ -261,13 +261,16 @@ extension Store {
 				for try await batch in Batches(subscription) {
 					for event in batch {
 						switch event {
-						case .snapshot(let all, let agents):
+						case .snapshot(let all, let agents, let inboxes):
+							await MainActor.run { [weak self] in inboxes.forEach { self?.receivedInbox($0) } }
 							chats = Dictionary(uniqueKeysWithValues: all.map {
 								($0.tab, ($0.phase, $0.turnRunning, $0.agentTurn, Set($0.questions.map(\.requestId)), $0.pause))
 							})
 							running = agents
 						case .running(let agents):
 							running = agents
+						case .inbox(let inbox):
+							await MainActor.run { [weak self] in self?.receivedInbox(inbox) }
 						case .started(let chat):
 							chats[chat.tab] = (chat.phase, chat.turnRunning, chat.agentTurn, [], chat.pause)
 						case .closed(let tab):

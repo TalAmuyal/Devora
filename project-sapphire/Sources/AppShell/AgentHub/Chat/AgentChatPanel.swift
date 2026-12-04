@@ -22,9 +22,12 @@ final class AgentPanelModel {
 	private(set) var githubIdentity: AgentGitHubIdentity?
 	/// The GitHub identity sheet, while it's open.
 	var identitySheet: GitHubIdentitySheetModel?
+	/// The agent's subscriptions and queue, for the inbox widget and its popover.
+	let inbox: AgentInboxModel?
 
 	init(chat: AgentChat) {
 		self.chat = chat
+		inbox = chat.store.map { AgentInboxModel(store: $0, profile: chat.profile, name: chat.name) }
 	}
 
 	func loadGitHubIdentity() async {
@@ -181,11 +184,15 @@ struct AgentChatPanel: View {
 				onThreshold: { percent in Task { await model.chat.setCompactThreshold(percent) } },
 				onCompactNow: { Task { await model.chat.compactNow() } },
 				githubIdentity: GitHubIdentitySummary.text(model.githubIdentity),
-				onGitHubIdentity: { model.editGitHubIdentity() }
+				onGitHubIdentity: { model.editGitHubIdentity() },
+				inbox: model.inbox,
+				paused: model.chat.chat?.phase == .paused
 			)
 			.padding(.horizontal, 12).padding(.bottom, 10)
 			.task { await model.chat.loadModelSuggestions() }
 			.task { await model.loadGitHubIdentity() }
+			// Its first read also publishes what it comes to, which the widget shows.
+			.task { await model.inbox?.load() }
 		}
 		.background(.windowBackground)
 		.accessibilityElement(children: .contain)
@@ -299,6 +306,9 @@ struct AgentWidgetBar: View {
 	/// Who the agent acts as on GitHub, in a line, for the More menu.
 	let githubIdentity: String
 	let onGitHubIdentity: () -> Void
+	/// The agent's subscriptions and queue, for the inbox widget; nil without a store.
+	let inbox: AgentInboxModel?
+	let paused: Bool
 
 	/// The turn actions the bar shows: Stop while a turn runs, Send while none does, and both during a turn the agent
 	/// started itself (a prompt joins it). Stop comes first, so Send keeps its place at the end; during a turn the user
@@ -321,6 +331,9 @@ struct AgentWidgetBar: View {
 			AgentModelWidget(presentation: model, names: modelNames)
 				.popover(modelPicker, onOpen: onModelOpen, onPick: onModel)
 			AgentEffortWidget(presentation: effort, onPick: onEffort)
+			if let inbox {
+				AgentInboxWidget(summary: inbox.summary).popover(inbox, paused: paused)
+			}
 			AgentMessagesOnlyToggle(showsSystem: showsSystem, onShowsSystem: onShowsSystem)
 			AgentPauseWidget(presentation: pause, onPause: onPause, onResume: onResume, onKeepPaused: onKeepPaused)
 			Spacer(minLength: 12)
