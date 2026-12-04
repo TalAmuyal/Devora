@@ -137,6 +137,7 @@ Types of changes:
 
 ### Fixed
 
+- Quitting Devora Sapphire no longer waits, while every core is busy (a big build), for the idle repository updater to stop; it waits only for an update under way
 - In Devora Sapphire's Agent Hub, moving the cursor past the agents in view scrolls the list to it, as the Workspace Hub does
 - `debi repo add` finds the agent space it runs in when the profile's `agent-spaces` is a symlink
 - `debi repo add`, and task creation in the apps, no longer wait silently when git asks for a password or an SSH passphrase: they fail at once with git's error, as the background repository update already did; an SSH command of your own (`core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`) is used as it is
