@@ -136,7 +136,9 @@ mise run test-transcript
 [tasks.test-transcript]
 description = "Run the transcript's Swift tests, which need neither the core nor Ghostty"
 depends = ["web-renderer"]
-run = "mkdir -p build/test-outcomes && swift test --package-path Packages/TranscriptKit --event-stream-output-path build/test-outcomes/transcript.jsonl --event-stream-version 0"
+# The event stream's path is absolute: with `--package-path`, Swift 6.3 (Xcode 26) resolves a relative one against the
+# package's directory, and Xcode 27's against the working directory.
+run = "mkdir -p build/test-outcomes && swift test --package-path Packages/TranscriptKit --event-stream-output-path '{{config_root}}/build/test-outcomes/transcript.jsonl' --event-stream-version 0"
 
 [tasks.npm-install]
 description = "Install the acceptance tests' npm dependencies when package.json or the lock file changed"
