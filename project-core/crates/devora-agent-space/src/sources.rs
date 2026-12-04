@@ -11,13 +11,17 @@
 //! Time is the wall clock's (`Clock`), looked at every `LOOK` at least, since the Mac sleeps and a timer's sleep
 //! doesn't count the time asleep.
 
-use crate::github::{self, Answer, Fetch, PullRequest};
+use crate::github::{self, Answer, Failed, Fetch, Own, Polled, Posted, PullRequest};
+use crate::github_identity::{self, GitHubIdentity};
 use crate::notifications::Notification;
+use crate::submit::{Submission, Submitted};
 use crate::subscriptions::{Run, Source, State, Subscription, Then, BUDGET, BUDGET_WINDOW};
+use devora_agent::session::tools::Call;
+use devora_platform::credentials::Keychain;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::mpsc;
@@ -53,6 +57,16 @@ pub(crate) enum Report {
     State(i64, State),
     /// The subscription is over, and leaves the table.
     Ended(i64),
+    /// A `submit_pr` that an earlier actor of this agent ran opened this, which the pump subscribes the agent to,
+    /// telling it by a notification, since the call's own answer can't reach it (`submit::orphaned`).
+    Opened(Submitted),
+    /// A `submit_pr` call (`crate::submit`) ran: the pull request it opened, which the pump subscribes the agent to
+    /// before answering the call, or why it failed.
+    Submitted {
+        request_id: String,
+        call: Call,
+        outcome: Result<Submitted, String>,
+    },
 }
 
 /// The running subscriptions of one agent.
@@ -62,23 +76,135 @@ pub(crate) struct Sources {
     environment: BTreeMap<String, String>,
     /// What the agent marks its own comments with (`github::marker`).
     marker: String,
+    github: GitHubAccess,
     clock: Arc<dyn Clock>,
     reports: mpsc::UnboundedSender<Report>,
     running: HashMap<i64, JoinHandle<()>>,
 }
 
+/// How the agent's pull request subscriptions reach GitHub: the real `gh` (past the agent's shim, looked up at each
+/// poll, so one installed meanwhile is found), as the agent's identity when the user set one, else as the user. The
+/// identity and the records of what the agent posted are shared with the actor, which changes them, so each poll
+/// reads them as they are then.
+#[derive(Clone)]
+pub(crate) struct GitHubAccess {
+    pub identity: Arc<RwLock<Option<GitHubIdentity>>>,
+    pub posted: Arc<Mutex<Vec<Posted>>>,
+    pub keychain: Arc<dyn Keychain>,
+}
+
+/// The variable naming the directory of the agent's shims (`gh`), which its launch puts first on its `PATH`.
+pub const SHIMS: &str = "DEVORA_AGENT_SHIMS";
+/// The variable holding the key an agent's `debi gh` proves itself with on the app's IPC server.
+pub const AGENT_KEY: &str = "DEVORA_AGENT_KEY";
+
+/// The real `gh` on the `PATH` of `environment`, past the agent's shims.
+pub(crate) fn real_gh(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let path = environment.get("PATH")?;
+    match environment.get(SHIMS) {
+        Some(shims) => devora_agent::program::resolve_past_shims("gh", path, Path::new(shims)),
+        None => devora_agent::program::resolve("gh", Some(path), None),
+    }
+}
+
 impl Sources {
+    /// Sets the identity the agent's polls act as, from the next poll on.
+    pub fn set_github_identity(&self, identity: Option<GitHubIdentity>) {
+        *self.github.identity.write().unwrap() = identity;
+    }
+
+    /// The token the agent's `gh` runs with for `repo` (`owner/name`): its identity's, minted when it is an App's, or
+    /// none when it acts as the user. Runs apart from the caller, which shouldn't wait on GitHub.
+    pub fn github_token(
+        &self,
+        repo: String,
+        stale: bool,
+    ) -> impl std::future::Future<Output = Result<Option<String>, String>> + Send + 'static {
+        let (access, directory, environment) = (
+            self.github.clone(),
+            self.directory.clone(),
+            self.environment.clone(),
+        );
+        let now = self.clock.now();
+        async move {
+            let identity = access.identity.read().unwrap().clone();
+            let Some(identity) = identity else {
+                return Ok(None);
+            };
+            let gh = real_gh(&environment)
+                .ok_or("there is no `gh` on the PATH the agent was launched with")?;
+            let home = environment.get("HOME").map(String::as_str);
+            let secret = identity
+                .secret()
+                .read_apart(home, access.keychain.clone())
+                .await
+                .map_err(|error| format!("the agent's GitHub identity's secret: {error}"))?;
+            let mut fetch = Gh {
+                program: &gh,
+                directory: &directory,
+                environment: &environment,
+                token: None,
+            };
+            github_identity::acting(&identity, &repo, &mut fetch, &secret, now, stale)
+                .await
+                .map(|acting| Some(acting.token))
+        }
+    }
+
+    /// Runs a `submit_pr` call apart, reporting how it went (`Report::Submitted`). It isn't stopped with the agent,
+    /// since a push cut short would leave a branch half there: what it opens after its actor stopped is stored all the
+    /// same (`submit::orphaned`).
+    pub fn submit(&self, request_id: String, call: Call, mut submission: Submission) {
+        // A GitHub App's installation token can't assign the pull request to itself.
+        if matches!(
+            *self.github.identity.read().unwrap(),
+            Some(GitHubIdentity::App { .. })
+        ) {
+            submission.arguments.push("--no-assignee".into());
+        }
+        let (reports, environment) = (self.reports.clone(), self.environment.clone());
+        let directory = self.directory.clone();
+        tokio::spawn(async move {
+            let outcome = crate::submit::run(&submission, &environment).await;
+            let report = Report::Submitted {
+                request_id,
+                call,
+                outcome,
+            };
+            if let Err(mpsc::error::SendError(Report::Submitted {
+                outcome: Ok(opened),
+                ..
+            })) = reports.send(report)
+            {
+                crate::submit::orphaned(directory, opened).await;
+            }
+        });
+    }
+
+    /// Records what the agent posted, for the polls from now on.
+    pub fn posted(&self, posted: Posted) {
+        let mut all = self.github.posted.lock().unwrap();
+        all.retain(|kept| posted.at.saturating_sub(kept.at) < github::POSTED_KEPT);
+        all.push(posted);
+    }
+
     pub fn new(
         directory: PathBuf,
         environment: BTreeMap<String, String>,
         agent: &str,
+        github: GitHubAccess,
         clock: Arc<dyn Clock>,
     ) -> (Self, mpsc::UnboundedReceiver<Report>) {
         let (reports, received) = mpsc::unbounded_channel();
+        live()
+            .lock()
+            .unwrap()
+            .insert(directory.clone(), reports.clone());
         let sources = Self {
             directory,
             environment,
             marker: github::marker(agent),
+            github,
             clock,
             reports,
             running: HashMap::new(),
@@ -102,6 +228,7 @@ impl Sources {
             directory: self.directory.clone(),
             environment: self.environment.clone(),
             marker: self.marker.clone(),
+            github: self.github.clone(),
             clock: self.clock.clone(),
             reports: self.reports.clone(),
             queued: VecDeque::new(),
@@ -127,7 +254,28 @@ impl Sources {
 impl Drop for Sources {
     fn drop(&mut self) {
         self.stop_all();
+        let mut live = live().lock().unwrap();
+        if live
+            .get(&self.directory)
+            .is_some_and(|reports| reports.same_channel(&self.reports))
+        {
+            live.remove(&self.directory);
+        }
     }
+}
+
+/// The pumps of the agents running in this process, by space directory, for a `submit_pr` that outlives the actor
+/// that ran it.
+fn live() -> &'static Mutex<HashMap<PathBuf, mpsc::UnboundedSender<Report>>> {
+    static LIVE: std::sync::OnceLock<Mutex<HashMap<PathBuf, mpsc::UnboundedSender<Report>>>> =
+        std::sync::OnceLock::new();
+    LIVE.get_or_init(Default::default)
+}
+
+/// Hands what a `submit_pr` opened to the running actor of the agent in `directory`; false when none runs.
+pub(crate) fn hand_to_live(directory: &Path, opened: &Submitted) -> bool {
+    let reports = live().lock().unwrap().get(directory).cloned();
+    reports.is_some_and(|reports| reports.send(Report::Opened(opened.clone())).is_ok())
 }
 
 /// Sleeps until the wall clock reaches `at`, however long the machine sleeps meanwhile.
@@ -168,6 +316,7 @@ struct Task {
     directory: PathBuf,
     environment: BTreeMap<String, String>,
     marker: String,
+    github: GitHubAccess,
     clock: Arc<dyn Clock>,
     reports: mpsc::UnboundedSender<Report>,
     /// When each of the last hour's events was queued.
@@ -194,8 +343,8 @@ impl Task {
                     return;
                 }
             },
-            Source::PullRequest { pull, gh, me } => loop {
-                let Some(run) = self.poll(&pull, &gh, me.as_deref()).await else {
+            Source::PullRequest { pull } => loop {
+                let Some(run) = self.poll(&pull).await else {
                     return self.over_budget();
                 };
                 if !self.settle(run).await {
@@ -253,28 +402,14 @@ impl Task {
     }
 
     /// Polls the pull request once, queuing what it found within the budget. None when that went over it.
-    async fn poll(&mut self, pull: &PullRequest, gh: &str, me: Option<&str>) -> Option<Run> {
+    async fn poll(&mut self, pull: &PullRequest) -> Option<Run> {
         let mut cursor = self
             .subscription
             .state
             .github
             .clone()
             .map_or_else(Default::default, |cursor| *cursor);
-        let mut fetch = Gh {
-            program: gh,
-            directory: &self.directory,
-            environment: &self.environment,
-        };
-        match github::poll(
-            &mut fetch,
-            pull,
-            me,
-            &self.marker,
-            &mut cursor,
-            self.clock.now(),
-        )
-        .await
-        {
+        match self.polled(pull, &mut cursor).await {
             Ok(polled) => {
                 for event in &polled.events {
                     if !self.within_budget() {
@@ -304,6 +439,60 @@ impl Task {
                 ended: false,
                 not_before: failed.not_before,
             }),
+        }
+    }
+
+    /// One poll as the agent's identity, if it has one, asked again once with freshly minted credentials when GitHub
+    /// refuses them (a minted token revoked early); the cursor moves only when it went through.
+    async fn polled(
+        &self,
+        pull: &PullRequest,
+        cursor: &mut github::Cursor,
+    ) -> Result<Polled, Failed> {
+        let now = self.clock.now();
+        let gh = real_gh(&self.environment).ok_or_else(|| {
+            Failed::from("there is no `gh` on the PATH your agent was launched with".to_owned())
+        })?;
+        let identity = self.github.identity.read().unwrap().clone();
+        let posted = self.github.posted.lock().unwrap().clone();
+        let own = Own {
+            marker: &self.marker,
+            posted: &posted,
+        };
+        let mut fetch = Gh {
+            program: &gh,
+            directory: &self.directory,
+            environment: &self.environment,
+            token: None,
+        };
+        let Some(identity) = identity else {
+            return github::poll(&mut fetch, pull, None, &own, cursor, now).await;
+        };
+        let home = self.environment.get("HOME").map(String::as_str);
+        let secret = identity
+            .secret()
+            .read_apart(home, self.github.keychain.clone())
+            .await
+            .map_err(|error| Failed::from(format!("your GitHub identity's secret: {error}")))?;
+        let mut stale = false;
+        loop {
+            let acting =
+                github_identity::acting(&identity, &pull.repo, &mut fetch, &secret, now, stale)
+                    .await
+                    .map_err(|error| Failed::from(format!("your GitHub identity: {error}")))?;
+            fetch.token = Some(acting.token.clone());
+            match github::poll(&mut fetch, pull, Some(&acting.login), &own, cursor, now).await {
+                Err(failed) if failed.unauthorized && !stale => stale = true,
+                result => {
+                    return result.map_err(|failed| Failed {
+                        reason: github_identity::redacted(
+                            &failed.reason,
+                            &[&secret, &acting.token],
+                        ),
+                        ..failed
+                    })
+                }
+            }
         }
     }
 
@@ -448,39 +637,91 @@ impl Task {
     }
 }
 
+/// Who `identity` acts as on GitHub, as the agent's polls would: its login, for the user to check what they set.
+/// With `repo` (`owner/name`), an App's is checked for an installation there too; without it, its key is checked
+/// against the App. `environment` is a launch's, whose `PATH` has the real `gh`.
+pub async fn check_github_identity(
+    identity: &GitHubIdentity,
+    repo: Option<&str>,
+    environment: &BTreeMap<String, String>,
+    keychain: Arc<dyn Keychain>,
+) -> Result<String, String> {
+    let gh = real_gh(environment).ok_or("there is no `gh` on your PATH")?;
+    let home = environment.get("HOME").map(String::as_str);
+    let secret = identity.secret().read_apart(home, keychain).await?;
+    let directory = std::env::temp_dir();
+    let mut fetch = Gh {
+        program: &gh,
+        directory: &directory,
+        environment,
+        token: None,
+    };
+    let now = WallClock.now();
+    match (identity, repo) {
+        (GitHubIdentity::App { app_id, .. }, None) => {
+            let jwt = github_identity::jwt(*app_id, &secret, now / 1000)?;
+            let app = fetch.as_app("GET", "app", &jwt).await?;
+            app.body["slug"]
+                .as_str()
+                .filter(|_| app.status == 200)
+                .map(|slug| format!("{slug}[bot]"))
+                .ok_or_else(|| {
+                    github_identity::redacted(
+                        &format!(
+                            "GitHub refused the App's key: {}",
+                            app.body["message"].as_str().unwrap_or("no reason given")
+                        ),
+                        &[&jwt],
+                    )
+                })
+        }
+        (identity, repo) => github_identity::acting(
+            identity,
+            repo.unwrap_or_default(),
+            &mut fetch,
+            &secret,
+            now,
+            true,
+        )
+        .await
+        .map(|acting| acting.login),
+    }
+}
+
 /// How long one request to GitHub may take.
 const REQUEST_LIMIT: Duration = Duration::from_secs(60);
 
-/// GitHub, through the agent's `gh` (`gh api -i`), run in its space with its CLI's launch environment.
+/// GitHub, through the real `gh` (`gh api -i`), run in the agent's space with its CLI's launch environment, as `token`
+/// when there is one (`GH_TOKEN`, for that one run).
 struct Gh<'a> {
-    program: &'a str,
+    program: &'a Path,
     directory: &'a PathBuf,
     environment: &'a BTreeMap<String, String>,
+    token: Option<String>,
 }
 
-impl Fetch for Gh<'_> {
-    async fn get(&mut self, path: &str, etag: Option<&str>) -> Result<Answer, String> {
-        let program = match self.program.strip_prefix("~/") {
-            Some(rest) => match self.environment.get("HOME") {
-                Some(home) => format!("{home}/{rest}"),
-                None => self.program.to_owned(),
-            },
-            None => self.program.to_owned(),
-        };
-        let mut command = tokio::process::Command::new(&program);
-        command.args(["api", "-i"]);
-        if let Some(etag) = etag {
-            command.args(["-H", &format!("If-None-Match: {etag}")]);
-        }
-        let run = command
-            .arg(path)
+impl Gh<'_> {
+    /// Runs `gh api -i` with `arguments` as `token` (else as the fetch's own), saying `secrets` nowhere.
+    async fn api(
+        &self,
+        arguments: &[&str],
+        token: Option<&str>,
+        secrets: &[&str],
+    ) -> Result<Answer, String> {
+        let program = self.program.display().to_string();
+        let mut command = tokio::process::Command::new(self.program);
+        command
+            .args(["api", "-i"])
+            .args(arguments)
             .current_dir(self.directory)
             .env_clear()
             .envs(self.environment)
             .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let output = tokio::time::timeout(REQUEST_LIMIT, run)
+            .kill_on_drop(true);
+        if let Some(token) = token.or(self.token.as_deref()) {
+            command.env("GH_TOKEN", token);
+        }
+        let output = tokio::time::timeout(REQUEST_LIMIT, command.output())
             .await
             .map_err(|_| format!("`{program} api` took more than a minute"))?
             .map_err(|error| format!("`{program}` couldn't be run: {error}"))?;
@@ -488,11 +729,40 @@ impl Fetch for Gh<'_> {
         Answer::read(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| {
             let said = String::from_utf8_lossy(&output.stderr);
             let said = said.lines().rev().find(|line| !line.trim().is_empty());
-            format!(
-                "`{program} api` failed{}",
-                said.map_or(String::new(), |said| format!(": {}", said.trim()))
+            let mut secrets = secrets.to_vec();
+            secrets.extend(self.token.as_deref());
+            github_identity::redacted(
+                &format!(
+                    "`{program} api` failed{}",
+                    said.map_or(String::new(), |said| format!(": {}", said.trim()))
+                ),
+                &secrets,
             )
         })
+    }
+}
+
+impl Fetch for Gh<'_> {
+    async fn get(&mut self, path: &str, etag: Option<&str>) -> Result<Answer, String> {
+        let header = etag.map(|etag| format!("If-None-Match: {etag}"));
+        let mut arguments = vec![];
+        if let Some(header) = &header {
+            arguments.extend(["-H", header.as_str()]);
+        }
+        arguments.push(path);
+        self.api(&arguments, None, &[]).await
+    }
+
+    async fn as_token(&mut self, path: &str, token: &str) -> Result<Answer, String> {
+        self.api(&[path], Some(token), &[token]).await
+    }
+
+    async fn as_app(&mut self, method: &str, path: &str, jwt: &str) -> Result<Answer, String> {
+        let header = format!("Authorization: Bearer {jwt}");
+        // `-H` replaces the `Authorization` gh would send for `GH_TOKEN`, which is set so that gh never reaches for
+        // the user's own login.
+        self.api(&["-X", method, "-H", &header, path], Some(jwt), &[jwt])
+            .await
     }
 }
 
@@ -513,8 +783,18 @@ mod tests {
     fn sources(clock: Arc<Moved>) -> (tempfile::TempDir, Sources, mpsc::UnboundedReceiver<Report>) {
         let space = tempfile::tempdir().unwrap();
         let environment = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap())]);
-        let (sources, reports) =
-            Sources::new(space.path().to_path_buf(), environment, "agent", clock);
+        let github = GitHubAccess {
+            identity: Default::default(),
+            posted: Default::default(),
+            keychain: Arc::new(devora_platform::credentials::MemoryKeychain::default()),
+        };
+        let (sources, reports) = Sources::new(
+            space.path().to_path_buf(),
+            environment,
+            "agent",
+            github,
+            clock,
+        );
         (space, sources, reports)
     }
 

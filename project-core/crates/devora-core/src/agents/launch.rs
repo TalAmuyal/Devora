@@ -5,8 +5,10 @@
 //! A Finder-launched app has a minimal environment, so the login shell is asked,
 //! as the Health check does. Its environment reaches Claude, and so the agent's
 //! tools, as it reaches `ccc` in a terminal, less [`REMOVED`] and with the bundle's
-//! directories first on `PATH`. Each agent's Claude Code command is looked up on
-//! that `PATH` when the agent launches (`devora_agent_space::claude_program`).
+//! directories first on `PATH`, the agents' shims first of all (`gh`, which runs
+//! `debi gh`; `devora_agent_space::SHIMS` names their directory). Each agent's
+//! Claude Code command is looked up on that `PATH` when the agent launches
+//! (`devora_agent_space::claude_program`).
 use super::{LaunchContext, Plugin};
 use devora_config::config;
 use std::collections::BTreeMap;
@@ -64,8 +66,19 @@ fn context(
         .collect();
     let mut plugins = vec![];
     if let Some(resources) = resources {
-        let mut path =
-            devora_terminal::bundle_paths(resources, config::get_git_shortcuts_enabled(None));
+        let mut path = vec![];
+        let shims = resources.join("agent-shims");
+        if shims.is_dir() {
+            path.push(shims.display().to_string());
+            environment.insert(
+                devora_agent_space::SHIMS.into(),
+                shims.display().to_string(),
+            );
+        }
+        path.extend(devora_terminal::bundle_paths(
+            resources,
+            config::get_git_shortcuts_enabled(None),
+        ));
         if let Some(login) = environment.get("PATH") {
             path.push(login.clone());
         }
@@ -91,6 +104,7 @@ fn context(
         plugins,
         settings: serde_json::json!({ "env": env }),
         environment,
+        keychain: devora_platform::credentials::keychain(),
     }
 }
 
@@ -132,9 +146,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_the_login_environment_less_other_sessions_with_the_bundle_first_on_path() {
+    fn keeps_the_login_environment_less_other_sessions_with_the_agents_shims_then_the_bundle_first_on_path(
+    ) {
         let resources = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(resources.path().join("bundled-apps")).unwrap();
+        std::fs::create_dir_all(resources.path().join("agent-shims")).unwrap();
         std::fs::create_dir_all(resources.path().join("cc-plugins/judgess")).unwrap();
         std::fs::create_dir_all(resources.path().join("cc-plugins/code-cleanup")).unwrap();
         let inherited = BTreeMap::from(
@@ -152,14 +168,19 @@ mod tests {
         let context = context("/config.json".into(), Some(resources.path()), inherited);
         assert_eq!(
             context.environment.keys().collect::<Vec<_>>(),
-            ["GH_TOKEN", "PATH", "SSH_AUTH_SOCK"]
+            ["DEVORA_AGENT_SHIMS", "GH_TOKEN", "PATH", "SSH_AUTH_SOCK"]
         );
         assert_eq!(
             context.environment["PATH"],
             format!(
-                "{}:/opt/homebrew/bin:/usr/bin",
+                "{}:{}:/opt/homebrew/bin:/usr/bin",
+                resources.path().join("agent-shims").display(),
                 resources.path().join("bundled-apps").display()
             )
+        );
+        assert_eq!(
+            context.environment["DEVORA_AGENT_SHIMS"],
+            resources.path().join("agent-shims").display().to_string()
         );
         assert_eq!(
             context

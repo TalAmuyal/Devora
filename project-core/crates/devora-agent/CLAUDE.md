@@ -10,7 +10,7 @@ The session worker reports each CLI it spawns (`SessionEvent::Spawned`, a `CliPr
 
 ## Devora's own tools
 
-Devora serves a few tools of its own to an agent from its process (ADR-009's amendment; `session/tools.rs`, whose comment says how): a session whose options carry `tools` declares one server, "devora", at launch and in `initialize`, the worker answers its handshake and tool list, and a call goes to the session's owner (`SessionEvent::McpRequested`), which answers it through `SessionHandle::answer_mcp`.
+Devora serves a few tools of its own to an agent from its process (ADR-009's amendment; `session/tools.rs`, whose comment says how): a session whose options carry `tools` declares one server, "devora", at launch and in `initialize`, the worker answers its handshake and tool list, and a call goes to the session's owner (`SessionEvent::McpRequested`), which answers it through `SessionHandle::answer_mcp`. Judgess judges `submit_pr` as the `debi pr submit` it runs.
 
 ## The Claude Code command
 

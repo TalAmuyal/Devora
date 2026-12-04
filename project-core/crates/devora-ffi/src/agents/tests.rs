@@ -202,6 +202,7 @@ impl Fixture {
                     inputs: HashMap::new(),
                     keep_coding_instructions: true,
                     model: None,
+                    github_identity: None,
                 },
                 HashMap::new(),
             )
@@ -727,6 +728,7 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
                 inputs: HashMap::new(),
                 keep_coding_instructions: true,
                 model: None,
+                github_identity: None,
             },
             HashMap::new(),
         )
@@ -761,6 +763,7 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
                 inputs: HashMap::new(),
                 keep_coding_instructions: true,
                 model: None,
+                github_identity: None,
             },
             HashMap::new(),
         )
@@ -2920,4 +2923,79 @@ fn a_notification_is_stored_however_its_agent_stands_and_delivered_once_it_runs(
                 .is_some_and(|batch| batch.ends_with("- its tab closed"))
     });
     block_on(f.core.shutdown_agents()).unwrap();
+}
+
+// The user sets an agent's GitHub identity, whatever it is doing: on a paused agent, and on a running one through its
+// actor; a pasted secret goes to the keychain (the test run's memory one) under the agent's name.
+#[test]
+fn an_agents_github_identity_is_set_read_and_removed_whether_it_runs_or_not() {
+    let f = Fixture::new(false);
+    f.create("Delta");
+    let read = || {
+        block_on(
+            f.core
+                .agent_github_identity(f.profile.path_string(), "Delta".into()),
+        )
+        .unwrap()
+    };
+    let set = |identity: Option<AgentGitHubIdentity>| {
+        block_on(f.core.set_agent_github_identity(
+            f.profile.path_string(),
+            "Delta".into(),
+            identity,
+        ))
+        .unwrap()
+    };
+    assert_eq!(read(), None);
+    let token = AgentGitHubIdentity::Token {
+        secret: AgentSecret::File {
+            path: "~/.config/delta/token".into(),
+        },
+    };
+    set(Some(token.clone()));
+    assert_eq!(read(), Some(token));
+
+    let tab = f.open("Delta");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    let stored = f
+        .core
+        .store_github_secret(
+            "Delta".into(),
+            "-----BEGIN RSA PRIVATE KEY-----\n…\n".into(),
+        )
+        .unwrap();
+    let AgentSecret::Keychain { service, account } = stored.clone() else {
+        panic!("{stored:?}")
+    };
+    assert_eq!(service, GITHUB_SECRET_SERVICE);
+    assert!(account.starts_with("Delta-"), "{account}");
+    let app = AgentGitHubIdentity::App {
+        app_id: 42,
+        secret: stored.clone(),
+    };
+    set(Some(app.clone()));
+    assert_eq!(read(), Some(app));
+    set(None);
+    assert_eq!(read(), None);
+
+    // Save's check reads the secret as the polls will, and refuses what they couldn't use.
+    let file = f.profile.root.path().join("token");
+    fs::write(&file, "ghp_x\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let path = file.display().to_string();
+    let refused = block_on(
+        f.core
+            .check_github_secret(AgentSecret::File { path: path.clone() }),
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("chmod 600"), "{refused}");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    block_on(f.core.check_github_secret(AgentSecret::File { path })).unwrap();
+    block_on(f.core.check_github_secret(stored.clone())).unwrap();
+    // A sheet cancelled, or a dialog given up before its agent exists, removes the item it made.
+    f.core.remove_github_secret(account).unwrap();
+    let gone = block_on(f.core.check_github_secret(stored)).unwrap_err();
+    assert!(gone.to_string().contains("there is no"), "{gone}");
 }

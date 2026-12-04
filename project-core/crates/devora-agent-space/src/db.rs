@@ -1,3 +1,5 @@
+use crate::github::{Posted, POSTED_KEPT};
+use crate::github_identity::GitHubIdentity;
 use crate::notifications::{Notification, Queued};
 use crate::restart_notice::RestartNotice;
 use crate::subscriptions::{Asked, State, Subscription};
@@ -81,6 +83,18 @@ CREATE TABLE subscriptions (
  state TEXT NOT NULL
 );
 ";
+// Version 10: the agent's GitHub identity (`crate::github_identity`; null: as the user), set by the user only, and
+// what the agent posted through its `gh` (`github::Posted`).
+const GITHUB_SCHEMA: &str = "
+ALTER TABLE space ADD COLUMN github_identity TEXT;
+CREATE TABLE github_posted (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ repo TEXT NOT NULL,
+ item INTEGER,
+ text TEXT,
+ at INTEGER NOT NULL
+);
+";
 /// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
 const MIGRATOR: Migrator = Migrator {
     steps: &[
@@ -93,6 +107,7 @@ const MIGRATOR: Migrator = Migrator {
         Step::Sql(COMMAND_SCHEMA),
         Step::Sql(NOTIFICATIONS_SCHEMA),
         Step::Sql(SUBSCRIPTIONS_SCHEMA),
+        Step::Sql(GITHUB_SCHEMA),
     ],
 };
 
@@ -340,6 +355,75 @@ impl Db {
             )
             .map_err(storage)?;
         Ok(())
+    }
+
+    pub fn version(&self) -> Result<u32, String> {
+        self.conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(storage)
+    }
+
+    /// The agent's GitHub identity; none: it acts as the user.
+    pub fn github_identity(&self) -> Result<Option<GitHubIdentity>, String> {
+        let stored: Option<String> = self
+            .conn
+            .query_row("SELECT github_identity FROM space WHERE id=0", [], |row| {
+                row.get(0)
+            })
+            .map_err(storage)?;
+        stored
+            .map(|stored| serde_json::from_str(&stored).map_err(storage))
+            .transpose()
+    }
+
+    pub fn set_github_identity(&mut self, identity: Option<&GitHubIdentity>) -> Result<(), String> {
+        let stored = identity
+            .map(|identity| serde_json::to_string(identity).map_err(storage))
+            .transpose()?;
+        self.conn
+            .execute("UPDATE space SET github_identity=?1 WHERE id=0", [stored])
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Records what the agent posted, dropping records older than `github::POSTED_KEPT`.
+    pub fn record_posted(&mut self, posted: &Posted) -> Result<(), String> {
+        let tx = self.conn.transaction().map_err(storage)?;
+        tx.execute(
+            "DELETE FROM github_posted WHERE at < ?1",
+            [posted.at.saturating_sub(POSTED_KEPT) as i64],
+        )
+        .map_err(storage)?;
+        tx.execute(
+            "INSERT INTO github_posted(repo,item,text,at) VALUES (?1,?2,?3,?4)",
+            params![
+                posted.repo,
+                posted.id.map(|id| id as i64),
+                posted.text,
+                posted.at as i64
+            ],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)
+    }
+
+    /// What the agent posted in the last `github::POSTED_KEPT` before `now`.
+    pub fn posted(&self, now: u64) -> Result<Vec<Posted>, String> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT repo,item,text,at FROM github_posted WHERE at >= ?1 ORDER BY id")
+            .map_err(storage)?;
+        let rows = statement
+            .query_map([now.saturating_sub(POSTED_KEPT) as i64], |row| {
+                Ok(Posted {
+                    repo: row.get(0)?,
+                    id: row.get::<_, Option<i64>>(1)?.map(|id| id as u64),
+                    text: row.get(2)?,
+                    at: row.get::<_, i64>(3)? as u64,
+                })
+            })
+            .map_err(storage)?;
+        rows.collect::<Result<_, _>>().map_err(storage)
     }
 
     /// The Claude Code command of the agent's last launch that got ready; none before its first.
@@ -890,6 +974,7 @@ mod tests {
                     effort: Some("high".into()),
                 }),
                 command: Some("claude-gateway".into()),
+                github_identity: None,
             },
             "instructions",
         )
@@ -920,6 +1005,7 @@ mod tests {
                 keep_coding_instructions: true,
                 model: None,
                 command: None,
+                github_identity: None,
             },
             "instructions",
         )
@@ -958,7 +1044,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -1022,7 +1108,8 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "DROP TABLE subscriptions; DROP TABLE notifications; PRAGMA user_version = 7;",
+                "DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
+                 DROP TABLE notifications; PRAGMA user_version = 7;",
             )
             .unwrap();
         drop(db);
@@ -1205,6 +1292,7 @@ mod schema_tests {
             keep_coding_instructions: true,
             model: None,
             command: None,
+            github_identity: None,
         }
     }
 

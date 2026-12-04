@@ -20,6 +20,7 @@ pub fn decide(request: &Request) -> Verdict {
         "Write" => Verdict::known(RuleId::ToolWrite),
         "AskUserQuestion" => Verdict::known(RuleId::ToolAskUserQuestion),
         "mcp__devora__subscribe" => devora_subscribe(input),
+        "mcp__devora__submit_pr" => devora_submit_pr(input),
         "mcp__devora__list" | "mcp__devora__unsubscribe" => Verdict::Approve,
         other => Verdict::unknown(format!("unhandled tool {other}")),
     }
@@ -34,16 +35,40 @@ fn string_field<'a>(input: &'a Value, name: &str) -> Option<&'a str> {
 fn devora_subscribe(input: &Value) -> Verdict {
     match (input.get("command"), input.get("pull_request")) {
         (Some(Value::String(command)), _) => bash::decide(command),
-        (None | Some(Value::Null), Some(Value::String(pull))) => match input.get("gh") {
-            None | Some(Value::Null) => bash::decide(&format!("gh api {}", quoted(pull))),
-            Some(Value::String(gh)) => {
-                bash::decide(&format!("{} api {}", quoted(gh), quoted(pull)))
-            }
-            Some(_) => Verdict::unknown("Devora subscription with a gh that isn't text"),
-        },
+        (None | Some(Value::Null), Some(Value::String(pull))) => {
+            bash::decide(&format!("gh api {}", quoted(pull)))
+        }
         (None | Some(Value::Null), None | Some(Value::Null)) => Verdict::Approve,
         _ => Verdict::unknown("Devora subscription with a command or pull request that isn't text"),
     }
+}
+
+/// Devora's `submit_pr` runs `debi pr submit` in a worktree of the agent's space, so it is judged as that command line
+/// (`devora-agent-space`'s `submit.rs` builds the same one).
+fn devora_submit_pr(input: &Value) -> Verdict {
+    let text = |key: &str| match input.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.trim()).filter(|text| !text.is_empty())),
+        Some(_) => Err(()),
+    };
+    let (Ok(Some(message)), Ok(description)) = (text("message"), text("description")) else {
+        return Verdict::unknown("Devora submit_pr without a message, or with one that isn't text");
+    };
+    let mut line = format!("debi pr submit --json -m {}", quoted(message));
+    if let Some(description) = description {
+        line.push_str(&format!(" -d {}", quoted(description)));
+    }
+    for (key, flag) in [
+        ("draft", "--draft"),
+        ("blocked", "--blocked"),
+        ("auto_merge", "--auto-merge"),
+        ("skip_tracker", "--skip-tracker"),
+    ] {
+        if input.get(key) == Some(&Value::Bool(true)) {
+            line.push_str(&format!(" {flag}"));
+        }
+    }
+    bash::decide(&line)
 }
 
 /// `text` as one shell word.

@@ -57,8 +57,8 @@ type stubs struct {
 	pushedBranches   []string
 	setBranchConfigs []struct{ branch, key, value string }
 	createPRCalls    []struct {
-		title, body string
-		draft       bool
+		title, body       string
+		draft, assignSelf bool
 	}
 	autoMergeCalls    []string
 	browserCalls      []string
@@ -112,7 +112,7 @@ func stubSubmitDeps(t *testing.T) *stubs {
 		setBranchConfig             func(string, string, string, ...process.ExecOption) error
 		pushSetUpstream             func(string, ...process.ExecOption) error
 		getGHRepo                   func() (gh.RepoInfo, error)
-		createGHPR                  func(string, string, bool) (string, error)
+		createGHPR                  func(string, string, bool, bool) (string, error)
 		enableGHAutoMerge           func(string, ...process.ExecOption) error
 		newTracker                  func() (tasktracker.Tracker, error)
 		getBranchPrefix             func(string) string
@@ -211,11 +211,11 @@ func stubSubmitDeps(t *testing.T) *stubs {
 		s.getRepoCalls++
 		return s.repoInfo, s.repoInfoErr
 	}
-	createGHPR = func(title, body string, draft bool) (string, error) {
+	createGHPR = func(title, body string, draft, assignSelf bool) (string, error) {
 		s.createPRCalls = append(s.createPRCalls, struct {
-			title, body string
-			draft       bool
-		}{title, body, draft})
+			title, body       string
+			draft, assignSelf bool
+		}{title, body, draft, assignSelf})
 		return s.createPRURL, s.createPRErr
 	}
 	enableGHAutoMerge = func(url string, opts ...process.ExecOption) error {
@@ -476,6 +476,21 @@ func TestRun_DraftFlag_ForwardedToCreatePR(t *testing.T) {
 	}
 	if !s.createPRCalls[0].draft {
 		t.Fatalf("expected CreatePR called with draft=true, got draft=%v", s.createPRCalls[0].draft)
+	}
+}
+
+func TestRun_NoAssignee_ForwardedToCreatePR(t *testing.T) {
+	s := stubSubmitDeps(t)
+
+	var buf bytes.Buffer
+	if err := Run(&buf, Options{Message: "Fix"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := Run(&buf, Options{Message: "Fix", NoAssignee: true}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !s.createPRCalls[0].assignSelf || s.createPRCalls[1].assignSelf {
+		t.Fatalf("expected assignSelf true then false, got %+v", s.createPRCalls)
 	}
 }
 

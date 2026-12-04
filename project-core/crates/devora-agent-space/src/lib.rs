@@ -7,12 +7,16 @@
 //! (`LOCK_WAIT`) for a holder that only writes to it, and fails for one that keeps it.
 mod compaction;
 mod db;
-mod github;
+pub mod github;
+pub mod github_identity;
+use github_identity::GitHubIdentity;
 mod inputs;
 mod notifications;
 mod restart_notice;
 mod running;
 mod sources;
+pub use sources::{check_github_identity, AGENT_KEY, SHIMS};
+mod submit;
 mod subscriptions;
 pub mod template;
 pub use compaction::{
@@ -71,6 +75,10 @@ pub struct CreationForm {
     /// run `claude`.
     #[serde(default)]
     pub command: Option<String>,
+    /// The GitHub identity the user chose for the agent (`github_identity`), stored with the agent rather than in its
+    /// creation form, since the user may change it later.
+    #[serde(skip)]
+    pub github_identity: Option<GitHubIdentity>,
 }
 
 fn keep_by_default() -> bool {
@@ -132,6 +140,8 @@ pub struct LaunchContext {
     pub plugins: Vec<Plugin>,
     pub settings: Value,
     pub environment: BTreeMap<String, String>,
+    /// Where a GitHub identity's keychain item is read from: the host's, so that tests never reach the login keychain.
+    pub keychain: Arc<dyn devora_platform::credentials::Keychain>,
 }
 
 #[derive(Debug)]
@@ -339,6 +349,7 @@ impl Space {
         let ownership = reserve(&root, &path, &form.name)?;
         let result = (|| {
             let mut db = Db::create(&path.join(DATABASE), &identity, &form, &instructions)?;
+            db.set_github_identity(form.github_identity.as_ref())?;
             fs::create_dir(path.join("memory")).map_err(storage)?;
             creation::create_worktrees(
                 handle,
@@ -477,6 +488,22 @@ impl Space {
         db.history(after, limit.clamp(1, 500))
     }
 
+    /// The GitHub identity of the agent `name` of `profile`, read without holding its space, so also while it runs;
+    /// none for one that acts as the user, or whose space is from before identities (version 10).
+    pub fn read_github_identity(
+        profile: &Path,
+        name: &str,
+    ) -> Result<Option<GitHubIdentity>, String> {
+        let root = agent_spaces(profile)?;
+        let path = checked_path(&root, name)?;
+        let db = Db::open(&path.join(DATABASE), true)?;
+        db.load()?;
+        if db.version()? < 10 {
+            return Ok(None);
+        }
+        db.github_identity()
+    }
+
     /// Read an older page in chronological order. None selects the latest page.
     pub fn history_before(
         profile: &Path,
@@ -605,7 +632,13 @@ impl Space {
             permission_mode: "auto".into(),
             plugins: context.plugins.clone(),
             settings: behavior,
-            environment: context.environment.clone(),
+            environment: {
+                let mut environment = context.environment.clone();
+                if self.db.github_identity()?.is_some() {
+                    github_identity::launch_as_identity(&mut environment);
+                }
+                environment
+            },
             resume: Some(self.resume.clone()),
             tools: subscriptions::tools(),
         })
@@ -630,6 +663,21 @@ impl Space {
         self.db.set_command(command)?;
         self.form.command = Some(command.to_owned());
         Ok(())
+    }
+
+    /// The agent's GitHub identity; none: it acts as the user.
+    pub fn github_identity(&self) -> Result<Option<GitHubIdentity>, String> {
+        self.db.github_identity()
+    }
+
+    /// Sets the GitHub identity of an agent that isn't running (`SpaceHandle::set_github_identity` for one that is).
+    pub fn set_github_identity(&mut self, identity: Option<&GitHubIdentity>) -> Result<(), String> {
+        self.db.set_github_identity(identity)
+    }
+
+    /// Records what an agent that isn't running posted through its `gh` (`SpaceHandle::posted` for one that is).
+    pub fn posted(&mut self, posted: &github::Posted) -> Result<(), String> {
+        self.db.record_posted(posted)
     }
 
     /// Gives up the agent's conversation in Claude Code, for a launch that can't resume it (through a command that keeps
@@ -714,8 +762,16 @@ impl Space {
             .unwrap_or(compaction::DEFAULT_THRESHOLD);
         let compaction =
             compaction::Compaction::new(self.db.compact_threshold()?, profile_threshold);
-        let quiet = notifications::quiet(&context.environment);
-        running::start(self, options, compaction, quiet, log, globally_paused, run).await
+        running::start(
+            self,
+            options,
+            compaction,
+            context,
+            log,
+            globally_paused,
+            run,
+        )
+        .await
     }
 }
 

@@ -1,0 +1,4 @@
+#!/bin/sh
+# An agent's `gh` (first on its PATH): `debi gh` runs the real `gh` as the agent's GitHub identity and records what it
+# posts. The bundle's own `debi`, found beside this directory, so nothing on PATH can stand in for it.
+exec "$(dirname "$0")/../bundled-apps/debi" gh "$@"

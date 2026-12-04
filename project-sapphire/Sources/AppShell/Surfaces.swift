@@ -313,7 +313,9 @@ final class Surfaces {
 		openDialog(NewAgentDialogModel.layerName) { [unowned self, store] in
 			guard let repos = await store.registeredRepos() else { return }
 			let model = NewAgentDialogModel(store: store, repos: repos, clearFocus: { [unowned self] in router.clearFocus() })
-			let handle = pushModal(model, in: \.newAgent, focus: { model.focus = .name }, dismiss: model.cancel) {
+			let handle = pushModal(
+				model, in: \.newAgent, focus: { model.focus = .name }, dismiss: model.cancel, onCleanup: model.dismissed
+			) {
 				NewAgentDialogView(model: model)
 			}
 			model.close = { [unowned self] in windowStack.remove(handle) }
@@ -356,13 +358,13 @@ final class Surfaces {
 	}
 
 	/// Pushes a modal dialog over the window: its keys and its focus ring, `focus` when its layer gets the focus,
-	/// `dismiss` for the user's own dismissal (a click outside it), and `slot`, which holds the model while its layer is
-	/// up and is cleared when the layer goes, unless another dialog of its kind has taken it meanwhile. Returns the
-	/// layer, which the dialog's close removes.
+	/// `dismiss` for the user's own dismissal (a click outside it), `onCleanup` for whatever the dialog does when its
+	/// layer goes, however it goes, and `slot`, which holds the model while its layer is up and is cleared when the layer
+	/// goes, unless another dialog of its kind has taken it meanwhile. Returns the layer, which the dialog's close removes.
 	@discardableResult
 	private func pushModal<Model: ModalDialogModel>(
 		_ model: Model, in slot: ReferenceWritableKeyPath<Surfaces, Model?>, focus: (() -> Void)? = nil,
-		dismiss: (() -> Void)? = nil, view: () -> some View
+		dismiss: (() -> Void)? = nil, onCleanup: (() -> Void)? = nil, view: () -> some View
 	) -> LayerHandle {
 		var spec = modalLayer(LayerSpec(name: Model.layerName, content: view))
 		spec.onKey = model.handleKey
@@ -375,6 +377,7 @@ final class Surfaces {
 			}
 		}
 		spec.onCleanup = { [unowned self] in
+			onCleanup?()
 			if self[keyPath: slot] === model { self[keyPath: slot] = nil }
 		}
 		let handle = windowStack.push(spec)

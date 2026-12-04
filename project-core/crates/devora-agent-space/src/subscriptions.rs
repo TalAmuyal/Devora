@@ -15,7 +15,8 @@
 //!   module decides what a run's end means (`Subscription::after_run`): the first failure is one event and the runs
 //!   that keep failing none, so a broken command isn't a wake-up schedule, and the run that works again is one more;
 //!   the wait doubles while it fails; and one that has failed long enough stops itself, saying so.
-//! - **A pull request** on GitHub is polled through the agent's own `gh` (`crate::github`, which says what it reports);
+//! - **A pull request** on GitHub is polled through `gh`, as the agent's GitHub identity or, without one, as the user
+//!   (`crate::github`, which says what it reports; `crate::github_identity`);
 //!   a poll is a run, one that failed as a command's failed run, and its merge or close ends the subscription.
 //! - **A timer** is one event at its time, an absolute one: one that came due while the agent was paused fires at its
 //!   next launch.
@@ -58,13 +59,9 @@ pub(crate) enum Source {
     Command { command: String, wait: u64 },
     /// A wall-clock time, in Unix milliseconds.
     Timer { at: u64 },
-    /// A GitHub pull request, polled through `gh` (a command name or path) as `me`, the agent's login, or as the one
-    /// `gh` names.
-    PullRequest {
-        pull: PullRequest,
-        gh: String,
-        me: Option<String>,
-    },
+    /// A GitHub pull request. One stored before the identity was the user's setting also has the `gh` and `me` the
+    /// agent named, which reading ignores.
+    PullRequest { pull: PullRequest },
 }
 
 impl Source {
@@ -246,16 +243,14 @@ impl Subscription {
                 }
             ),
             Source::Timer { at } => format!("timer for {}", rfc3339(*at)),
-            Source::PullRequest { pull, gh, me } => format!(
-                "pull request {}, polled every {} s with `{gh}` as {}",
+            Source::PullRequest { pull } => format!(
+                "pull request {}, polled every {} s as {}",
                 pull.label(),
                 github::POLL,
-                me.as_deref()
-                    .or(self
-                        .state
-                        .github
-                        .as_ref()
-                        .and_then(|cursor| cursor.me.as_deref()))
+                self.state
+                    .github
+                    .as_ref()
+                    .and_then(|cursor| cursor.acting_as.as_deref())
                     .unwrap_or("the login `gh` uses")
             ),
         };
@@ -321,10 +316,12 @@ impl Asked {
                     .into(),
             );
         }
-        if (!arguments["gh"].is_null() || !arguments["me"].is_null())
-            && text("pull_request").is_none()
-        {
-            return Err("`gh` and `me` are for a `pull_request`".into());
+        if !arguments["gh"].is_null() || !arguments["me"].is_null() {
+            return Err(
+                "subscribe takes no `gh` or `me`: Devora polls as the GitHub identity your user set for you, or as \
+                 your user"
+                    .into(),
+            );
         }
         if let Some(pull) = text("pull_request") {
             if !arguments["every_seconds"].is_null() || !arguments["once"].is_null() {
@@ -339,11 +336,7 @@ impl Asked {
             )?;
             return Ok(Self {
                 subject,
-                source: Source::PullRequest {
-                    pull,
-                    gh: text("gh").unwrap_or("gh").to_owned(),
-                    me: text("me").map(str::to_owned),
-                },
+                source: Source::PullRequest { pull },
                 once: false,
             });
         }
@@ -404,11 +397,11 @@ impl Asked {
                 self.subject,
                 rfc3339(*at)
             ),
-            Source::PullRequest { pull, gh, .. } => format!(
-                "Subscribed (#{id}). Devora polls {} every {} s with `{gh}` while you run, and tells you about \
+            Source::PullRequest { pull } => format!(
+                "Subscribed (#{id}). Devora polls {} every {} s while you run, and tells you about \
                  \"{}\" of each new comment, review and review comment, each push, CI once it has finished, and the \
-                 merge or close, which ends the subscription. To be left out, a comment or review of yours must end \
-                 with `{}`: end each one you post there with it.",
+                 merge or close, which ends the subscription. What you post there with `gh` is known to be yours; end \
+                 anything you post another way with `{}`.",
                 pull.label(),
                 github::POLL,
                 self.subject,
@@ -421,6 +414,7 @@ impl Asked {
 /// The tools Devora serves an agent for its subscriptions.
 pub(crate) fn tools() -> Vec<Tool> {
     vec![
+        crate::submit::tool(),
         Tool {
             name: "subscribe".into(),
             description: format!(
@@ -432,12 +426,11 @@ pub(crate) fn tools() -> Vec<Tool> {
                  once each time you start running again (after a pause, a restart). So the command \
                  should print only what is new and worth waking you for, and may block until there is something. \
                  With `once`, the subscription ends with the first run that exits 0 (\"tell me when this succeeds\"). \
-                 `pull_request` (owner/name#123, or its URL): Devora polls a GitHub pull request every {poll} s through \
-                 your `gh` (`gh`: its name or path, default `gh`) and tells you of each new comment, review and review \
-                 comment (not edits, and not your own: one posted by the login your `gh` acts as that carries your \
-                 marker, which the answer gives you, so end everything you post there with it; `me` is that login \
-                 exactly as GitHub shows it, a bot's `name[bot]` included, without which Devora asks `gh api user`; \
-                 your pushes and your reviews with no body are reported too), each push, CI once every check, workflow \
+                 `pull_request` (owner/name#123, or its URL): Devora polls a GitHub pull request every {poll} s, as \
+                 your `gh` acts (the GitHub identity your user set for you, or your user), and tells you of each new \
+                 comment, review and review comment (not edits, and not your own: what you post with `gh` is \
+                 recognized; anything else you post there should end with your marker, which the answer gives you; \
+                 your pushes are reported too), each push, CI once every check, workflow \
                  run and status of the head has finished (again if a re-run changes the outcome), and the merge or \
                  close, which ends the subscription. A required check that hasn't started yet can't be seen. \
                  `at` (a time with its UTC offset) or `in_seconds`: a timer, one notification at that time. \
@@ -452,8 +445,6 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "every_seconds": {"type": "integer", "minimum": SHORTEST_WAIT, "description": "For a command: the wait after a run before the next."},
                     "once": {"type": "boolean", "description": "For a command: end the subscription with its first run that succeeds."},
                     "pull_request": {"type": "string", "description": "A GitHub pull request to watch: owner/name#123, or its URL."},
-                    "gh": {"type": "string", "description": "For a pull request: the GitHub CLI you use, by name or path (default gh)."},
-                    "me": {"type": "string", "description": "For a pull request: the GitHub login your gh acts as, exactly as GitHub shows it (a bot's name[bot] included); only its comments can carry your marker."},
                     "at": {"type": "string", "description": "A timer's time with its UTC offset, e.g. 2026-12-01T09:00:00+02:00."},
                     "in_seconds": {"type": "integer", "minimum": 0, "description": "A timer's time, as seconds from now."},
                 },
@@ -775,37 +766,40 @@ mod tests {
             json!({"subject":"s","pull_request":"o/r#7","every_seconds":60}),
             json!({"subject":"s","pull_request":"o/r#7","once":true}),
             json!({"subject":"s","command":"c","me":"bot"}),
+            json!({"subject":"s","pull_request":"o/r#7","gh":"~/bin/gh-wrapper"}),
+            json!({"subject":"s","pull_request":"o/r#7","me":"bot[bot]"}),
         ] {
             assert!(asked(refused.clone()).is_err(), "{refused}");
         }
     }
 
     #[test]
-    fn subscribe_takes_a_pull_request_with_the_gh_and_login_to_poll_it_as() {
+    fn subscribe_takes_a_pull_request_and_reads_one_stored_with_the_gh_and_login_it_once_took() {
         let asked = |arguments: Value| Asked::read(&arguments, 0).unwrap();
         let usual =
             asked(json!({"subject":"PR #7","pull_request":"https://github.com/o/r/pull/7"}));
         assert_eq!(
             usual.source,
             Source::PullRequest {
-                pull: PullRequest::read("o/r#7").unwrap(),
-                gh: "gh".into(),
-                me: None
+                pull: PullRequest::read("o/r#7").unwrap()
             }
         );
         assert!(!usual.once);
         let confirmed = usual.confirmed(3, "builder");
-        assert!(confirmed.starts_with("Subscribed (#3). Devora polls o/r#7 every 120 s with `gh`"));
         assert!(
-            confirmed.ends_with("must end with `<!-- devora-agent:builder -->`: end each one you post there with it."),
+            confirmed.starts_with("Subscribed (#3). Devora polls o/r#7 every 120 s while you run")
+        );
+        assert!(
+            confirmed.ends_with(
+                "end anything you post another way with `<!-- devora-agent:builder -->`."
+            ),
             "{confirmed}"
         );
+        let stored = json!({"PullRequest": {"pull": {"repo": "o/r", "number": 7}, "gh": "~/bin/gh-wrapper", "me": "bot[bot]"}});
         assert_eq!(
-            asked(json!({"subject":"s","pull_request":"o/r#7","gh":"~/bin/gh-wrapper","me":"bot[bot]"})).source,
+            serde_json::from_value::<Source>(stored).unwrap(),
             Source::PullRequest {
-                pull: PullRequest::read("o/r#7").unwrap(),
-                gh: "~/bin/gh-wrapper".into(),
-                me: Some("bot[bot]".into())
+                pull: PullRequest::read("o/r#7").unwrap()
             }
         );
     }
@@ -818,8 +812,6 @@ mod tests {
             subject: "PR #7".into(),
             source: Source::PullRequest {
                 pull: PullRequest::read("o/r#7").unwrap(),
-                gh: "gh".into(),
-                me: None,
             },
             once: false,
             state: State::default(),

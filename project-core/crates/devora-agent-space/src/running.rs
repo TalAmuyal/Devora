@@ -1,7 +1,9 @@
 use crate::compaction::{Compaction, Context, Next, Progress, COMPACTION_FAILED};
+use crate::github::Posted;
+use crate::github_identity::GitHubIdentity;
 use crate::notifications::{Batch, Countdown, Notification};
 use crate::restart_notice::{AppRun, RestartNotice, StoppedTask};
-use crate::sources::{Report, Sources, WallClock};
+use crate::sources::{Clock, GitHubAccess, Report, Sources, WallClock};
 use crate::subscriptions::{self, Asked};
 use crate::Space;
 use devora_agent::protocol::{BackgroundTask, CommandState, KnownMessage, Message, System};
@@ -156,6 +158,16 @@ enum Action {
     /// The agent's own threshold, or none to follow the profile's.
     SetCompactThreshold(Option<u8>),
     SetCommand(String),
+    /// The GitHub identity the agent acts as from now on (`crate::github_identity`; none: as the user).
+    SetGitHubIdentity(Option<GitHubIdentity>),
+    /// What the agent posted through its `gh`, for its polls to leave out.
+    Posted(Posted),
+    /// The token the agent's `gh` runs with for a repository (`owner/name`), or none to act as the user; `stale`
+    /// mints it afresh, after GitHub refused the one before.
+    GitHubToken {
+        repo: String,
+        stale: bool,
+    },
     CompactNow,
     /// The model the agent runs from now on: stored, then told to the CLI between turns.
     SetModel(String),
@@ -271,6 +283,24 @@ impl SpaceHandle {
             .await
             .map(|_| ())
     }
+    /// Stores the GitHub identity the agent acts as, which its polls use from the next one on.
+    pub async fn set_github_identity(
+        &self,
+        identity: Option<GitHubIdentity>,
+    ) -> Result<(), String> {
+        self.call(Action::SetGitHubIdentity(identity))
+            .await
+            .map(|_| ())
+    }
+    /// Records what the agent posted through its `gh`.
+    pub async fn posted(&self, posted: Posted) -> Result<(), String> {
+        self.call(Action::Posted(posted)).await.map(|_| ())
+    }
+    /// The token the agent's `gh` runs with for `repo` (`owner/name`), or none when it acts as the user.
+    pub async fn github_token(&self, repo: String, stale: bool) -> Result<Option<String>, String> {
+        let token = self.call(Action::GitHubToken { repo, stale }).await?;
+        Ok(token.as_str().map(str::to_owned))
+    }
     /// Stores the Claude Code command the agent runs from its next launch on (`Space::set_command`); the running CLI
     /// keeps the one it was launched with.
     pub async fn set_command(&self, command: String) -> Result<(), String> {
@@ -366,12 +396,14 @@ pub(crate) async fn start(
     mut space: Space,
     options: SessionOptions,
     mut compaction: Compaction,
-    quiet: std::time::Duration,
+    context: &crate::LaunchContext,
     log: Arc<Log>,
     globally_paused: GlobalPauseCheck,
     run: &AppRun,
 ) -> Result<RunningSpace, LaunchFailure> {
     let run = run.clone();
+    let quiet = crate::notifications::quiet(&context.environment);
+    let keychain = context.keychain.clone();
     let program = options.program.clone();
     let settings = options.settings.clone();
     let model = options.model.clone();
@@ -467,10 +499,16 @@ pub(crate) async fn start(
     .await
     .map_err(|e| e.to_string())??;
     // The agent's subscriptions run where its CLI does, with what it was launched with.
+    let github = GitHubAccess {
+        identity: Arc::new(std::sync::RwLock::new(space.db.github_identity()?)),
+        posted: Arc::new(std::sync::Mutex::new(space.db.posted(WallClock.now())?)),
+        keychain,
+    };
     let (sources, reports) = Sources::new(
         space.path.clone(),
         options.environment.clone(),
         &space.identity.name,
+        github,
         Arc::new(WallClock),
     );
     let started =
@@ -511,6 +549,7 @@ pub(crate) async fn start(
     };
     let launch_model = model.clone();
     let worker = tokio::spawn(async move {
+        let mut reports = reports;
         let result = pump(
             &mut space,
             &mut session,
@@ -522,10 +561,23 @@ pub(crate) async fn start(
             &launch_model,
             quiet,
             sources,
-            reports,
+            &mut reports,
             &log,
         )
         .await;
+        // What a `submit_pr` opened that the pump never read: once the channel is closed, a late one finds no one
+        // here and stores itself (`submit::orphaned`), and those already sent are handed over the same way.
+        reports.close();
+        while let Ok(report) = reports.try_recv() {
+            if let Report::Submitted {
+                outcome: Ok(opened),
+                ..
+            }
+            | Report::Opened(opened) = report
+            {
+                tokio::spawn(crate::submit::orphaned(space.path.clone(), opened));
+            }
+        }
         if let Err(error) = &result {
             // The failure goes on as `SessionEvent::Failed`, to the space's owner, which shows it in the agent's chat or
             // reports it when there's no tab to: reporting it here too would raise a second banner.
@@ -668,6 +720,9 @@ fn begin(
         | Action::ExpectStop
         | Action::SetCompactThreshold(_)
         | Action::SetCommand(_)
+        | Action::SetGitHubIdentity(_)
+        | Action::Posted(_)
+        | Action::GitHubToken { .. }
         | Action::CompactNow
         | Action::SetModel(_)
         | Action::SetEffort(_)
@@ -738,6 +793,9 @@ fn begin(
             | Action::ExpectStop
             | Action::SetCompactThreshold(_)
             | Action::SetCommand(_)
+            | Action::SetGitHubIdentity(_)
+            | Action::Posted(_)
+            | Action::GitHubToken { .. }
             | Action::CompactNow
             | Action::SetModel(_)
             | Action::SetEffort(_)
@@ -881,7 +939,7 @@ async fn pump(
     launch_model: &str,
     quiet: std::time::Duration,
     mut sources: Sources,
-    mut reports: mpsc::UnboundedReceiver<Report>,
+    reports: &mut mpsc::UnboundedReceiver<Report>,
     log: &Arc<Log>,
 ) -> Result<Option<StopInfo>, String> {
     // A stop's steps are logged, so one that never finishes names the step it's in.
@@ -1096,9 +1154,19 @@ async fn pump(
                 // A call of one of Devora's tools, which this actor answers: they act on the agent's subscriptions.
                 if let SessionEvent::McpRequested { request_id, server_name, message } = &event {
                     if let Some(call) = Call::read(server_name, message) {
-                        let answer = call.answer(called(space, &mut sources, &call, stopping));
-                        let (runtime, request_id) = (session.handle(), request_id.clone());
-                        tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
+                        match (call.tool.as_str(), crate::submit::Submission::read(&call.arguments, &space.path)) {
+                            // It runs apart, and is answered once it has (`Report::Submitted`).
+                            ("submit_pr", Ok(submission)) => sources.submit(request_id.clone(), call, submission),
+                            (tool, refused) => {
+                                let outcome = match (tool, refused) {
+                                    ("submit_pr", Err(refused)) => Err(refused),
+                                    _ => called(space, &mut sources, &call, stopping),
+                                };
+                                let answer = call.answer(outcome);
+                                let (runtime, request_id) = (session.handle(), request_id.clone());
+                                tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
+                            }
+                        }
                     }
                 }
                 if let SessionEvent::Message(Message::Known(KnownMessage::System(System::BackgroundTasksChanged { tasks, .. }))) = &event {
@@ -1254,6 +1322,26 @@ async fn pump(
                     Some(Command { action: Action::SetCommand(command), reply }) => {
                         let _ = reply.send(space.set_command(&command).map(|()| Value::Null));
                     }
+                    Some(Command { action: Action::SetGitHubIdentity(identity), reply }) => {
+                        let outcome = space.db.set_github_identity(identity.as_ref()).map(|()| {
+                            sources.set_github_identity(identity);
+                            Value::Null
+                        });
+                        let _ = reply.send(outcome);
+                    }
+                    Some(Command { action: Action::GitHubToken { repo, stale }, reply }) => {
+                        let token = sources.github_token(repo, stale);
+                        tokio::spawn(async move {
+                            let _ = reply.send(token.await.map(|token| token.map_or(Value::Null, Value::String)));
+                        });
+                    }
+                    Some(Command { action: Action::Posted(posted), reply }) => {
+                        let outcome = space.db.record_posted(&posted).map(|()| {
+                            sources.posted(posted);
+                            Value::Null
+                        });
+                        let _ = reply.send(outcome);
+                    }
                     Some(Command { action: Action::SetModel(model), reply }) => {
                         let outcome = space.set_model(&model).map(|()| {
                             chosen = ChosenModel { set_to: Some(model.clone()), awaiting_reply: true, not_taken: None };
@@ -1355,6 +1443,31 @@ async fn pump(
                     space.db.remove_subscription(id)?;
                     sources.stop(id);
                 }
+                Report::Opened(opened) => {
+                    let (said, subscription) = crate::submit::subscribe_to(&mut space.db, &space.identity.name, &opened);
+                    if let (Some(subscription), false) = (subscription, stopping) {
+                        sources.start(subscription);
+                    }
+                    let line = format!("Your `submit_pr` call ended after you were paused, so its answer is here: {}", said.unwrap_or_else(|error| error));
+                    if let Ok(event) = Notification::new("submit_pr", &line, Some(&opened.url)) {
+                        space.db.queue_notification(&event)?;
+                        countdown.event(tokio::time::Instant::now());
+                    }
+                }
+                Report::Submitted { request_id, call, outcome } => {
+                    let opened = outcome.as_ref().ok().map(|opened| opened.url.clone());
+                    let said = submitted(space, &mut sources, outcome, stopping);
+                    // A pausing CLI may never read the answer, so the agent hears it again when it runs.
+                    if let (Some(url), true) = (opened, stopping) {
+                        let line = format!("Your `submit_pr` call ended as you were pausing: {}", said.clone().unwrap_or_else(|error| error));
+                        if let Ok(event) = Notification::new("submit_pr", &line, Some(&url)) {
+                            space.db.queue_notification(&event)?;
+                        }
+                    }
+                    let answer = call.answer(said);
+                    let runtime = session.handle();
+                    tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
+                }
             },
             _ = tokio::time::sleep_until(countdown.due().unwrap_or_else(tokio::time::Instant::now)), if deliverable => {
                 countdown.sent();
@@ -1372,6 +1485,21 @@ async fn pump(
             }
         }
     }
+}
+
+/// Subscribes the agent to the pull request its `submit_pr` call opened, and says what it did, or why it failed.
+fn submitted(
+    space: &mut Space,
+    sources: &mut Sources,
+    outcome: Result<crate::submit::Submitted, String>,
+    stopping: bool,
+) -> Result<String, String> {
+    let (said, subscription) =
+        crate::submit::subscribe_to(&mut space.db, &space.identity.name, &outcome?);
+    if let (Some(subscription), false) = (subscription, stopping) {
+        sources.start(subscription);
+    }
+    said
 }
 
 /// Does what a call of one of Devora's tools asks (`crate::subscriptions`), and returns what the agent is told, or why
