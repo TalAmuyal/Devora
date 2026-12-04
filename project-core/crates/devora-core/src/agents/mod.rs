@@ -13,6 +13,7 @@ pub use devora_agent::models::{same_model, ModelRow, ModelSections};
 use devora_agent::session::SessionEvent;
 pub use devora_agent::session::{PermissionAnswer, Plugin};
 pub use devora_agent_space::github_identity::{GitHubIdentity, Secret, PASTED_SERVICE};
+use devora_agent_space::inbox::{Inbox, InboxSummary};
 use devora_agent_space::{
     ActiveModel, ChosenEffort, ChosenModel, RunningSpace, SpaceEvent, SpaceHandle,
 };
@@ -29,6 +30,7 @@ use devora_state::{
 };
 pub use models::{ModelOptions, MODEL_LOOKUP_GRACE};
 pub use operations::{Creation, CreationEvent};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -77,7 +79,8 @@ struct Owner {
     github_key: Option<String>,
 }
 
-/// What is written to an agent's space from outside it, whatever the agent is doing.
+/// What is written to an agent's space from outside it, whatever the agent is doing, or read from it as its holder
+/// has it.
 #[derive(Clone, Debug)]
 pub enum ForAgent {
     /// An event for it (`devora_agent_space`'s notifications).
@@ -86,24 +89,58 @@ pub enum ForAgent {
     Posted(devora_agent_space::github::Posted),
     /// The GitHub identity the user set for it; none: it acts as the user.
     GitHubIdentity(Option<GitHubIdentity>),
+    /// The user's view of its subscriptions and queue (`devora_agent_space::inbox`), answered as JSON.
+    ReadInbox,
+    /// The user removed its subscription `id`, saying `message` to it if anything.
+    RemoveSubscription { id: i64, message: Option<String> },
 }
 
 impl ForAgent {
-    /// Writes it to `space`, which the caller holds and no actor runs.
-    fn write(&self, space: &mut Space) -> Result<(), String> {
+    /// Writes it to `space`, which the caller holds and no actor runs, answering what it reads. What changes or reads
+    /// the agent's inbox also returns its summary, which the caller publishes, since no actor will.
+    fn write(&self, space: &mut Space) -> Result<(Value, Option<InboxSummary>), String> {
+        let changed_inbox = |space: &mut Space| -> Result<_, String> {
+            Ok((Value::Null, Some(space.inbox()?.summary())))
+        };
         match self {
-            ForAgent::Event(event) => space.notify(event),
-            ForAgent::Posted(posted) => space.posted(posted),
-            ForAgent::GitHubIdentity(identity) => space.set_github_identity(identity.as_ref()),
+            ForAgent::Event(event) => {
+                space.notify(event)?;
+                changed_inbox(space)
+            }
+            ForAgent::Posted(posted) => space.posted(posted).map(|()| (Value::Null, None)),
+            ForAgent::GitHubIdentity(identity) => space
+                .set_github_identity(identity.as_ref())
+                .map(|()| (Value::Null, None)),
+            // The summary comes from the inbox it read, which isn't read again.
+            ForAgent::ReadInbox => {
+                let inbox = space.inbox()?;
+                let summary = inbox.summary();
+                let value = serde_json::to_value(inbox).map_err(|e| e.to_string())?;
+                Ok((value, Some(summary)))
+            }
+            ForAgent::RemoveSubscription { id, message } => {
+                space.remove_subscription(*id, message.as_deref())?;
+                changed_inbox(space)
+            }
         }
     }
 
-    /// Hands it to the running agent's actor.
-    async fn hand(self, handle: &SpaceHandle) -> Result<(), String> {
+    /// Hands it to the running agent's actor, which publishes its inbox's changes itself.
+    async fn hand(self, handle: &SpaceHandle) -> Result<Value, String> {
         match self {
-            ForAgent::Event(event) => handle.notify(event).await,
-            ForAgent::Posted(posted) => handle.posted(posted).await,
-            ForAgent::GitHubIdentity(identity) => handle.set_github_identity(identity).await,
+            ForAgent::Event(event) => handle.notify(event).await.map(|()| Value::Null),
+            ForAgent::Posted(posted) => handle.posted(posted).await.map(|()| Value::Null),
+            ForAgent::GitHubIdentity(identity) => handle
+                .set_github_identity(identity)
+                .await
+                .map(|()| Value::Null),
+            ForAgent::ReadInbox => {
+                serde_json::to_value(handle.inbox().await?).map_err(|e| e.to_string())
+            }
+            ForAgent::RemoveSubscription { id, message } => handle
+                .remove_subscription(id, message)
+                .await
+                .map(|()| Value::Null),
         }
     }
 }
@@ -119,7 +156,7 @@ fn same_key(known: &str, asked: &str) -> bool {
 }
 
 /// What is written to an agent's space, and where its sender hears that it is stored.
-type Notified = (ForAgent, oneshot::Sender<Result<(), String>>);
+type Notified = (ForAgent, oneshot::Sender<Result<Value, String>>);
 
 /// How long `Agents::notify` keeps trying to hand over an event whose agent's space is held by a task that isn't
 /// taking it yet (a launch in between opening the space and serving its inbox).
@@ -857,6 +894,27 @@ impl Agents {
         self.deliver(profile, name, ForAgent::Event(event)).await
     }
 
+    /// The subscriptions of the agent `name` of `profile` and the notifications waiting for it, as the user sees them,
+    /// through whoever holds its space (`deliver`): its actor while it runs, else its space, opened for the read, which
+    /// also publishes its summary (`ChatEvent::Inbox`), so the first read of an agent after a launch fills it in.
+    pub async fn inbox(&self, profile: &Path, name: &str) -> Result<Inbox, String> {
+        let read = self.answer(profile, name, ForAgent::ReadInbox).await?;
+        serde_json::from_value(read).map_err(|e| e.to_string())
+    }
+
+    /// Removes the subscription `id` of the agent `name` of `profile` for the user, through whoever holds its space: the
+    /// agent is told in its queue, with `message` if the user gave one (untrusted text, as any notification's line).
+    pub async fn remove_subscription(
+        &self,
+        profile: &Path,
+        name: &str,
+        id: i64,
+        message: Option<String>,
+    ) -> Result<(), String> {
+        self.deliver(profile, name, ForAgent::RemoveSubscription { id, message })
+            .await
+    }
+
     /// The GitHub identity of the agent `name` of `profile`; none when it acts as the user.
     pub async fn github_identity(
         &self,
@@ -984,6 +1042,11 @@ impl Agents {
     /// this looks for its inbox again, and an inbox whose task ended before answering means the space is free again.
     /// An agent that doesn't exist is an error, and nothing is created.
     pub async fn deliver(&self, profile: &Path, name: &str, what: ForAgent) -> Result<(), String> {
+        self.answer(profile, name, what).await.map(|_| ())
+    }
+
+    /// As `deliver`, answering what it reads.
+    async fn answer(&self, profile: &Path, name: &str, what: ForAgent) -> Result<Value, String> {
         let event = what;
         let key = Key::new(profile, name)?;
         let started = std::time::Instant::now();
@@ -1015,7 +1078,13 @@ impl Agents {
                         })
                         .await;
                 }
-                outcome => return outcome,
+                Ok((value, summary)) => {
+                    if let Some(summary) = summary {
+                        events::inbox(&self.state, &key.profile, &key.name, summary);
+                    }
+                    return Ok(value);
+                }
+                Err(error) => return Err(error),
             }
         }
     }
@@ -1565,7 +1634,13 @@ async fn run_session(
             _ = changes.next_batch(32) => {},
             // Held before its launch: stored for the batch its launch delivers.
             Some((event, stored)) = notified.recv() => {
-                let _ = stored.send(event.write(&mut space));
+                let written = event.write(&mut space).map(|(value, summary)| {
+                    if let Some(summary) = summary {
+                        events::inbox(state, &key.profile, &key.name, summary);
+                    }
+                    value
+                });
+                let _ = stored.send(written);
             },
         }
     }
@@ -1836,6 +1911,10 @@ fn note_forced_stop(inner: &Mutex<Inner>, key: &Key, stop: &devora_agent::sessio
 }
 
 fn publish(inner: &Mutex<Inner>, state: &Store, key: &Key, run_id: u64, event: SpaceEvent) {
+    if let SpaceEvent::Inbox(summary) = event {
+        events::inbox(state, &key.profile, &key.name, summary);
+        return;
+    }
     let mut inner = lock(inner);
     if matches!(event, SpaceEvent::Session(SessionEvent::Exited { .. })) {
         inner.generation += 1;

@@ -614,6 +614,74 @@ impl Db {
             .map_err(storage)
     }
 
+    /// Queues `event` from the subscription `id`, only while the agent still has it: what a removed subscription's task
+    /// sent before it was stopped is dropped. Ids aren't reused, so a removed one never comes back. False when dropped.
+    pub fn queue_notification_from(
+        &mut self,
+        id: i64,
+        event: &Notification,
+    ) -> Result<bool, String> {
+        self.conn
+            .execute(
+                "INSERT INTO notifications(subject,line,pointer,arrived_at) \
+                 SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM subscriptions WHERE id=?5)",
+                params![
+                    event.subject(),
+                    event.line(),
+                    event.pointer(),
+                    now_ms()?,
+                    id
+                ],
+            )
+            .map(|queued| queued > 0)
+            .map_err(storage)
+    }
+
+    /// Ends a subscription the user removed and queues what the agent is told of it, together; false when the agent
+    /// has none by that number, and then nothing is queued.
+    pub fn remove_subscription_telling(
+        &mut self,
+        id: i64,
+        notice: &Notification,
+    ) -> Result<bool, String> {
+        let tx = self.conn.transaction().map_err(storage)?;
+        if tx
+            .execute("DELETE FROM subscriptions WHERE id=?1", [id])
+            .map_err(storage)?
+            == 0
+        {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO notifications(subject,line,pointer,arrived_at) VALUES(?1,?2,?3,?4)",
+            params![notice.subject(), notice.line(), notice.pointer(), now_ms()?],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)?;
+        Ok(true)
+    }
+
+    /// The events waiting for a batch as the user sees them, oldest first.
+    pub fn inbox_queued(&self) -> Result<Vec<crate::inbox::InboxQueued>, String> {
+        let mut query = self
+            .conn
+            .prepare(
+                "SELECT id,subject,line,arrived_at FROM notifications WHERE batch IS NULL ORDER BY id",
+            )
+            .map_err(storage)?;
+        let rows = query
+            .query_map([], |row| {
+                Ok(crate::inbox::InboxQueued {
+                    id: row.get(0)?,
+                    subject: row.get(1)?,
+                    line: row.get(2)?,
+                    arrived_at: row.get::<_, i64>(3)? as u64,
+                })
+            })
+            .map_err(storage)?;
+        rows.map(|row| row.map_err(storage)).collect()
+    }
+
     /// Records how a subscription's runs go.
     pub fn set_subscription_state(&mut self, id: i64, state: &State) -> Result<(), String> {
         self.conn
@@ -1275,6 +1343,34 @@ mod tests {
         let seeded = db.fold(&id).unwrap();
         assert_eq!(seeded.items().len(), 1);
         assert_eq!(seeded.items()[0].sequence, 5);
+    }
+
+    // What a subscription's task sent just before the user removed it can still be on its way to the actor.
+    #[test]
+    fn a_removed_subscriptions_late_events_are_dropped_and_its_removal_tells_the_agent_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = created(&dir.path().join("space.db"));
+        let asked = crate::subscriptions::Asked::read(
+            &serde_json::json!({"subject":"Nightly build","command":"./check.sh"}),
+            0,
+        )
+        .unwrap();
+        let id = db.add_subscription(&asked).unwrap().id;
+        let event = Notification::new("Nightly build", "tick", None).unwrap();
+        assert!(db.queue_notification_from(id, &event).unwrap());
+        let notice = Notification::new("Nightly build", "removed", None).unwrap();
+        assert!(db.remove_subscription_telling(id, &notice).unwrap());
+        assert!(!db.queue_notification_from(id, &event).unwrap());
+        assert!(!db.remove_subscription_telling(id, &notice).unwrap());
+        let lines: Vec<_> = db
+            .inbox_queued()
+            .unwrap()
+            .into_iter()
+            .map(|queued| queued.line)
+            .collect();
+        assert_eq!(lines, ["tick", "removed"]);
+        // Ids aren't reused: the next subscription's isn't the removed one's.
+        assert_ne!(db.add_subscription(&asked).unwrap().id, id);
     }
 }
 

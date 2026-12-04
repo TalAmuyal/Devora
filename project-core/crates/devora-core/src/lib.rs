@@ -23,5 +23,6 @@ pub mod agents;
 
 /// How values are shown to the user.
 pub mod format;
+pub mod inbox;
 
 pub mod repo_updater;

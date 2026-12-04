@@ -49,6 +49,7 @@ mod claude_settings;
 mod creation;
 mod format;
 mod health;
+mod inbox;
 mod log;
 mod model_entries;
 mod profiles;

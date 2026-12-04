@@ -3,7 +3,8 @@
 use crate::feed::{feed, Feed, Subscription};
 use crate::persist::Db;
 use crate::{
-    AppState, Chat, ChatCommand, ChatEvent, Command, Event, RunningAgents, State, StateError,
+    AgentInbox, AppState, Chat, ChatCommand, ChatEvent, Command, Event, RunningAgents, State,
+    StateError,
 };
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -23,6 +24,7 @@ struct Inner {
     db: Option<Db>,
     chats: Vec<Chat>,
     running_agents: RunningAgents,
+    inboxes: Vec<AgentInbox>,
     chat_subscribers: Vec<Feed<ChatEvent>>,
 }
 
@@ -81,8 +83,13 @@ impl Store {
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
-        let events =
-            crate::chat::apply(&mut inner.chats, &mut inner.running_agents, command, now_ms)?;
+        let events = crate::chat::apply(
+            &mut inner.chats,
+            &mut inner.running_agents,
+            &mut inner.inboxes,
+            command,
+            now_ms,
+        )?;
         inner.chat_subscribers.retain(|feed| feed.push(&events));
         Ok(())
     }
@@ -111,6 +118,7 @@ impl Store {
         feed.push(&[ChatEvent::Snapshot {
             chats: inner.chats.clone(),
             running: inner.running_agents.clone(),
+            inboxes: inner.inboxes.clone(),
         }]);
         inner.chat_subscribers.push(feed);
         subscription
@@ -444,7 +452,8 @@ mod chat_tests {
             events.try_next_batch(1),
             vec![crate::ChatEvent::Snapshot {
                 chats: snapshot,
-                running: Default::default()
+                running: Default::default(),
+                inboxes: vec![],
             }]
         );
     }
@@ -602,5 +611,39 @@ mod global_pause_tests {
             reopened.subscribe_global_pause().try_next_batch(1),
             vec![true]
         );
+    }
+
+    // The widget and the Agent Hub read one fact from one place, which a relaunch starts without.
+    #[test]
+    fn an_agents_inbox_summary_is_published_when_it_changes_and_kept_for_the_next_snapshot() {
+        let store = Store::new();
+        let events = store.subscribe_chats();
+        let inbox = |queued| crate::AgentInbox {
+            profile_path: "/profile".into(),
+            name: "vitus".into(),
+            summary: crate::InboxSummary {
+                subscriptions: 2,
+                queued,
+                attention: 0,
+            },
+        };
+        for queued in [1, 1, 2] {
+            store
+                .dispatch_chat(ChatCommand::Inbox {
+                    inbox: inbox(queued),
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            events.try_next_batch(10)[1..],
+            [
+                ChatEvent::Inbox { inbox: inbox(1) },
+                ChatEvent::Inbox { inbox: inbox(2) }
+            ]
+        );
+        assert!(matches!(
+            &store.subscribe_chats().try_next_batch(1)[0],
+            ChatEvent::Snapshot { inboxes, .. } if *inboxes == [inbox(2)]
+        ));
     }
 }

@@ -13,6 +13,7 @@
 
 use crate::github::{self, Answer, Failed, Fetch, Own, Polled, Posted, PullRequest};
 use crate::github_identity::{self, GitHubIdentity};
+use crate::inbox::Marks;
 use crate::notifications::Notification;
 use crate::submit::{Submission, Submitted};
 use crate::subscriptions::{Run, Source, State, Subscription, Then, BUDGET, BUDGET_WINDOW};
@@ -42,6 +43,9 @@ impl Clock for WallClock {
     }
 }
 
+/// The longest `Sources::stop_and_wait` waits for a task it aborted.
+const STOP_WAIT: Duration = Duration::from_secs(2);
+
 /// How long a task sleeps at most before it looks at the clock again.
 const LOOK: Duration = Duration::from_secs(30);
 
@@ -51,8 +55,8 @@ const LINE_LIMIT: u64 = 64 * 1024;
 /// What a subscription's task tells the actor.
 #[derive(Debug)]
 pub(crate) enum Report {
-    /// Something to tell the agent.
-    Event(Notification),
+    /// Something to tell the agent, from the subscription `id`; dropped if it was removed meanwhile.
+    Event(i64, Notification),
     /// How the subscription's runs go now.
     State(i64, State),
     /// The subscription is over, and leaves the table.
@@ -80,6 +84,8 @@ pub(crate) struct Sources {
     clock: Arc<dyn Clock>,
     reports: mpsc::UnboundedSender<Report>,
     running: HashMap<i64, JoinHandle<()>>,
+    /// Where each failing subscription's failures began to count (`crate::inbox`).
+    marks: Marks,
 }
 
 /// How the agent's pull request subscriptions reach GitHub: the real `gh` (past the agent's shim, looked up at each
@@ -208,6 +214,7 @@ impl Sources {
             clock,
             reports,
             running: HashMap::new(),
+            marks: Marks::default(),
         };
         (sources, received)
     }
@@ -232,6 +239,7 @@ impl Sources {
             clock: self.clock.clone(),
             reports: self.reports.clone(),
             queued: VecDeque::new(),
+            marks: self.marks.clone(),
         };
         if let Some(replaced) = self.running.insert(id, tokio::spawn(task.run())) {
             replaced.abort();
@@ -242,6 +250,24 @@ impl Sources {
         if let Some(task) = self.running.remove(&id) {
             task.abort();
         }
+    }
+
+    /// Stops the subscription `id` and waits until its task has ended, so it reports nothing more: what it started is
+    /// killed with it (its process group, `gh` dropped with its request), and an aborted task ends at its next await
+    /// point, so the wait is short; `STOP_WAIT` bounds it all the same. False when that ran out, which leaves the
+    /// task's late reports to the actor, which drops those of a subscription it no longer has.
+    pub async fn stop_and_wait(&mut self, id: i64) -> bool {
+        self.marks.lock().unwrap().remove(&id);
+        let Some(task) = self.running.remove(&id) else {
+            return true;
+        };
+        task.abort();
+        tokio::time::timeout(STOP_WAIT, task).await.is_ok()
+    }
+
+    /// Where each failing subscription's failures began to count, as now.
+    pub fn marks(&self) -> HashMap<i64, u64> {
+        self.marks.lock().unwrap().clone()
     }
 
     pub fn stop_all(&mut self) {
@@ -321,6 +347,7 @@ struct Task {
     reports: mpsc::UnboundedSender<Report>,
     /// When each of the last hour's events was queued.
     queued: VecDeque<u64>,
+    marks: Marks,
 }
 
 impl Task {
@@ -357,10 +384,11 @@ impl Task {
     /// Stops the subscription for queuing more than its budget, saying so.
     fn over_budget(&mut self) {
         let reason = format!("it queued more than {BUDGET} notifications in an hour");
-        let _ = self.reports.send(Report::Event(self.notification(&format!(
+        let _ = self.reports.send(Report::Event(self.subscription.id, self.notification(&format!(
             "Devora stopped this subscription: {reason}. Subscribe again to something that says less."
         ))));
         self.subscription.state.stopped = Some(reason);
+        self.marks.lock().unwrap().remove(&self.subscription.id);
         let _ = self.reports.send(Report::State(
             self.subscription.id,
             self.subscription.state.clone(),
@@ -371,7 +399,15 @@ impl Task {
     async fn settle(&mut self, run: Run) -> bool {
         let id = self.subscription.id;
         let now = self.clock.now();
+        let succeeded = run.succeeded;
         let mut next = self.subscription.after_run(now, run);
+        crate::inbox::mark(
+            &self.marks,
+            &self.subscription,
+            succeeded,
+            crate::inbox::system_state(),
+            crate::inbox::attended_now(),
+        );
         if let (Source::PullRequest { .. }, Then::RunAt(at), Some(ms)) =
             (&self.subscription.source, &mut next.then, self.test_poll_ms)
         {
@@ -420,7 +456,9 @@ impl Task {
                         &event.line,
                         Some(&event.pointer),
                     ) {
-                        let _ = self.reports.send(Report::Event(event));
+                        let _ = self
+                            .reports
+                            .send(Report::Event(self.subscription.id, event));
                     }
                 }
                 self.subscription.state.github = Some(Box::new(cursor));
@@ -506,7 +544,9 @@ impl Task {
     /// Queues an event; a line with nothing to say is none.
     fn event(&mut self, line: &str) {
         if let Ok(event) = Notification::new(&self.subscription.subject, line, None) {
-            let _ = self.reports.send(Report::Event(event));
+            let _ = self
+                .reports
+                .send(Report::Event(self.subscription.id, event));
         }
     }
 
@@ -817,7 +857,7 @@ mod tests {
 
     fn line(report: Report) -> String {
         match report {
-            Report::Event(event) => event.line().to_owned(),
+            Report::Event(_, event) => event.line().to_owned(),
             other => panic!("not an event: {other:?}"),
         }
     }
@@ -914,7 +954,7 @@ mod tests {
         let mut seen = vec![];
         loop {
             match next(&mut reports).await {
-                Report::Event(event) => seen.push(event.line().to_owned()),
+                Report::Event(_, event) => seen.push(event.line().to_owned()),
                 Report::Ended(1) => break,
                 Report::State(..) => {}
                 other => panic!("{other:?}"),

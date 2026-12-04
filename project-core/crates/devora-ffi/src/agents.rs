@@ -583,6 +583,7 @@ pub enum ChatEvent {
     Snapshot {
         chats: Vec<Chat>,
         running: RunningAgents,
+        inboxes: Vec<devora_core::state::AgentInbox>,
     },
     Started {
         chat: Chat,
@@ -597,6 +598,9 @@ pub enum ChatEvent {
     },
     Running {
         running: RunningAgents,
+    },
+    Inbox {
+        inbox: devora_core::state::AgentInbox,
     },
 }
 #[uniffi::remote(Enum)]

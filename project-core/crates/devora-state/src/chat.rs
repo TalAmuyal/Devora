@@ -274,6 +274,23 @@ pub struct RunningAgents {
     pub running: Vec<RunningAgent>,
 }
 
+/// What an agent's subscriptions and queue come to, as its space last said (`devora-agent-space`'s `inbox`): how
+/// many subscriptions it has, how many notifications wait for it, and how many subscriptions need the user.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InboxSummary {
+    pub subscriptions: u32,
+    pub queued: u32,
+    pub attention: u32,
+}
+
+/// One agent's `InboxSummary`, by its profile and name, since a paused or closed agent has no tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentInbox {
+    pub profile_path: String,
+    pub name: String,
+    pub summary: InboxSummary,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatUpdate {
     Pause {
@@ -355,6 +372,10 @@ pub enum ChatCommand {
     Running {
         running: RunningAgents,
     },
+    /// Published by the agent registry whenever an agent's subscriptions or queue change, and at each read of them.
+    Inbox {
+        inbox: AgentInbox,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -366,6 +387,8 @@ pub enum ChatEvent {
     Snapshot {
         chats: Vec<Chat>,
         running: RunningAgents,
+        /// The latest summary of each agent the registry has said one of, in memory only.
+        inboxes: Vec<AgentInbox>,
     },
     Started {
         chat: Chat,
@@ -381,6 +404,9 @@ pub enum ChatEvent {
     Running {
         running: RunningAgents,
     },
+    Inbox {
+        inbox: AgentInbox,
+    },
 }
 
 /// Applies `command` at `now_ms` (the core's clock, for a step's start), returning the events it publishes: an update
@@ -388,6 +414,7 @@ pub enum ChatEvent {
 pub(crate) fn apply(
     chats: &mut Vec<Chat>,
     running: &mut RunningAgents,
+    inboxes: &mut Vec<AgentInbox>,
     command: ChatCommand,
     now_ms: u64,
 ) -> Result<Vec<ChatEvent>, StateError> {
@@ -395,6 +422,17 @@ pub(crate) fn apply(
         ChatCommand::Running { running: next } => {
             *running = next.clone();
             Ok(vec![ChatEvent::Running { running: next }])
+        }
+        ChatCommand::Inbox { inbox } => {
+            match inboxes
+                .iter_mut()
+                .find(|kept| kept.profile_path == inbox.profile_path && kept.name == inbox.name)
+            {
+                Some(kept) if kept.summary == inbox.summary => return Ok(vec![]),
+                Some(kept) => kept.summary = inbox.summary,
+                None => inboxes.push(inbox.clone()),
+            }
+            Ok(vec![ChatEvent::Inbox { inbox }])
         }
         ChatCommand::Start { tab, generation } => {
             let chat = Chat {
@@ -561,6 +599,7 @@ mod tests {
     struct Fixture {
         chats: Vec<Chat>,
         running: RunningAgents,
+        inboxes: Vec<AgentInbox>,
     }
 
     impl Fixture {
@@ -568,6 +607,7 @@ mod tests {
             let mut fixture = Self {
                 chats: vec![],
                 running: RunningAgents::default(),
+                inboxes: vec![],
             };
             fixture.send(
                 ChatCommand::Start {
@@ -580,7 +620,14 @@ mod tests {
         }
 
         fn send(&mut self, command: ChatCommand, now_ms: u64) -> Vec<ChatEvent> {
-            apply(&mut self.chats, &mut self.running, command, now_ms).unwrap()
+            apply(
+                &mut self.chats,
+                &mut self.running,
+                &mut self.inboxes,
+                command,
+                now_ms,
+            )
+            .unwrap()
         }
 
         /// Applies `update` at `now_ms`, returning the step it published, if it changed it.

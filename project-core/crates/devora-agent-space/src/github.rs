@@ -64,6 +64,26 @@ pub struct Posted {
 /// How long a record of what the agent posted is kept: past a few polls, it has done its work.
 pub const POSTED_KEPT: u64 = 24 * 60 * 60 * 1000;
 
+/// Whether a poll's failure says `gh` couldn't reach GitHub at all (no network, a name that doesn't resolve, a
+/// connection refused or timed out), which the user's view counts as offline (`crate::inbox`). It's the one place a
+/// failure's text decides anything, so it knows only `gh`'s own words for these (`gh` 2.x, from Go's `net/http`), and
+/// anything else is a real failure: GitHub answering at all, with any status, is reached.
+pub fn is_unreachable(failure: &str) -> bool {
+    const SAID: [&str; 8] = [
+        // gh's own, for a host it can't connect to (the last line of two: "error connecting to <host>").
+        "check your internet connection",
+        "error connecting to",
+        "no such host",
+        "connection refused",
+        "i/o timeout",
+        "network is unreachable",
+        "dial tcp",
+        // Ours, for a request that took longer than `REQUEST_LIMIT` (`sources.rs`).
+        "api` took more than a minute",
+    ];
+    SAID.iter().any(|said| failure.contains(said))
+}
+
 /// `text` as GitHub stores a comment's body, for comparing: its line endings `\n`, and no whitespace at the end of
 /// a line or of the text.
 pub fn normalized(text: &str) -> String {
@@ -1513,5 +1533,30 @@ mod tests {
         let old: Cursor =
             serde_json::from_value(json!({"me": "named-once", "primed": true})).unwrap();
         assert_eq!((old.user, old.acting_as), (None, None));
+    }
+
+    // gh 2.102's words, captured with no route to the host, a refused port and an unanswered address, as the poll keeps
+    // them (the last line `gh` wrote, after `sources.rs`'s prefix).
+    #[test]
+    fn only_ghs_words_for_github_out_of_reach_are_unreachable() {
+        for said in [
+            "`gh api` failed: check your internet connection or https://githubstatus.com",
+            "`gh api` failed: Get \"https://api.github.com/x\": dial tcp 127.0.0.1:9: connect: connection refused",
+            "`gh api` failed: Get \"https://api.github.com/x\": dial tcp 10.255.255.1:443: i/o timeout",
+            "`gh api` failed: Get \"https://api.github.com/x\": dial tcp: lookup api.github.com: no such host",
+            "`/opt/homebrew/bin/gh api` took more than a minute",
+        ] {
+            assert!(is_unreachable(said), "{said}");
+        }
+        for said in [
+            "`gh api` failed: HTTP 401: Bad credentials (https://api.github.com/x)",
+            "`gh api` failed: HTTP 404: Not Found",
+            "`gh api` failed: HTTP 502: Bad Gateway",
+            "GitHub's rate limit is spent until 2026-12-04T12:00:00Z",
+            "`gh api` failed",
+            "",
+        ] {
+            assert!(!is_unreachable(said), "{said}");
+        }
     }
 }
