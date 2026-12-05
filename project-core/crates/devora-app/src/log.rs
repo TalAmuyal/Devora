@@ -114,6 +114,12 @@ fn timestamp(format: &CStr) -> Option<String> {
     format_local_time(now, format)
 }
 
+/// A Unix time (in milliseconds) as the local clock showed it, to the minute ("2026-12-05 12:41"), with its offset from
+/// UTC ("+0100"), for text an agent reads.
+pub fn local_minute(unix_ms: i64) -> Option<String> {
+    format_local_time((unix_ms / 1000) as libc::time_t, c"%Y-%m-%d %H:%M %z")
+}
+
 fn format_local_time(time: libc::time_t, format: &CStr) -> Option<String> {
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: both pointers are valid and localtime_r initializes local on success.

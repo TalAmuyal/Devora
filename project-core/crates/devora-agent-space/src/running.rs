@@ -429,6 +429,7 @@ pub(crate) async fn start(
     let quiet = crate::notifications::quiet(&context.environment);
     let warn_after = crate::inbox::warn_after(&context.environment);
     let keychain = context.keychain.clone();
+    let user_messages = context.user_messages.clone();
     let program = options.program.clone();
     let settings = options.settings.clone();
     let model = options.model.clone();
@@ -589,6 +590,7 @@ pub(crate) async fn start(
             sources,
             &mut reports,
             &log,
+            user_messages.as_ref(),
         )
         .await;
         // What a `submit_pr` opened that the pump never read: once the channel is closed, a late one finds no one
@@ -972,6 +974,7 @@ async fn pump(
     mut sources: Sources,
     reports: &mut mpsc::UnboundedReceiver<Report>,
     log: &Arc<Log>,
+    user_messages: &dyn crate::user_messages::UserMessages,
 ) -> Result<Option<StopInfo>, String> {
     // A stop's steps are logged, so one that never finishes names the step it's in.
     let stop_log = StopLog {
@@ -1235,7 +1238,7 @@ async fn pump(
                                     ("submit_pr", Err(refused)) => Err(refused),
                                     _ => {
                                         inbox_changed = true;
-                                        called(space, &mut sources, &call, stopping)
+                                        called(space, &mut sources, &call, stopping, user_messages)
                                     }
                                 };
                                 let answer = call.answer(outcome);
@@ -1602,15 +1605,36 @@ fn submitted(
     said
 }
 
-/// Does what a call of one of Devora's tools asks (`crate::subscriptions`), and returns what the agent is told, or why
-/// it was refused. A subscription made while the agent is `stopping` is stored, and starts with its next launch.
+/// Does what a call of one of Devora's tools asks (`crate::subscriptions`, `crate::user_messages`), and returns what
+/// the agent is told, or why it was refused. A subscription made while the agent is `stopping` is stored, and starts
+/// with its next launch.
 fn called(
     space: &mut Space,
     sources: &mut Sources,
     call: &Call,
     stopping: bool,
+    user_messages: &dyn crate::user_messages::UserMessages,
 ) -> Result<String, String> {
+    use crate::user_messages as messages;
+    fn agent(space: &Space) -> messages::Agent<'_> {
+        messages::Agent {
+            profile: &space.profile,
+            name: &space.identity.name,
+        }
+    }
     match call.tool.as_str() {
+        "message_user" => {
+            let outgoing = messages::outgoing(&call.arguments)?;
+            let thread = user_messages.post(&agent(space), outgoing.clone())?;
+            Ok(messages::sent(thread, &outgoing))
+        }
+        "read_message" => {
+            let thread = messages::thread_of(&call.arguments)?;
+            Ok(messages::conversation(
+                thread,
+                &user_messages.read(&agent(space), thread)?,
+            ))
+        }
         "subscribe" => {
             let asked = Asked::read(&call.arguments, sources.now())?;
             if space.db.subscriptions()?.len() >= subscriptions::LIMIT {

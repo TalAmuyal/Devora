@@ -251,12 +251,14 @@ impl AgentLaunch {
         self,
         global_config: PathBuf,
         keychain: Arc<dyn devora_core::credentials::Keychain>,
+        user_messages: Arc<dyn devora_core::agents::UserMessages>,
     ) -> Result<LaunchContext, CoreError> {
         let settings = serde_json::from_str(&self.settings_json)
             .map_err(|e| format!("invalid agent settings: {e}"))?;
         Ok(LaunchContext {
             global_config,
             keychain,
+            user_messages,
             settings,
             plugins: self
                 .plugins
@@ -754,7 +756,11 @@ impl DevoraCore {
             .open(
                 Path::new(&profile_path),
                 &name,
-                launch.context(self.config_path.clone(), self.keychain.clone())?,
+                launch.context(
+                    self.config_path.clone(),
+                    self.keychain.clone(),
+                    self.agent_messages(),
+                )?,
             )
             .await?)
     }
@@ -845,7 +851,11 @@ impl DevoraCore {
         repo: Option<String>,
         launch: AgentLaunch,
     ) -> Result<String, CoreError> {
-        let context = launch.context(self.config_path.clone(), self.keychain.clone())?;
+        let context = launch.context(
+            self.config_path.clone(),
+            self.keychain.clone(),
+            self.agent_messages(),
+        )?;
         Ok(self
             .agents
             .check_github_identity(identity.into(), repo, context)
@@ -886,7 +896,11 @@ impl DevoraCore {
         profile_path: String,
         launch: AgentLaunch,
     ) -> Result<AgentModelList, CoreError> {
-        let context = launch.context(self.config_path.clone(), self.keychain.clone())?;
+        let context = launch.context(
+            self.config_path.clone(),
+            self.keychain.clone(),
+            self.agent_messages(),
+        )?;
         let list = self
             .agents
             .model_options(Path::new(&profile_path), context)
@@ -1033,7 +1047,11 @@ impl DevoraCore {
     /// Call after supplying the host launch context on relaunch, before rendering
     /// restored agent tabs. Each failed launch is projected on its existing tab.
     pub async fn restore_agent_spaces(&self, launch: AgentLaunch) -> Result<(), CoreError> {
-        let context = launch.context(self.config_path.clone(), self.keychain.clone())?;
+        let context = launch.context(
+            self.config_path.clone(),
+            self.keychain.clone(),
+            self.agent_messages(),
+        )?;
         self.agents.restore(context).await?;
         Ok(())
     }
