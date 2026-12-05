@@ -3,13 +3,12 @@
 //! The core owns the creation's whole course in the app state: it opens the tab as [`SessionKind::CreatingWorkspace`], and when the work ends records the workspace (`WorkspaceCreated`), the failure (`WorkspaceCreationFailed`), or closes the tab after a cancel.
 //! The UI only shows the progress and asks for a cancel.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use devora_core::state::{self as feeds, Command, Event, SessionKind, StateError, Subscription};
 use devora_core::workspace::{self, CreatedWorkspace, RepoInfo};
-use devora_core::workspace_creation::{
-    self as creation, CreationEvent, CreationHandle, EventSink, Outcome, WorkspaceCreationManager,
-};
+use devora_core::workspace_creation::{self as creation, CreationEvent, CreationHandle, EventSink};
+use devora_core::workspace_operation::{Ending, Operations, QUIT_BOUND};
 
 use crate::{CoreError, DevoraCore};
 
@@ -59,12 +58,8 @@ subscription! {
     ;
 }
 
-/// The creations in flight, by id, for cancelling.
-pub(crate) type Creations = Mutex<WorkspaceCreationManager>;
-
-fn lock(creations: &Creations) -> MutexGuard<'_, WorkspaceCreationManager> {
-    creations.lock().unwrap_or_else(PoisonError::into_inner)
-}
+/// The creations and repo operations in flight, by id, for cancelling.
+pub(crate) type Creations = Arc<Operations>;
 
 #[uniffi::export]
 impl DevoraCore {
@@ -96,9 +91,9 @@ impl DevoraCore {
                 _ => None,
             })
             .ok_or_else(|| "opening the task's tab opened no tab".to_string())?;
-        let (id, events) = self.start_creation(move |core, handle, sink| {
+        let started = self.start_creation(move |core, handle, sink| {
             let mut warnings = Vec::new();
-            let result = creation::create_with_claim(
+            let ending = creation::create_with_claim(
                 handle,
                 &profile_path,
                 &repo_paths,
@@ -113,8 +108,16 @@ impl DevoraCore {
                         .map_err(|e| e.to_string())
                 },
             );
-            core.finish_creation(tab, result, &warnings)
+            core.finish_creation(tab, ending, &warnings)
         });
+        let (id, events) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                // Refused while quitting: the tab it opened goes too.
+                let _ = self.state.dispatch(Command::CloseSession { tab });
+                return Err(error);
+            }
+        };
         Ok(WorkspaceCreation { id, tab, events })
     }
 
@@ -122,8 +125,20 @@ impl DevoraCore {
     /// It stops the repo operations (`add_repo_to_workspace`, `clone_repo_into_profile`) too, whose ids are a creation's.
     /// A creation that has already ended is left alone.
     pub fn cancel_workspace_creation(&self, id: u32) -> Result<(), CoreError> {
-        lock(&self.creations).cancel(id);
+        self.creations.cancel(id.into());
         Ok(())
+    }
+
+    /// For a quit: refuses new creations and repo operations, cancels those in flight, and waits up to ten seconds for each to undo its work; fails, saying so, if some still hadn't.
+    pub fn shutdown_workspace_operations(&self) -> Result<(), CoreError> {
+        match self.creations.shut_down(Some(QUIT_BOUND)) {
+            0 => Ok(()),
+            running => Err(format!(
+                "{running} task creation or repo operation still undoing its work after {} seconds",
+                QUIT_BOUND.as_secs()
+            )
+            .into()),
+        }
     }
 }
 
@@ -132,48 +147,48 @@ impl DevoraCore {
     pub(crate) fn start_creation(
         self: &Arc<Self>,
         work: impl FnOnce(&DevoraCore, &CreationHandle, &EventSink) -> CreationEvent + Send + 'static,
-    ) -> (u32, Arc<CreationSubscription>) {
-        let (id, handle) = lock(&self.creations).register();
+    ) -> Result<(u32, Arc<CreationSubscription>), CoreError> {
         let (feed, subscription) = feeds::feed();
-        let feed = Arc::new(feed);
-        let sink: EventSink = {
-            let feed = feed.clone();
-            Arc::new(move |event| {
+        let operation = self
+            .creations
+            .start(move |event| {
                 feed.push(&[event]);
             })
-        };
+            .map_err(|_| "Devora is quitting".to_string())?;
+        // The FFI's ids are u32; a process would need four billion operations to run out.
+        let id = u32::try_from(operation.id).map_err(|_| "too many operations".to_string())?;
         let core = self.clone();
         std::thread::spawn(move || {
-            let last = work(&core, &handle, &sink);
-            lock(&core.creations).remove(id);
-            feed.push(&[last]);
+            let sink: EventSink = operation.sink();
+            let last = work(&core, &operation.handle, &sink);
+            operation.end(last);
         });
         let events = Arc::new(CreationSubscription {
             inner: subscription,
         });
-        (id, events)
+        Ok((id, events))
     }
 
     /// Records how a creation ended in the app state, and returns its last event.
     fn finish_creation(
         &self,
         tab: u64,
-        result: Result<Outcome, String>,
+        ending: Ending<CreatedWorkspace>,
         warnings: &[String],
     ) -> CreationEvent {
         for warning in warnings {
             self.log.report(warning);
         }
-        let (command, last) = match result {
-            Ok(Outcome::Done(workspace)) => (
+        let (command, last) = match ending {
+            Ending::Done(workspace) => (
                 Command::WorkspaceCreated {
                     tab,
                     path: workspace.path.clone(),
                 },
                 CreationEvent::Done { workspace },
             ),
-            Ok(Outcome::Cancelled) => (Command::CloseSession { tab }, CreationEvent::Cancelled),
-            Err(message) => {
+            Ending::Cancelled => (Command::CloseSession { tab }, CreationEvent::Cancelled),
+            Ending::Failed(message) => {
                 self.log.report(&message);
                 (
                     Command::WorkspaceCreationFailed {
@@ -334,6 +349,33 @@ mod tests {
         assert!(!profile.workspace("ws-1").exists());
         // Cancelling a creation that has ended is harmless.
         core.cancel_workspace_creation(creation.id).unwrap();
+    }
+
+    #[test]
+    fn a_quit_cancels_a_creation_in_flight_undoes_it_and_refuses_new_ones() {
+        let profile = profile(Some("sleep 30"));
+        let (core, _log) = core();
+        let started = std::time::Instant::now();
+
+        let creation = start(&core, &profile, &[&profile.repo]);
+        let events = pull_all(&creation.events, |event| {
+            if label(event).is_some_and(|label| label.starts_with("Preparing")) {
+                core.shutdown_workspace_operations().unwrap();
+            }
+        });
+
+        assert_eq!(events.last(), Some(&CreationEvent::Cancelled));
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        assert_eq!(tab(&core, creation.tab), None);
+        assert!(!profile.workspace("ws-1").exists());
+        let refused = core.clone().create_workspace(
+            profile.path.to_string_lossy().into_owned(),
+            vec![profile.repo.to_string_lossy().into_owned()],
+            "Too late".into(),
+            None,
+        );
+        assert!(refused.is_err());
+        assert!(core.snapshot().unwrap().window.tabs.is_empty());
     }
 
     #[test]

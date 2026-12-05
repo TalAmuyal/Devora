@@ -38,6 +38,7 @@ use devora_config::config;
 use devora_platform::lock::FileLock;
 use devora_workspace::{
     creation::{self, CreationHandle, EventSink},
+    operation::{self, Ending, OnFailure},
     workspace,
 };
 use serde::{Deserialize, Serialize};
@@ -296,76 +297,90 @@ impl Space {
         handle: &CreationHandle,
         events: &EventSink,
         warnings: &mut Vec<String>,
-    ) -> Result<Self, String> {
-        validate_name(&form.name)?;
-        if let Some(choice) = &form.model {
-            validate_model(choice)?;
-        }
-        let profile = fs::canonicalize(profile).map_err(storage)?;
-        let mut form = form;
-        form.command = Some(config::claude_command(global_config, profile.to_str()));
-        fs::create_dir_all(profile.join("agent-spaces")).map_err(storage)?;
-        let root = agent_spaces(&profile)?;
-        let path = root.join(&form.name);
-        {
-            let _catalogue = catalogue_lock(&root)?;
-            if fs::symlink_metadata(&path).is_ok() {
-                return Err(format!("agent space '{}' already exists", form.name));
+    ) -> Ending<Self> {
+        let prepared = (|| {
+            validate_name(&form.name)?;
+            if let Some(choice) = &form.model {
+                validate_model(choice)?;
             }
-        }
-        let registered =
-            workspace::get_registered_repos(profile.to_str().ok_or("profile path is not UTF-8")?)?;
-        let mut names = HashSet::from([
-            "memory".to_owned(),
-            DATABASE.to_owned(),
-            ".agent-space.lock".to_owned(),
-        ]);
-        for source in &form.repos {
-            let expanded = config::expand_tilde(source)?;
-            let source_path = fs::canonicalize(&expanded).map_err(storage)?;
-            if !registered
-                .iter()
-                .any(|repo| fs::canonicalize(&repo.path).is_ok_and(|p| p == source_path))
+            let profile = fs::canonicalize(profile).map_err(storage)?;
+            let mut form = form;
+            form.command = Some(config::claude_command(global_config, profile.to_str()));
+            fs::create_dir_all(profile.join("agent-spaces")).map_err(storage)?;
+            let root = agent_spaces(&profile)?;
+            let path = root.join(&form.name);
             {
-                return Err(format!("repo is not registered in this profile: {source}"));
+                let _catalogue = catalogue_lock(&root)?;
+                if fs::symlink_metadata(&path).is_ok() {
+                    return Err(format!("agent space '{}' already exists", form.name));
+                }
             }
-            let name = Path::new(&expanded)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or("invalid repo name")?;
-            validate_name(name)?;
-            if !names.insert(name.to_lowercase()) {
-                return Err(format!("duplicate or reserved repo name: {name}"));
-            }
-        }
-        let (role, instructions) = inputs::render(
-            inputs::prefilled(&profile, global_config, launch_inputs)?,
-            &form,
-            &path,
-        )?;
-        let identity = Identity {
-            name: form.name.clone(),
-            role,
-        };
-        let ownership = reserve(&root, &path, &form.name)?;
-        let result = (|| {
-            let mut db = Db::create(&path.join(DATABASE), &identity, &form, &instructions)?;
-            db.set_github_identity(form.github_identity.as_ref())?;
-            fs::create_dir(path.join("memory")).map_err(storage)?;
-            creation::create_worktrees(
-                handle,
+            let registered = workspace::get_registered_repos(
                 profile.to_str().ok_or("profile path is not UTF-8")?,
-                &path,
-                &form.repos,
-                events,
-                warnings,
             )?;
-            db.finish_creation()?;
-            let (_, _, _, resume) = db.load()?;
-            Ok((db, resume))
+            let mut names = HashSet::from([
+                "memory".to_owned(),
+                DATABASE.to_owned(),
+                ".agent-space.lock".to_owned(),
+            ]);
+            for source in &form.repos {
+                let expanded = config::expand_tilde(source)?;
+                let source_path = fs::canonicalize(&expanded).map_err(storage)?;
+                if !registered
+                    .iter()
+                    .any(|repo| fs::canonicalize(&repo.path).is_ok_and(|p| p == source_path))
+                {
+                    return Err(format!("repo is not registered in this profile: {source}"));
+                }
+                let name = Path::new(&expanded)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or("invalid repo name")?;
+                validate_name(name)?;
+                if !names.insert(name.to_lowercase()) {
+                    return Err(format!("duplicate or reserved repo name: {name}"));
+                }
+            }
+            let (role, instructions) = inputs::render(
+                inputs::prefilled(&profile, global_config, launch_inputs)?,
+                &form,
+                &path,
+            )?;
+            let identity = Identity {
+                name: form.name.clone(),
+                role,
+            };
+            let ownership = reserve(&root, &path, &form.name)?;
+            Ok((profile, form, root, path, identity, instructions, ownership))
         })();
-        match result {
-            Ok((db, resume)) => Ok(Self {
+        let (profile, form, root, path, identity, instructions, ownership) = match prepared {
+            Ok(prepared) => prepared,
+            Err(message) => return Ending::Failed(message),
+        };
+        // Past `reserve`, the directory is this creation's own, so rolling it back can never touch another's.
+        operation::run(
+            handle,
+            || {
+                let mut db = Db::create(&path.join(DATABASE), &identity, &form, &instructions)?;
+                db.set_github_identity(form.github_identity.as_ref())?;
+                fs::create_dir(path.join("memory")).map_err(storage)?;
+                creation::create_worktrees(
+                    handle,
+                    profile.to_str().ok_or("profile path is not UTF-8")?,
+                    &path,
+                    &form.repos,
+                    events,
+                    warnings,
+                )?;
+                db.finish_creation()?;
+                let (_, _, _, resume) = db.load()?;
+                Ok((db, resume))
+            },
+            || remove_directory(&root, &path),
+            OnFailure::RollBack,
+        )
+        .and_then(|(db, resume)| {
+            Ok(Self {
                 path,
                 profile,
                 db,
@@ -374,12 +389,8 @@ impl Space {
                 form,
                 instructions,
                 resume,
-            }),
-            Err(error) => match remove_directory(&root, &path) {
-                Ok(()) => Err(error),
-                Err(cleanup) => Err(format!("{error}; cleanup failed: {cleanup}")),
-            },
-        }
+            })
+        })
     }
 
     pub fn open(profile: &Path, name: &str) -> Result<Self, String> {

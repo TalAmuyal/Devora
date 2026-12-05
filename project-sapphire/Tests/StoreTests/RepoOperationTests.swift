@@ -22,8 +22,8 @@ struct RepoOperationTests {
 	}
 
 	/// Starts the operation and waits for the store to have followed it to its end.
-	private func run(_ request: RepoOperationRequest, on store: Store) async -> (RepoOperationRun, RepoOperationRun.Outcome) {
-		var run: RepoOperationRun!
+	private func run(_ request: RepoOperationRequest, on store: Store) async -> (CreationRun, CreationOutcome) {
+		var run: CreationRun!
 		let outcome = await withCheckedContinuation { continuation in
 			run = store.startRepoOperation(request) { continuation.resume(returning: $0) }
 		}
@@ -58,7 +58,7 @@ struct RepoOperationTests {
 		let config = try JSONSerialization.data(withJSONObject: ["name": "work", "prepare-command": "echo preparing; sleep 30"])
 		try config.write(to: URL(filePath: "\(profile)/config.json"))
 
-		var outcome: RepoOperationRun.Outcome?
+		var outcome: CreationOutcome?
 		let run = store.startRepoOperation(.addRepo(workspacePath: workspace, sourceRepoPath: repo, worktreeDirName: "repo-ref")) {
 			outcome = $0
 		}

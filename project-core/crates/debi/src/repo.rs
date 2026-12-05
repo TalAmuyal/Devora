@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use devora_agent_space::Space;
 use devora_config::config;
-use devora_workspace::creation::{self, AddRepoTargetKind, CreationEvent, CreationHandle, Outcome};
+use devora_workspace::creation::{self, AddRepoTargetKind, CreationEvent, CreationHandle};
+use devora_workspace::operation::Ending;
 use devora_workspace::workspace::{self, RepoInfo};
 
 const HELP: &str = "Usage: debi repo list\n       debi repo add <repo> [--postfix <postfix>]\n\nList the current profile's repo names, or add a detached worktree to the current\nworkspace or Agent Space. DEBI_PROFILE_PATH selects the session profile first.\nAdd prints progress to stderr and the final absolute path to stdout.";
@@ -226,7 +227,7 @@ async fn add(target: Target, source: String, directory: String) -> Result<u8, Fa
             _ => {}
         });
         let mut warnings = vec![];
-        let result = creation::add_repo_with_kind(
+        let ending = creation::add_repo_with_kind(
             &worker_handle,
             &path,
             &source,
@@ -238,23 +239,22 @@ async fn add(target: Target, source: String, directory: String) -> Result<u8, Fa
         for warning in warnings {
             eprintln!("Warning: {warning}");
         }
-        result
+        ending
     });
-    let result = tokio::select! {
+    let ending = tokio::select! {
         result = &mut worker => result,
         _ = interrupt.recv() => {
             handle.request_cancel();
             worker.await
         }
     }
-    .map_err(|error| Failure::Operation(error.to_string()))?
-    .map_err(Failure::Operation)?;
-    match result {
-        Outcome::Done(_) => {
+    .map_err(|error| Failure::Operation(error.to_string()))?;
+    match ending {
+        Ending::Done(_) => {
             println!("{}", destination.display());
             Ok(0)
         }
-        Outcome::Cancelled => {
+        Ending::Cancelled => {
             if destination
                 .try_exists()
                 .map_err(|error| Failure::Operation(error.to_string()))?
@@ -267,5 +267,6 @@ async fn add(target: Target, source: String, directory: String) -> Result<u8, Fa
             eprintln!("Cancelled. The added worktree was rolled back.");
             Ok(130)
         }
+        Ending::Failed(message) => Err(Failure::Operation(message)),
     }
 }

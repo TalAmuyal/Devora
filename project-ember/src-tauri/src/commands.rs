@@ -17,7 +17,7 @@ use crate::pty::PtyManager;
 use crate::terminal;
 use crate::test_harness::TestHarnessState;
 use crate::workspace;
-use crate::workspace_creation::{self, WorkspaceCreationManager};
+use crate::workspace_creation::{self, Operations};
 
 /// Opens a terminal on `target`, launched from the core's terminal spec (`devora_core::terminal`).
 #[tauri::command]
@@ -307,105 +307,73 @@ pub fn clear_asana_token() -> Result<(), String> {
 #[tauri::command]
 pub fn create_workspace(
     app: tauri::AppHandle,
-    state: State<'_, Mutex<WorkspaceCreationManager>>,
+    operations: State<'_, Arc<Operations>>,
     profile_path: String,
     repo_paths: Vec<String>,
     task_name: String,
     source_workspace_path: Option<String>,
     on_event: Channel<workspace_creation::CreationEvent>,
 ) -> Result<u32, String> {
-    let (id, handle) = {
-        let mut manager = state
-            .lock()
-            .map_err(|e| format!("failed to lock creation manager: {e}"))?;
-        manager.register()
-    };
-
-    std::thread::spawn(move || {
-        workspace_creation::run(
-            app,
-            id,
+    workspace_creation::start(app, &operations, on_event, move |handle, sink, warnings| {
+        devora_core::workspace_creation::create(
             handle,
-            profile_path,
-            repo_paths,
-            task_name,
-            source_workspace_path,
-            on_event,
-        );
-    });
-
-    Ok(id)
+            &profile_path,
+            &repo_paths,
+            &task_name,
+            source_workspace_path.as_deref(),
+            sink,
+            warnings,
+        )
+    })
 }
 
 #[tauri::command]
 pub fn cancel_workspace_creation(
-    state: State<'_, Mutex<WorkspaceCreationManager>>,
+    operations: State<'_, Arc<Operations>>,
     id: u32,
 ) -> Result<(), String> {
-    let mut manager = state
-        .lock()
-        .map_err(|e| format!("failed to lock creation manager: {e}"))?;
-    manager.cancel(id);
+    operations.cancel(id.into());
     Ok(())
 }
 
 /// Add a single repo as a git worktree to an existing (active) workspace.
 /// Returns a creation id immediately; progress (steps + streamed subprocess output) and the outcome arrive on `on_event`.
-/// Cancellable via `cancel_workspace_creation` (shared creation manager).
+/// Cancellable via `cancel_workspace_creation`; the core rolls a cancelled add back, so the workspace returns to its prior state.
 #[tauri::command]
 pub fn add_repo_to_workspace(
     app: tauri::AppHandle,
-    state: State<'_, Mutex<WorkspaceCreationManager>>,
+    operations: State<'_, Arc<Operations>>,
     workspace_path: String,
     source_repo_path: String,
     worktree_dir_name: String,
     on_event: Channel<workspace_creation::CreationEvent>,
 ) -> Result<u32, String> {
-    let (id, handle) = {
-        let mut manager = state
-            .lock()
-            .map_err(|e| format!("failed to lock creation manager: {e}"))?;
-        manager.register()
-    };
-
-    std::thread::spawn(move || {
-        workspace_creation::run_add_repo(
-            app,
-            id,
+    workspace_creation::start(app, &operations, on_event, move |handle, sink, warnings| {
+        devora_core::workspace_creation::add_repo(
             handle,
-            workspace_path,
-            source_repo_path,
-            worktree_dir_name,
-            on_event,
-        );
-    });
-
-    Ok(id)
+            &workspace_path,
+            &source_repo_path,
+            &worktree_dir_name,
+            sink,
+            warnings,
+        )
+    })
 }
 
 /// Clone a git repo (from a pasted GitHub/SSH/HTTPS URL) into the given profile's `repos/` directory, checked out detached.
 /// Returns a creation id immediately; progress (steps + streamed subprocess output) and the outcome arrive on `on_event`.
-/// Cancellable via `cancel_workspace_creation` (shared creation manager).
+/// Cancellable via `cancel_workspace_creation`.
 #[tauri::command]
 pub fn clone_repo_into_profile(
     app: tauri::AppHandle,
-    state: State<'_, Mutex<WorkspaceCreationManager>>,
+    operations: State<'_, Arc<Operations>>,
     profile_path: String,
     url: String,
     on_event: Channel<workspace_creation::CreationEvent>,
 ) -> Result<u32, String> {
-    let (id, handle) = {
-        let mut manager = state
-            .lock()
-            .map_err(|e| format!("failed to lock creation manager: {e}"))?;
-        manager.register()
-    };
-
-    std::thread::spawn(move || {
-        workspace_creation::run_clone_repo(app, id, handle, profile_path, url, on_event);
-    });
-
-    Ok(id)
+    workspace_creation::start(app, &operations, on_event, move |handle, sink, _| {
+        devora_core::workspace_creation::clone_repo(handle, &profile_path, &url, sink)
+    })
 }
 
 /// Run the bundled `debi health --json` (through a login shell so the user's real PATH is used) and return its JSON for the Health Hub to render.

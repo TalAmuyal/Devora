@@ -165,34 +165,31 @@ final class NewAgentDialogModel {
 	func create() {
 		guard run == nil, canCreate else { return }
 		let form = currentForm
-		let run = AgentCreationRun()
-		self.run = run
-		focus = .cancel
-		Task { [weak self, store, pasted] in
-			await store.createAgentSpace(form, into: run)
-			switch run.outcome {
+		run = store.startAgentCreation(form) { [weak self, pasted] outcome in
+			switch outcome {
 			case .done, .failed:
 				// A creation that failed removes its space, unless that removal failed too: the space left behind,
 				// which can then only be deleted, still names the item, so it stays (as removing an identity leaves it).
 				pasted.keep(form.githubIdentity)
-			case .cancelled, nil: break
+			case .cancelled: break
 			}
 			guard let self, !dismissedDuringCreation else {
 				pasted.release()
 				return
 			}
-			switch run.outcome {
+			switch outcome {
 			case .done(let name): opened(name)
 			case .cancelled: close()
-			case .failed, nil: break
+			case .failed: break
 			}
 		}
+		focus = .cancel
 	}
 
 	/// Before the creation: closes the dialog; during it: cancels it; after a failure: closes the dialog.
 	func cancel() {
 		if let run, run.isRunning {
-			store.cancelAgentCreation(run)
+			run.cancel()
 		} else {
 			close()
 		}

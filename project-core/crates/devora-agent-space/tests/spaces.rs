@@ -9,6 +9,7 @@ use devora_agent_space::{
 use devora_app::log::Log;
 use devora_platform::processes::{ProcessTable, SystemProcessTable};
 use devora_workspace::creation::{CreationHandle, EventSink};
+use devora_workspace::operation::Ending;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -50,15 +51,20 @@ impl Fixture {
             github_identity: None,
         }
     }
+    /// Creates a space, uncancelled, so it ends done or failed.
     fn create(&self, form: CreationForm) -> Result<Space, String> {
-        self.create_with(form, BTreeMap::new(), &CreationHandle::new())
+        match self.create_with(form, BTreeMap::new(), &CreationHandle::new()) {
+            Ending::Done(space) => Ok(space),
+            Ending::Failed(message) => Err(message),
+            Ending::Cancelled => panic!("cancelled without a cancel"),
+        }
     }
     fn create_with(
         &self,
         form: CreationForm,
         inputs: BTreeMap<String, String>,
         handle: &CreationHandle,
-    ) -> Result<Space, String> {
+    ) -> Ending<Space> {
         let events: EventSink = Arc::new(|_| {});
         Space::create(
             &self.profile,
@@ -257,10 +263,50 @@ fn validates_names_repos_and_cleans_failed_or_cancelled_creation() {
     assert!(!fixture.profile.join("agent-spaces/failed").exists());
     let handle = CreationHandle::new();
     handle.request_cancel();
-    assert!(fixture
-        .create_with(fixture.form("cancelled"), BTreeMap::new(), &handle)
-        .is_err());
+    assert!(matches!(
+        fixture.create_with(fixture.form("cancelled"), BTreeMap::new(), &handle),
+        Ending::Cancelled
+    ));
     assert!(!fixture.profile.join("agent-spaces/cancelled").exists());
+}
+
+#[test]
+fn a_cancelled_creation_whose_rollback_fails_ends_as_a_failure_that_says_so() {
+    use devora_workspace::creation::CreationEvent;
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let mut form = fixture.form("stuck");
+    form.repos.push(fixture.repo("repo").display().to_string());
+    let space = fixture.profile.join("agent-spaces/stuck");
+    let handle = CreationHandle::new();
+    let events: EventSink = {
+        let (handle, space) = (handle.clone(), space.clone());
+        Arc::new(move |event| {
+            if matches!(&event, CreationEvent::Step { label } if label == "Fetching repo") {
+                handle.request_cancel();
+                // Its entries can no longer be removed, so the rollback fails.
+                std::fs::set_permissions(&space, std::fs::Permissions::from_mode(0o555)).unwrap();
+            }
+        })
+    };
+
+    let ending = Space::create(
+        &fixture.profile,
+        form,
+        BTreeMap::new(),
+        &fixture.global,
+        &handle,
+        &events,
+        &mut vec![],
+    );
+
+    std::fs::set_permissions(&space, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let message = ending.unwrap_err();
+    assert!(
+        message.starts_with("cancelled, but the rollback failed: "),
+        "{message}"
+    );
+    assert!(space.exists());
 }
 
 #[test]

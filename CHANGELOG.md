@@ -86,6 +86,7 @@ Types of changes:
 
 ### Changed
 
+- Quitting Devora (Ember or Sapphire) while it creates a task, adds a repo to a workspace or clones one cancels that work and undoes it, waiting up to ten seconds, as it already did for an agent being created: a task being created no longer comes back after a relaunch as an "interrupted" failed tab, and a half-made worktree or clone is no longer left on disk. A cancel that lands just as an add or a clone finishes now undoes it too
 - Devora Sapphire's chat switch now reads "Messages only": on (the default) hides tool calls, thinking and the session's notes, and off shows them; each agent keeps the view it had
 - Devora Sapphire's permission cards ignore clicks on their buttons for half a second after the buttons come on screen (a new card, one scrolled into view, or one in a tab just switched to), so a click meant for something else can't allow a command that just appeared under the pointer; ⌘Y, ⌘N and ⌘⇧Y still answer at once
 - Devora Sapphire opens an agent's tab even when Claude Code can't be found, and says why in its chat with Retry, where it used to refuse to open the agent; Retry looks the command up again, so installing it is enough

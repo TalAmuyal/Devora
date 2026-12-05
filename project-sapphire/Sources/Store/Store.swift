@@ -76,7 +76,9 @@ public final class Store {
 	/// The latest listing's latencies, with each status's as it arrives; nil without a selected profile.
 	public private(set) var loadingLatencies: LoadingLatencies?
 	/// The progress of the workspace creations started in this run, by the tab each runs in, until the tab closes or has its workspace.
-	public private(set) var creations: [UInt64: CreationProgress] = [:]
+	public var creations: [UInt64: CreationProgress] { creationRuns.mapValues(\.progress) }
+	/// The workspace creations, by tab; one whose tab closed before `create_workspace` returned its id holds the cancel the close asked for until it has.
+	private(set) var creationRuns: [UInt64: CreationRun] = [:]
 	/// The selected profile's Agent Spaces, as last listed (`AgentSpaces.swift`).
 	public internal(set) var agentSpaces: [AgentSpace] = []
 	/// Each open agent's status at a glance, by its tab.
@@ -123,10 +125,6 @@ public final class Store {
 	@ObservationIgnored private var latencyOrigin = ContinuousClock.now
 	/// Every error shown since the last `scrapeErrors()`, for the acceptance tests, as Ember records them.
 	@ObservationIgnored private var recordedErrors: [String] = []
-	/// The ids of the creations still running, by tab, for cancelling them.
-	@ObservationIgnored private var runningCreations: [UInt64: UInt32] = [:]
-	/// The tabs whose creation was cancelled before `create_workspace` returned its id.
-	@ObservationIgnored private var cancelsBeforeStart: Set<UInt64> = []
 
 	/// `configPath` overrides the global config file (`nil`: `DEVORA_CONFIG_PATH`, then `~/.config/devora/config.json`).
 	/// `log` is where the store and the core write, and where the core reports its errors from.
@@ -212,7 +210,7 @@ public final class Store {
 		case .createTask(let title, let repoPaths, let source):
 			return Task { await createTask(title: title, repoPaths: repoPaths, sourceWorkspacePath: source) }
 		case .cancelCreation(let tab):
-			cancelCreation(tab: tab)
+			creationRun(tab: tab).cancel()
 		case .dismissError(let id):
 			errorBanners.dismiss(id: id)
 		}
@@ -302,9 +300,9 @@ public final class Store {
 	/// Starts an add-repo or a clone: the run it returns has its progress, then its outcome, which `onEnd` gets once the store has followed it.
 	/// A repo added to a workspace lists the workspaces again first, so that a status loaded after `onEnd` reads the new worktree too.
 	public func startRepoOperation(
-		_ request: RepoOperationRequest, onEnd: @escaping @MainActor (RepoOperationRun.Outcome) -> Void
-	) -> RepoOperationRun {
-		let run = RepoOperationRun { [weak self] id in self?.cancelRepoOperation(id: id) }
+		_ request: RepoOperationRequest, onEnd: @escaping @MainActor (CreationOutcome) -> Void
+	) -> CreationRun {
+		let run = CreationRun { [weak self] id in self?.cancelWorkspaceOperation(id: id) }
 		Task {
 			await drive(run, request)
 			guard let outcome = run.outcome else { return }
@@ -533,9 +531,7 @@ public final class Store {
 		      })
 		else { return }
 		let tab = creation.tab
-		creations[tab] = CreationProgress()
-		runningCreations[tab] = creation.id
-		if cancelsBeforeStart.remove(tab) != nil { cancelCreation(tab: tab) }
+		creationRun(tab: tab).started(id: creation.id)
 		let events = creation.events
 		Task.detached { [weak self] in
 			do {
@@ -552,24 +548,24 @@ public final class Store {
 
 	/// Creation events are a handful per second at most (the prepare-command's output aside, which comes in batches), so each batch hops to the main actor as it comes.
 	private func creationProgressed(tab: UInt64, _ events: [CreationEvent]) {
-		if events.contains(where: \.isLast) { runningCreations[tab] = nil }
-		guard var progress = creations[tab] else { return }
-		for event in events { progress.apply(event) }
-		creations[tab] = progress
+		guard let run = creationRuns[tab] else { return }
+		run.progressed(events)
+		// The core closes a cancelled creation's tab, and its run goes with it (`followCreation`). It goes now only when
+		// the tab is gone already (a cancel held until the creation started): going before the tab's close folds would
+		// make that fold take the tab for one whose creation hasn't returned its id yet, and hold a run that never ends.
+		if run.outcome == .cancelled, !app.window.tabs.contains(where: { $0.id == tab }) { creationRuns[tab] = nil }
 	}
 
-	private func cancelCreation(tab: UInt64) {
-		guard let core else { return }
-		guard let id = runningCreations[tab] else {
-			// A creation the store has no progress for hasn't returned its id yet; one it has has ended.
-			if creations[tab] == nil { cancelsBeforeStart.insert(tab) }
-			return
-		}
-		try? call("cancel_workspace_creation") { try core.cancelWorkspaceCreation(id: id) }
+	/// The tab's creation run, made by whichever comes first: `create_workspace` returning, or the tab closing.
+	private func creationRun(tab: UInt64) -> CreationRun {
+		if let run = creationRuns[tab] { return run }
+		let run = CreationRun { [weak self] id in self?.cancelWorkspaceOperation(id: id) }
+		creationRuns[tab] = run
+		return run
 	}
 
 	/// Runs a repo operation until it ends; its events are a handful per second at most, so each batch comes to the main actor as it arrives.
-	private func drive(_ run: RepoOperationRun, _ request: RepoOperationRequest) async {
+	private func drive(_ run: CreationRun, _ request: RepoOperationRequest) async {
 		let name = switch request {
 		case .addRepo: "add_repo_to_workspace"
 		case .cloneRepo: "clone_repo_into_profile"
@@ -599,7 +595,7 @@ public final class Store {
 		run.end(.failed("the progress stopped before the end"))
 	}
 
-	private func cancelRepoOperation(id: UInt32) {
+	private func cancelWorkspaceOperation(id: UInt32) {
 		guard let core else { return }
 		try? call("cancel_workspace_creation") { try core.cancelWorkspaceCreation(id: id) }
 	}
@@ -609,10 +605,16 @@ public final class Store {
 	private func followCreation(_ event: StateEvent, in app: AppState) {
 		switch event {
 		case .sessionChanged(let tab, let session):
-			if case .workspace = session.kind { creations[tab] = nil }
+			if case .workspace = session.kind { creationRuns[tab] = nil }
 		case .sessionClosed(let tab):
-			if app.window.tabs.first(where: { $0.id == tab })?.session.kind == .creatingWorkspace { cancelCreation(tab: tab) }
-			creations[tab] = nil
+			guard app.window.tabs.first(where: { $0.id == tab })?.session.kind == .creatingWorkspace else {
+				creationRuns[tab] = nil
+				return
+			}
+			let run = creationRun(tab: tab)
+			run.cancel()
+			// One without its id yet stays until `create_workspace` returns it, and goes once cancelled.
+			if run.hasStarted { creationRuns[tab] = nil }
 		default:
 			break
 		}
