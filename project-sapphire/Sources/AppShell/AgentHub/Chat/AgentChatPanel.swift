@@ -11,9 +11,8 @@ import TranscriptKit
 final class AgentPanelModel {
 	let chat: AgentChat
 	var prepared = false
-	@ObservationIgnored weak var editor: NSTextView?
+	@ObservationIgnored let composer = ComposerFocus()
 	@ObservationIgnored weak var transcript: TranscriptScrollView?
-	@ObservationIgnored var onEditorReady: (() -> Void)?
 	/// Whether the chat is what the user sees: its tab is the active one, with no page over it or over the window. The
 	/// transcript counts a permission card's click delay from then.
 	@ObservationIgnored var isOnScreen: () -> Bool = { true }
@@ -95,14 +94,11 @@ final class AgentPanelModel {
 	/// agent's owning profile) applies when the editor regains focus.
 	func focus() {
 		Task { await chat.refreshSettings() }
-		if let editor { editor.window?.makeFirstResponder(editor) }
+		composer.focus()
 	}
 
 	func handle(_ key: Layers.KeyPress) -> Bool {
-		// AppKit handles Control+Return as a context menu before NSTextView.keyDown.
-		if let editor = editor as? PromptTextView, editor.window?.firstResponder === editor, editor.send(key) {
-			return true
-		}
+		if composer.handle(key) { return true }
 		guard key.modifiers == .command || key.modifiers == [.command, .shift] else { return false }
 		guard let current = chat.chat, let question = current.questions.first else { return false }
 		let action: String
@@ -151,13 +147,10 @@ struct AgentChatPanel: View {
 				AgentCommandRestartLine(command: command.setTo) { Task { await model.chat.restart() } }
 			}
 			Divider()
-			AgentPrompt(
+			MessageComposer(
 				text: Binding(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
 				enterSends: model.chat.enterSends, onSend: { Task { await model.chat.send() } },
-				onView: {
-					model.editor = $0
-					Task { model.onEditorReady?() }
-				}
+				identifier: "agent-prompt", focus: model.composer
 			)
 			.frame(minHeight: 85, idealHeight: 110, maxHeight: 180).padding(8)
 			AgentWidgetBar(
@@ -206,72 +199,6 @@ struct AgentChatPanel: View {
 			await model.chat.prepareHistory()
 			model.prepared = true
 		}
-	}
-}
-
-/// AppKit's plain multi-line editor, with explicit send chords and IME handling.
-struct AgentPrompt: NSViewRepresentable {
-	@Binding var text: String
-	let enterSends: Bool
-	let onSend: () -> Void
-	let onView: (NSTextView) -> Void
-
-	func makeCoordinator() -> Coordinator { Coordinator(self) }
-	func makeNSView(context: Context) -> NSScrollView {
-		let scroll = NSScrollView()
-		scroll.hasVerticalScroller = true
-		let editor = PromptTextView()
-		editor.isRichText = false
-		editor.isAutomaticQuoteSubstitutionEnabled = false
-		editor.isAutomaticDashSubstitutionEnabled = false
-		editor.font = .systemFont(ofSize: 14)
-		editor.textColor = .textColor
-		editor.backgroundColor = .textBackgroundColor
-		editor.autoresizingMask = [.width]
-		editor.isVerticallyResizable = true
-		editor.isHorizontallyResizable = false
-		editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-		editor.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
-		editor.textContainer?.widthTracksTextView = true
-		editor.delegate = context.coordinator
-		editor.setAccessibilityIdentifier("agent-prompt")
-		scroll.documentView = editor
-		onView(editor)
-		return scroll
-	}
-	func updateNSView(_ scroll: NSScrollView, context: Context) {
-		context.coordinator.parent = self
-		guard let editor = scroll.documentView as? PromptTextView else { return }
-		if editor.string != text, !editor.hasMarkedText() { editor.string = text }
-		editor.enterSends = enterSends
-		editor.onSend = onSend
-	}
-	@MainActor final class Coordinator: NSObject, NSTextViewDelegate {
-		var parent: AgentPrompt
-		init(_ parent: AgentPrompt) { self.parent = parent }
-		func textDidChange(_ notification: Notification) {
-			guard let editor = notification.object as? NSTextView else { return }
-			parent.text = editor.string
-		}
-	}
-}
-
-/// Enter and Shift+Enter insert newlines; Command+Enter and Control+Enter send, and so does unmodified Enter with
-/// `agent.enter-sends`.
-final class PromptTextView: NSTextView {
-	var enterSends = false
-	var onSend: (() -> Void)?
-	func send(_ key: Layers.KeyPress) -> Bool {
-		let enter = key.keyCode == KeyCode.returnKey || key.keyCode == KeyCode.keypadEnter
-		guard enter, !hasMarkedText(),
-			key.modifiers == .command || key.modifiers == .control || (enterSends && key.modifiers.isEmpty)
-		else { return false }
-		onSend?()
-		return true
-	}
-
-	override func keyDown(with event: NSEvent) {
-		if !send(Layers.KeyPress(event)) { super.keyDown(with: event) }
 	}
 }
 
