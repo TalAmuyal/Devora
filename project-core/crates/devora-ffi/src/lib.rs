@@ -59,6 +59,7 @@ mod settings;
 mod terminal;
 #[cfg(test)]
 mod test_support;
+mod user_inbox;
 
 pub use log::{AppLog, ErrorSubscription};
 
@@ -194,6 +195,8 @@ pub struct DevoraCore {
     /// Where pasted GitHub secrets go (`store_github_secret`) and identities' keychain items are read from when
     /// checked: memory in this crate's tests, which must never touch the login keychain.
     keychain: Arc<dyn devora_core::credentials::Keychain>,
+    /// The user's inbox, beside the app state (`user_inbox.rs`).
+    user_inbox: user_inbox::Opened,
 }
 
 impl DevoraCore {
@@ -207,10 +210,12 @@ impl DevoraCore {
             Some(path) => PathBuf::from(path),
             None => config::global_config_path()?,
         };
-        let state = match state_path {
-            Some(path) => app_state::open(path)?,
+        let state = match &state_path {
+            Some(path) => app_state::open(path.clone())?,
             None => state::Store::new(),
         };
+        // After the state, so that a second process, which the state refuses, never opens the inbox.
+        let user_inbox = user_inbox::open(state_path.as_deref(), &log);
         if let Err(error) = creation::recover_pending(&state, &log) {
             log.report(&format!("couldn't recover interrupted creations: {error}"));
         }
@@ -230,6 +235,7 @@ impl DevoraCore {
             } else {
                 devora_core::credentials::keychain()
             },
+            user_inbox,
         });
         let weak = Arc::downgrade(&core);
         let agents_core = Arc::downgrade(&core);

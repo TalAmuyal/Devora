@@ -1,0 +1,198 @@
+//! The user's inbox (`devora_core::user_inbox`): what agents and subscriptions sent the user, read and acted on as
+//! conversations, and the events that say when it changed. Its types carry a `UserInbox` prefix in Swift, since the
+//! agents' own inbox (`inbox.rs`) and other records already use the plain names.
+use crate::{CoreError, DevoraCore};
+use devora_core::state::Subscription;
+use devora_core::user_inbox::{
+    self, Conversation, Counts, Filter, List, Message, MessageKind, ProfileCount, SenderKind,
+    UserInbox, UserInboxEvent,
+};
+use std::path::Path;
+use std::sync::Arc;
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "UserInboxSenderKind")]
+pub enum SenderKind {
+    Agent,
+    Subscription,
+    User,
+}
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "UserInboxMessageKind")]
+pub enum MessageKind {
+    Question,
+    Fyi,
+}
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "UserInboxFilter")]
+pub enum Filter {
+    Inbox,
+    All,
+    Archived,
+}
+
+#[uniffi::remote(Record)]
+#[uniffi(name = "UserInboxPage")]
+pub struct List {
+    pub profile: Option<String>,
+    pub filter: Filter,
+    pub before: Option<i64>,
+    pub limit: u32,
+}
+
+#[uniffi::remote(Record)]
+#[uniffi(name = "UserInboxConversation")]
+pub struct Conversation {
+    pub thread: i64,
+    pub profile: String,
+    pub subject: String,
+    pub latest: i64,
+    pub sender_kind: SenderKind,
+    pub sender: String,
+    pub kind: Option<MessageKind>,
+    pub preview: String,
+    pub latest_at_ms: i64,
+    pub messages: u32,
+    pub unread: bool,
+    pub archived: bool,
+}
+
+#[uniffi::remote(Record)]
+#[uniffi(name = "UserInboxMessage")]
+pub struct Message {
+    pub id: i64,
+    pub profile: String,
+    pub thread: i64,
+    pub sender_kind: SenderKind,
+    pub sender: String,
+    pub kind: Option<MessageKind>,
+    pub subject: String,
+    pub body: String,
+    pub created_at_ms: i64,
+    pub read: bool,
+    pub archived: bool,
+}
+
+#[uniffi::remote(Record)]
+#[uniffi(name = "UserInboxProfileCount")]
+pub struct ProfileCount {
+    pub profile: String,
+    pub unread: u32,
+}
+
+#[uniffi::remote(Record)]
+#[uniffi(name = "UserInboxCounts")]
+pub struct Counts {
+    pub unread: u32,
+    pub by_profile: Vec<ProfileCount>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum UserInboxEvent {
+    Changed { counts: Counts },
+}
+
+subscription! {
+    /// The user inbox's events: the counts at once, then after every change, whoever made it.
+    UserInboxSubscription(Subscription<UserInboxEvent>) -> UserInboxEvent;
+    next_batch:
+        /// The events that came since the last batch, waiting for one; an empty batch once closed.
+        ;
+    close:
+        /// Stops the events; a pending `next_batch` returns an empty batch.
+        ;
+}
+
+/// The inbox, or why there's none this run.
+pub(crate) type Opened = Result<Arc<UserInbox>, String>;
+
+/// The inbox beside the app state's file (`user-inbox.db` in its directory), or in memory with a state in memory
+/// (tests). One that can't be opened is reported and stays unavailable for the run: every call answers with why, so an
+/// agent's message is refused rather than kept in memory and lost at quit while the agent believes it delivered. The
+/// app still starts, and the file is left as it was, for a later build or a person to read.
+pub(crate) fn open(state_path: Option<&str>, log: &crate::log::AppLog) -> Opened {
+    let Some(state_path) = state_path else {
+        return UserInbox::in_memory()
+            .map(Arc::new)
+            .map_err(|error| error.to_string());
+    };
+    let path = Path::new(state_path).with_file_name("user-inbox.db");
+    UserInbox::open(&path).map(Arc::new).map_err(|error| {
+        let reason = format!(
+            "the user inbox at {} couldn't be opened: {error}",
+            path.display()
+        );
+        log.report(&format!(
+            "{reason}. Until Devora restarts with it readable, agents can't message you."
+        ));
+        reason
+    })
+}
+
+fn failed(error: user_inbox::Error) -> CoreError {
+    CoreError::from(error.to_string())
+}
+
+impl DevoraCore {
+    /// The inbox, or the reason it couldn't be opened, as every call's answer.
+    pub(crate) fn user_inbox(&self) -> Result<&UserInbox, CoreError> {
+        self.user_inbox
+            .as_deref()
+            .map_err(|reason| CoreError::from(reason.clone()))
+    }
+}
+
+#[uniffi::export]
+impl DevoraCore {
+    /// The user inbox's events (`UserInboxEvent`), from its counts now on.
+    pub fn subscribe_user_inbox(&self) -> Result<Arc<UserInboxSubscription>, CoreError> {
+        Ok(Arc::new(UserInboxSubscription {
+            inner: self.user_inbox()?.subscribe().map_err(failed)?,
+        }))
+    }
+
+    /// One page of the user inbox's conversations, newest first.
+    pub fn user_inbox_list(&self, page: List) -> Result<Vec<Conversation>, CoreError> {
+        self.user_inbox()?.list(&page).map_err(failed)
+    }
+
+    /// A conversation's messages, oldest first.
+    pub fn user_inbox_thread(&self, thread: i64) -> Result<Vec<Message>, CoreError> {
+        self.user_inbox()?.thread(thread).map_err(failed)
+    }
+
+    pub fn user_inbox_counts(&self) -> Result<Counts, CoreError> {
+        self.user_inbox()?.counts().map_err(failed)
+    }
+
+    pub fn user_inbox_mark_read(&self, thread: i64) -> Result<(), CoreError> {
+        self.user_inbox()?.mark_read(thread).map_err(failed)
+    }
+
+    pub fn user_inbox_mark_unread(&self, thread: i64) -> Result<(), CoreError> {
+        self.user_inbox()?.mark_unread(thread).map_err(failed)
+    }
+
+    pub fn user_inbox_set_archived(&self, thread: i64, archived: bool) -> Result<(), CoreError> {
+        self.user_inbox()?
+            .set_archived(thread, archived)
+            .map_err(failed)
+    }
+
+    /// Deletes a conversation, for good.
+    pub fn user_inbox_delete(&self, thread: i64) -> Result<(), CoreError> {
+        self.user_inbox()?.delete(thread).map_err(failed)
+    }
+
+    /// Deletes every archived conversation (of `profile`, or of every profile), for good, and returns how many.
+    pub fn user_inbox_delete_archived(&self, profile: Option<String>) -> Result<u32, CoreError> {
+        self.user_inbox()?
+            .delete_archived(profile.as_deref())
+            .map_err(failed)
+    }
+}
+
+#[cfg(test)]
+mod tests;
