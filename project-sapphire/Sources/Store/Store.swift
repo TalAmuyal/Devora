@@ -78,7 +78,7 @@ public final class Store {
 	/// The progress of the workspace creations started in this run, by the tab each runs in, until the tab closes or has its workspace.
 	public var creations: [UInt64: CreationProgress] { creationRuns.mapValues(\.progress) }
 	/// The workspace creations, by tab; one whose tab closed before `create_workspace` returned its id holds the cancel the close asked for until it has.
-	private var creationRuns: [UInt64: CreationRun] = [:]
+	private(set) var creationRuns: [UInt64: CreationRun] = [:]
 	/// The selected profile's Agent Spaces, as last listed (`AgentSpaces.swift`).
 	public internal(set) var agentSpaces: [AgentSpace] = []
 	/// Each open agent's status at a glance, by its tab.
@@ -550,8 +550,10 @@ public final class Store {
 	private func creationProgressed(tab: UInt64, _ events: [CreationEvent]) {
 		guard let run = creationRuns[tab] else { return }
 		run.progressed(events)
-		// The core closes a cancelled creation's tab.
-		if run.outcome == .cancelled { creationRuns[tab] = nil }
+		// The core closes a cancelled creation's tab, and its run goes with it (`followCreation`). It goes now only when
+		// the tab is gone already (a cancel held until the creation started): going before the tab's close folds would
+		// make that fold take the tab for one whose creation hasn't returned its id yet, and hold a run that never ends.
+		if run.outcome == .cancelled, !app.window.tabs.contains(where: { $0.id == tab }) { creationRuns[tab] = nil }
 	}
 
 	/// The tab's creation run, made by whichever comes first: `create_workspace` returning, or the tab closing.

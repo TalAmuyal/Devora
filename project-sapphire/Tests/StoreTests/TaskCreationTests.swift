@@ -84,6 +84,28 @@ struct TaskCreationTests {
 		#expect(store.scrapeErrors() == [])
 	}
 
+	// The creation's last event and its tab's close come on two streams, in either order: here the last event is handled
+	// before the close folds, as on a busy CI runner.
+	@Test func aCancelledCreationsRunGoesWithItsTabWhenItsLastEventComesFirst() async throws {
+		let fixture = try Fixture()
+		let (_, repo) = try await fixture.originBackedProfile(prepare: "echo preparing; sleep 30")
+		let store = try await loadedStore(fixture)
+		await store.dispatch(.createTask(title: "Will cancel", repoPaths: [repo], sourceWorkspacePath: nil)).value
+		try await eventually { store.creations.values.first?.output.contains("preparing") == true }
+		let tab = try onlyTab(of: store)
+
+		store.requestFrame = {}
+		store.dispatch(.cancelCreation(tab: tab.id))
+		try await eventually { store.creationRuns[tab.id].map { !$0.isRunning } ?? true }
+		// Events fold as usual from here; the close, whenever it comes, comes after the last event.
+		store.requestFrame = nil
+		store.foldPending()
+
+		try await eventually { store.app.window.tabs.isEmpty }
+		#expect(store.creations.isEmpty, "no run is left holding a cancel for the closed tab")
+		#expect(store.scrapeErrors() == [])
+	}
+
 	@Test func aQuitCancelsACreationInFlightAndWaitsForItToBeUndone() async throws {
 		let fixture = try Fixture()
 		let (profile, repo) = try await fixture.originBackedProfile(prepare: "echo preparing; sleep 30")
