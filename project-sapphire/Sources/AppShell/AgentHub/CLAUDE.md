@@ -22,7 +22,7 @@ The Agent Spaces of the selected profile (ADR-012, `Sources/AppShell/AgentHub/`)
 	A launch resumes the agents of restored tabs in the background (`restore_agent_spaces`), and quitting stops every agent first (`AppTermination.pauseAgents`, from `applicationShouldTerminate`, which first cancels the task creations, add-repos and clones in flight and waits up to ten seconds for them to undo their work), after waiting for those still working (Global Pause, in `../CLAUDE.md`).
 - The detail of the focused agent shows its subscriptions' and queue's summary (`AgentInboxLine`, the core's `inbox_summary_line`, orange when some need attention), read once when it's shown, which publishes it, and kept fresh by `ChatEvent::Inbox` after that; the list itself is unchanged.
 - An agent's tab shows its status emoji (`AgentStatusEmoji`: ⚙️ working, turning slowly unless Reduce Motion is on or the window inactive, ❓ waiting for the user, 💤 idle, ⏸️ pausing, ⚠️ failed), folded off the main actor from the core's chat events into `Store.agentStatuses`.
-	Its tab's stack holds `AgentChatPanel`, with the native transcript (`Packages/TranscriptKit/CLAUDE.md`) above an AppKit plain multi-line editor.
+	Its tab's stack holds `AgentChatPanel`, with the native transcript (`Packages/TranscriptKit/CLAUDE.md`) above the message composer (`Sources/AppShell/Composer/MessageComposer.swift`).
 
 ## Model suggestions
 

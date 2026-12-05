@@ -179,7 +179,7 @@ final class Surfaces {
 			guard let chat = store.agentChat(tab: tab.id) else { continue }
 			let model = AgentPanelModel(chat: chat)
 			agentPanels[tab.id] = model
-			model.onEditorReady = { [weak self] in self?.router.focusActiveTab() }
+			model.composer.onReady = { [weak self] in self?.router.focusActiveTab() }
 			let tabID = tab.id
 			model.isOnScreen = { [weak self, store, weak stack] in
 				guard let self, let stack else { return false }
