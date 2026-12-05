@@ -21,6 +21,7 @@ devora-sqlite = { path = "crates/devora-sqlite" }
 devora-state = { path = "crates/devora-state" }
 devora-terminal = { path = "crates/devora-terminal" }
 devora-theme = { path = "crates/devora-theme" }
+devora-user-inbox = { path = "crates/devora-user-inbox" }
 devora-workspace = { path = "crates/devora-workspace" }
 base64 = "0.22"
 event-listener = "5"

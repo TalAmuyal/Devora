@@ -15,6 +15,7 @@ pub use devora_pty as pty;
 pub use devora_state as state;
 pub use devora_terminal as terminal;
 pub use devora_theme as theme;
+pub use devora_user_inbox as user_inbox;
 pub use devora_workspace::creation as workspace_creation;
 pub use devora_workspace::operation as workspace_operation;
 pub use devora_workspace::{repo_clone, workspace};

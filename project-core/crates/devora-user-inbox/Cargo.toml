@@ -1,0 +1,15 @@
+[package]
+name = "devora-user-inbox"
+description = "The user's inbox: the messages agents and subscriptions send the user, and the user's replies, in their own database."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+devora-sqlite.workspace = true
+devora-state.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+futures-lite.workspace = true
+tempfile.workspace = true

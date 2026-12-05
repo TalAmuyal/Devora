@@ -21,6 +21,7 @@ devora-pty.workspace = true
 devora-state.workspace = true
 devora-terminal.workspace = true
 devora-theme.workspace = true
+devora-user-inbox.workspace = true
 devora-workspace.workspace = true
 
 [dev-dependencies]
