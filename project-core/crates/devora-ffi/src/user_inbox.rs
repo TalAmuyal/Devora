@@ -142,6 +142,13 @@ impl DevoraCore {
             .as_deref()
             .map_err(|reason| CoreError::from(reason.clone()))
     }
+
+    /// What an agent's launch reaches the inbox through (`message_user`, `read_message`).
+    pub(crate) fn agent_messages(&self) -> Arc<dyn devora_core::agents::UserMessages> {
+        Arc::new(devora_core::agents::AgentMessages::new(
+            self.user_inbox.clone(),
+        ))
+    }
 }
 
 #[uniffi::export]
@@ -151,6 +158,12 @@ impl DevoraCore {
         Ok(Arc::new(UserInboxSubscription {
             inner: self.user_inbox()?.subscribe().map_err(failed)?,
         }))
+    }
+
+    /// The user's reply in an agent's conversation: stored, then the agent is told, however it stands. Refused when
+    /// the agent no longer exists. Returns the reply's id.
+    pub async fn user_inbox_reply(&self, thread: i64, body: String) -> Result<i64, CoreError> {
+        Ok(self.agents.reply(self.user_inbox()?, thread, body).await?)
     }
 
     /// One page of the user inbox's conversations, newest first.

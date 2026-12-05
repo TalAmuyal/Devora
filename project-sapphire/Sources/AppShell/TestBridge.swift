@@ -278,6 +278,16 @@ final class TestBridge {
 				guard await store.notifyAgent(name, subject: subject, line: line, pointer: body["pointer"] as? String)
 				else { throw BridgeError(status: 409, "the core refused the notification") }
 				return .init(status: 200, body: [:])
+			// The user inbox, every profile's conversations not archived, newest first, each with its messages.
+			case ("GET", "/test/user-inbox"):
+				return .init(status: 200, body: try await userInboxState())
+			// The user's reply in a conversation (`thread`), as the inbox's reply bar sends it.
+			case ("POST", "/test/user-inbox"):
+				let body = try request.json()
+				guard body["action"] as? String == "reply", let thread = body["thread"] as? Int, let text = body["text"] as? String
+				else { throw BridgeError(status: 400, "a reply needs a thread and a text") }
+				let refused = await store.replyInUserInbox(thread: Int64(thread), body: text)
+				return .init(status: 200, body: ["refused": refused ?? NSNull()])
 			case ("POST", "/test/agent-hub"):
 				try agentHubAction(request.json())
 				return .init(status: 200, body: [:])
@@ -1049,6 +1059,25 @@ final class TestBridge {
 			"focused": hub.focused?.name ?? NSNull(),
 			"items": hub.items.map { ["name": $0.name, "role": $0.role ?? NSNull(), "error": $0.error ?? NSNull()] as [String: Any] },
 		] as [String: Any]
+	}
+
+	/// The user inbox as the core keeps it: the conversations not archived, of every profile, each with its messages.
+	private func userInboxState() async throws -> [String: Any] {
+		let page = UserInboxPage(profile: nil, filter: .inbox, before: nil, limit: 200)
+		guard let conversations = await store.userInboxConversations(page) else { throw BridgeError(status: 409, "the user inbox couldn't be read") }
+		var listed: [[String: Any]] = []
+		for conversation in conversations {
+			guard let messages = await store.userInboxThread(conversation.thread) else { throw BridgeError(status: 409, "a conversation couldn't be read") }
+			listed.append([
+				"thread": conversation.thread,
+				"subject": conversation.subject,
+				"profile": conversation.profile,
+				"unread": conversation.unread,
+				"kind": conversation.kind.map { $0 == .question ? "question" : "fyi" } ?? NSNull(),
+				"messages": messages.map { ["sender": $0.sender, "fromUser": $0.senderKind == .user, "body": $0.body] as [String: Any] },
+			])
+		}
+		return ["conversations": listed]
 	}
 
 	/// Clicks what the Agent Hub draws: `newAgent`, or `open` and `delete` on the agent named `name` (which also focuses it).

@@ -8,6 +8,9 @@ mod launch;
 mod models;
 mod operations;
 mod running;
+mod user_inbox;
+pub use devora_agent_space::user_messages::UserMessages;
+pub use user_inbox::AgentMessages;
 
 pub use devora_agent::models::{same_model, ModelRow, ModelSections};
 use devora_agent::session::SessionEvent;

@@ -1,0 +1,127 @@
+//! The agents' side of the user inbox (`devora_user_inbox`): what an agent's `message_user` and `read_message` reach
+//! (`AgentMessages`, which scopes them to the agent's own conversations), and the user's reply, which goes into the
+//! conversation and tells its agent (`Agents::reply`).
+
+use super::{Agents, Notification};
+use devora_agent_space::user_messages::{Agent, Outgoing, Read, UserMessages};
+use devora_user_inbox::{MessageKind, NewMessage, SenderKind, UserInbox};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The notification's subject, which a batch groups the user's replies under.
+const REPLIES: &str = "Your user's inbox";
+
+/// The user inbox as an agent's launch reaches it, or the reason it couldn't be opened, which every call answers.
+pub struct AgentMessages {
+    inbox: Result<Arc<UserInbox>, String>,
+}
+
+impl AgentMessages {
+    pub fn new(inbox: Result<Arc<UserInbox>, String>) -> Self {
+        Self { inbox }
+    }
+
+    fn inbox(&self) -> Result<&UserInbox, String> {
+        self.inbox.as_deref().map_err(Clone::clone)
+    }
+
+    /// The conversation, when the agent started it in its own profile; any other is "not found", so an agent learns
+    /// nothing of another's.
+    fn owned(&self, agent: &Agent, thread: i64) -> Result<Vec<devora_user_inbox::Message>, String> {
+        let not_found = || format!("You have no conversation {thread} with your user.");
+        let messages = self.inbox()?.thread(thread).map_err(|_| not_found())?;
+        let first = &messages[0];
+        let profile = agent.profile.to_string_lossy();
+        if first.sender_kind != SenderKind::Agent
+            || first.sender != agent.name
+            || first.profile != profile
+        {
+            return Err(not_found());
+        }
+        Ok(messages)
+    }
+}
+
+impl UserMessages for AgentMessages {
+    fn post(&self, agent: &Agent, message: Outgoing) -> Result<i64, String> {
+        if let Some(thread) = message.thread {
+            self.owned(agent, thread)?;
+        }
+        let id = self
+            .inbox()?
+            .post(NewMessage {
+                profile: agent.profile.to_string_lossy().into_owned(),
+                thread: message.thread,
+                sender_kind: SenderKind::Agent,
+                sender: agent.name.to_owned(),
+                kind: Some(if message.question {
+                    MessageKind::Question
+                } else {
+                    MessageKind::Fyi
+                }),
+                subject: message.subject,
+                body: message.body,
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(message.thread.unwrap_or(id))
+    }
+
+    fn read(&self, agent: &Agent, thread: i64) -> Result<Vec<Read>, String> {
+        Ok(self
+            .owned(agent, thread)?
+            .into_iter()
+            .map(|message| Read {
+                from_user: message.sender_kind == SenderKind::User,
+                question: message.kind == Some(MessageKind::Question),
+                subject: message.subject,
+                body: message.body,
+                at_ms: message.created_at_ms,
+            })
+            .collect())
+    }
+}
+
+impl Agents {
+    /// The user's reply in an agent's conversation: stored in it, then its agent is told by a notification, whether it
+    /// runs, is paused or its tab is closed. Returns the reply's id. An agent that no longer exists gets no reply.
+    pub async fn reply(&self, inbox: &UserInbox, thread: i64, body: String) -> Result<i64, String> {
+        let messages = inbox.thread(thread).map_err(|error| error.to_string())?;
+        let first = &messages[0];
+        if first.sender_kind != SenderKind::Agent {
+            return Err("Only an agent's conversation can be answered.".into());
+        }
+        let (profile, name, subject) = (
+            PathBuf::from(&first.profile),
+            first.sender.clone(),
+            first.subject.clone(),
+        );
+        let space = devora_agent_space::agent_spaces(&profile).map(|spaces| spaces.join(&name));
+        if !space.is_ok_and(|space| space.is_dir()) {
+            return Err(format!(
+                "{name} no longer exists, so it can't get your reply."
+            ));
+        }
+        let id = inbox
+            .post(NewMessage {
+                profile: first.profile.clone(),
+                thread: Some(thread),
+                sender_kind: SenderKind::User,
+                sender: "You".into(),
+                kind: None,
+                subject: String::new(),
+                body,
+            })
+            .map_err(|error| error.to_string())?;
+        let line = format!(
+            "The user replied to “{subject}” (thread #{thread}). Read it with read_message."
+        );
+        let told = match Notification::new(REPLIES, &line, None) {
+            Ok(event) => self.notify(&profile, &name, event).await,
+            Err(error) => Err(error),
+        };
+        told.map_err(|error| {
+            format!("Your reply is in the conversation, but {name} couldn't be told of it: {error}")
+        })?;
+        Ok(id)
+    }
+}

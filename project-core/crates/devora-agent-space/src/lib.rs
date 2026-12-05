@@ -20,6 +20,7 @@ pub use sources::{check_github_identity, AGENT_KEY, SHIMS};
 mod submit;
 mod subscriptions;
 pub mod template;
+pub mod user_messages;
 pub use compaction::{
     Context, Progress as CompactionProgress, DEFAULT_THRESHOLD as DEFAULT_COMPACT_THRESHOLD,
 };
@@ -144,6 +145,8 @@ pub struct LaunchContext {
     pub environment: BTreeMap<String, String>,
     /// Where a GitHub identity's keychain item is read from: the host's, so that tests never reach the login keychain.
     pub keychain: Arc<dyn devora_platform::credentials::Keychain>,
+    /// Where the agent's messages to the user go (`message_user`, `read_message`): the host's user inbox.
+    pub user_messages: Arc<dyn user_messages::UserMessages>,
 }
 
 #[derive(Debug)]
@@ -662,7 +665,7 @@ impl Space {
                 environment
             },
             resume: Some(self.resume.clone()),
-            tools: subscriptions::tools(),
+            tools: [subscriptions::tools(), user_messages::tools()].concat(),
         })
     }
 
