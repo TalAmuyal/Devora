@@ -66,6 +66,7 @@ private struct TabButton: View {
 		case .agentSpace: "bubble.left"
 		case .workspace: "folder"
 		case .creatingWorkspace, .creationFailed: "hourglass"
+		case .userInbox: UserInboxIcon.symbol
 		}
 	}
 }

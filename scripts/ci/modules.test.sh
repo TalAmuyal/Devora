@@ -62,6 +62,7 @@ project-sapphire/Sources/AppShell/Profiles/CLAUDE.md
 project-sapphire/Sources/AppShell/Repos/CLAUDE.md
 project-sapphire/Sources/AppShell/Settings/CLAUDE.md
 project-sapphire/Sources/AppShell/TaskCreation/CLAUDE.md
+project-sapphire/Sources/AppShell/UserInbox/CLAUDE.md
 project-sapphire/Sources/AppShell/WorkspaceHub/CLAUDE.md
 project-sapphire/Sources/Layers/CLAUDE.md
 project-sapphire/Sources/Store/CLAUDE.md

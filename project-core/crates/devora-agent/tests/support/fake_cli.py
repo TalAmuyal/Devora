@@ -9,7 +9,10 @@ import sys
 import time
 
 # A prompt by its short name: what the UI tests type, the prompt it stands for.
-SHORTHANDS = {"subscribe-nightly": 'devora-tool:subscribe {"subject":"Nightly build","command":"sleep 600","every_seconds":3600}'}
+SHORTHANDS = {
+    "subscribe-nightly": 'devora-tool:subscribe {"subject":"Nightly build","command":"sleep 600","every_seconds":3600}',
+    "ask-user": 'devora-tool:message_user {"kind":"question","subject":"What next?","body":"#349 is merged. What should I pick up?"}',
+}
 
 args = sys.argv[1:]
 def argument(name):

@@ -1,0 +1,67 @@
+Feature: User inbox
+  An agent messages its user through the tool Devora serves it. The user reads it in the inbox tab, which the
+  toolbar's button opens with the unread count, and replies there; the agent hears of the reply by a notification and
+  reads it.
+
+  Background:
+    Given an origin-backed profile "Work" with repo "api"
+    And Devora is running with no sessions open
+    And the Agent Hub is open
+    And an agent "Echo" was created
+    When the user opens the chat for "Echo"
+
+  Scenario: An agent asks the user, who replies, and the agent reads the reply
+    When the agent messages the user "What next?" asking "#349 is merged. What should I pick up?"
+    Then the user inbox has the question "What next?" from "Echo"
+    When the user replies "Take #329, please." to "What next?"
+    Then the agent transcript contains "The user replied to “What next?”"
+    And the agent was sent 1 batch of notifications
+    When the agent reads the conversation "What next?"
+    Then the agent read "Take #329, please."
+
+  Scenario: The user reads and answers a question in the inbox, and sees the agent's answer come in
+    When the agent messages the user "What next?" asking "#349 is merged. What should I pick up?"
+    Then the inbox button says "Inbox, 1 unread"
+    When the user opens the inbox
+    Then the inbox lists "What next?" as unread
+    When the user opens the conversation "What next?"
+    Then the inbox lists "What next?" as read
+    And the inbox button says "Inbox"
+    When the user replies "Take #329, please." in the inbox
+    Then the open conversation shows "#349 is merged. What should I pick up?" from "Echo" and "Take #329, please." from the user
+    When the user goes back to the chat for "Echo"
+    Then the agent transcript contains "The user replied to “What next?”"
+    When the agent reads the conversation "What next?"
+    Then the agent read "Take #329, please."
+    When the agent follows up on "What next?" with "Starting #329 now."
+    Then the inbox button says "Inbox, 1 unread"
+    When the user opens the inbox
+    Then the open conversation shows "Starting #329 now." under the New divider
+    When the user presses Escape in the inbox
+    Then the open conversation has no New divider
+    And the inbox button says "Inbox"
+    When the user presses Escape in the inbox
+    Then no conversation is open in the inbox
+
+  Scenario: The user archives a conversation, finds it again, and deletes the archive
+    When the agent messages the user "Nightly is out" asking "Is the nightly fine to announce?"
+    And the user opens the inbox
+    And the user opens the conversation "Nightly is out"
+    And the user archives the open conversation
+    Then the inbox lists no conversation
+    When the user shows archived conversations in the inbox
+    Then the inbox lists "Nightly is out" as archived
+    When the user opens the conversation "Nightly is out"
+    And the user moves the open conversation to the inbox
+    And the user shows inbox conversations in the inbox
+    Then the inbox lists "Nightly is out" as read
+    When the user opens the conversation "Nightly is out"
+    And the user archives the open conversation
+    And the user shows all conversations in the inbox
+    And the user deletes all archived conversations, confirming "Delete the archived conversation?"
+    Then the inbox lists no conversation
+
+  Scenario: An inbox that can't be opened says why, and the app still works
+    Given the user inbox's file can't be opened
+    Then the recorded errors should include "the user inbox at"
+    And the inbox button is disabled, saying "couldn't be opened"

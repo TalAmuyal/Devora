@@ -46,7 +46,8 @@ impl DevoraCore {
             },
             SessionKind::AgentSpace { .. }
             | SessionKind::CreatingWorkspace
-            | SessionKind::CreationFailed { .. } => {
+            | SessionKind::CreationFailed { .. }
+            | SessionKind::UserInbox => {
                 return Err(format!("tab {} has no workspace to run a terminal in", tab.id).into())
             }
         };

@@ -80,6 +80,10 @@ public struct RootView: View {
 		.navigationTitle(store.windowTitle)
 		.toolbar {
 			if store.startupProblem == nil {
+				// Its own item, left of the pause status and toggle, so it gets its own capsule.
+				ToolbarItem {
+					UserInboxButton(status: store.userInboxStatus) { store.dispatch(.openUserInbox) }
+				}
 				if let indicator = surfaces.shutdownProblems != nil ? "Stopped" : store.pauseIndicator {
 					// Its own item, so that the toolbar gives it its own, evenly padded capsule.
 					ToolbarItem {

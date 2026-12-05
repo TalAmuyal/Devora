@@ -13,6 +13,8 @@ public enum Command: Sendable {
 	case loadWorkspaceStatuses(fresh: Bool)
 	/// Opens a tab with a login shell, outside any profile.
 	case openShell
+	/// Activates the user inbox's tab, opening it when there is none.
+	case openUserInbox
 	/// Opens a tab on a workspace, with the workspace's own profile: the selection may have moved on from the profile it was listed for.
 	case openWorkspace(Workspace)
 	case activateTab(id: UInt64)
@@ -96,6 +98,13 @@ public final class Store {
 	@ObservationIgnored var systemMonitor: SystemMonitor?
 	@ObservationIgnored var agentModels: [UInt64: WeakAgentChat] = [:]
 	@ObservationIgnored var agentChats: Task<Void, Never>?
+	/// The user inbox's counts, or why there's none this run (`UserInbox.swift`).
+	public internal(set) var userInboxStatus: UserInboxStatus = .loading
+	/// Bumped by every change to the user inbox, whoever made it, so that an open inbox reads what's new.
+	public internal(set) var userInboxRevision = 0
+	@ObservationIgnored var userInboxEvents: Task<Void, Never>?
+	/// The replies being written in the inbox, by conversation, kept while the app runs.
+	public var userInboxDrafts: [Int64: String] = [:]
 
 	/// Asks the window's display link to call `foldPending()` on its next frame; without one, events fold on the main actor's next turn.
 	@ObservationIgnored public var requestFrame: (@MainActor () -> Void)?
@@ -151,6 +160,7 @@ public final class Store {
 			readLook(core)
 			stateEvents = pullStateEvents(from: try core.subscribe())
 			agentChats = pullAgentStatuses(from: try core.subscribeAgentChats())
+			userInboxEvents = pullUserInbox(core)
 		} catch CoreError.StateInUse(let path, _) {
 			startupProblem = .stateInUse(path: path)
 		} catch CoreError.StateUnreadable(let path, let message) {
@@ -164,6 +174,7 @@ public final class Store {
 		stateEvents?.cancel()
 		reportedErrors?.cancel()
 		agentChats?.cancel()
+		userInboxEvents?.cancel()
 	}
 
 	@discardableResult
@@ -182,6 +193,8 @@ public final class Store {
 			loadWorkspaceStatuses(fresh: fresh)
 		case .openShell:
 			apply(Self.openShell)
+		case .openUserInbox:
+			apply(.openUserInbox)
 		case .startFresh:
 			startFresh()
 		case .openWorkspace(let workspace):

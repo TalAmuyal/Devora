@@ -278,6 +278,12 @@ final class TestBridge {
 				guard await store.notifyAgent(name, subject: subject, line: line, pointer: body["pointer"] as? String)
 				else { throw BridgeError(status: 409, "the core refused the notification") }
 				return .init(status: 200, body: [:])
+			// The user inbox, every profile's conversations not archived, newest first, each with its messages.
+			case ("GET", "/test/user-inbox"):
+				return .init(status: 200, body: try await userInboxState())
+			// What the user does in the inbox (`userInboxAction`).
+			case ("POST", "/test/user-inbox"):
+				return .init(status: 200, body: try await userInboxAction(request.json()))
 			case ("POST", "/test/agent-hub"):
 				try agentHubAction(request.json())
 				return .init(status: 200, body: [:])
@@ -1051,6 +1057,118 @@ final class TestBridge {
 		] as [String: Any]
 	}
 
+	/// The user inbox as the core keeps it: the conversations not archived, of every profile, each with its messages;
+	/// then what the app shows of it: the toolbar button and, while it's open, the inbox tab.
+	private func userInboxState() async throws -> [String: Any] {
+		let status = store.userInboxStatus
+		var state: [String: Any] = [
+			"button": [
+				"label": UserInboxButton.label(status), "tooltip": UserInboxButton.tooltip(status),
+				"enabled": { if case .unavailable = status { false } else { true } }(),
+			] as [String: Any],
+			"tab": userInboxTabState() ?? NSNull(),
+		]
+		if case .unavailable(let reason) = status {
+			state["unavailable"] = reason
+			state["conversations"] = [] as [Any]
+			return state
+		}
+		let page = UserInboxPage(profile: nil, filter: .inbox, before: nil, limit: 200)
+		guard let conversations = await store.userInboxConversations(page) else { throw BridgeError(status: 409, "the user inbox couldn't be read") }
+		var listed: [[String: Any]] = []
+		for conversation in conversations {
+			guard let messages = await store.userInboxThread(conversation.thread) else { throw BridgeError(status: 409, "a conversation couldn't be read") }
+			listed.append([
+				"thread": conversation.thread,
+				"subject": conversation.subject,
+				"profile": conversation.profile,
+				"unread": conversation.unread,
+				"kind": conversation.kind.map { $0 == .question ? "question" : "fyi" } ?? NSNull(),
+				"messages": messages.map { ["sender": $0.sender, "fromUser": $0.senderKind == .user, "body": $0.body] as [String: Any] },
+			])
+		}
+		state["conversations"] = listed
+		return state
+	}
+
+	/// The inbox tab as it's drawn: its list, the conversation open, the reply bar and the alert; nil while it isn't open.
+	private func userInboxTabState() -> [String: Any]? {
+		guard let model = surfaces.userInbox else { return nil }
+		let alert: Any = switch model.confirming {
+		case .conversation: "Delete this conversation?"
+		case .archived(let count, let profile): UserInboxView.deleteArchivedTitle(count: count, profile: profile.map(store.userInboxProfileName))
+		case nil: NSNull()
+		}
+		return [
+			"active": store.app.window.activeTab.flatMap { id in store.app.window.tabs.first { $0.id == id } }.map {
+				if case .userInbox = $0.session.kind { true } else { false }
+			} ?? false,
+			"filter": "\(model.filter)",
+			"rows": model.rows.map {
+				["thread": $0.thread, "subject": $0.subject, "unread": $0.unread, "archived": $0.archived] as [String: Any]
+			},
+			"selected": model.selected ?? NSNull(),
+			"messages": model.messages.map {
+				["sender": $0.sender, "fromUser": $0.senderKind == .user, "body": $0.body, "new": $0.id >= (model.newFrom ?? .max)] as [String: Any]
+			},
+			"newDivider": model.newFrom != nil,
+			"replyTo": model.replyTo ?? NSNull(),
+			"draft": model.draft,
+			"replyRefusal": model.replyRefusal ?? NSNull(),
+			"alert": alert,
+			"deleteArchived": model.filter != .inbox && model.archivedCount > 0,
+		]
+	}
+
+	/// Does what the user does in the inbox: `reply` answers in a conversation through the core (`thread`, `text`), and
+	/// the rest act through the app: `open` (the toolbar button), and, in the open tab, `select` (`thread`, or null),
+	/// `escape`, `filter` (`inbox`, `all`, `archived`), `profile` (a path, or null), `archive`, `unarchive`,
+	/// `markUnread`, `delete` and `deleteArchived` (each opening its alert), `confirm` (the alert's Delete), `type`
+	/// (`text`, into the reply bar) and `send` (its Send).
+	private func userInboxAction(_ body: [String: Any]) async throws -> [String: Any] {
+		let action = body["action"] as? String
+		if action == "reply" {
+			guard let thread = body["thread"] as? Int, let text = body["text"] as? String
+			else { throw BridgeError(status: 400, "a reply needs a thread and a text") }
+			let refused = await store.replyInUserInbox(thread: Int64(thread), body: text)
+			return ["refused": refused ?? NSNull()]
+		}
+		if action == "open" {
+			if case .unavailable = store.userInboxStatus { throw BridgeError(status: 409, "the inbox button is disabled") }
+			store.dispatch(.openUserInbox)
+			return [:]
+		}
+		guard let model = surfaces.userInbox else { throw BridgeError(status: 409, "the inbox tab isn't open") }
+		switch action {
+		case "select": await model.select((body["thread"] as? Int).map(Int64.init))
+		case "escape": _ = model.escape()
+		case "filter":
+			switch body["filter"] as? String {
+			case "inbox": model.filter = .inbox
+			case "all": model.filter = .all
+			case "archived": model.filter = .archived
+			default: throw BridgeError(status: 400, "unknown filter")
+			}
+		case "profile": model.profile = body["profile"] as? String
+		case "archive": await model.setArchived(true)
+		case "unarchive": await model.setArchived(false)
+		case "markUnread": await model.markRead(false)
+		case "delete": model.confirmDelete()
+		case "deleteArchived": model.confirmDeleteArchived()
+		case "confirm":
+			guard let deletion = model.confirming else { throw BridgeError(status: 409, "no alert is open") }
+			await model.delete(deletion)
+		case "type":
+			guard model.replyTo != nil, let text = body["text"] as? String else { throw BridgeError(status: 409, "there's no reply bar") }
+			model.draft = text
+		case "send":
+			guard model.replyTo != nil, model.canSend else { throw BridgeError(status: 409, "Send is disabled") }
+			await model.send()
+		default: throw BridgeError(status: 400, "unknown user inbox action \(String(describing: action))")
+		}
+		return [:]
+	}
+
 	/// Clicks what the Agent Hub draws: `newAgent`, or `open` and `delete` on the agent named `name` (which also focuses it).
 	private func agentHubAction(_ body: [String: Any]) throws {
 		guard let hub = surfaces.agentHub else { throw BridgeError(status: 409, "the Agent Hub isn't open") }
@@ -1376,6 +1494,7 @@ final class TestBridge {
 		case .workspace: "workspace"
 		case .creatingWorkspace: "creatingWorkspace"
 		case .creationFailed: "creationFailed"
+		case .userInbox: "userInbox"
 		}
 	}
 

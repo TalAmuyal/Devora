@@ -147,6 +147,7 @@ impl Fixture {
             plugins: vec![],
             settings: json!({"env":{"SPACE_CONFIG":"explicit"}}),
             keychain: Arc::new(devora_platform::credentials::MemoryKeychain::default()),
+            user_messages: Arc::new(devora_agent_space::user_messages::Unavailable),
             environment: BTreeMap::from([
                 (
                     "PATH".into(),
@@ -4186,7 +4187,14 @@ async fn an_agent_is_served_devoras_tools_and_a_subagents_call_is_refused() {
         .unwrap();
     assert_eq!(
         listed["tools"],
-        json!(["submit_pr", "subscribe", "list", "unsubscribe"])
+        json!([
+            "submit_pr",
+            "subscribe",
+            "list",
+            "unsubscribe",
+            "message_user",
+            "read_message"
+        ])
     );
 
     let refused = call_tool(&space, &mut running, true, "list", json!({})).await;

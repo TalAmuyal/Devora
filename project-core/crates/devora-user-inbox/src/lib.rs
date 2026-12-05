@@ -1,0 +1,279 @@
+//! The user's inbox: what agents and the user's subscriptions send the user, and the user's replies, across every
+//! profile, in a database of its own (`user-inbox.db`, beside the app state's `state.db`, which stays the UI's layout).
+//!
+//! - **A message** belongs to a profile (its canonical path) and to a thread, the conversation it is part of, named by
+//!   the id of the thread's first message. It has a sender (an agent, a subscription, or the user, whose replies are
+//!   kept so a conversation shows both sides) and, unless it's the user's, a kind: a question or an FYI.
+//! - **A conversation is what the user acts on:** the list shows one row per thread (its latest message), unread while
+//!   any message in it is; reading, archiving and deleting act on the whole thread. Read and archived are two flags,
+//!   so archiving keeps the read state. A new message in an archived thread brings it back to the inbox.
+//! - **Deletion is permanent,** and messages are kept until the user deletes them, a removed profile's included.
+//! - **Every change is announced** to the subscribers ([`UserInbox::subscribe`]) with the unread counts, whoever made
+//!   it, so a UI re-reads what it shows rather than polling.
+//!
+//! Only the app's process writes to the database (agents' tools run in it, ADR-009).
+
+mod db;
+
+use devora_state::{feed, Feed, Subscription};
+use rusqlite::Connection;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+/// The longest subject, sender name and body, in characters.
+pub const SUBJECT_LIMIT: usize = 200;
+pub const SENDER_LIMIT: usize = 100;
+pub const BODY_LIMIT: usize = 4096;
+/// The longest preview a list row carries, in characters.
+pub const PREVIEW_CHARS: usize = 200;
+/// The most rows one page of the list holds.
+pub const PAGE_LIMIT: u32 = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SenderKind {
+    Agent,
+    Subscription,
+    User,
+}
+
+/// What a message asks of the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageKind {
+    Question,
+    Fyi,
+}
+
+/// A message to store: a new conversation's first (no `thread`), or one more in an existing thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewMessage {
+    /// The canonical path of the profile it belongs to; a reply takes its thread's.
+    pub profile: String,
+    pub thread: Option<i64>,
+    pub sender_kind: SenderKind,
+    /// The agent's name or the subscription's subject; for the user's own replies, "You".
+    pub sender: String,
+    /// Required from an agent or a subscription (a subscription's is always an FYI), absent from the user.
+    pub kind: Option<MessageKind>,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub id: i64,
+    pub profile: String,
+    pub thread: i64,
+    pub sender_kind: SenderKind,
+    pub sender: String,
+    pub kind: Option<MessageKind>,
+    pub subject: String,
+    pub body: String,
+    pub created_at_ms: i64,
+    pub read: bool,
+    pub archived: bool,
+}
+
+/// Which conversations the list shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    /// Those not archived: the default.
+    Inbox,
+    All,
+    Archived,
+}
+
+/// One row of the list: a conversation, as its latest message shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conversation {
+    pub thread: i64,
+    pub profile: String,
+    /// The thread's subject, its first message's.
+    pub subject: String,
+    /// The latest message's id: a page's cursor (`List::before`).
+    pub latest: i64,
+    pub sender_kind: SenderKind,
+    pub sender: String,
+    /// The latest message's kind, or, when that's the user's reply, the first message's.
+    pub kind: Option<MessageKind>,
+    /// The start of the latest message's body, at most `PREVIEW_CHARS` characters.
+    pub preview: String,
+    pub latest_at_ms: i64,
+    pub messages: u32,
+    pub unread: bool,
+    pub archived: bool,
+}
+
+/// A page of the list, newest first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct List {
+    /// Only this profile's conversations, or every profile's.
+    pub profile: Option<String>,
+    pub filter: Filter,
+    /// The rows older than this conversation's latest message (the previous page's last `latest`), or the newest.
+    pub before: Option<i64>,
+    /// At most this many, capped at `PAGE_LIMIT`.
+    pub limit: u32,
+}
+
+/// The unread conversations not archived: what the button, the tab and the profile filter count.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub unread: u32,
+    /// Per profile, by path, for the profiles that have any.
+    pub by_profile: Vec<ProfileCount>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileCount {
+    pub profile: String,
+    pub unread: u32,
+}
+
+/// What a subscriber hears: on subscribing, then after every change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UserInboxEvent {
+    Changed { counts: Counts },
+}
+
+#[derive(Debug)]
+pub enum Error {
+    /// The message or request breaks a rule; the text says which.
+    Invalid(String),
+    /// No such thread.
+    NoThread(i64),
+    Db(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Invalid(message) => f.write_str(message),
+            Error::NoThread(thread) => write!(f, "no conversation {thread} in the user inbox"),
+            Error::Db(message) => write!(f, "the user inbox's database: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Error::Db(error.to_string())
+    }
+}
+
+impl From<devora_sqlite::Error> for Error {
+    fn from(error: devora_sqlite::Error) -> Self {
+        Error::Db(error.to_string())
+    }
+}
+
+pub struct UserInbox {
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    conn: Connection,
+    subscribers: Vec<Feed<UserInboxEvent>>,
+}
+
+impl UserInbox {
+    /// Opens the inbox at `path`, creating it (and its directory) or bringing an older schema up to date.
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        Ok(Self::with(db::open(path)?))
+    }
+
+    /// An inbox kept in memory, for a core without a state file (tests).
+    pub fn in_memory() -> Result<Self, Error> {
+        Ok(Self::with(db::in_memory()?))
+    }
+
+    fn with(conn: Connection) -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                conn,
+                subscribers: Vec::new(),
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        // A panic while holding it leaves the connection as SQLite left it: every write is a transaction.
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The events from now on, starting with the counts as they are.
+    pub fn subscribe(&self) -> Result<Subscription<UserInboxEvent>, Error> {
+        let mut inner = self.lock();
+        let counts = db::counts(&inner.conn)?;
+        let (feed, subscription) = feed();
+        feed.push(&[UserInboxEvent::Changed { counts }]);
+        inner.subscribers.push(feed);
+        Ok(subscription)
+    }
+
+    /// Stores a message and returns its id.
+    pub fn post(&self, message: NewMessage) -> Result<i64, Error> {
+        self.change(|conn| db::post(conn, &message, now_ms()))
+    }
+
+    pub fn list(&self, list: &List) -> Result<Vec<Conversation>, Error> {
+        db::list(&self.lock().conn, list)
+    }
+
+    /// A conversation's messages, oldest first.
+    pub fn thread(&self, thread: i64) -> Result<Vec<Message>, Error> {
+        db::thread(&self.lock().conn, thread)
+    }
+
+    pub fn counts(&self) -> Result<Counts, Error> {
+        db::counts(&self.lock().conn)
+    }
+
+    pub fn mark_read(&self, thread: i64) -> Result<(), Error> {
+        self.change(|conn| db::mark_read(conn, thread))
+    }
+
+    /// Marks the conversation unread again: its latest message from someone other than the user.
+    pub fn mark_unread(&self, thread: i64) -> Result<(), Error> {
+        self.change(|conn| db::mark_unread(conn, thread))
+    }
+
+    pub fn set_archived(&self, thread: i64, archived: bool) -> Result<(), Error> {
+        self.change(|conn| db::set_archived(conn, thread, archived))
+    }
+
+    /// Deletes the conversation, for good.
+    pub fn delete(&self, thread: i64) -> Result<(), Error> {
+        self.change(|conn| db::delete(conn, thread))
+    }
+
+    /// Deletes every archived conversation (of one profile, or of all), for good, and returns how many.
+    pub fn delete_archived(&self, profile: Option<&str>) -> Result<u32, Error> {
+        self.change(|conn| db::delete_archived(conn, profile))
+    }
+
+    /// Makes a change, then tells every subscriber, with the counts it left.
+    fn change<T>(
+        &self,
+        change: impl FnOnce(&mut Connection) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut inner = self.lock();
+        let result = change(&mut inner.conn)?;
+        let counts = db::counts(&inner.conn)?;
+        let event = [UserInboxEvent::Changed { counts }];
+        inner.subscribers.retain(|feed| feed.push(&event));
+        Ok(result)
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
+}
+
+#[cfg(test)]
+mod tests;

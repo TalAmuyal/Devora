@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::{profile, Profile};
 use devora_core::state::Command;
 use futures_lite::future::{block_on, poll_once};
+use serde_json::json;
 use std::fs;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -2998,4 +2999,186 @@ fn an_agents_github_identity_is_set_read_and_removed_whether_it_runs_or_not() {
     f.core.remove_github_secret(account).unwrap();
     let gone = block_on(f.core.check_github_secret(stored)).unwrap_err();
     assert!(gone.to_string().contains("there is no"), "{gone}");
+}
+
+/// Has the agent on `tab` call one of Devora's tools through the fake CLI, and returns what the tool answered (its
+/// `is_error` and `text`), once the call's turn has ended.
+fn call_tool(
+    f: &Fixture,
+    events: &Arc<ChatSubscription>,
+    tab: u64,
+    tool: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let report = f.profile.root.path().join("report.jsonl");
+    let answered = |entries: &[u8]| -> Vec<serde_json::Value> {
+        String::from_utf8_lossy(entries)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|entry| entry["kind"] == "tool_answered" && entry["tool"] == tool)
+            .collect()
+    };
+    let before = answered(&fs::read(&report).unwrap_or_default()).len();
+    let chat = f.wait(events, |c| {
+        c.tab == tab && c.phase == ChatPhase::Running && !c.turn_running
+    });
+    block_on(f.core.send_agent_turn(
+        tab,
+        chat.generation,
+        format!("devora-tool:{tool} {arguments}"),
+    ))
+    .unwrap();
+    f.wait(events, |c| {
+        c.tab == tab
+            && !c.turn_running
+            && answered(&fs::read(&report).unwrap_or_default()).len() > before
+    });
+    answered(&fs::read(&report).unwrap())[before].clone()
+}
+
+// The user inbox end to end: an agent asks its user through `message_user`, the reply goes into the conversation and
+// tells the agent, which reads it with `read_message`; another agent can't read that conversation, and an agent that
+// was deleted gets no reply.
+#[test]
+fn an_agent_asks_the_user_the_user_replies_and_the_agent_reads_the_reply() {
+    let f = Fixture::new(true);
+    f.create("Vitus");
+    f.create("Echo");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let vitus = f.open("Vitus");
+
+    let asked = call_tool(
+        &f,
+        &events,
+        vitus,
+        "message_user",
+        json!({"kind": "question", "subject": "What next?", "body": "#349 is merged. **What next?**"}),
+    );
+    assert_eq!(asked["is_error"], false, "{asked}");
+    let page = devora_core::user_inbox::List {
+        profile: None,
+        filter: devora_core::user_inbox::Filter::Inbox,
+        before: None,
+        limit: 10,
+    };
+    let rows = f.core.user_inbox_list(page.clone()).unwrap();
+    assert_eq!(rows.len(), 1);
+    let thread = rows[0].thread;
+    assert!(
+        asked["text"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("thread {thread}")),
+        "{asked}"
+    );
+    assert_eq!(
+        (rows[0].sender.as_str(), rows[0].subject.as_str()),
+        ("Vitus", "What next?")
+    );
+    assert_eq!(
+        rows[0].kind,
+        Some(devora_core::user_inbox::MessageKind::Question)
+    );
+    let canonical = fs::canonicalize(&f.profile.path).unwrap();
+    assert_eq!(
+        rows[0].profile,
+        canonical.to_string_lossy(),
+        "the agent's own, canonical profile"
+    );
+
+    block_on(f.core.user_inbox_reply(thread, "Take #329, please.".into())).unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == vitus && !notifications(c).is_empty() && !c.turn_running
+    });
+    let told = notifications(&chat).remove(0);
+    assert!(
+        told.ends_with(&format!(
+            "Your user's inbox\n- The user replied to “What next?” (thread #{thread}). Read it with read_message."
+        )),
+        "{told}"
+    );
+    let read = call_tool(
+        &f,
+        &events,
+        vitus,
+        "read_message",
+        json!({"thread": thread}),
+    );
+    assert_eq!(read["is_error"], false, "{read}");
+    let text = read["text"].as_str().unwrap();
+    assert!(
+        text.contains("You asked, ") && text.contains("#349 is merged. **What next?**"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Your user replied, ") && text.ends_with("Take #329, please."),
+        "{text}"
+    );
+
+    let followed = call_tool(
+        &f,
+        &events,
+        vitus,
+        "message_user",
+        json!({"kind": "fyi", "subject": "On it", "body": "Starting #329.", "thread": thread}),
+    );
+    assert_eq!(followed["is_error"], false, "{followed}");
+    assert_eq!(
+        f.core.user_inbox_thread(thread).unwrap().len(),
+        3,
+        "a follow-up joins the conversation"
+    );
+
+    let echo = f.open("Echo");
+    for (tool, arguments) in [
+        ("read_message", json!({"thread": thread})),
+        (
+            "message_user",
+            json!({"kind": "fyi", "subject": "Me too", "body": "Hi.", "thread": thread}),
+        ),
+    ] {
+        let refused = call_tool(&f, &events, echo, tool, arguments);
+        assert_eq!(refused["is_error"], true, "{refused}");
+        assert_eq!(
+            refused["text"],
+            format!("You have no conversation {thread} with your user.")
+        );
+    }
+    let echoed = call_tool(
+        &f,
+        &events,
+        echo,
+        "message_user",
+        json!({"kind": "fyi", "subject": "Done", "body": "Done."}),
+    );
+    assert_eq!(echoed["is_error"], false, "{echoed}");
+    let echo_thread = f.core.user_inbox_list(page).unwrap()[0].thread;
+    block_on(
+        f.core
+            .delete_agent_space(f.profile.path_string(), "Echo".into()),
+    )
+    .unwrap();
+    let refused = block_on(f.core.user_inbox_reply(echo_thread, "Thanks.".into())).unwrap_err();
+    assert!(
+        refused.to_string().contains("Echo no longer exists"),
+        "{refused}"
+    );
+    assert_eq!(
+        f.core.user_inbox_thread(echo_thread).unwrap().len(),
+        1,
+        "the refused reply isn't stored"
+    );
+
+    // A paused agent hears of a reply once it runs again.
+    f.core.close_agent_space(vitus).unwrap();
+    block_on(f.core.user_inbox_reply(thread, "And then #330.".into())).unwrap();
+    let vitus = f.open("Vitus");
+    f.wait(&events, |c| {
+        c.tab == vitus
+            && !c.turn_running
+            && notifications(c)
+                .last()
+                .is_some_and(|batch| batch.contains(&format!("(thread #{thread})")))
+    });
+    block_on(f.core.shutdown_agents()).unwrap();
 }
