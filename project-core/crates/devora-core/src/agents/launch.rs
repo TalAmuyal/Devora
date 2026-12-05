@@ -14,6 +14,7 @@ use devora_config::config;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Bounds a login shell that hangs in its rc files.
@@ -105,6 +106,8 @@ fn context(
         settings: serde_json::json!({ "env": env }),
         environment,
         keychain: devora_platform::credentials::keychain(),
+        // The FFI builds the launch the agents use, with the app's user inbox; this one only carries what was resolved.
+        user_messages: Arc::new(devora_agent_space::user_messages::Unavailable),
     }
 }
 

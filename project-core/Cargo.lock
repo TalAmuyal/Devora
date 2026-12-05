@@ -527,6 +527,7 @@ dependencies = [
  "devora-state",
  "devora-terminal",
  "devora-theme",
+ "devora-user-inbox",
  "devora-workspace",
  "serde_json",
  "tempfile",
@@ -623,6 +624,17 @@ dependencies = [
 name = "devora-theme"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
+]
+
+[[package]]
+name = "devora-user-inbox"
+version = "0.1.0"
+dependencies = [
+ "devora-sqlite",
+ "devora-state",
+ "futures-lite",
+ "rusqlite",
  "tempfile",
 ]
 

@@ -452,6 +452,15 @@ export class BridgeError extends Error {
   }
 }
 
+export interface UserInboxConversation {
+  thread: number;
+  subject: string;
+  profile: string;
+  unread: boolean;
+  kind: 'question' | 'fyi' | null;
+  messages: { sender: string; fromUser: boolean; body: string }[];
+}
+
 export class Bridge {
   constructor(private readonly port: number) {}
 
@@ -628,6 +637,16 @@ export class Bridge {
   /** Clicks what the open Agent Hub draws. */
   async agentHub(action: AgentHubAction): Promise<void> {
     await this.request('POST', '/test/agent-hub', action);
+  }
+
+  /** The user inbox's conversations not archived, of every profile, newest first, each with its messages. */
+  async userInbox(): Promise<UserInboxConversation[]> {
+    return (await this.request('GET', '/test/user-inbox') as { conversations: UserInboxConversation[] }).conversations;
+  }
+
+  /** The user's reply in a conversation, as the inbox's reply bar sends it; resolves to why it was refused, or null. */
+  async replyInUserInbox(thread: number, text: string): Promise<string | null> {
+    return (await this.request('POST', '/test/user-inbox', { action: 'reply', thread, text }) as { refused: string | null }).refused;
   }
 
   /** Fills in or clicks the open GitHub identity sheet; `save` resolves to why it was refused, or null. */

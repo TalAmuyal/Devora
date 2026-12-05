@@ -23,3 +23,12 @@ export function notificationBatches(world: SapphireWorld): string[] {
     .map((entry) => entry.message.content as string)
     .filter((text) => /^\d+ notifications? for you\./.test(text));
 }
+
+/** What Devora's tool `tool` answered the fake CLI, in order, as it reports it: each answer's text. */
+export function toolAnswers(world: SapphireWorld, tool: string): string[] {
+  const file = path.join(path.dirname(world.testConfigPath), 'fake-claude.jsonl');
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .filter((entry) => entry.kind === 'tool_answered' && entry.tool === tool && !entry.is_error)
+    .map((entry) => entry.text as string);
+}

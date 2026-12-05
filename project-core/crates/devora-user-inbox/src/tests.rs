@@ -1,0 +1,648 @@
+use super::*;
+use futures_lite::future::block_on;
+
+const DEVORA: &str = "/profiles/devora";
+const WORK: &str = "/profiles/work";
+
+fn from_agent(profile: &str, agent: &str, subject: &str, kind: MessageKind) -> NewMessage {
+    NewMessage {
+        profile: profile.into(),
+        thread: None,
+        sender_kind: SenderKind::Agent,
+        sender: agent.into(),
+        kind: Some(kind),
+        subject: subject.into(),
+        body: format!("{subject}, in full."),
+    }
+}
+
+fn reply(profile: &str, thread: i64, body: &str) -> NewMessage {
+    NewMessage {
+        profile: profile.into(),
+        thread: Some(thread),
+        sender_kind: SenderKind::User,
+        sender: "You".into(),
+        kind: None,
+        subject: String::new(),
+        body: body.into(),
+    }
+}
+
+fn answer(profile: &str, thread: i64, agent: &str, body: &str) -> NewMessage {
+    NewMessage {
+        profile: profile.into(),
+        thread: Some(thread),
+        sender_kind: SenderKind::Agent,
+        sender: agent.into(),
+        kind: Some(MessageKind::Fyi),
+        subject: String::new(),
+        body: body.into(),
+    }
+}
+
+fn page(filter: Filter) -> List {
+    List {
+        profile: None,
+        filter,
+        before: None,
+        limit: 50,
+    }
+}
+
+fn subjects(inbox: &UserInbox, list: &List) -> Vec<String> {
+    inbox
+        .list(list)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.subject)
+        .collect()
+}
+
+fn invalid(result: Result<i64, Error>) -> String {
+    match result {
+        Err(Error::Invalid(message)) => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Devora Sapphire").join("user-inbox.db");
+    let thread = {
+        let inbox = UserInbox::open(&path).unwrap();
+        let thread = inbox
+            .post(from_agent(
+                DEVORA,
+                "Bravo",
+                "PR #45 is signed off",
+                MessageKind::Fyi,
+            ))
+            .unwrap();
+        inbox.post(reply(DEVORA, thread, "Thanks.")).unwrap();
+        inbox.set_archived(thread, true).unwrap();
+        thread
+    };
+
+    let inbox = UserInbox::open(&path).unwrap();
+
+    let messages = inbox.thread(thread).unwrap();
+    assert_eq!(
+        messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(),
+        ["PR #45 is signed off, in full.", "Thanks."]
+    );
+    assert!(messages.iter().all(|m| m.archived));
+    let conn = Connection::open(&path).unwrap();
+    let version: u32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+}
+
+#[test]
+fn a_database_from_a_newer_build_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    drop(UserInbox::open(&path).unwrap());
+    Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", 2)
+        .unwrap();
+
+    let error = UserInbox::open(&path)
+        .err()
+        .expect("a newer schema can't be read");
+
+    assert!(error.to_string().contains("schema version 2"), "{error}");
+}
+
+#[test]
+fn a_message_breaking_a_rule_is_refused_and_nothing_is_stored() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let good = from_agent(DEVORA, "Bravo", "Subject", MessageKind::Question);
+
+    let long_body = NewMessage {
+        body: "x".repeat(BODY_LIMIT + 1),
+        ..good.clone()
+    };
+    assert!(invalid(inbox.post(long_body)).contains("4096"));
+    assert!(
+        inbox
+            .post(NewMessage {
+                body: "x".repeat(BODY_LIMIT),
+                ..good.clone()
+            })
+            .is_ok(),
+        "the limit itself is allowed"
+    );
+    assert!(invalid(inbox.post(NewMessage {
+        body: " \n".into(),
+        ..good.clone()
+    }))
+    .contains("body"));
+    assert!(invalid(inbox.post(NewMessage {
+        subject: "s".repeat(SUBJECT_LIMIT + 1),
+        ..good.clone()
+    }))
+    .contains("subject"));
+    assert!(invalid(inbox.post(NewMessage {
+        subject: " ".into(),
+        ..good.clone()
+    }))
+    .contains("subject"));
+    assert!(invalid(inbox.post(NewMessage {
+        sender: String::new(),
+        ..good.clone()
+    }))
+    .contains("sender"));
+    assert!(invalid(inbox.post(NewMessage {
+        sender: "n".repeat(SENDER_LIMIT + 1),
+        ..good.clone()
+    }))
+    .contains("sender"));
+    assert!(invalid(inbox.post(NewMessage {
+        profile: "work".into(),
+        ..good.clone()
+    }))
+    .contains("profile"));
+    assert!(invalid(inbox.post(NewMessage {
+        kind: None,
+        ..good.clone()
+    }))
+    .contains("question or an FYI"));
+    let subscription = NewMessage {
+        sender_kind: SenderKind::Subscription,
+        sender: "Nightly build".into(),
+        ..good.clone()
+    };
+    assert!(invalid(inbox.post(subscription.clone())).contains("FYI"));
+    assert!(inbox
+        .post(NewMessage {
+            kind: Some(MessageKind::Fyi),
+            ..subscription
+        })
+        .is_ok());
+
+    assert_eq!(
+        inbox.list(&page(Filter::All)).unwrap().len(),
+        2,
+        "only the two that kept the rules"
+    );
+}
+
+#[test]
+fn a_reply_goes_into_its_thread_takes_its_subject_and_is_read() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+
+    let id = inbox.post(reply(DEVORA, thread, "#329, please.")).unwrap();
+
+    let messages = inbox.thread(thread).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(
+        messages[0].id, thread,
+        "oldest first, the first one naming the thread"
+    );
+    assert_eq!(messages[1].id, id);
+    assert_eq!(messages[1].subject, "What next?");
+    assert_eq!(
+        (messages[1].sender_kind, messages[1].kind, messages[1].read),
+        (SenderKind::User, None, true)
+    );
+    assert!(!messages[0].read);
+}
+
+#[test]
+fn a_reply_needs_a_thread_of_its_own_profile() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+
+    assert!(matches!(
+        inbox.post(reply(DEVORA, thread + 100, "?")),
+        Err(Error::NoThread(_))
+    ));
+    assert!(invalid(inbox.post(reply(WORK, thread, "?"))).contains("belongs to"));
+    assert!(invalid(inbox.post(NewMessage {
+        thread: None,
+        ..reply(DEVORA, thread, "Hi")
+    }))
+    .contains("starting one"));
+    let first_reply = inbox.post(reply(DEVORA, thread, "#329.")).unwrap();
+    assert!(
+        matches!(
+            inbox.post(reply(DEVORA, first_reply, "?")),
+            Err(Error::NoThread(_))
+        ),
+        "a thread is named by its first message"
+    );
+}
+
+#[test]
+fn the_list_has_a_row_per_conversation_as_its_latest_message_shows_it() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let question = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+    inbox
+        .post(from_agent(
+            WORK,
+            "Ada",
+            "Migration stopped",
+            MessageKind::Fyi,
+        ))
+        .unwrap();
+    inbox
+        .post(reply(DEVORA, question, "#329, please."))
+        .unwrap();
+
+    let rows = inbox.list(&page(Filter::Inbox)).unwrap();
+
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["What next?", "Migration stopped"],
+        "newest first"
+    );
+    let row = &rows[0];
+    assert_eq!(
+        (
+            row.thread,
+            row.messages,
+            row.sender_kind,
+            row.sender.as_str()
+        ),
+        (question, 2, SenderKind::User, "You")
+    );
+    assert_eq!(row.preview, "#329, please.");
+    assert_eq!(
+        row.kind,
+        Some(MessageKind::Question),
+        "a reply has no kind: the conversation keeps its first's"
+    );
+    assert!(row.unread, "unread while any message is");
+}
+
+#[test]
+fn the_preview_is_the_start_of_the_body() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let body = format!("{}{}", "é".repeat(PREVIEW_CHARS), "and the rest");
+    inbox
+        .post(NewMessage {
+            body,
+            ..from_agent(DEVORA, "Bravo", "Long", MessageKind::Fyi)
+        })
+        .unwrap();
+
+    let row = inbox.list(&page(Filter::Inbox)).unwrap().remove(0);
+
+    assert_eq!(
+        row.preview,
+        "é".repeat(PREVIEW_CHARS),
+        "cut in characters, not bytes"
+    );
+}
+
+#[test]
+fn the_list_pages_by_its_last_row_and_filters_by_profile() {
+    let inbox = UserInbox::in_memory().unwrap();
+    for n in 1..=5 {
+        let profile = if n % 2 == 0 { WORK } else { DEVORA };
+        inbox
+            .post(from_agent(
+                profile,
+                "Bravo",
+                &format!("m{n}"),
+                MessageKind::Fyi,
+            ))
+            .unwrap();
+    }
+
+    let first = inbox
+        .list(&List {
+            limit: 2,
+            ..page(Filter::Inbox)
+        })
+        .unwrap();
+    let second = inbox
+        .list(&List {
+            limit: 2,
+            before: Some(first[1].latest),
+            ..page(Filter::Inbox)
+        })
+        .unwrap();
+    let devora = List {
+        profile: Some(DEVORA.into()),
+        ..page(Filter::Inbox)
+    };
+
+    assert_eq!(
+        first.iter().map(|r| r.subject.as_str()).collect::<Vec<_>>(),
+        ["m5", "m4"]
+    );
+    assert_eq!(
+        second
+            .iter()
+            .map(|r| r.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["m3", "m2"]
+    );
+    assert_eq!(subjects(&inbox, &devora), ["m5", "m3", "m1"]);
+}
+
+#[test]
+fn archiving_keeps_the_read_state_and_the_filters_follow_it() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let unread = inbox
+        .post(from_agent(DEVORA, "Bravo", "Unread", MessageKind::Fyi))
+        .unwrap();
+    let read = inbox
+        .post(from_agent(DEVORA, "Bravo", "Read", MessageKind::Fyi))
+        .unwrap();
+    inbox
+        .post(from_agent(DEVORA, "Bravo", "Kept", MessageKind::Fyi))
+        .unwrap();
+    inbox.mark_read(read).unwrap();
+
+    inbox.set_archived(unread, true).unwrap();
+    inbox.set_archived(read, true).unwrap();
+
+    assert_eq!(subjects(&inbox, &page(Filter::Inbox)), ["Kept"]);
+    assert_eq!(
+        subjects(&inbox, &page(Filter::Archived)),
+        ["Read", "Unread"]
+    );
+    assert_eq!(
+        subjects(&inbox, &page(Filter::All)),
+        ["Kept", "Read", "Unread"]
+    );
+    let archived = inbox.list(&page(Filter::Archived)).unwrap();
+    assert_eq!(
+        archived
+            .iter()
+            .map(|r| (r.unread, r.archived))
+            .collect::<Vec<_>>(),
+        [(false, true), (true, true)]
+    );
+
+    inbox.set_archived(unread, false).unwrap();
+    let restored = inbox.list(&page(Filter::Inbox)).unwrap();
+    assert!(
+        restored.iter().find(|r| r.thread == unread).unwrap().unread,
+        "restored as unread as it was archived"
+    );
+}
+
+#[test]
+fn a_new_message_brings_an_archived_conversation_back() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+    inbox.post(reply(DEVORA, thread, "#329.")).unwrap();
+    inbox.set_archived(thread, true).unwrap();
+
+    inbox
+        .post(answer(DEVORA, thread, "Vitus", "On it."))
+        .unwrap();
+
+    assert_eq!(subjects(&inbox, &page(Filter::Inbox)), ["What next?"]);
+    assert!(inbox.thread(thread).unwrap().iter().all(|m| !m.archived));
+}
+
+#[test]
+fn reading_is_per_conversation_and_mark_unread_marks_the_latest_message_not_the_users() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+    inbox.post(reply(DEVORA, thread, "#329.")).unwrap();
+    let answer_id = inbox
+        .post(answer(DEVORA, thread, "Vitus", "On it."))
+        .unwrap();
+    inbox.post(reply(DEVORA, thread, "Thanks.")).unwrap();
+
+    inbox.mark_read(thread).unwrap();
+    assert!(inbox.thread(thread).unwrap().iter().all(|m| m.read));
+
+    inbox.mark_unread(thread).unwrap();
+    let unread = inbox
+        .thread(thread)
+        .unwrap()
+        .into_iter()
+        .filter(|m| !m.read)
+        .map(|m| m.id)
+        .collect::<Vec<_>>();
+    assert_eq!(unread, [answer_id]);
+    assert!(inbox.list(&page(Filter::Inbox)).unwrap()[0].unread);
+}
+
+#[test]
+fn an_action_on_a_conversation_that_isnt_there_says_so() {
+    let inbox = UserInbox::in_memory().unwrap();
+
+    for result in [
+        inbox.mark_read(7),
+        inbox.mark_unread(7),
+        inbox.set_archived(7, true),
+        inbox.delete(7),
+    ] {
+        assert!(matches!(result, Err(Error::NoThread(7))), "{result:?}");
+    }
+    assert!(matches!(inbox.thread(7), Err(Error::NoThread(7))));
+}
+
+#[test]
+fn delete_takes_the_whole_conversation_for_good() {
+    let inbox = UserInbox::in_memory().unwrap();
+    inbox
+        .post(from_agent(DEVORA, "Bravo", "Other", MessageKind::Fyi))
+        .unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+    let last = inbox.post(reply(DEVORA, thread, "#329.")).unwrap();
+
+    inbox.delete(thread).unwrap();
+
+    assert!(matches!(inbox.thread(thread), Err(Error::NoThread(_))));
+    assert_eq!(subjects(&inbox, &page(Filter::All)), ["Other"]);
+    let next = inbox
+        .post(from_agent(DEVORA, "Bravo", "Next", MessageKind::Fyi))
+        .unwrap();
+    assert!(
+        next > last,
+        "the newest messages were deleted, and still their ids aren't reused"
+    );
+}
+
+#[test]
+fn delete_archived_deletes_only_the_archived_of_the_profile_asked_for() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let devora_archived = inbox
+        .post(from_agent(DEVORA, "Bravo", "D archived", MessageKind::Fyi))
+        .unwrap();
+    inbox.post(reply(DEVORA, devora_archived, "Seen.")).unwrap();
+    let work_archived = inbox
+        .post(from_agent(WORK, "Ada", "W archived", MessageKind::Fyi))
+        .unwrap();
+    inbox
+        .post(from_agent(DEVORA, "Bravo", "D kept", MessageKind::Fyi))
+        .unwrap();
+    inbox.set_archived(devora_archived, true).unwrap();
+    inbox.set_archived(work_archived, true).unwrap();
+
+    assert_eq!(
+        inbox.delete_archived(Some(DEVORA)).unwrap(),
+        1,
+        "conversations, not messages"
+    );
+    assert_eq!(
+        subjects(&inbox, &page(Filter::All)),
+        ["D kept", "W archived"]
+    );
+
+    assert_eq!(inbox.delete_archived(None).unwrap(), 1);
+    assert_eq!(subjects(&inbox, &page(Filter::All)), ["D kept"]);
+}
+
+#[test]
+fn the_counts_are_unread_conversations_not_archived_per_profile() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+    inbox
+        .post(answer(DEVORA, thread, "Vitus", "And another thing."))
+        .unwrap();
+    inbox
+        .post(from_agent(WORK, "Ada", "Stopped", MessageKind::Fyi))
+        .unwrap();
+    let archived = inbox
+        .post(from_agent(WORK, "Ada", "Archived", MessageKind::Fyi))
+        .unwrap();
+    inbox.set_archived(archived, true).unwrap();
+
+    let counts = inbox.counts().unwrap();
+
+    assert_eq!(
+        counts.unread, 2,
+        "a conversation counts once, however many unread messages it has"
+    );
+    assert_eq!(
+        counts.by_profile,
+        [
+            ProfileCount {
+                profile: DEVORA.into(),
+                unread: 1
+            },
+            ProfileCount {
+                profile: WORK.into(),
+                unread: 1
+            }
+        ]
+    );
+}
+
+#[test]
+fn a_subscriber_hears_the_counts_at_once_then_after_every_change_and_never_after_a_refusal() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let events = inbox.subscribe().unwrap();
+    let unread = |n: u32| UserInboxEvent::Changed {
+        counts: Counts {
+            unread: n,
+            by_profile: if n == 0 {
+                vec![]
+            } else {
+                vec![ProfileCount {
+                    profile: DEVORA.into(),
+                    unread: n,
+                }]
+            },
+        },
+    };
+    assert_eq!(block_on(events.next_batch(10)), [unread(0)]);
+
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+    inbox.post(reply(DEVORA, thread, "#329.")).unwrap();
+    inbox.mark_read(thread).unwrap();
+    inbox.mark_unread(thread).unwrap();
+    inbox.set_archived(thread, true).unwrap();
+    inbox.set_archived(thread, false).unwrap();
+    inbox.post(reply(WORK, thread, "?")).unwrap_err();
+    inbox.delete(thread).unwrap();
+    inbox.delete_archived(None).unwrap();
+
+    assert_eq!(
+        block_on(events.next_batch(20)),
+        [
+            unread(1),
+            unread(1),
+            unread(0),
+            unread(1),
+            unread(0),
+            unread(1),
+            unread(0),
+            unread(0)
+        ]
+    );
+}
+
+#[test]
+fn a_closed_subscription_is_dropped() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let events = inbox.subscribe().unwrap();
+    events.close();
+
+    inbox
+        .post(from_agent(DEVORA, "Bravo", "After", MessageKind::Fyi))
+        .unwrap();
+
+    assert!(inbox.lock().subscribers.is_empty());
+}

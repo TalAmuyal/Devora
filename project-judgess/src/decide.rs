@@ -21,7 +21,10 @@ pub fn decide(request: &Request) -> Verdict {
         "AskUserQuestion" => Verdict::known(RuleId::ToolAskUserQuestion),
         "mcp__devora__subscribe" => devora_subscribe(input),
         "mcp__devora__submit_pr" => devora_submit_pr(input),
-        "mcp__devora__list" | "mcp__devora__unsubscribe" => Verdict::Approve,
+        "mcp__devora__list"
+        | "mcp__devora__unsubscribe"
+        | "mcp__devora__message_user"
+        | "mcp__devora__read_message" => Verdict::Approve,
         other => Verdict::unknown(format!("unhandled tool {other}")),
     }
 }

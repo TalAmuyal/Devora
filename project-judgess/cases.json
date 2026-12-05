@@ -2252,6 +2252,32 @@
     },
     {
         "input": {
+            "tool_name": "mcp__devora__message_user",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "kind": "question",
+                "subject": "Which font?",
+                "body": "SF Mono, or one point smaller?"
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__devora__read_message",
+            "cwd": "/Users/user/project",
+            "tool_input": {
+                "thread": 12
+            }
+        },
+        "expected": {
+            "verdict": "approve"
+        }
+    },
+    {
+        "input": {
             "tool_name": "mcp__devora__some_new_tool",
             "cwd": "/Users/user/project",
             "tool_input": {}
