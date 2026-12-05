@@ -50,6 +50,9 @@ pub enum Command {
         kind: SessionKind,
         profile_path: Option<String>,
     },
+    /// Activates the user inbox's tab, opening it at the end of the tab bar when there is none, so there is never more
+    /// than one.
+    OpenUserInbox,
     /// Closes a tab; when it was active, the tab now at its position (or the new last one) becomes active.
     CloseSession {
         tab: TabId,
@@ -397,6 +400,27 @@ pub(crate) fn apply(
                 Event::TabActivated { tab: Some(id) },
             ]
         }
+        Command::OpenUserInbox => match window
+            .tabs
+            .iter()
+            .find(|tab| tab.session.kind == SessionKind::UserInbox)
+        {
+            Some(tab) => {
+                let tab = tab.id;
+                activate(window, tab)
+            }
+            None => {
+                return apply(
+                    app,
+                    next_id,
+                    Command::OpenSession {
+                        title: "Inbox".into(),
+                        kind: SessionKind::UserInbox,
+                        profile_path: None,
+                    },
+                );
+            }
+        },
         Command::CloseSession { tab } => {
             let index = find(window, tab)?;
             window.tabs.remove(index);
@@ -656,6 +680,40 @@ mod tests {
 
     fn active(state: &State) -> Option<TabId> {
         state.snapshot().window.active_tab
+    }
+
+    #[test]
+    fn the_user_inbox_opens_once_and_is_activated_after() {
+        let mut state = State::new();
+        let events = state.apply(Command::OpenUserInbox).unwrap();
+        let inbox = state.snapshot().window.tabs[0].clone();
+        assert_eq!(inbox.session.kind, SessionKind::UserInbox);
+        assert_eq!(inbox.session.profile_path, None);
+        assert_eq!(inbox.title, "Inbox");
+        assert_eq!(
+            events,
+            vec![
+                Event::SessionOpened {
+                    tab: inbox.clone(),
+                    index: 0
+                },
+                Event::TabActivated {
+                    tab: Some(inbox.id)
+                },
+            ]
+        );
+        let shell = shell(&mut state, "Shell");
+        assert_eq!(active(&state), Some(shell));
+
+        let events = state.apply(Command::OpenUserInbox).unwrap();
+        assert_eq!(
+            events,
+            vec![Event::TabActivated {
+                tab: Some(inbox.id)
+            }]
+        );
+        assert_eq!(order(&state), vec![inbox.id, shell]);
+        assert_eq!(state.apply(Command::OpenUserInbox).unwrap(), vec![]);
     }
 
     #[test]

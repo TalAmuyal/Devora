@@ -14,6 +14,8 @@ final class Surfaces {
 	@ObservationIgnored private(set) var router: LayerRouter!
 	@ObservationIgnored private(set) var shortcuts: AppShortcuts!
 	private(set) var agentPanels: [UInt64: AgentPanelModel] = [:]
+	/// The open inbox tab's model; nil while it isn't open.
+	private(set) var userInbox: UserInboxModel?
 	private(set) var tabStacks: [UInt64: LayerStack] = [:]
 	/// Transient preview rendering models, keyed by the core-owned pane ID.
 	private(set) var previewModels: [UInt64: PreviewPaneModel] = [:]
@@ -54,6 +56,7 @@ final class Surfaces {
 	/// The dialogs opening (`openDialog`), by layer name, from the key that opens one until it is up.
 	@ObservationIgnored private var opening: Set<String> = []
 	@ObservationIgnored private var hubMenu: LayerHandle?
+	@ObservationIgnored private var userInboxTab: UInt64?
 	@ObservationIgnored private let store: Store
 
 	init(store: Store) {
@@ -168,6 +171,7 @@ final class Surfaces {
 			stack.clear()
 			tabStacks[id] = nil
 			agentPanels[id] = nil
+			if userInboxTab == id { userInbox = nil; userInboxTab = nil }
 		}
 		for tab in tabs where tabStacks[tab.id] == nil {
 			let id = tab.id
@@ -194,11 +198,29 @@ final class Surfaces {
 			spec.onUserDismissRequest = { .veto }
 			stack.push(spec)
 		}
+		for tab in tabs {
+			guard case .userInbox = tab.session.kind, let stack = tabStacks[tab.id],
+			      stack.find(UserInboxModel.layerName) == nil else { continue }
+			pushUserInbox(on: stack, tab: tab.id)
+		}
 		for tab in tabs where tab.session.kind.isCreation {
 			if let stack = tabStacks[tab.id], stack.find(CreationProgressPage.layerName) == nil {
 				pushProgressPage(on: stack, tab: tab.id)
 			}
 		}
+	}
+
+	/// The inbox tab's page: its keys (Escape, and the reply bar's send chords), its focus, and no dismissal, since
+	/// closing it is closing its tab.
+	private func pushUserInbox(on stack: LayerStack, tab: UInt64) {
+		let model = UserInboxModel(store: store)
+		userInbox = model
+		userInboxTab = tab
+		var spec = pageLayer(LayerSpec(name: UserInboxModel.layerName) { UserInboxView(model: model) })
+		spec.onKey = model.handle
+		spec.focus = model.focus
+		spec.onUserDismissRequest = { .veto }
+		stack.push(spec)
 	}
 
 	/// Removes the progress page of each tab that has its workspace; its terminal is already beneath it (`pushTerminal`), so the page reveals it.

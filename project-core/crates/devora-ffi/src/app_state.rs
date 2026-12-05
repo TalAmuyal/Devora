@@ -68,6 +68,7 @@ pub enum SessionKind {
     CreatingWorkspace,
     CreationFailed { reason: String },
     Workspace { path: String },
+    UserInbox,
 }
 
 #[uniffi::remote(Enum)]
@@ -124,6 +125,7 @@ pub enum Command {
         profile_path: String,
         name: String,
     },
+    OpenUserInbox,
     OpenSession {
         title: String,
         kind: SessionKind,
@@ -331,6 +333,12 @@ impl DevoraCore {
             } => {
                 return Err("use open_agent_space to open an agent".to_string().into());
             }
+            Command::OpenSession {
+                kind: SessionKind::UserInbox,
+                ..
+            } => {
+                return Err("use OpenUserInbox to open the inbox".to_string().into());
+            }
             other => {
                 self.state.dispatch(other)?;
             }
@@ -360,6 +368,32 @@ mod tests {
             kind: SessionKind::Shell,
             profile_path: None,
         }
+    }
+
+    #[test]
+    fn the_inbox_opens_only_through_open_user_inbox() {
+        let core = DevoraCore::new(
+            Some("/nonexistent/config.json".into()),
+            None,
+            crate::log::test_log(),
+        )
+        .unwrap();
+        let refused = core
+            .dispatch(Command::OpenSession {
+                title: "Inbox".into(),
+                kind: SessionKind::UserInbox,
+                profile_path: None,
+            })
+            .unwrap_err();
+        assert!(refused.to_string().contains("OpenUserInbox"), "{refused}");
+        assert!(core.snapshot().unwrap().window.tabs.is_empty());
+
+        core.dispatch(Command::OpenUserInbox).unwrap();
+        core.dispatch(open_shell()).unwrap();
+        core.dispatch(Command::OpenUserInbox).unwrap();
+        let window = core.snapshot().unwrap().window;
+        assert_eq!(window.tabs.len(), 2);
+        assert_eq!(window.active_tab, Some(window.tabs[0].id));
     }
 
     #[test]

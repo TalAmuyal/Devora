@@ -80,6 +80,8 @@ pub enum SessionKind {
     CreationFailed { reason: String },
     /// An open workspace.
     Workspace { path: String },
+    /// The user inbox (`devora-user-inbox`), across profiles; at most one is open (`Command::OpenUserInbox`).
+    UserInbox,
 }
 
 /// A tab's content.

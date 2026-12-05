@@ -438,6 +438,7 @@ fn session_kind_row(kind: &SessionKind) -> (&'static str, Option<&str>) {
         SessionKind::CreatingWorkspace => ("creating_workspace", None),
         SessionKind::CreationFailed { reason } => ("creation_failed", Some(reason)),
         SessionKind::Workspace { path } => ("workspace", Some(path)),
+        SessionKind::UserInbox => ("user_inbox", None),
     }
 }
 
@@ -448,6 +449,7 @@ fn session_kind(kind: &str, data: Option<String>) -> Option<SessionKind> {
         ("creating_workspace", None) => SessionKind::CreatingWorkspace,
         ("creation_failed", Some(reason)) => SessionKind::CreationFailed { reason },
         ("workspace", Some(path)) => SessionKind::Workspace { path },
+        ("user_inbox", None) => SessionKind::UserInbox,
         _ => return None,
     })
 }
@@ -479,6 +481,21 @@ mod tests {
             Event::SessionOpened { tab, .. } => tab.id,
             other => panic!("expected SessionOpened, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_user_inbox_tab_is_restored() {
+        let (_dir, path) = db_path();
+        let store = Store::open(&path).unwrap();
+        store.dispatch(Command::OpenUserInbox).unwrap();
+        let saved = store.snapshot().clone();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.snapshot().window, saved.window);
+        assert_eq!(
+            store.snapshot().window.tabs[0].session.kind,
+            SessionKind::UserInbox
+        );
     }
 
     #[test]

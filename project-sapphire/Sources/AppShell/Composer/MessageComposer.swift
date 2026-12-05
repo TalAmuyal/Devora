@@ -75,6 +75,12 @@ struct MessageComposer: NSViewRepresentable {
 		if let editor { editor.window?.makeFirstResponder(editor) }
 	}
 
+	/// Whether the editor is in place (its view is shown).
+	var isAttached: Bool { editor != nil }
+
+	/// Whether an input method is composing in it, which owns Return and Escape until it ends.
+	var isComposing: Bool { editor?.hasMarkedText() == true }
+
 	/// Sends on a send chord while the editor has the focus; any other key is left to the caller.
 	func handle(_ key: Layers.KeyPress) -> Bool {
 		guard isFocused, let editor else { return false }

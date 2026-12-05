@@ -1,0 +1,409 @@
+import CoreBindings
+import Foundation
+import Store
+import SwiftUI
+
+/// The inbox's symbol, on the toolbar button, the tab and the empty pane.
+enum UserInboxIcon {
+	static let symbol = "bubble.left.and.bubble.right"
+}
+
+/// When a message came, in the user's locale: the time today, "Yesterday", the weekday within the week, else the date.
+enum UserInboxTime {
+	static func text(_ ms: Int64, now: Date = .now, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
+		let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+		var calendar = calendar
+		calendar.locale = locale
+		if calendar.isDate(date, inSameDayAs: now) {
+			return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
+		}
+		if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+			return String(localized: "Yesterday", locale: locale)
+		}
+		if let week = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), date >= week {
+			return date.formatted(Date.FormatStyle().weekday(.abbreviated).locale(locale))
+		}
+		return date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
+	}
+
+	/// A message's own time, in full: "Today at 12:41", or its date and time.
+	static func full(_ ms: Int64, now: Date = .now, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
+		let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+		let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
+		if calendar.isDate(date, inSameDayAs: now) { return "Today at \(time)" }
+		return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale))
+	}
+}
+
+/// The inbox tab: the conversations on the left, the one selected on the right.
+struct UserInboxView: View {
+	@Bindable var model: UserInboxModel
+
+	var body: some View {
+		Group {
+			if case .unavailable(let reason) = model.store.userInboxStatus {
+				UserInboxUnavailable(reason: reason)
+			} else {
+				HStack(spacing: 0) {
+					UserInboxList(model: model).frame(width: 380)
+					Divider()
+					if model.selected != nil {
+						UserInboxConversationView(model: model)
+					} else {
+						UserInboxNothingSelected(empty: model.loaded && model.rows.isEmpty, filter: model.filter)
+					}
+				}
+			}
+		}
+		.background(.windowBackground)
+		.accessibilityElement(children: .contain)
+		.accessibilityIdentifier(UserInboxModel.layerName)
+		.alert(alertTitle, isPresented: Binding(get: { model.confirming != nil }, set: { if !$0 { model.confirming = nil } })) {
+			Button("Delete", role: .destructive) {
+				if let deletion = model.confirming { Task { await model.delete(deletion) } }
+			}
+			Button("Cancel", role: .cancel) { model.confirming = nil }
+		} message: {
+			Text("This can't be undone.")
+		}
+	}
+
+	private var alertTitle: String {
+		switch model.confirming {
+		case .conversation: "Delete this conversation?"
+		case .archived(let count, let profile):
+			Self.deleteArchivedTitle(count: count, profile: profile.map(model.store.userInboxProfileName))
+		case nil: ""
+		}
+	}
+
+	/// The alert's question, naming how many go when the list has them all, and the profile under a profile filter.
+	static func deleteArchivedTitle(count: Int?, profile: String?) -> String {
+		guard let count else {
+			return profile.map { "Delete all of \($0)'s archived conversations?" } ?? "Delete all archived conversations?"
+		}
+		let things = count == 1 ? "archived conversation" : "archived conversations"
+		if let profile { return "Delete \(profile)'s \(count) \(things)?" }
+		return count == 1 ? "Delete the \(things)?" : "Delete all \(count) \(things)?"
+	}
+}
+
+private struct UserInboxUnavailable: View {
+	let reason: String
+	var body: some View {
+		VStack(spacing: 8) {
+			Image(systemName: "exclamationmark.triangle").font(.system(size: 34)).foregroundStyle(.secondary)
+			Text("The inbox isn't available").font(.title3)
+			Text(reason).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).textSelection(.enabled)
+		}
+		.padding(40)
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.accessibilityIdentifier("user-inbox-unavailable")
+	}
+}
+
+private struct UserInboxNothingSelected: View {
+	let empty: Bool
+	let filter: UserInboxFilter
+	var body: some View {
+		VStack(spacing: 6) {
+			Image(systemName: UserInboxIcon.symbol).font(.system(size: 34)).foregroundStyle(.quaternary)
+			Text(empty ? (filter == .archived ? "Nothing archived" : "No messages") : "No message selected")
+				.font(.title3).foregroundStyle(.tertiary)
+		}
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+	}
+}
+
+// MARK: - The list
+
+private struct UserInboxList: View {
+	@Bindable var model: UserInboxModel
+
+	var body: some View {
+		VStack(spacing: 0) {
+			HStack(spacing: 10) {
+				Picker("Show", selection: $model.filter) {
+					Text("Inbox").tag(UserInboxFilter.inbox)
+					Text("All").tag(UserInboxFilter.all)
+					Text("Archived").tag(UserInboxFilter.archived)
+				}
+				.pickerStyle(.segmented).labelsHidden().fixedSize()
+				.accessibilityIdentifier("user-inbox-filter")
+				Spacer(minLength: 4)
+				Picker("Profile", selection: $model.profile) {
+					Text("All Profiles").tag(String?.none)
+					Divider()
+					ForEach(model.store.profiles, id: \.path) { profile in
+						Text(profile.name).tag(Optional(model.store.userInboxProfilePath(profile)))
+					}
+				}
+				.labelsHidden().fixedSize()
+				.accessibilityIdentifier("user-inbox-profile")
+			}
+			.padding(.horizontal, 12).padding(.vertical, 8)
+			HStack {
+				Text(summary).font(.callout).foregroundStyle(.secondary)
+				Spacer()
+				if model.filter != .inbox, model.archivedCount > 0 {
+					Button("Delete All Archived…") { model.confirmDeleteArchived() }
+						.controlSize(.small)
+						.accessibilityIdentifier("user-inbox-delete-archived")
+				}
+			}
+			.padding(.horizontal, 12).padding(.bottom, 6)
+			Divider()
+			List(selection: Binding(get: { model.selected }, set: { thread in Task { await model.select(thread) } })) {
+				ForEach(model.rows, id: \.thread) { row in
+					UserInboxRow(row: row, profile: model.profile == nil ? model.store.userInboxProfileName(row.profile) : nil)
+						.tag(row.thread)
+						.onAppear { if row.thread == model.rows.last?.thread { Task { await model.more() } } }
+				}
+			}
+			.listStyle(.plain)
+			.accessibilityIdentifier("user-inbox-list")
+		}
+	}
+
+	private var summary: String {
+		let unread = model.rows.filter(\.unread).count
+		if unread > 0 { return "\(unread) unread" }
+		return model.rows.count == 1 ? "1 conversation" : "\(model.rows.count) conversations"
+	}
+}
+
+/// What a sender is, as a glyph: an agent, a subscription, or the user.
+private struct SenderGlyph: View {
+	let kind: UserInboxSenderKind
+	private var symbol: String {
+		switch kind {
+		case .agent: "bubble.left"
+		case .subscription: "dot.radiowaves.up.forward"
+		case .user: "person.crop.circle"
+		}
+	}
+	var body: some View {
+		Image(systemName: symbol)
+		.foregroundStyle(.secondary)
+		.accessibilityHidden(true)
+	}
+}
+
+/// A question's tag; an FYI goes untagged.
+struct UserInboxQuestionTag: View {
+	var compact = true
+	var body: some View {
+		Label("Question", systemImage: "questionmark.bubble.fill")
+			.labelStyle(.titleAndIcon)
+			.font(compact ? .caption.weight(.semibold) : .callout.weight(.semibold))
+			.foregroundStyle(.orange)
+			.padding(.horizontal, compact ? 5 : 7).padding(.vertical, compact ? 1 : 3)
+			.background(Color.orange.opacity(0.14), in: .capsule)
+			.fixedSize()
+	}
+}
+
+struct UserInboxRow: View {
+	let row: UserInboxConversation
+	/// The profile's tag, while the list shows every profile.
+	let profile: String?
+
+	var body: some View {
+		HStack(alignment: .top, spacing: 8) {
+			Circle().fill(row.unread ? Color.accentColor : .clear).frame(width: 8, height: 8).padding(.top, 5)
+			VStack(alignment: .leading, spacing: 2) {
+				HStack(spacing: 5) {
+					SenderGlyph(kind: row.senderKind).imageScale(.small)
+					Text(row.senderKind == .user ? "You" : row.sender).fontWeight(row.unread ? .bold : .regular)
+					if let profile {
+						Text(profile).font(.caption).foregroundStyle(.secondary)
+							.padding(.horizontal, 5).padding(.vertical, 1)
+							.overlay(Capsule().stroke(.separator))
+					}
+					if row.archived {
+						Image(systemName: "archivebox").imageScale(.small).foregroundStyle(.secondary).help("Archived")
+					}
+					Spacer()
+					Text(UserInboxTime.text(row.latestAtMs)).font(.callout).foregroundStyle(.secondary)
+				}
+				HStack(spacing: 6) {
+					if row.kind == .question { UserInboxQuestionTag() }
+					Text(row.subject).fontWeight(row.unread ? .bold : .regular).lineLimit(1)
+				}
+				Text(row.preview.replacingOccurrences(of: "\n", with: " ")).font(.callout)
+					.foregroundStyle(.secondary).lineLimit(2)
+			}
+		}
+		.padding(.vertical, 4)
+		.accessibilityElement(children: .ignore)
+		.accessibilityLabel(Self.label(row))
+		.accessibilityIdentifier("user-inbox-row-\(row.thread)")
+	}
+
+	/// What VoiceOver reads for a row: who, whether it's a question, the subject, and whether it's unread.
+	static func label(_ row: UserInboxConversation) -> String {
+		[row.senderKind == .user ? "You" : row.sender, row.kind == .question ? "Question" : nil, row.subject, row.unread ? "unread" : nil]
+			.compactMap { $0 }.joined(separator: ", ")
+	}
+}
+
+// MARK: - The conversation
+
+private struct UserInboxConversationView: View {
+	@Bindable var model: UserInboxModel
+
+	var body: some View {
+		VStack(spacing: 0) {
+			HStack(spacing: 4) {
+				action("trash", "Delete", id: "user-inbox-delete") { model.confirmDelete() }
+				let archived = model.selectedConversation?.archived == true
+				action(archived ? "tray.and.arrow.up" : "archivebox", archived ? "Move to Inbox" : "Archive", id: "user-inbox-archive") {
+					Task { await model.setArchived(!archived) }
+				}
+				action("envelope.badge", "Mark as Unread", id: "user-inbox-mark-unread") { Task { await model.markRead(false) } }
+				Spacer()
+			}
+			.padding(.horizontal, 10).frame(height: 40)
+			Divider()
+			ScrollViewReader { scroll in
+				ScrollView {
+					VStack(alignment: .leading, spacing: 10) {
+						header
+						Divider()
+						ForEach(model.messages, id: \.id) { message in
+							if message.id == model.newFrom { NewDivider() }
+							UserInboxMessageView(message: message).id(message.id)
+						}
+					}
+					.padding(20)
+					.frame(maxWidth: .infinity, alignment: .leading)
+				}
+				.onChange(of: model.messages.last?.id) { _, last in if let last { scroll.scrollTo(last, anchor: .bottom) } }
+			}
+			if let refusal = model.replyRefusal {
+				Text(refusal).font(.callout).foregroundStyle(.red)
+					.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
+					.accessibilityIdentifier("user-inbox-reply-refusal")
+			}
+			if let agent = model.replyTo {
+				Divider()
+				HStack(alignment: .bottom, spacing: 8) {
+					MessageComposer(
+						text: Binding(get: { model.draft }, set: { model.draft = $0 }),
+						enterSends: model.enterSends, onSend: { Task { await model.send() } },
+						identifier: "user-inbox-reply", label: "Reply to \(agent)", focus: model.composer)
+						.frame(minHeight: 58, idealHeight: 70, maxHeight: 160)
+						// The border goes behind it: an overlay on the editor would take its clicks.
+						.padding(1)
+						.background(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+					Button("Send") { Task { await model.send() } }
+						.disabled(!model.canSend)
+						.accessibilityIdentifier("user-inbox-send")
+				}
+				.padding(10)
+			}
+		}
+	}
+
+	@ViewBuilder private var header: some View {
+		if let conversation = model.selectedConversation {
+			HStack(alignment: .firstTextBaseline, spacing: 10) {
+				Text(conversation.subject).font(.title2.bold()).textSelection(.enabled)
+				if conversation.kind == .question { UserInboxQuestionTag(compact: false) }
+			}
+			HStack(spacing: 6) {
+				if let first = model.messages.first(where: { $0.senderKind != .user }) {
+					SenderGlyph(kind: first.senderKind)
+					Text(first.sender).fontWeight(.semibold)
+					Text(first.senderKind == .agent ? "agent" : "your subscription").font(.callout).foregroundStyle(.secondary)
+				}
+				Spacer()
+				Text(model.messages.count == 1 ? "1 message" : "\(model.messages.count) messages").font(.callout).foregroundStyle(.secondary)
+			}
+		}
+	}
+
+	private func action(_ symbol: String, _ label: String, id: String, _ perform: @escaping () -> Void) -> some View {
+		Button(action: perform) { Label(label, systemImage: symbol) }
+			.labelStyle(.titleAndIcon)
+			.buttonStyle(.bordered)
+			.help(label)
+			.accessibilityIdentifier(id)
+	}
+}
+
+/// Where the messages that came while the conversation was open begin.
+private struct NewDivider: View {
+	var body: some View {
+		HStack(spacing: 8) {
+			Rectangle().fill(Color.accentColor).frame(height: 1)
+			Text("New").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+			Rectangle().fill(Color.accentColor).frame(height: 1)
+		}
+		.accessibilityElement(children: .ignore)
+		.accessibilityLabel("New messages")
+		.accessibilityIdentifier("user-inbox-new-divider")
+	}
+}
+
+private struct UserInboxMessageView: View {
+	let message: UserInboxMessage
+	var body: some View {
+		let mine = message.senderKind == .user
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 6) {
+				SenderGlyph(kind: message.senderKind)
+				Text(mine ? "You" : message.sender).fontWeight(.semibold)
+				Spacer()
+				Text(UserInboxTime.full(message.createdAtMs)).font(.callout).foregroundStyle(.secondary)
+			}
+			Text(message.body).textSelection(.enabled)
+		}
+		.padding(12)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.background(mine ? AnyShapeStyle(Color.accentColor.opacity(0.10)) : AnyShapeStyle(.quaternary.opacity(0.35)), in: .rect(cornerRadius: 8))
+	}
+}
+
+/// The toolbar's inbox button: opens or activates the inbox tab, with the unread count; disabled, saying why, when the
+/// inbox couldn't be opened.
+struct UserInboxButton: View {
+	let status: UserInboxStatus
+	let open: () -> Void
+
+	var body: some View {
+		Button(action: open) {
+			Image(systemName: UserInboxIcon.symbol)
+				.overlay(alignment: .topTrailing) {
+					if status.unread > 0 {
+						Text("\(status.unread)")
+							.font(.system(size: 9, weight: .bold)).monospacedDigit()
+							.foregroundStyle(.white)
+							.padding(.horizontal, 4).frame(minWidth: 14, minHeight: 14)
+							.background(Color.accentColor, in: .capsule)
+							.fixedSize()
+							.offset(x: 10, y: -7)
+							.accessibilityHidden(true)
+					}
+				}
+		}
+		.disabled(isUnavailable)
+		.help(Self.tooltip(status))
+		.accessibilityLabel(Self.label(status))
+		.accessibilityIdentifier("user-inbox-button")
+	}
+
+	private var isUnavailable: Bool { if case .unavailable = status { true } else { false } }
+
+	static func tooltip(_ status: UserInboxStatus) -> String {
+		switch status {
+		case .unavailable(let reason): "The inbox isn't available: \(reason)"
+		case .counts(let counts) where counts.unread > 0: "Inbox: \(counts.unread) unread"
+		default: "Inbox"
+		}
+	}
+
+	static func label(_ status: UserInboxStatus) -> String {
+		status.unread > 0 ? "Inbox, \(status.unread) unread" : "Inbox"
+	}
+}

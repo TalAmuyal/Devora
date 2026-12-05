@@ -1,0 +1,315 @@
+import CoreBindings
+import AppKit
+import Foundation
+import Layers
+import Observation
+import Store
+
+/// The inbox tab: the list of conversations, the one selected with its messages, and the reply being written.
+///
+/// The list follows the inbox without reloading it. Only agents and subscriptions add to the inbox, and only the user
+/// changes its flags or deletes, here; so a change from elsewhere is new messages, which bring their conversations to
+/// the top. On each change the model reads from the top until it meets a conversation it shows as it is
+/// (`UserInboxRows.merge`), and the user's own actions update their rows at once. Archived is the exception: a new
+/// message takes its conversation out of the archive, which reading from the top can't see, so it reads the pages it
+/// shows again.
+@MainActor
+@Observable
+final class UserInboxModel {
+	static let layerName = "user-inbox"
+	/// Rows per page; the list asks for the next as its end comes into view.
+	static let pageSize: UInt32 = 50
+
+	private(set) var rows: [UserInboxConversation] = []
+	private(set) var hasMore = false
+	private(set) var loaded = false
+	var filter: UserInboxFilter = .inbox { didSet { if filter != oldValue { restart() } } }
+	/// The profile shown, by its canonical path, or every profile.
+	var profile: String? { didSet { if profile != oldValue { restart() } } }
+
+	private(set) var selected: Int64?
+	/// The selected conversation's messages, oldest first.
+	private(set) var messages: [UserInboxMessage] = []
+	/// The first message that came while the conversation was open, under the "New" divider; nil without one.
+	private(set) var newFrom: Int64?
+	/// Why the last reply was refused (its agent deleted since); cleared by the next send or selection.
+	private(set) var replyRefusal: String?
+	private(set) var sending = false
+	/// The global `agent.enter-sends`, which the reply bar follows: the inbox has no profile. Read again on each focus.
+	private(set) var enterSends = false
+	/// What the delete alert asks about; nil while it's closed.
+	var confirming: Deletion?
+
+	enum Deletion: Equatable {
+		case conversation(Int64)
+		/// `count` is nil while the list has pages not read yet, which may hold more.
+		case archived(count: Int?, profile: String?)
+	}
+
+	@ObservationIgnored let store: Store
+	@ObservationIgnored let composer = ComposerFocus()
+	/// Bumped by each reload, so a slower, earlier read can't land after it.
+	@ObservationIgnored private var generation = 0
+
+	init(store: Store) {
+		self.store = store
+		follow()
+		Task { await reload() }
+	}
+
+	/// Follows `Store.userInboxRevision` whether or not the tab is shown, so a message that comes while another tab is
+	/// active still goes under the "New" divider. One read at a time; a change during one reads again after it.
+	private func follow() {
+		withObservationTracking { _ = store.userInboxRevision } onChange: { [weak self] in
+			Task { @MainActor [weak self] in
+				guard let self else { return }
+				follow()
+				await revisionChanged()
+			}
+		}
+	}
+
+	@ObservationIgnored private var changing = false
+	@ObservationIgnored private var changedAgain = false
+
+	private func revisionChanged() async {
+		if changing {
+			changedAgain = true
+			return
+		}
+		changing = true
+		repeat {
+			changedAgain = false
+			await changed()
+		} while changedAgain
+		changing = false
+	}
+
+	var selectedConversation: UserInboxConversation? { rows.first { $0.thread == selected } }
+
+	/// The agent the selected conversation is with, whom a reply goes to; nil for a subscription's.
+	var replyTo: String? {
+		guard let first = messages.first(where: { $0.senderKind != .user }), first.senderKind == .agent else { return nil }
+		return first.sender
+	}
+
+	var draft: String {
+		get { selected.flatMap { store.userInboxDrafts[$0] } ?? "" }
+		set { if let selected { store.userInboxDrafts[selected] = newValue } }
+	}
+
+	var canSend: Bool { !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+	// MARK: Reading
+
+	func reload() async {
+		generation += 1
+		let generation = generation
+		let wanted = max(UInt32(rows.count), Self.pageSize)
+		var fresh: [UserInboxConversation] = []
+		var more = true
+		while more, fresh.count < wanted {
+			guard let page = await store.userInboxConversations(page(before: fresh.last?.latest)) else { return }
+			guard generation == self.generation else { return }
+			fresh += page
+			more = page.count == Self.pageSize
+		}
+		rows = fresh
+		hasMore = more
+		loaded = true
+		await selectionChanged()
+	}
+
+	/// A new filter: the list from its top.
+	private func restart() {
+		rows = []
+		Task { await reload() }
+	}
+
+	/// The next page, once the list's end is in view.
+	func more() async {
+		guard hasMore, let last = rows.last else { return }
+		let generation = generation
+		guard let page = await store.userInboxConversations(page(before: last.latest)), generation == self.generation else { return }
+		rows += page.filter { row in !rows.contains { $0.thread == row.thread } }
+		hasMore = page.count == Self.pageSize
+	}
+
+	/// The inbox changed (`Store.userInboxRevision`): brings in what's new.
+	func changed() async {
+		guard loaded else { return }
+		if filter == .archived { return await reload() }
+		let generation = generation
+		var fresh: [UserInboxConversation] = []
+		var merged: (rows: [UserInboxConversation], met: Bool)
+		repeat {
+			guard let page = await store.userInboxConversations(page(before: fresh.last?.latest)), generation == self.generation else { return }
+			fresh += page
+			merged = UserInboxRows.merge(shown: rows, fresh: fresh)
+			if page.count < Self.pageSize { break }
+		} while !merged.met
+		let shown = Dictionary(rows.map { ($0.thread, $0.latest) }, uniquingKeysWith: { first, _ in first })
+		rows = merged.rows
+		if let selected, fresh.contains(where: { $0.thread == selected && shown[selected] != $0.latest }) {
+			await readThread(arriving: true)
+		}
+	}
+
+	private func page(before: Int64?) -> UserInboxPage {
+		UserInboxPage(profile: profile, filter: filter, before: before, limit: Self.pageSize)
+	}
+
+	/// The tab has the keys again: the settings may have changed since.
+	func focus() {
+		Task {
+			if let settings = await store.configSettings(profilePath: nil), case .bool(let value)? = settings.resolved["agent.enter-sends"] {
+				enterSends = value
+			}
+		}
+		// Without a reply bar, nothing of the tab's takes the keys, which mustn't reach another tab's terminal.
+		if composer.isAttached { composer.focus() } else { NSApp.keyWindow?.makeFirstResponder(nil) }
+	}
+
+	// MARK: Selection
+
+	/// Opens a conversation, which marks it read; nil closes the right pane.
+	func select(_ thread: Int64?) async {
+		guard thread != selected else { return }
+		selected = thread
+		newFrom = nil
+		replyRefusal = nil
+		messages = []
+		await selectionChanged()
+	}
+
+	private func selectionChanged() async {
+		guard let selected else { return }
+		guard rows.contains(where: { $0.thread == selected }) else {
+			self.selected = nil
+			messages = []
+			newFrom = nil
+			return
+		}
+		await readThread(arriving: false)
+		if newFrom == nil { await markRead(true) }
+	}
+
+	/// Reads the selected conversation; messages `arriving` while it's open go under the "New" divider and leave it
+	/// unread until the user has seen them (Escape).
+	private func readThread(arriving: Bool) async {
+		guard let thread = selected, let read = await store.userInboxThread(thread), thread == selected else { return }
+		let shown = Set(messages.map(\.id))
+		if arriving, newFrom == nil, let first = read.first(where: { !shown.contains($0.id) && $0.senderKind != .user }) {
+			newFrom = first.id
+		}
+		messages = read
+	}
+
+	/// Escape: clears the "New" divider, marking the conversation read, then closes the right pane; from the reply bar
+	/// too, since its draft is kept with its conversation. False once there's nothing left to close, or while an input
+	/// method composes in the reply bar.
+	func escape() -> Bool {
+		if composer.isComposing { return false }
+		if newFrom != nil {
+			newFrom = nil
+			Task { await markRead(true) }
+			return true
+		}
+		guard selected != nil else { return false }
+		Task { await select(nil) }
+		return true
+	}
+
+	func handle(_ key: KeyPress) -> Bool {
+		if key.keyCode == KeyCode.escape, key.modifiers.isEmpty { return escape() }
+		return composer.handle(key)
+	}
+
+	// MARK: Actions
+
+	func markRead(_ read: Bool) async {
+		guard let thread = selected else { return }
+		if !read { newFrom = nil }
+		guard await store.markUserInbox(thread: thread, read: read) else { return }
+		update(thread) { $0.unread = !read }
+	}
+
+	func setArchived(_ archived: Bool) async {
+		guard let thread = selected, await store.archiveInUserInbox(thread: thread, archived: archived) else { return }
+		if filter == .all {
+			update(thread) { $0.archived = archived }
+		} else {
+			remove(thread)
+		}
+	}
+
+	func confirmDelete() {
+		guard let thread = selected else { return }
+		confirming = .conversation(thread)
+	}
+
+	/// The archived conversations listed, which Delete All Archived deletes: the profile's, under a profile filter.
+	var archivedCount: Int { rows.filter(\.archived).count }
+
+	func confirmDeleteArchived() {
+		confirming = .archived(count: hasMore ? nil : archivedCount, profile: profile)
+	}
+
+	func delete(_ deletion: Deletion) async {
+		confirming = nil
+		switch deletion {
+		case .conversation(let thread):
+			guard await store.deleteInUserInbox(thread: thread) else { return }
+			remove(thread)
+			store.userInboxDrafts[thread] = nil
+		case .archived(_, let profile):
+			guard await store.deleteArchivedInUserInbox(profile: profile) != nil else { return }
+			let gone = rows.filter(\.archived).map(\.thread)
+			gone.forEach(remove)
+			gone.forEach { store.userInboxDrafts[$0] = nil }
+		}
+	}
+
+	func send() async {
+		guard canSend, let thread = selected else { return }
+		let text = draft
+		sending = true
+		replyRefusal = await store.replyInUserInbox(thread: thread, body: text)
+		sending = false
+		guard replyRefusal == nil else { return }
+		if store.userInboxDrafts[thread] == text { store.userInboxDrafts[thread] = nil }
+		if thread == selected { await readThread(arriving: false) }
+	}
+
+	private func update(_ thread: Int64, _ change: (inout UserInboxConversation) -> Void) {
+		guard let index = rows.firstIndex(where: { $0.thread == thread }) else { return }
+		change(&rows[index])
+	}
+
+	private func remove(_ thread: Int64) {
+		rows.removeAll { $0.thread == thread }
+		if selected == thread {
+			selected = nil
+			messages = []
+			newFrom = nil
+		}
+	}
+}
+
+/// How the list takes in what's new, without reloading.
+enum UserInboxRows {
+	/// `fresh` is the list read from the top; the rows above the first one shown as it is (the same conversation at the
+	/// same latest message) are new or changed, and go first, newest first, in place of their old rows. `met` says
+	/// whether that row was reached, past which nothing changed; until it is, the next page is to be read.
+	static func merge(shown: [UserInboxConversation], fresh: [UserInboxConversation]) -> (rows: [UserInboxConversation], met: Bool) {
+		let shownLatest = Dictionary(shown.map { ($0.thread, $0.latest) }, uniquingKeysWith: { first, _ in first })
+		guard let meet = fresh.firstIndex(where: { shownLatest[$0.thread] == $0.latest }) else {
+			// Every row read is new: the shown rows follow them, but for those they replace.
+			let threads = Set(fresh.map(\.thread))
+			return (fresh + shown.filter { !threads.contains($0.thread) }, shown.isEmpty)
+		}
+		let changed = fresh[..<meet]
+		let threads = Set(changed.map(\.thread))
+		return (Array(changed) + shown.filter { !threads.contains($0.thread) }, true)
+	}
+}

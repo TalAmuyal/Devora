@@ -11,3 +11,7 @@ SetAgentDraft and SetAgentScroll write through the state transaction and publish
 ClearAgentView removes that presentation state after space deletion.
 The app-state migration adds the agent_views table without changing existing tabs or panes.
 Permission questions expose the CLI's suggested updates as JSON for the UI to show the rule and destination.
+
+## The user inbox's tab
+
+`SessionKind::UserInbox` is the tab of the user inbox (`devora-user-inbox`): no profile, no terminal, at most one. `Command::OpenUserInbox` activates it, or opens it at the end of the tab bar when there's none, in one command, and the FFI refuses an `OpenSession` of that kind. It's persisted as the kind `user_inbox`; a build from before it can't read a state that has one, and shows the state as unreadable.

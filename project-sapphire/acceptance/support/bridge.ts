@@ -72,7 +72,7 @@ export interface TabState {
   previews: { id: number; path: string; revision: number; width: number; error: string | null }[];
   id: number;
   title: string;
-  kind: 'shell' | 'workspace' | 'creatingWorkspace' | 'creationFailed' | 'agentSpace';
+  kind: 'shell' | 'workspace' | 'creatingWorkspace' | 'creationFailed' | 'agentSpace' | 'userInbox';
   /** An agent tab's status at a glance (`working`, `waiting`, `idle`, `pausing`, `failed`); null for other tabs and until its agent reports. */
   agentStatus: string | null;
   /** `none`, `starting`, `running` or `failed: <reason>`. */
@@ -461,6 +461,34 @@ export interface UserInboxConversation {
   messages: { sender: string; fromUser: boolean; body: string }[];
 }
 
+/** The toolbar's inbox button, and the inbox tab as it's drawn while it's open. */
+export interface UserInboxView {
+  button: { label: string; tooltip: string; enabled: boolean };
+  unavailable?: string;
+  conversations: UserInboxConversation[];
+  tab: {
+    active: boolean;
+    filter: 'inbox' | 'all' | 'archived';
+    rows: { thread: number; subject: string; unread: boolean; archived: boolean }[];
+    selected: number | null;
+    messages: { sender: string; fromUser: boolean; body: string; new: boolean }[];
+    newDivider: boolean;
+    replyTo: string | null;
+    draft: string;
+    replyRefusal: string | null;
+    alert: string | null;
+    deleteArchived: boolean;
+  } | null;
+}
+
+export type UserInboxAction =
+  | { action: 'open' }
+  | { action: 'select'; thread: number | null }
+  | { action: 'escape' | 'archive' | 'unarchive' | 'markUnread' | 'delete' | 'deleteArchived' | 'confirm' | 'send' }
+  | { action: 'filter'; filter: 'inbox' | 'all' | 'archived' }
+  | { action: 'profile'; profile: string | null }
+  | { action: 'type'; text: string };
+
 export class Bridge {
   constructor(private readonly port: number) {}
 
@@ -644,7 +672,17 @@ export class Bridge {
     return (await this.request('GET', '/test/user-inbox') as { conversations: UserInboxConversation[] }).conversations;
   }
 
-  /** The user's reply in a conversation, as the inbox's reply bar sends it; resolves to why it was refused, or null. */
+  /** The toolbar's inbox button and the inbox tab, as drawn, with the core's conversations. */
+  userInboxView(): Promise<UserInboxView> {
+    return this.request('GET', '/test/user-inbox') as Promise<UserInboxView>;
+  }
+
+  /** Clicks or types what the inbox draws; a control that isn't there, or is disabled, is a 409. */
+  async userInboxAction(action: UserInboxAction): Promise<void> {
+    await this.request('POST', '/test/user-inbox', action);
+  }
+
+  /** The user's reply in a conversation, through the core, not the reply bar; resolves to why it was refused, or null. */
   async replyInUserInbox(thread: number, text: string): Promise<string | null> {
     return (await this.request('POST', '/test/user-inbox', { action: 'reply', thread, text }) as { refused: string | null }).refused;
   }
