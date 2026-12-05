@@ -1,5 +1,9 @@
 # Rust `debi`
 
+## `debi gh`
+
+An agent's `gh` (`src/gh.rs`, whose module comment says what it does; its shim is `agent-shims/gh`, which the bundle copies to `Resources/agent-shims` and an agent's launch puts first on its `PATH`). It finds the real `gh` past the shims (the launch's and the bundle's own), asks the app for the token over its IPC server, records what `gh` confirmed it posted, tells the app of a token GitHub refused (a 401), won't print the identity's token on its own commands (`auth token`, `auth status --show-token`; the agent, running as the user, could still obtain it), and answers git's credential requests for github.com. Its end-to-end tests (`tests/gh.rs`) run the shipped shim with a fake real `gh` and a fake app; nothing reaches GitHub.
+
 ## Debi repo commands
 
 Rust `debi repo list` prints distinct available repo names in sorted order.

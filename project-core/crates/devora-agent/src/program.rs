@@ -26,6 +26,27 @@ pub fn resolve(command: &str, path: Option<&str>, home: Option<&str>) -> Option<
     executable(&file).then_some(file)
 }
 
+/// The first executable file named `name` on `path` outside the directory `shims`, compared by canonical paths, so
+/// that a shim looking up the program it stands for neither finds itself nor loops through a link to its directory.
+pub fn resolve_past_shims(name: &str, path: &str, shims: &Path) -> Option<PathBuf> {
+    let shims = shims.canonicalize().ok();
+    path.split(':')
+        .filter(|directory| !directory.is_empty())
+        .filter(|directory| {
+            let directory = Path::new(directory).canonicalize().ok();
+            directory.is_none() || directory != shims
+        })
+        .map(|directory| Path::new(directory).join(name))
+        .find(|file| {
+            executable(file)
+                && file
+                    .canonicalize()
+                    .ok()
+                    .and_then(|file| file.parent().map(Path::to_path_buf))
+                    != shims
+        })
+}
+
 /// `command` with a leading `~/` as `home`, for a caller whose `exec` does the `PATH` lookup itself (`ccc`); `None` when
 /// that needs a home directory and there's none.
 pub fn expand(command: &str, home: Option<&str>) -> Option<PathBuf> {
@@ -103,5 +124,39 @@ mod tests {
         for relative in ["bin/claude gateway", "./claude gateway", ""] {
             assert_eq!(resolve(relative, Some(&path), Some(home)), None);
         }
+    }
+
+    #[test]
+    fn a_shim_finds_the_program_it_stands_for_past_its_own_directory_and_links_to_it() {
+        let root = tempfile::tempdir().unwrap();
+        let file = |directory: &str| {
+            let directory = root.path().join(directory);
+            std::fs::create_dir_all(&directory).unwrap();
+            let file = directory.join("gh");
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            file
+        };
+        file("shims");
+        file("real");
+        std::os::unix::fs::symlink(root.path().join("shims"), root.path().join("link")).unwrap();
+        std::fs::create_dir_all(root.path().join("other")).unwrap();
+        std::os::unix::fs::symlink(root.path().join("shims/gh"), root.path().join("other/gh"))
+            .unwrap();
+        let path = ["shims", "link", "other", "real"]
+            .map(|directory| root.path().join(directory).display().to_string())
+            .join(":");
+        assert_eq!(
+            resolve_past_shims("gh", &path, &root.path().join("shims")),
+            Some(root.path().join("real/gh"))
+        );
+        assert_eq!(
+            resolve_past_shims(
+                "gh",
+                &root.path().join("shims").display().to_string(),
+                &root.path().join("shims")
+            ),
+            None
+        );
     }
 }

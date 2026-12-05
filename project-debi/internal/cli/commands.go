@@ -37,6 +37,7 @@ var submitFlags = []cmdinfo.Flag{
 	{Name: "--auto-merge", Description: "Enable auto-merge for this PR (overrides config)"},
 	{Name: "-o, --open-browser", Description: "Open PR in browser after creation"},
 	{Name: "--skip-tracker", Description: "Skip tracker task creation even if configured"},
+	{Name: "--no-assignee", Description: "Don't assign the PR to its author (a GitHub App can't assign itself)"},
 	{Name: "--json", Description: "Output result as JSON"},
 	{Name: "-v, --verbose", Description: "Show live git/gh subprocess output"},
 	{Name: "-q, --quiet", Description: "Print only the final PR URL"},

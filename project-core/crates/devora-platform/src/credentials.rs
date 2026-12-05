@@ -1,15 +1,105 @@
-//! Reads/writes the Asana API token in the macOS keychain, byte-compatible with how Debi reads it (the Go `credentials` package via `go-keyring`).
-//! For now, Devora is macOS-only, so we shell out to `/usr/bin/security` exactly as `go-keyring` does - a token stored here is therefore readable by `debi` and vice versa, and the keychain item's ACL trusts `/usr/bin/security` for both, so neither side triggers an access prompt.
+//! Secrets in the macOS keychain, as generic-password items named by a service and an account, byte-compatible with
+//! how Debi reads them (the Go `credentials` package via `go-keyring`). For now, Devora is macOS-only, so we shell out
+//! to `/usr/bin/security` exactly as `go-keyring` does: an item stored here is therefore readable by `debi` and vice
+//! versa, and its ACL trusts `/usr/bin/security` for both, so neither side triggers an access prompt. An item another
+//! app made makes macOS ask once.
 //!
-//! The service name is `devora-<provider>` and the account is the resolved login (`$USER`, else the system username) - the same convention as `project-debi/internal/credentials`.
+//! Every keychain secret goes through one [`Keychain`] ([`keychain`]): the Asana API token (service `devora-asana`,
+//! the login's account, the same convention as `project-debi/internal/credentials`) and an agent's GitHub identity.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const SECURITY_BIN: &str = "/usr/bin/security";
 const ASANA_SERVICE: &str = "devora-asana";
+
+/// A generic-password item of the keychain.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Item {
+    pub service: String,
+    pub account: String,
+}
+
+impl Item {
+    /// The item of `service` for the user's login account, as Debi names its items.
+    pub fn for_login(service: &str) -> Result<Self, String> {
+        Ok(Self {
+            service: service.into(),
+            account: account()?,
+        })
+    }
+}
+
+/// The keychain's secrets, by item. Tests use memory, so they never inspect or mutate the login keychain.
+pub trait Keychain: Send + Sync {
+    /// The item's secret, or `None` when there is none.
+    fn get(&self, item: &Item) -> Result<Option<String>, String>;
+    /// Stores (or replaces) the item's secret, trimmed; an empty one is refused.
+    fn set(&self, item: &Item, secret: &str) -> Result<(), String>;
+    /// Removes the item; succeeds when there is none.
+    fn clear(&self, item: &Item) -> Result<(), String>;
+}
+
+/// The process's keychain: memory in a test run (`DEVORA_TEST_MODE=1`, which both acceptance harnesses launch with),
+/// else the login keychain.
+pub fn keychain() -> Arc<dyn Keychain> {
+    static KEYCHAIN: OnceLock<Arc<dyn Keychain>> = OnceLock::new();
+    Arc::clone(KEYCHAIN.get_or_init(|| {
+        if cfg!(test) || std::env::var("DEVORA_TEST_MODE").as_deref() == Ok("1") {
+            Arc::new(MemoryKeychain::default())
+        } else {
+            Arc::new(SystemKeychain)
+        }
+    }))
+}
+
+#[derive(Default)]
+pub struct MemoryKeychain(Mutex<BTreeMap<Item, String>>);
+
+impl Keychain for MemoryKeychain {
+    fn get(&self, item: &Item) -> Result<Option<String>, String> {
+        Ok(self.0.lock().map_err(|e| e.to_string())?.get(item).cloned())
+    }
+
+    fn set(&self, item: &Item, secret: &str) -> Result<(), String> {
+        let secret = nonempty(secret)?;
+        self.0
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(item.clone(), secret.into());
+        Ok(())
+    }
+
+    fn clear(&self, item: &Item) -> Result<(), String> {
+        self.0.lock().map_err(|e| e.to_string())?.remove(item);
+        Ok(())
+    }
+}
+
+struct SystemKeychain;
+
+impl Keychain for SystemKeychain {
+    fn get(&self, item: &Item) -> Result<Option<String>, String> {
+        read_keychain(item)
+    }
+    fn set(&self, item: &Item, secret: &str) -> Result<(), String> {
+        write_keychain(item, secret)
+    }
+    fn clear(&self, item: &Item) -> Result<(), String> {
+        remove_keychain(item)
+    }
+}
+
+fn nonempty(secret: &str) -> Result<&str, String> {
+    let secret = secret.trim();
+    if secret.is_empty() {
+        return Err("the secret must not be empty".into());
+    }
+    Ok(secret)
+}
 
 /// The shared user's credential, independent of which profile's settings card is open.
 /// UI hosts can inject a store; tests use memory so they never inspect or mutate the login keychain.
@@ -42,31 +132,24 @@ impl TokenStore for MemoryTokenStore {
     }
 }
 
-struct KeychainTokenStore;
+/// The Asana token's item on the process's keychain.
+struct AsanaTokenStore(Arc<dyn Keychain>);
 
-impl TokenStore for KeychainTokenStore {
+impl TokenStore for AsanaTokenStore {
     fn get(&self) -> Result<Option<String>, String> {
-        read_keychain_token()
+        self.0.get(&Item::for_login(ASANA_SERVICE)?)
     }
     fn set(&self, token: &str) -> Result<(), String> {
-        write_keychain_token(token)
+        self.0.set(&Item::for_login(ASANA_SERVICE)?, token)
     }
     fn clear(&self) -> Result<(), String> {
-        remove_keychain_token()
+        self.0.clear(&Item::for_login(ASANA_SERVICE)?)
     }
 }
 
-/// One store for the process, so both UI scopes see the same token.
-/// Both Ember and Sapphire acceptance harnesses already launch with `DEVORA_TEST_MODE=1`.
+/// The Asana token's store for the process, so both UI scopes see the same token.
 pub fn token_store() -> Arc<dyn TokenStore> {
-    static STORE: OnceLock<Arc<dyn TokenStore>> = OnceLock::new();
-    Arc::clone(STORE.get_or_init(|| {
-        if cfg!(test) || std::env::var("DEVORA_TEST_MODE").as_deref() == Ok("1") {
-            Arc::new(MemoryTokenStore::default())
-        } else {
-            Arc::new(KeychainTokenStore)
-        }
-    }))
+    Arc::new(AsanaTokenStore(keychain()))
 }
 
 /// `go-keyring` base64-encodes secrets behind this prefix so multi-line / non-ASCII values survive the keychain round-trip; we write and read the same format for full interop.
@@ -105,27 +188,27 @@ fn decode_secret(raw: &str) -> Result<String, String> {
     if let Some(rest) = raw.strip_prefix(BASE64_PREFIX) {
         let bytes = BASE64
             .decode(rest)
-            .map_err(|e| format!("failed to decode keychain token: {e}"))?;
+            .map_err(|e| format!("failed to decode keychain secret: {e}"))?;
         return String::from_utf8(bytes)
-            .map_err(|e| format!("keychain token is not valid UTF-8: {e}"));
+            .map_err(|e| format!("keychain secret is not valid UTF-8: {e}"));
     }
     if let Some(rest) = raw.strip_prefix(HEX_PREFIX) {
         let bytes = decode_hex(rest)?;
         return String::from_utf8(bytes)
-            .map_err(|e| format!("keychain token is not valid UTF-8: {e}"));
+            .map_err(|e| format!("keychain secret is not valid UTF-8: {e}"));
     }
     Ok(raw.to_string())
 }
 
 fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
     if !s.len().is_multiple_of(2) {
-        return Err("invalid hex-encoded keychain token".to_string());
+        return Err("invalid hex-encoded keychain secret".to_string());
     }
     (0..s.len())
         .step_by(2)
         .map(|i| {
             u8::from_str_radix(&s[i..i + 2], 16)
-                .map_err(|e| format!("invalid hex-encoded keychain token: {e}"))
+                .map_err(|e| format!("invalid hex-encoded keychain secret: {e}"))
         })
         .collect()
 }
@@ -135,15 +218,14 @@ pub fn get_asana_token() -> Result<Option<String>, String> {
     token_store().get()
 }
 
-fn read_keychain_token() -> Result<Option<String>, String> {
-    let account = account()?;
+fn read_keychain(item: &Item) -> Result<Option<String>, String> {
     let out = Command::new(SECURITY_BIN)
         .args([
             "find-generic-password",
             "-wa",
-            &account,
+            &item.account,
             "-s",
-            ASANA_SERVICE,
+            &item.service,
         ])
         .output()
         .map_err(|e| format!("failed to run security: {e}"))?;
@@ -167,25 +249,22 @@ pub fn asana_token_present() -> Result<bool, String> {
 }
 
 /// Stores (or replaces) the Asana token in the keychain.
-/// Mirrors `go-keyring`'s `Set`: feed the `add-generic-password` command on stdin (so the secret never appears in the process list) and store it base64-encoded behind the well-known prefix.
 pub fn set_asana_token(token: &str) -> Result<(), String> {
     token_store().set(token)
 }
 
-fn write_keychain_token(token: &str) -> Result<(), String> {
-    let token = token.trim();
-    if token.is_empty() {
-        return Err("the token must not be empty".to_string());
-    }
-
-    let account = account()?;
-    let encoded = format!("{BASE64_PREFIX}{}", BASE64.encode(token.as_bytes()));
+/// Mirrors `go-keyring`'s `Set`: feed the `add-generic-password` command on stdin (so the secret never appears in the
+/// process list) and store it base64-encoded behind the well-known prefix.
+fn write_keychain(item: &Item, secret: &str) -> Result<(), String> {
+    let secret = nonempty(secret)?;
+    let encoded = format!("{BASE64_PREFIX}{}", BASE64.encode(secret.as_bytes()));
     let command = format!(
         "add-generic-password -U -s {} -a {} -w {}\n",
-        shell_quote(ASANA_SERVICE),
-        shell_quote(&account),
+        shell_quote(&item.service),
+        shell_quote(&item.account),
         shell_quote(&encoded),
     );
+    fits_security(&command)?;
 
     let mut child = Command::new(SECURITY_BIN)
         .arg("-i")
@@ -206,8 +285,23 @@ fn write_keychain_token(token: &str) -> Result<(), String> {
         .map_err(|e| format!("security failed: {e}"))?;
     if !out.status.success() {
         return Err(format!(
-            "failed to store token in keychain: {}",
+            "failed to store the secret in the keychain: {}",
             String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// The longest command line `security -i` reads whole; past it, the line (and the secret) would be cut.
+const SECURITY_LINE: usize = 4000;
+
+/// Refuses a command `security -i` couldn't read whole, rather than store a secret cut short.
+fn fits_security(command: &str) -> Result<(), String> {
+    if command.len() > SECURITY_LINE {
+        return Err(format!(
+            "the secret is too long for the keychain's `security` tool to store ({} bytes once encoded, at most \
+             {SECURITY_LINE}); keep it in a file instead",
+            command.len()
         ));
     }
     Ok(())
@@ -218,15 +312,14 @@ pub fn clear_asana_token() -> Result<(), String> {
     token_store().clear()
 }
 
-fn remove_keychain_token() -> Result<(), String> {
-    let account = account()?;
+fn remove_keychain(item: &Item) -> Result<(), String> {
     let out = Command::new(SECURITY_BIN)
         .args([
             "delete-generic-password",
             "-a",
-            &account,
+            &item.account,
             "-s",
-            ASANA_SERVICE,
+            &item.service,
         ])
         .output()
         .map_err(|e| format!("failed to run security: {e}"))?;
@@ -258,6 +351,38 @@ mod tests {
         store.clear().unwrap();
         store.clear().unwrap();
         assert_eq!(store.get().unwrap(), None);
+    }
+
+    #[test]
+    fn a_memory_keychain_keeps_each_item_apart_and_trims_refuses_and_clears() {
+        let keychain = MemoryKeychain::default();
+        let item = |service: &str| Item {
+            service: service.into(),
+            account: "me".into(),
+        };
+        keychain.set(&item("a"), " one\n").unwrap();
+        keychain.set(&item("b"), "two").unwrap();
+        assert!(keychain.set(&item("a"), " \n ").is_err());
+        assert_eq!(keychain.get(&item("a")).unwrap().as_deref(), Some("one"));
+        assert_eq!(keychain.get(&item("b")).unwrap().as_deref(), Some("two"));
+        keychain.clear(&item("a")).unwrap();
+        keychain.clear(&item("a")).unwrap();
+        assert_eq!(keychain.get(&item("a")).unwrap(), None);
+        assert_eq!(keychain.get(&item("b")).unwrap().as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn a_secret_security_would_cut_is_refused_and_a_github_app_key_fits() {
+        let command = |secret: &str| {
+            format!(
+                "add-generic-password -U -s 'devora-github' -a 'An agent' -w '{BASE64_PREFIX}{}'\n",
+                BASE64.encode(secret)
+            )
+        };
+        // GitHub's App keys are 2048-bit RSA: about 1.7 KB of PEM.
+        assert!(fits_security(&command(&"k".repeat(1700))).is_ok());
+        let refused = fits_security(&command(&"k".repeat(3300))).unwrap_err();
+        assert!(refused.contains("keep it in a file instead"), "{refused}");
     }
 
     #[test]

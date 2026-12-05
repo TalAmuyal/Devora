@@ -7,12 +7,17 @@
 //! (`LOCK_WAIT`) for a holder that only writes to it, and fails for one that keeps it.
 mod compaction;
 mod db;
-mod github;
+pub mod github;
+pub mod github_identity;
+pub mod inbox;
+use github_identity::GitHubIdentity;
 mod inputs;
 mod notifications;
 mod restart_notice;
 mod running;
 mod sources;
+pub use sources::{check_github_identity, AGENT_KEY, SHIMS};
+mod submit;
 mod subscriptions;
 pub mod template;
 pub use compaction::{
@@ -30,12 +35,12 @@ use db::{storage, Db};
 use devora_agent::session::{Instructions, Plugin, Resume, SessionOptions};
 use devora_app::log::Log;
 use devora_config::config;
+use devora_platform::lock::FileLock;
 use devora_workspace::{
     creation::{self, CreationHandle, EventSink},
     operation::{self, Ending, OnFailure},
     workspace,
 };
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -72,6 +77,10 @@ pub struct CreationForm {
     /// run `claude`.
     #[serde(default)]
     pub command: Option<String>,
+    /// The GitHub identity the user chose for the agent (`github_identity`), stored with the agent rather than in its
+    /// creation form, since the user may change it later.
+    #[serde(skip)]
+    pub github_identity: Option<GitHubIdentity>,
 }
 
 fn keep_by_default() -> bool {
@@ -133,6 +142,8 @@ pub struct LaunchContext {
     pub plugins: Vec<Plugin>,
     pub settings: Value,
     pub environment: BTreeMap<String, String>,
+    /// Where a GitHub identity's keychain item is read from: the host's, so that tests never reach the login keychain.
+    pub keychain: Arc<dyn devora_platform::credentials::Keychain>,
 }
 
 #[derive(Debug)]
@@ -147,7 +158,7 @@ pub struct Space {
     path: PathBuf,
     profile: PathBuf,
     db: Db,
-    _ownership: Lock,
+    _ownership: FileLock,
     identity: Identity,
     form: CreationForm,
     instructions: String,
@@ -169,16 +180,6 @@ pub fn validate_name(name: &str) -> Result<(), String> {
         return Err(format!("invalid agent space name: {name:?}"));
     }
     Ok(())
-}
-
-struct Lock(File);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        // Explicit unlock also releases a descriptor briefly inherited by a
-        // concurrent child spawn before close-on-exec takes effect.
-        let _ = FileExt::unlock(&self.0);
-    }
 }
 
 fn open_lock_file(path: &Path) -> Result<File, String> {
@@ -221,24 +222,29 @@ fn waiting_out<T>(
     }
 }
 
-fn lock(path: &Path) -> Result<Lock, String> {
-    let file = open_lock_file(path)?;
-    file.try_lock_exclusive()
-        .map_err(|e| format!("{IN_USE}: {e}"))?;
-    Ok(Lock(file))
+fn lock(path: &Path) -> Result<FileLock, String> {
+    FileLock::try_exclusive(open_lock_file(path)?).map_err(|e| format!("{IN_USE}: {e}"))
 }
 
-fn catalogue(profile: &Path) -> Result<PathBuf, String> {
-    fs::canonicalize(profile.join("agent-spaces")).map_err(storage)
+/// The directory holding `profile`'s agent spaces, the one place its path is made: resolved, through a symlink too, so
+/// that every path under it (a space's, the one its instructions name, the one `debi` finds itself in) is the same. It
+/// may not exist yet: then it is where it will be made.
+pub fn agent_spaces(profile: &Path) -> Result<PathBuf, String> {
+    let catalogue = fs::canonicalize(profile)
+        .map_err(storage)?
+        .join("agent-spaces");
+    match fs::canonicalize(&catalogue) {
+        Ok(resolved) => Ok(resolved),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(catalogue),
+        Err(error) => Err(storage(error)),
+    }
 }
 
-fn catalogue_lock(root: &Path) -> Result<Lock, String> {
-    let file = open_lock_file(&root.join(".lock"))?;
-    file.lock_exclusive().map_err(storage)?;
-    Ok(Lock(file))
+fn catalogue_lock(root: &Path) -> Result<FileLock, String> {
+    FileLock::exclusive(open_lock_file(&root.join(".lock"))?).map_err(storage)
 }
 
-fn reserve(root: &Path, path: &Path, name: &str) -> Result<Lock, String> {
+fn reserve(root: &Path, path: &Path, name: &str) -> Result<FileLock, String> {
     let _catalogue = catalogue_lock(root)?;
     match fs::create_dir(path) {
         Ok(()) => {}
@@ -301,7 +307,7 @@ impl Space {
             let mut form = form;
             form.command = Some(config::claude_command(global_config, profile.to_str()));
             fs::create_dir_all(profile.join("agent-spaces")).map_err(storage)?;
-            let root = catalogue(&profile)?;
+            let root = agent_spaces(&profile)?;
             let path = root.join(&form.name);
             {
                 let _catalogue = catalogue_lock(&root)?;
@@ -356,6 +362,7 @@ impl Space {
             handle,
             || {
                 let mut db = Db::create(&path.join(DATABASE), &identity, &form, &instructions)?;
+                db.set_github_identity(form.github_identity.as_ref())?;
                 fs::create_dir(path.join("memory")).map_err(storage)?;
                 creation::create_worktrees(
                     handle,
@@ -388,7 +395,7 @@ impl Space {
 
     pub fn open(profile: &Path, name: &str) -> Result<Self, String> {
         let profile = fs::canonicalize(profile).map_err(storage)?;
-        let root = catalogue(&profile)?;
+        let root = agent_spaces(&profile)?;
         let (path, ownership) = waiting_out(LOCK_WAIT, || {
             // The catalogue's lock is held for one try only, so waiting here holds up no other space.
             let _catalogue = catalogue_lock(&root)?;
@@ -413,7 +420,13 @@ impl Space {
     }
 
     pub fn list(profile: &Path) -> Result<Vec<Entry>, String> {
-        let directory = match fs::read_dir(profile.join("agent-spaces")) {
+        let root = match agent_spaces(profile) {
+            Ok(root) => root,
+            // No profile, so no spaces either.
+            Err(_) if !profile.exists() => return Ok(vec![]),
+            Err(error) => return Err(error),
+        };
+        let directory = match fs::read_dir(root) {
             Ok(directory) => directory,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
             Err(error) => return Err(storage(error)),
@@ -451,7 +464,7 @@ impl Space {
     }
 
     pub fn delete(profile: &Path, name: &str) -> Result<(), String> {
-        let root = catalogue(profile)?;
+        let root = agent_spaces(profile)?;
         let (path, _ownership) = {
             let _catalogue = catalogue_lock(&root)?;
             validate_name(name)?;
@@ -480,11 +493,27 @@ impl Space {
         after: u64,
         limit: u32,
     ) -> Result<Vec<devora_agent::transcript::TranscriptItem>, String> {
-        let root = catalogue(profile)?;
+        let root = agent_spaces(profile)?;
         let path = checked_path(&root, name)?;
         let db = Db::open(&path.join(DATABASE), true)?;
         db.load()?;
         db.history(after, limit.clamp(1, 500))
+    }
+
+    /// The GitHub identity of the agent `name` of `profile`, read without holding its space, so also while it runs;
+    /// none for one that acts as the user, or whose space is from before identities (version 10).
+    pub fn read_github_identity(
+        profile: &Path,
+        name: &str,
+    ) -> Result<Option<GitHubIdentity>, String> {
+        let root = agent_spaces(profile)?;
+        let path = checked_path(&root, name)?;
+        let db = Db::open(&path.join(DATABASE), true)?;
+        db.load()?;
+        if db.version()? < 10 {
+            return Ok(None);
+        }
+        db.github_identity()
     }
 
     /// Read an older page in chronological order. None selects the latest page.
@@ -494,7 +523,7 @@ impl Space {
         before: Option<u64>,
         limit: u32,
     ) -> Result<Vec<devora_agent::transcript::TranscriptItem>, String> {
-        let root = catalogue(profile)?;
+        let root = agent_spaces(profile)?;
         let path = checked_path(&root, name)?;
         let db = Db::open(&path.join(DATABASE), true)?;
         db.load()?;
@@ -545,6 +574,16 @@ impl Space {
     /// through `SpaceHandle::notify`, which also starts its countdown.
     pub fn notify(&mut self, event: &Notification) -> Result<(), String> {
         self.db.queue_notification(event)
+    }
+    /// The agent's subscriptions and the notifications waiting for it, as the user sees them (`inbox`). A running
+    /// agent's go through `SpaceHandle::inbox`.
+    pub fn inbox(&self) -> Result<inbox::Inbox, String> {
+        inbox::read(&self.db, &Default::default(), inbox::WARN_AFTER)
+    }
+    /// Removes the agent's subscription `id` for the user, telling the agent in its queue, with the user's `message`
+    /// if they gave one. A running agent's goes through `SpaceHandle::remove_subscription`.
+    pub fn remove_subscription(&mut self, id: i64, message: Option<&str>) -> Result<(), String> {
+        inbox::remove(&mut self.db, id, message)
     }
     /// The events queued for the agent and not yet sent, oldest first.
     pub fn queued_notifications(&self) -> Result<Vec<Notification>, String> {
@@ -615,7 +654,13 @@ impl Space {
             permission_mode: "auto".into(),
             plugins: context.plugins.clone(),
             settings: behavior,
-            environment: context.environment.clone(),
+            environment: {
+                let mut environment = context.environment.clone();
+                if self.db.github_identity()?.is_some() {
+                    github_identity::launch_as_identity(&mut environment);
+                }
+                environment
+            },
             resume: Some(self.resume.clone()),
             tools: subscriptions::tools(),
         })
@@ -640,6 +685,21 @@ impl Space {
         self.db.set_command(command)?;
         self.form.command = Some(command.to_owned());
         Ok(())
+    }
+
+    /// The agent's GitHub identity; none: it acts as the user.
+    pub fn github_identity(&self) -> Result<Option<GitHubIdentity>, String> {
+        self.db.github_identity()
+    }
+
+    /// Sets the GitHub identity of an agent that isn't running (`SpaceHandle::set_github_identity` for one that is).
+    pub fn set_github_identity(&mut self, identity: Option<&GitHubIdentity>) -> Result<(), String> {
+        self.db.set_github_identity(identity)
+    }
+
+    /// Records what an agent that isn't running posted through its `gh` (`SpaceHandle::posted` for one that is).
+    pub fn posted(&mut self, posted: &github::Posted) -> Result<(), String> {
+        self.db.record_posted(posted)
     }
 
     /// Gives up the agent's conversation in Claude Code, for a launch that can't resume it (through a command that keeps
@@ -724,8 +784,16 @@ impl Space {
             .unwrap_or(compaction::DEFAULT_THRESHOLD);
         let compaction =
             compaction::Compaction::new(self.db.compact_threshold()?, profile_threshold);
-        let quiet = notifications::quiet(&context.environment);
-        running::start(self, options, compaction, quiet, log, globally_paused, run).await
+        running::start(
+            self,
+            options,
+            compaction,
+            context,
+            log,
+            globally_paused,
+            run,
+        )
+        .await
     }
 }
 

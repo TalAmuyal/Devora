@@ -118,6 +118,8 @@ public struct RootView: View {
 		.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
 			Task { await store.repoUpdatesWoke() }
 		}
+		// A test run copies into a pasteboard of its own, so no test touches the user's clipboard.
+		.environment(\.pasteboard, Self.pasteboard)
 		.frame(minWidth: 900, minHeight: 560)
 		.task {
 			if store.startupProblem == nil {
@@ -138,6 +140,9 @@ public struct RootView: View {
 	}
 
 	/// Runs once the app state is open: the restored tabs are already in the core, and the Workspace Hub opens when there are none, as Ember's launch always opens it.
+	/// Where copies go: a pasteboard of the test run's own when it is one.
+	private static let pasteboard: any Pasteboard = TestBridge.isEnabled ? TestBridge.pasteboard : SystemPasteboard()
+
 	private func launch() async {
 		AppTermination.saveDrafts = { [weak store] in store?.flushAgentDrafts() ?? true }
 		AppTermination.pauseAgents = store.agentShutdown()
@@ -147,6 +152,8 @@ public struct RootView: View {
 		AppTermination.logWarning = { [weak store] message in store?.logWarning(message) }
 		await store.dispatch(.load).value
 		await store.startRepoUpdates()
+		// A test run says what the Mac's state is through the bridge (`POST /test/system-state`), so the machine's own can't change a scenario.
+		if !TestBridge.isEnabled { store.watchSystem(MacSystemMonitor()) }
 		// Restored agent tabs resume in the background, each showing its own failure.
 		Task { await store.restoreAgentSpaces() }
 		if let path = LaunchOptions.value("--open-workspace") {

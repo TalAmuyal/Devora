@@ -28,7 +28,8 @@ public final class AgentChat {
 	public private(set) var sending = false
 	public private(set) var enterSends = false
 	public private(set) var error: String?
-	@ObservationIgnored private weak var store: Store?
+	/// The store the chat belongs to, for what is set on the agent beside its chat (its GitHub identity).
+	@ObservationIgnored public private(set) weak var store: Store?
 	@ObservationIgnored private let core: DevoraCore
 	@ObservationIgnored private var events: Task<Void, Never>?
 	@ObservationIgnored private var draftSave: Task<Void, Never>?
@@ -98,7 +99,7 @@ public final class AgentChat {
 	@discardableResult
 	func apply(_ event: ChatEvent) -> Bool {
 		switch event {
-		case .snapshot(let chats, _):
+		case .snapshot(let chats, _, _):
 			guard let value = chats.first(where: { $0.tab == tab }) else { return false }
 			restore(value)
 		case .started(let value) where value.tab == tab: restore(value)

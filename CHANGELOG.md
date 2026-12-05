@@ -20,7 +20,11 @@ Types of changes:
 
 ### Added
 
-- Agents in Devora Sapphire can subscribe to a GitHub pull request with no script: Devora polls it through the agent's own `gh` and tells the agent of new comments, reviews and review comments (not its own, which it marks with `<!-- devora-agent:<name> -->`, so it still hears its user on a GitHub account they share), pushes, the CI result once CI has finished (again after a re-run that changes it), and the merge or close, which ends the subscription
+- Devora Sapphire shows each agent's subscriptions and the notifications waiting for it: a tray in the agent's widget bar says what is queued (or how many subscriptions it has) and opens a popover with both lists, each subscription with its number (a click copies it), what it watches and how it runs; one failing while the Mac is online turns orange after 10 minutes, one Devora stopped is red, and failures while the Mac is offline, asleep or locked stay grey; Remove ends a subscription and tells the agent, with your message if you write one; the Agent Hub shows the same summary for each agent
+- Agents in Devora Sapphire can subscribe to a GitHub pull request with no script: Devora polls it through `gh` and tells the agent of new comments, reviews and review comments (not its own: what it posted with `gh`, or marked with `<!-- devora-agent:<name> -->`, so it still hears its user on a GitHub account they share), pushes, the CI result once CI has finished (again after a re-run that changes it), and the merge or close, which ends the subscription
+- Agents in Devora Sapphire get a `submit_pr` tool: it does what `debi pr submit` does, in a worktree of the agent's space, and subscribes the agent to the pull request it opened
+- An agent in Devora Sapphire can act on GitHub as an identity of its own, which only the user sets: a personal access token, or a GitHub App by its ID and private key (Devora mints its installation tokens), from a file or a keychain item, in a guided sheet from the New Agent dialog or the agent's More menu; its `gh` (now Devora's `debi gh`, which runs yours), its pushes, `submit_pr` and its subscriptions all act as it, and without one they act as the user
+- `debi pr submit --no-assignee` doesn't assign the pull request to its author, which a GitHub App can't do
 - Agents in Devora Sapphire can subscribe to notifications themselves, through tools Devora now serves them: a command Devora runs for the agent (each line it prints is a notification, so a watcher script plugs in as it is), a timer, and one-off subscriptions that end with the first success; subscriptions outlast restarts and run only while the agent runs (see the User Guide)
 - The groundwork for agent notifications in Devora Sapphire: Devora can queue events for an agent and deliver them itself, as one prompt per batch, once the agent is idle (never mid-turn, and not while it is paused or held), shown in its chat as a row of their own; nothing sends an agent notifications yet
 - Code blocks in Devora Sapphire's agent chat have a copy button: it shows at the block's top-right corner while the pointer is over the block, copies exactly the block's text, and is a checkmark for a moment after; with VoiceOver, each code block is a "Copy code block" action of its row
@@ -135,6 +139,9 @@ Types of changes:
 
 ### Fixed
 
+- Quitting Devora Sapphire no longer waits, while every core is busy (a big build), for the idle repository updater to stop; it waits only for an update under way
+- In Devora Sapphire's Agent Hub, moving the cursor past the agents in view scrolls the list to it, as the Workspace Hub does
+- `debi repo add` finds the agent space it runs in when the profile's `agent-spaces` is a symlink
 - `debi repo add`, and task creation in the apps, no longer wait silently when git asks for a password or an SSH passphrase: they fail at once with git's error, as the background repository update already did; an SSH command of your own (`core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`) is used as it is
 - In Devora Sapphire, Tab skips a disabled button in the New Agent and Repurpose dialogs, as the profile form already did, and choosing Set on an Agent setting puts the cursor in the field it shows, as the other settings cards already did
 - A quit Devora Sapphire held for an agent to stop now quits once the agent has stopped; now and then it went on waiting after the agent had stopped, until Interrupt and Quit

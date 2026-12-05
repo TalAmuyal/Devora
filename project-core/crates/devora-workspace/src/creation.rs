@@ -501,8 +501,6 @@ fn select_workspace(
     task_name: &str,
     on_claim: &dyn Fn(&RecoveryDescriptor) -> Result<(), String>,
 ) -> Result<(PathBuf, String, Mode), String> {
-    use fs2::FileExt;
-
     let lock_path = workspaces_dir.join(".creation-lock");
     let lock_file = fs::OpenOptions::new()
         .create(true)
@@ -510,8 +508,7 @@ fn select_workspace(
         .truncate(false)
         .open(&lock_path)
         .map_err(|e| format!("failed to open creation lock: {e}"))?;
-    lock_file
-        .lock_exclusive()
+    let _lock = devora_platform::lock::FileLock::exclusive(lock_file)
         .map_err(|e| format!("failed to acquire creation lock: {e}"))?;
 
     let result = (|| {
@@ -535,7 +532,6 @@ fn select_workspace(
         }
     })();
 
-    let _ = lock_file.unlock();
     result
 }
 

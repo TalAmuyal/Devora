@@ -1,6 +1,7 @@
 use devora_agent::protocol::{KnownMessage, Message};
 use devora_agent::session::{stop_tree, CliProcess, SessionEvent};
 use devora_agent::transcript::{ItemState, SystemKind, TranscriptChange, TranscriptContent};
+use devora_agent_space::inbox::{SubscriptionHealth, SubscriptionKind};
 use devora_agent_space::{
     model_defaults, template, AppRun, ChosenEffort, ChosenModel, CreationForm, LaunchContext,
     ModelChoice, Notification, RunningSpace, Space, SpaceEvent,
@@ -47,6 +48,7 @@ impl Fixture {
             keep_coding_instructions: true,
             model: None,
             command: None,
+            github_identity: None,
         }
     }
     /// Creates a space, uncancelled, so it ends done or failed.
@@ -144,6 +146,7 @@ impl Fixture {
             global_config: self.global.clone(),
             plugins: vec![],
             settings: json!({"env":{"SPACE_CONFIG":"explicit"}}),
+            keychain: Arc::new(devora_platform::credentials::MemoryKeychain::default()),
             environment: BTreeMap::from([
                 (
                     "PATH".into(),
@@ -879,6 +882,48 @@ fn the_form_starts_with_opus_and_only_an_effort_the_user_set() {
 }
 
 #[test]
+fn a_symlinked_agent_spaces_gives_every_path_under_it_through_its_target() {
+    let fixture = Fixture::new();
+    assert!(
+        Space::list(&fixture.profile).unwrap().is_empty(),
+        "no agent-spaces yet: no spaces, not an error"
+    );
+    let elsewhere = fixture
+        .root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("spaces-elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, fixture.profile.join("agent-spaces")).unwrap();
+    std::fs::write(fixture.profile.join("instructions.md"), "{{space.path}}").unwrap();
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"prepare-command":"true","agent":{"template-file":"instructions.md"}}).to_string(),
+    )
+    .unwrap();
+    let named = devora_agent_space::preview(
+        &fixture.profile,
+        &fixture.global,
+        BTreeMap::new(),
+        &fixture.form("Delta"),
+    )
+    .unwrap();
+
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    assert_eq!(space.path(), elsewhere.join("Delta"));
+    assert_eq!(
+        named.trim_end(),
+        space.path().display().to_string(),
+        "the instructions name the space's own path"
+    );
+    let listed = Space::list(&fixture.profile).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].path, space.path());
+    assert_eq!(listed[0].identity.as_ref().unwrap().name, "Delta");
+}
+
+#[test]
 fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources() {
     let fixture = Fixture::new();
     std::fs::write(
@@ -1026,7 +1071,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 9);
+    assert_eq!(version(), 10);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1064,7 +1109,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 9);
+    assert_eq!(version(), 10);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert_eq!(reopened.instructions(), "Frozen legacy instructions");
 }
@@ -1935,7 +1980,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -1948,7 +1993,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        9
+        10
     );
 }
 
@@ -4139,7 +4184,10 @@ async fn an_agent_is_served_devoras_tools_and_a_subagents_call_is_refused() {
         .iter()
         .find(|entry| entry["kind"] == "tools_listed")
         .unwrap();
-    assert_eq!(listed["tools"], json!(["subscribe", "list", "unsubscribe"]));
+    assert_eq!(
+        listed["tools"],
+        json!(["submit_pr", "subscribe", "list", "unsubscribe"])
+    );
 
     let refused = call_tool(&space, &mut running, true, "list", json!({})).await;
     assert_eq!(refused["kind"], "tool_refused", "{refused}");
@@ -4379,11 +4427,14 @@ fn github_item(id: u64, author: &str, body: &str, made: &str) -> serde_json::Val
         "submitted_at": made, "html_url": format!("https://github.com/o/r/pull/7#{id}")})
 }
 
-fn polling_github(context: LaunchContext) -> LaunchContext {
+/// The launch for an agent whose `gh` is the fake one in `github`, polled every 100 ms.
+fn polling_github(context: LaunchContext, github: &Path) -> LaunchContext {
     let mut context = counting_down(context, 50);
     context
         .environment
         .insert("DEVORA_TEST_GITHUB_POLL_MS".into(), "100".into());
+    let path = format!("{}:{}", github.display(), context.environment["PATH"]);
+    context.environment.insert("PATH".into(), path);
     context
 }
 
@@ -4415,17 +4466,19 @@ async fn a_subscribed_pull_request_reports_reviews_pushes_ci_and_its_merge() {
         "checks": [{"id": 1, "name": "test", "status": "completed", "conclusion": "success",
             "started_at": "2026-12-01T08:00:00Z"}],
     });
-    let gh = fake_gh(&github, &world);
-    let mut running = space.launch(polling_github(space.fixture.context())).await;
+    fake_gh(&github, &world);
+    let mut running = space
+        .launch(polling_github(space.fixture.context(), &github))
+        .await;
     let subscribed = tool(
         &space,
         &mut running,
         "subscribe",
-        json!({"subject":"PR #7","pull_request":"o/r#7","gh":gh}),
+        json!({"subject":"PR #7","pull_request":"o/r#7"}),
     )
     .await;
     assert!(
-        subscribed.starts_with("Subscribed (#1). Devora polls o/r#7 every 120 s with `"),
+        subscribed.starts_with("Subscribed (#1). Devora polls o/r#7 every 120 s while you run"),
         "{subscribed}"
     );
     // CI had passed already; the comment from before isn't news.
@@ -4497,13 +4550,15 @@ async fn a_pull_requests_failed_polls_are_said_once_and_a_relaunch_repeats_nothi
         "checks": [{"id": 1, "name": "test", "status": "completed", "conclusion": "failure",
             "started_at": "2026-12-01T08:00:00Z"}],
     });
-    let gh = fake_gh(&github, &world);
-    let mut running = space.launch(polling_github(space.fixture.context())).await;
+    fake_gh(&github, &world);
+    let mut running = space
+        .launch(polling_github(space.fixture.context(), &github))
+        .await;
     tool(
         &space,
         &mut running,
         "subscribe",
-        json!({"subject":"PR #7","pull_request":"o/r#7","gh":gh}),
+        json!({"subject":"PR #7","pull_request":"o/r#7"}),
     )
     .await;
     assert!(next_batch(&space, &mut running, 1)
@@ -4511,7 +4566,9 @@ async fn a_pull_requests_failed_polls_are_said_once_and_a_relaunch_repeats_nothi
         .ends_with("PR #7\n- CI failed: test"));
     running.pause().await.unwrap();
 
-    let mut running = space.launch(polling_github(space.fixture.context())).await;
+    let mut running = space
+        .launch(polling_github(space.fixture.context(), &github))
+        .await;
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(batches(&space.reported()).len(), 1, "nothing is repeated");
 
@@ -4540,6 +4597,459 @@ async fn a_pull_requests_failed_polls_are_said_once_and_a_relaunch_repeats_nothi
             "- comment by reviewer: Meanwhile.\n- Polling the pull request works again, after "
         ),
         "{back}"
+    );
+    running.pause().await.unwrap();
+}
+
+// With a GitHub identity set (a token in a file of the user's alone), the polls run `gh` as the token and leave out
+// what the agent posted through its `gh` (recorded, by ID) from the token's login, with no marker; the user, on another
+// login, is heard. `submit_pr` runs `debi pr submit` in the worktree and subscribes the agent to what it opened.
+#[tokio::test]
+async fn a_pull_request_is_polled_as_the_agents_identity_and_submit_pr_subscribes_to_what_it_opens()
+{
+    let space = OwnTurns::new();
+    let github = space.fixture.root.path().join("github");
+    let token = space.fixture.root.path().join("token");
+    std::fs::write(&token, "ghp_the_identity\n").unwrap();
+    std::fs::set_permissions(&token, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    Space::open(&space.fixture.profile, "Delta")
+        .unwrap()
+        .set_github_identity(Some(
+            &devora_agent_space::github_identity::GitHubIdentity::Token {
+                secret: devora_agent_space::github_identity::Secret::File(
+                    token.display().to_string(),
+                ),
+            },
+        ))
+        .unwrap();
+    let mut world = json!({
+        "user": "tal",
+        "tokens": {"ghp_the_identity": "helper"},
+        "pull": {"state": "open", "merged": false, "head": {"sha": "aaaaaaa1111"}},
+        "checks": [{"id": 1, "name": "test", "status": "in_progress", "conclusion": null,
+            "started_at": "2026-12-01T08:00:00Z"}],
+    });
+    fake_gh(&github, &world);
+    let worktree = space.fixture.profile.join("agent-spaces/Delta/Devora");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+    let debi = github.join("debi");
+    std::fs::write(
+        &debi,
+        format!(
+            "#!/bin/sh\necho \"$PWD $*\" > '{}'\necho '{{\"number\": 7, \"url\": \"https://github.com/o/r/pull/7\", \"title\": \"Add it\"}}'\n",
+            github.join("debi.log").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&debi, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut running = space
+        .launch({
+            // The user's own tokens, which an agent with an identity mustn't act as.
+            let mut context = polling_github(space.fixture.context(), &github);
+            context
+                .environment
+                .insert("GH_TOKEN".into(), "ghp_the_users".into());
+            context
+                .environment
+                .insert("GITHUB_TOKEN".into(), "ghp_the_users_too".into());
+            context
+        })
+        .await;
+
+    let submitted = tool(
+        &space,
+        &mut running,
+        "submit_pr",
+        json!({"directory": "Devora", "message": "Add it", "draft": true}),
+    )
+    .await;
+    assert!(
+        submitted.starts_with("Opened https://github.com/o/r/pull/7 (\"Add it\"). Subscribed (#1). Devora polls o/r#7"),
+        "{submitted}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(github.join("debi.log")).unwrap(),
+        format!(
+            "{} pr submit --json -m Add it --draft\n",
+            worktree.canonicalize().unwrap().display()
+        )
+    );
+    // The first poll, which reports nothing new, has asked for the head's statuses, its last request.
+    while !std::fs::read_to_string(github.join("asked.log"))
+        .unwrap_or_default()
+        .contains("/status\"")
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    running
+        .handle()
+        .posted(devora_agent_space::github::Posted {
+            repo: "o/r".into(),
+            id: Some(2),
+            text: None,
+            at: 0,
+        })
+        .await
+        .unwrap();
+    world["comments"] = json!([
+        github_item(
+            2,
+            "helper",
+            "Posted through its gh.",
+            "2026-12-01T09:00:00Z"
+        ),
+        github_item(3, "tal", "From the user.", "2026-12-01T09:01:00Z"),
+    ]);
+    world["checks"][0]["status"] = json!("completed");
+    world["checks"][0]["conclusion"] = json!("success");
+    set_github(&github, &world);
+    let batch = next_batch(&space, &mut running, 1).await;
+    assert!(
+        batch.ends_with("PR #7\n- comment by tal: From the user.\n- CI passed"),
+        "{batch}"
+    );
+    let asked = std::fs::read_to_string(github.join("asked.log")).unwrap();
+    assert!(
+        asked
+            .lines()
+            .all(|line| line.contains(r#""token": "ghp_the_identity""#)),
+        "every request is the identity's: {asked}"
+    );
+    running.pause().await.unwrap();
+    let started = report(&space.fixture)
+        .into_iter()
+        .find(|entry| entry["kind"] == "start")
+        .unwrap();
+    assert!(
+        started["environment"].get("GH_TOKEN").is_none()
+            && started["environment"].get("GITHUB_TOKEN").is_none(),
+        "the agent's CLI has none of the user's tokens"
+    );
+}
+
+// A pull request `submit_pr` opens after its agent was paused isn't lost: it is subscribed to, and the agent is told
+// by a notification, since its call's answer can't reach it.
+#[tokio::test]
+async fn a_pull_request_opened_after_the_agent_paused_is_subscribed_to_and_told() {
+    let space = OwnTurns::new();
+    let github = space.fixture.root.path().join("github");
+    fake_gh(
+        &github,
+        &json!({"user": "agent", "pull": {"state": "open", "merged": false, "head": {"sha": "a1"}}}),
+    );
+    let worktree = space.fixture.profile.join("agent-spaces/Delta/Devora");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+    let debi = github.join("debi");
+    let release = github.join("release");
+    std::fs::write(
+        &debi,
+        format!(
+            "#!/bin/sh\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\necho '{{\"number\": 8, \"url\": \"https://github.com/o/r/pull/8\", \"title\": \"Late\"}}'\n",
+            github.join("started").display(),
+            release.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&debi, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut running = space
+        .launch(polling_github(space.fixture.context(), &github))
+        .await;
+    running
+        .handle()
+        .send_turn(format!(
+            "devora-tool:submit_pr {}",
+            json!({"directory": "Devora", "message": "Late"})
+        ))
+        .await
+        .unwrap();
+    // `debi` runs, held until released, while the agent pauses.
+    while !github.join("started").exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    running.pause().await.unwrap();
+    std::fs::write(&release, "").unwrap();
+    let database = space
+        .fixture
+        .profile
+        .join("agent-spaces/Delta/.agent-space.db");
+    let stored = || {
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        connection
+            .query_row("SELECT count(*) FROM subscriptions", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let started = std::time::Instant::now();
+    while stored() == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the opened pull request was lost"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let queued = Space::open(&space.fixture.profile, "Delta")
+        .unwrap()
+        .queued_notifications()
+        .unwrap();
+    assert!(
+        queued
+            .iter()
+            .any(|event| event.line().contains("ended after you were paused")
+                && event
+                    .line()
+                    .contains("Opened https://github.com/o/r/pull/8 (\"Late\")")
+                && event.line().contains("Subscribed (#1)")),
+        "{queued:?}"
+    );
+}
+
+/// Waits until `alive` is false for `pid`, or fails saying what outlived its subscription.
+async fn gone(pid: &str, what: &str) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while alive(pid) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what} outlived its subscription"));
+}
+
+/// The pids a command or a fake `gh` wrote to `file`, a line each, once there is one.
+async fn pids(file: &Path) -> Vec<String> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let pids: Vec<String> = std::fs::read_to_string(file)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            if !pids.is_empty() {
+                return pids;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("it ran")
+}
+
+// The user sees a running agent's subscriptions and removes one in the middle of a long run: the removal doesn't
+// wait for the run, kills what it started, and nothing it printed after is queued; the agent is told, with the
+// user's message, and the view's summary follows.
+#[tokio::test]
+async fn the_user_removes_a_running_agents_subscription_mid_run_and_the_agent_is_told() {
+    let space = OwnTurns::new();
+    // Nothing is sent while the test looks at the queue.
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 60_000))
+        .await;
+    let command = "echo $$ > pid; while true; do echo tick; sleep 0.05; done";
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"Nightly build","command":command,"every_seconds":3600}),
+    )
+    .await;
+    let pid = pids(&space.fixture.profile.join("agent-spaces/Delta/pid")).await[0].clone();
+    let inbox = running.handle().inbox().await.unwrap();
+    assert_eq!(inbox.subscriptions.len(), 1);
+    let seen = &inbox.subscriptions[0];
+    assert_eq!(
+        (
+            seen.id,
+            seen.kind,
+            seen.subject.as_str(),
+            seen.watches.as_str()
+        ),
+        (1, SubscriptionKind::Command, "Nightly build", command)
+    );
+    assert_eq!(
+        (seen.every_seconds, seen.once, &seen.health),
+        (Some(3600), false, &SubscriptionHealth::Ok)
+    );
+
+    let asked = std::time::Instant::now();
+    running
+        .handle()
+        .remove_subscription(1, Some("it's broken\nfor now".into()))
+        .await
+        .unwrap();
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        asked.elapsed()
+    );
+    gone(&pid, "the command").await;
+    let after = running.handle().inbox().await.unwrap();
+    assert!(after.subscriptions.is_empty());
+    let notice = after.queued.last().unwrap();
+    assert_eq!(
+        (notice.subject.as_str(), notice.line.as_str()),
+        (
+            "Nightly build",
+            "The user removed your subscription #1 (Nightly build): it's broken for now"
+        )
+    );
+    assert!(after.queued[..after.queued.len() - 1]
+        .iter()
+        .all(|queued| queued.line == "tick"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        running.handle().inbox().await.unwrap(),
+        after,
+        "nothing more is queued for it"
+    );
+    until(&mut running, "the summary without the subscription", |update| {
+        matches!(update, SpaceEvent::Inbox(summary) if summary.subscriptions == 0 && summary.queued as usize == after.queued.len())
+    })
+    .await;
+    assert_eq!(
+        running.handle().remove_subscription(1, None).await,
+        Err("There is no subscription #1 any more.".into())
+    );
+    running.pause().await.unwrap();
+}
+
+// A pull request's poll waiting on `gh` doesn't hold a removal up either: `gh` is killed with it.
+#[tokio::test]
+async fn removing_a_pull_request_subscription_mid_poll_kills_its_gh() {
+    let space = OwnTurns::new();
+    let github = space.fixture.root.path().join("github");
+    std::fs::create_dir_all(&github).unwrap();
+    let program = github.join("gh");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho $$ >> {}\nexec sleep 600\n",
+            github.join("pids").display()
+        ),
+    )
+    .unwrap();
+    Command::new("chmod")
+        .arg("755")
+        .arg(&program)
+        .status()
+        .unwrap();
+    let mut running = space
+        .launch(polling_github(space.fixture.context(), &github))
+        .await;
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"PR #7","pull_request":"o/r#7"}),
+    )
+    .await;
+    let pid = pids(&github.join("pids")).await[0].clone();
+    let asked = std::time::Instant::now();
+    running.handle().remove_subscription(1, None).await.unwrap();
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        asked.elapsed()
+    );
+    gone(&pid, "gh").await;
+    let inbox = running.handle().inbox().await.unwrap();
+    assert!(inbox.subscriptions.is_empty());
+    assert_eq!(
+        inbox
+            .queued
+            .iter()
+            .map(|queued| queued.line.as_str())
+            .collect::<Vec<_>>(),
+        ["The user removed your subscription #1 (PR #7)."]
+    );
+    running.pause().await.unwrap();
+}
+
+// A paused agent's subscriptions are read and removed through its space; it hears of the removal at its next launch.
+#[tokio::test]
+async fn the_user_sees_and_removes_a_paused_agents_subscription() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"Stand-up","in_seconds":3600}),
+    )
+    .await;
+    running.pause().await.unwrap();
+    {
+        let mut paused = Space::open(&space.fixture.profile, "Delta").unwrap();
+        let inbox = paused.inbox().unwrap();
+        assert_eq!(inbox.subscriptions.len(), 1);
+        assert_eq!(inbox.subscriptions[0].kind, SubscriptionKind::Timer);
+        assert!(inbox.subscriptions[0].due_at.is_some());
+        assert_eq!(inbox.summary().subscriptions, 1);
+        paused.remove_subscription(1, Some("not needed")).unwrap();
+        assert_eq!(paused.inbox().unwrap().summary().queued, 1);
+        assert_eq!(
+            paused.remove_subscription(1, None),
+            Err("There is no subscription #1 any more.".into())
+        );
+    }
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    let reported = space.reported_batches(1).await;
+    assert!(
+        batches(&reported)[0]
+            .contains("The user removed your subscription #1 (Stand-up): not needed"),
+        "{reported:?}"
+    );
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+}
+
+// A subscription failing while online asks for the user once it has failed long enough, without waiting for its next
+// run (an hour away here): the actor publishes the summary at the crossing.
+#[tokio::test]
+async fn a_failing_subscription_needs_attention_at_the_crossing_without_another_run() {
+    let space = OwnTurns::new();
+    let mut context = counting_down(space.fixture.context(), 60_000);
+    context
+        .environment
+        .insert("DEVORA_TEST_WARN_AFTER_MS".into(), "400".into());
+    let mut running = space.launch(context).await;
+    tool(
+        &space,
+        &mut running,
+        "subscribe",
+        json!({"subject":"Nightly build","command":"echo no >&2; exit 1","every_seconds":3600}),
+    )
+    .await;
+    until(&mut running, "the failing summary", |update| {
+        matches!(update, SpaceEvent::Inbox(summary) if summary.subscriptions == 1 && summary.attention == 0)
+    })
+    .await;
+    let failing = running.handle().inbox().await.unwrap();
+    assert_eq!(failing.subscriptions[0].health, SubscriptionHealth::Failing);
+    assert_eq!(
+        failing.subscriptions[0].last_failure.as_deref(),
+        Some("exit code 1: no")
+    );
+    until(
+        &mut running,
+        "the summary asking for the user",
+        |update| matches!(update, SpaceEvent::Inbox(summary) if summary.attention == 1),
+    )
+    .await;
+    let warning = running.handle().inbox().await.unwrap();
+    assert_eq!(warning.subscriptions[0].health, SubscriptionHealth::Warning);
+    assert_eq!(
+        warning.subscriptions[0].failed_runs, 1,
+        "no other run made it so"
     );
     running.pause().await.unwrap();
 }

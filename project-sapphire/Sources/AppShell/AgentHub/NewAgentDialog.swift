@@ -62,6 +62,14 @@ final class NewAgentDialogModel {
 	private(set) var saved: Set<String> = []
 	/// The creation, once started; the dialog shows its progress instead of the form.
 	private(set) var run: AgentCreationRun?
+	/// Who the agent will act as on GitHub (nil: as the user), set in the GitHub identity sheet.
+	private(set) var githubIdentity: AgentGitHubIdentity?
+	/// The GitHub identity sheet, while it's open.
+	var identitySheet: GitHubIdentitySheetModel?
+	/// The keychain items the sheet stored for this agent: the one it is created with stays, and the others go when the
+	/// dialog does (`dismissed`), however it goes.
+	@ObservationIgnored let pasted: PastedGitHubSecrets
+	@ObservationIgnored private var dismissedDuringCreation = false
 
 	@ObservationIgnored let store: Store
 	@ObservationIgnored var close: () -> Void = {}
@@ -75,6 +83,7 @@ final class NewAgentDialogModel {
 
 	init(store: Store, repos: [RepoInfo], clearFocus: @escaping () -> Void) {
 		self.store = store
+		pasted = PastedGitHubSecrets(store: store)
 		picker = RepoPicker(mode: .multi, repos: repos)
 		self.clearFocus = clearFocus
 		Task { [weak self, store] in
@@ -126,7 +135,7 @@ final class NewAgentDialogModel {
 	func refreshFields() {
 		fieldsTask?.cancel()
 		let form = AgentCreationForm(
-			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil)
+			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil, githubIdentity: nil)
 		fieldsTask = Task { [weak self, store] in
 			guard let fields = await store.agentCreationFields(form), !Task.isCancelled else { return }
 			self?.fields = fields
@@ -156,10 +165,21 @@ final class NewAgentDialogModel {
 	func create() {
 		guard run == nil, canCreate else { return }
 		let form = currentForm
-		run = store.startAgentCreation(form) { [weak self] outcome in
+		run = store.startAgentCreation(form) { [weak self, pasted] outcome in
 			switch outcome {
-			case .done(let name): self?.opened(name)
-			case .cancelled: self?.close()
+			case .done, .failed:
+				// A creation that failed removes its space, unless that removal failed too: the space left behind,
+				// which can then only be deleted, still names the item, so it stays (as removing an identity leaves it).
+				pasted.keep(form.githubIdentity)
+			case .cancelled: break
+			}
+			guard let self, !dismissedDuringCreation else {
+				pasted.release()
+				return
+			}
+			switch outcome {
+			case .done(let name): opened(name)
+			case .cancelled: close()
 			case .failed: break
 			}
 		}
@@ -173,6 +193,29 @@ final class NewAgentDialogModel {
 		} else {
 			close()
 		}
+	}
+
+	/// The dialog is gone, however it went (its layer's cleanup): the keychain items the sheet stored that no agent uses go,
+	/// once a creation still running has ended and so says which one an agent uses.
+	func dismissed() {
+		if let run, run.isRunning {
+			dismissedDuringCreation = true
+		} else {
+			pasted.release()
+		}
+	}
+
+	/// Opens the GitHub identity sheet for the agent named so far, whose name a pasted secret's item takes.
+	func editGitHubIdentity() {
+		guard !trimmedName.isEmpty else { return }
+		let sheet = GitHubIdentitySheetModel(
+			agent: trimmedName, running: false, current: githubIdentity, store: store, pasted: pasted
+		) { [weak self] identity in
+			self?.githubIdentity = identity
+			return nil
+		}
+		sheet.close = { [weak self] in self?.identitySheet = nil }
+		identitySheet = sheet
 	}
 
 	func cycleFocus(backward: Bool) {
@@ -207,7 +250,7 @@ final class NewAgentDialogModel {
 		return true
 	}
 
-	private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+	var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
 	private var trimmedModel: String { model.trimmingCharacters(in: .whitespaces) }
 
 	/// The form as it stands: the editable fields' values over their listed ones.
@@ -215,7 +258,7 @@ final class NewAgentDialogModel {
 		let inputs = Dictionary(uniqueKeysWithValues: editableFields.map { ($0.key, value(of: $0)) })
 		return AgentCreationForm(
 			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: inputs, keepCodingInstructions: keepCodingInstructions,
-			model: AgentModelChoice(model: trimmedModel, effort: effort))
+			model: AgentModelChoice(model: trimmedModel, effort: effort), githubIdentity: githubIdentity)
 	}
 
 	private var selectedRepoPaths: [String] { picker.selectedPaths }
@@ -275,6 +318,7 @@ struct NewAgentDialogView: View {
 			.padding(40)
 		}
 		.syncedFocus($model.focus, $field, toField: { $0.isTextField ? $0 : nil }, toModel: { $0 })
+		.sheet(item: $model.identitySheet) { sheet in GitHubIdentitySheet(model: sheet) }
 	}
 
 	@ViewBuilder private var form: some View {
@@ -342,6 +386,7 @@ struct NewAgentDialogView: View {
 		}
 		.id(NewAgentDialogModel.Focus.model)
 		effortSlider
+		githubIdentityRow
 		Toggle("Include coding instructions", isOn: $model.keepCodingInstructions)
 			.help("On: the instructions are appended to Claude Code's own system prompt, with its coding instructions. Off: they replace it.")
 			.accessibilityIdentifier("new-agent-keep-coding-instructions")
@@ -378,6 +423,21 @@ struct NewAgentDialogView: View {
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("new-agent-preview")
+	}
+
+	/// Who the agent will act as on GitHub, and Set…, which opens the sheet; a name comes first, since a pasted secret's
+	/// keychain item takes it.
+	private var githubIdentityRow: some View {
+		HStack(alignment: .firstTextBaseline) {
+			label("GitHub identity")
+			Spacer()
+			Text(GitHubIdentitySummary.text(model.githubIdentity))
+				.font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+				.accessibilityIdentifier("new-agent-github-identity")
+			Button("Set…") { model.editGitHubIdentity() }
+				.disabled(model.trimmedName.isEmpty)
+				.accessibilityIdentifier("new-agent-github-identity-set")
+		}
 	}
 
 	/// "Claude Code default", then each effort level, as one stepped slider.

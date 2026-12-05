@@ -18,8 +18,47 @@ final class AgentPanelModel {
 	/// transcript counts a permission card's click delay from then.
 	@ObservationIgnored var isOnScreen: () -> Bool = { true }
 
+	/// Who the agent acts as on GitHub, as last read; nil also before it's read.
+	private(set) var githubIdentity: AgentGitHubIdentity?
+	/// The GitHub identity sheet, while it's open.
+	var identitySheet: GitHubIdentitySheetModel?
+	/// The agent's subscriptions and queue, for the inbox widget and its popover.
+	let inbox: AgentInboxModel?
+
 	init(chat: AgentChat) {
 		self.chat = chat
+		inbox = chat.store.map { AgentInboxModel(store: $0, profile: chat.profile, name: chat.name) }
+	}
+
+	func loadGitHubIdentity() async {
+		githubIdentity = await chat.store?.agentGitHubIdentity(profile: chat.profile, name: chat.name)
+	}
+
+	/// Opens the GitHub identity sheet for this agent, whatever it is doing. A secret pasted in it goes to an item of its
+	/// own, so the agent's identity in force stays until Save; whatever was pasted and not saved goes when the sheet does
+	/// (`identitySheetDismissed`).
+	func editGitHubIdentity() {
+		guard let store = chat.store else { return }
+		let (profile, name) = (chat.profile, chat.name)
+		let pasted = PastedGitHubSecrets(store: store)
+		let sheet = GitHubIdentitySheetModel(
+			agent: name, running: chat.chat?.phase == .running, current: githubIdentity, store: store, pasted: pasted
+		) { [weak self] identity in
+			if let refused = await store.setAgentGitHubIdentity(profile: profile, name: name, identity) { return refused }
+			pasted.keep(identity)
+			self?.githubIdentity = identity
+			return nil
+		}
+		sheet.close = { [weak self] in
+			pasted.release()
+			self?.identitySheet = nil
+		}
+		identitySheet = sheet
+	}
+
+	/// The sheet is gone, however it went: closed by its buttons, or with its panel torn down.
+	func identitySheetDismissed(_ sheet: GitHubIdentitySheetModel) {
+		sheet.pasted.release()
 	}
 
 	var pausePresentation: AgentPausePresentation {
@@ -143,14 +182,25 @@ struct AgentChatPanel: View {
 				onPause: { model.chat.pause() }, onResume: { Task { await model.chat.retry() } },
 				onKeepPaused: { keep in Task { await model.chat.setKeepPaused(keep) } },
 				onThreshold: { percent in Task { await model.chat.setCompactThreshold(percent) } },
-				onCompactNow: { Task { await model.chat.compactNow() } }
+				onCompactNow: { Task { await model.chat.compactNow() } },
+				githubIdentity: GitHubIdentitySummary.text(model.githubIdentity),
+				onGitHubIdentity: { model.editGitHubIdentity() },
+				inbox: model.inbox,
+				paused: model.chat.chat?.phase == .paused
 			)
 			.padding(.horizontal, 12).padding(.bottom, 10)
 			.task { await model.chat.loadModelSuggestions() }
+			.task { await model.loadGitHubIdentity() }
+			// Its first read also publishes what it comes to, which the widget shows.
+			.task { await model.inbox?.load() }
 		}
 		.background(.windowBackground)
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier(Self.layerName)
+		.sheet(item: $model.identitySheet) { sheet in
+			GitHubIdentitySheet(model: sheet)
+				.onDisappear { model.identitySheetDismissed(sheet) }
+		}
 		.task(id: model.chat.chat?.phase) {
 			guard let phase = model.chat.chat?.phase, phase != .opening else { return }
 			await model.chat.prepareHistory()
@@ -253,6 +303,12 @@ struct AgentWidgetBar: View {
 	let onKeepPaused: (Bool) -> Void
 	let onThreshold: (UInt8?) -> Void
 	let onCompactNow: () -> Void
+	/// Who the agent acts as on GitHub, in a line, for the More menu.
+	let githubIdentity: String
+	let onGitHubIdentity: () -> Void
+	/// The agent's subscriptions and queue, for the inbox widget; nil without a store.
+	let inbox: AgentInboxModel?
+	let paused: Bool
 
 	/// The turn actions the bar shows: Stop while a turn runs, Send while none does, and both during a turn the agent
 	/// started itself (a prompt joins it). Stop comes first, so Send keeps its place at the end; during a turn the user
@@ -267,12 +323,17 @@ struct AgentWidgetBar: View {
 
 	var body: some View {
 		HStack(spacing: 12) {
-			AgentMoreWidget(command: command, onCommand: onCommand).fixedSize()
+			AgentMoreWidget(
+				command: command, onCommand: onCommand, githubIdentity: githubIdentity, onGitHubIdentity: onGitHubIdentity
+			).fixedSize()
 			AgentContextWidget(context: context)
 				.popover(compaction, onThreshold: onThreshold, onCompactNow: onCompactNow)
 			AgentModelWidget(presentation: model, names: modelNames)
 				.popover(modelPicker, onOpen: onModelOpen, onPick: onModel)
 			AgentEffortWidget(presentation: effort, onPick: onEffort)
+			if let inbox {
+				AgentInboxWidget(summary: inbox.summary).popover(inbox, paused: paused)
+			}
 			AgentMessagesOnlyToggle(showsSystem: showsSystem, onShowsSystem: onShowsSystem)
 			AgentPauseWidget(presentation: pause, onPause: onPause, onResume: onResume, onKeepPaused: onKeepPaused)
 			Spacer(minLength: 12)

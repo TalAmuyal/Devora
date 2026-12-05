@@ -12,22 +12,26 @@ mod running;
 pub use devora_agent::models::{same_model, ModelRow, ModelSections};
 use devora_agent::session::SessionEvent;
 pub use devora_agent::session::{PermissionAnswer, Plugin};
+pub use devora_agent_space::github_identity::{GitHubIdentity, Secret, PASTED_SERVICE};
+use devora_agent_space::inbox::{Inbox, InboxSummary};
 use devora_agent_space::{
     ActiveModel, ChosenEffort, ChosenModel, RunningSpace, SpaceEvent, SpaceHandle,
 };
-use devora_agent_space::{AppRun, Space};
+use devora_agent_space::{AppRun, Space, AGENT_KEY};
 pub use devora_agent_space::{
     CreationForm, Entry as SpaceEntry, Field, LaunchContext, ModelChoice, Notification, Source,
     CONVERSATION_CLEARED,
 };
 use devora_app::log::{Level, Log};
 pub use devora_config::agent::Scope;
+use devora_ipc::AgentGitHub;
 use devora_state::{
     AgentPause, ChatCommand, ChatPhase, ChatUpdate, Command, Event, SessionKind, Store,
 };
 use devora_workspace::operation::Operations;
 pub use models::{ModelOptions, MODEL_LOOKUP_GRACE};
 pub use operations::{Creation, CreationEvent};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -68,13 +72,92 @@ struct Owner {
     command: Option<devora_state::ChatClaudeCommand>,
     /// The command its live CLI was launched with.
     launched_command: Option<String>,
-    /// Takes notifications for the agent while its task holds its space (`Agents::notify`); it stops answering when
-    /// that task ends.
+    /// Takes what is written to the agent's space while its task holds it (`Agents::deliver`); it stops answering
+    /// when that task ends.
     inbox: Option<mpsc::UnboundedSender<Notified>>,
+    /// The key its live CLI's `debi gh` proves itself with on the app's IPC server (`DEVORA_AGENT_KEY`), new at each
+    /// launch.
+    github_key: Option<String>,
 }
 
-/// A notification for an agent, and where its sender hears that it is stored.
-type Notified = (Notification, oneshot::Sender<Result<(), String>>);
+/// What is written to an agent's space from outside it, whatever the agent is doing, or read from it as its holder
+/// has it.
+#[derive(Clone, Debug)]
+pub enum ForAgent {
+    /// An event for it (`devora_agent_space`'s notifications).
+    Event(Notification),
+    /// What it posted through its `gh`, which its polls leave out.
+    Posted(devora_agent_space::github::Posted),
+    /// The GitHub identity the user set for it; none: it acts as the user.
+    GitHubIdentity(Option<GitHubIdentity>),
+    /// The user's view of its subscriptions and queue (`devora_agent_space::inbox`), answered as JSON.
+    ReadInbox,
+    /// The user removed its subscription `id`, saying `message` to it if anything.
+    RemoveSubscription { id: i64, message: Option<String> },
+}
+
+impl ForAgent {
+    /// Writes it to `space`, which the caller holds and no actor runs, answering what it reads. What changes or reads
+    /// the agent's inbox also returns its summary, which the caller publishes, since no actor will.
+    fn write(&self, space: &mut Space) -> Result<(Value, Option<InboxSummary>), String> {
+        let changed_inbox = |space: &mut Space| -> Result<_, String> {
+            Ok((Value::Null, Some(space.inbox()?.summary())))
+        };
+        match self {
+            ForAgent::Event(event) => {
+                space.notify(event)?;
+                changed_inbox(space)
+            }
+            ForAgent::Posted(posted) => space.posted(posted).map(|()| (Value::Null, None)),
+            ForAgent::GitHubIdentity(identity) => space
+                .set_github_identity(identity.as_ref())
+                .map(|()| (Value::Null, None)),
+            // The summary comes from the inbox it read, which isn't read again.
+            ForAgent::ReadInbox => {
+                let inbox = space.inbox()?;
+                let summary = inbox.summary();
+                let value = serde_json::to_value(inbox).map_err(|e| e.to_string())?;
+                Ok((value, Some(summary)))
+            }
+            ForAgent::RemoveSubscription { id, message } => {
+                space.remove_subscription(*id, message.as_deref())?;
+                changed_inbox(space)
+            }
+        }
+    }
+
+    /// Hands it to the running agent's actor, which publishes its inbox's changes itself.
+    async fn hand(self, handle: &SpaceHandle) -> Result<Value, String> {
+        match self {
+            ForAgent::Event(event) => handle.notify(event).await.map(|()| Value::Null),
+            ForAgent::Posted(posted) => handle.posted(posted).await.map(|()| Value::Null),
+            ForAgent::GitHubIdentity(identity) => handle
+                .set_github_identity(identity)
+                .await
+                .map(|()| Value::Null),
+            ForAgent::ReadInbox => {
+                serde_json::to_value(handle.inbox().await?).map_err(|e| e.to_string())
+            }
+            ForAgent::RemoveSubscription { id, message } => handle
+                .remove_subscription(id, message)
+                .await
+                .map(|()| Value::Null),
+        }
+    }
+}
+
+/// Whether two keys are the same, in a time that depends on their lengths only.
+fn same_key(known: &str, asked: &str) -> bool {
+    known.len() == asked.len()
+        && known
+            .bytes()
+            .zip(asked.bytes())
+            .fold(0u8, |differs, (a, b)| differs | (a ^ b))
+            == 0
+}
+
+/// What is written to an agent's space, and where its sender hears that it is stored.
+type Notified = (ForAgent, oneshot::Sender<Result<Value, String>>);
 
 /// How long `Agents::notify` keeps trying to hand over an event whose agent's space is held by a task that isn't
 /// taking it yet (a launch in between opening the space and serving its inbox).
@@ -97,6 +180,8 @@ struct Inner {
     /// This app process, which an agent launched in another one was restarted
     /// from (its restart notice, `devora_agent_space::AppRun`).
     run: AppRun,
+    /// The app's IPC server's port, which agents' `debi gh` reaches it on (`agent_github`).
+    ipc_port: Option<u16>,
 }
 
 /// What a setter needs of the agent it acts on, besides being on its tab, of the generation the caller saw, while the
@@ -212,6 +297,7 @@ impl Agents {
             models: Arc::new(ModelOptions::new(log.clone())),
             launch: None,
             run: AppRun::new(),
+            ipc_port: None,
         }));
         let (stop, stopped) = oneshot::channel();
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
@@ -347,6 +433,7 @@ impl Agents {
                             command: None,
                             launched_command: None,
                             inbox: None,
+                            github_key: None,
                         },
                     );
                     inner.changed.notify_one();
@@ -799,18 +886,169 @@ impl Agents {
     /// Queues `event` for the agent `name` of `profile` (`devora_agent_space`'s notifications), whatever it is doing,
     /// and without opening or launching it: a running agent gets it in its next batch, and a paused or held one, or
     /// one whose tab is closed, after its next launch.
-    ///
-    /// Only the holder of an agent's space writes to it. While the agent's task holds it (launching, held by the
-    /// Global Pause, running), the event goes through that task's inbox; otherwise this opens the space for the
-    /// write, as a paused agent's model is stored. The two can meet: the space found in use means a task took it
-    /// meanwhile, so this looks for its inbox again, and an inbox whose task ended before answering means the space
-    /// is free again. An agent that doesn't exist is an error, and nothing is created.
     pub async fn notify(
         &self,
         profile: &Path,
         name: &str,
         event: Notification,
     ) -> Result<(), String> {
+        self.deliver(profile, name, ForAgent::Event(event)).await
+    }
+
+    /// The subscriptions of the agent `name` of `profile` and the notifications waiting for it, as the user sees them,
+    /// through whoever holds its space (`deliver`): its actor while it runs, else its space, opened for the read, which
+    /// also publishes its summary (`ChatEvent::Inbox`), so the first read of an agent after a launch fills it in.
+    pub async fn inbox(&self, profile: &Path, name: &str) -> Result<Inbox, String> {
+        let read = self.answer(profile, name, ForAgent::ReadInbox).await?;
+        serde_json::from_value(read).map_err(|e| e.to_string())
+    }
+
+    /// Removes the subscription `id` of the agent `name` of `profile` for the user, through whoever holds its space: the
+    /// agent is told in its queue, with `message` if the user gave one (untrusted text, as any notification's line).
+    pub async fn remove_subscription(
+        &self,
+        profile: &Path,
+        name: &str,
+        id: i64,
+        message: Option<String>,
+    ) -> Result<(), String> {
+        self.deliver(profile, name, ForAgent::RemoveSubscription { id, message })
+            .await
+    }
+
+    /// The GitHub identity of the agent `name` of `profile`; none when it acts as the user.
+    pub async fn github_identity(
+        &self,
+        profile: &Path,
+        name: &str,
+    ) -> Result<Option<GitHubIdentity>, String> {
+        let (profile, name) = (profile.to_path_buf(), name.to_owned());
+        self.runtime
+            .spawn_blocking(move || Space::read_github_identity(&profile, &name))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// Sets the GitHub identity of the agent `name` of `profile`, whatever it is doing: a running agent's polls use it
+    /// from the next one, and its launch environment (the git credential helper) from its next launch.
+    pub async fn set_github_identity(
+        &self,
+        profile: &Path,
+        name: &str,
+        identity: Option<GitHubIdentity>,
+    ) -> Result<(), String> {
+        self.deliver(profile, name, ForAgent::GitHubIdentity(identity))
+            .await
+    }
+
+    /// Whether `secret` can be read as an agent's polls will read it, from `keychain`, asking GitHub nothing: why not,
+    /// when it can't. Run on a blocking thread, since it reads a file or runs `security`, which may wait on macOS's
+    /// prompt for an item Devora didn't make.
+    pub async fn check_github_secret(
+        &self,
+        secret: Secret,
+        keychain: Arc<dyn devora_platform::credentials::Keychain>,
+    ) -> Result<(), String> {
+        let home = std::env::var("HOME").ok();
+        self.runtime
+            .spawn_blocking(move || secret.read(home.as_deref(), keychain.as_ref()).map(|_| ()))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// Who `identity` acts as on GitHub, as an agent launched with `context` would (`check_github_identity`).
+    pub async fn check_github_identity(
+        &self,
+        identity: GitHubIdentity,
+        repo: Option<String>,
+        context: LaunchContext,
+    ) -> Result<String, String> {
+        self.runtime
+            .spawn(async move {
+                devora_agent_space::check_github_identity(
+                    &identity,
+                    repo.as_deref(),
+                    &context.environment,
+                    context.keychain.clone(),
+                )
+                .await
+            })
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// Tells agents launched from now on where the app's IPC server is, which their `debi gh` asks for their GitHub
+    /// token and tells what they posted (`agent_github`).
+    pub fn set_ipc_port(&self, port: u16) {
+        lock(&self.inner).ipc_port = Some(port);
+    }
+
+    /// Answers an agent's `debi gh` (`devora_ipc::AgentGitHub`), once its key is that of a live agent: the token its
+    /// `gh` runs with (`{"token": …}`, null when it acts as the user), or `{}` once what it posted is recorded.
+    pub async fn agent_github(&self, request: AgentGitHub) -> Result<serde_json::Value, String> {
+        let asked = match &request {
+            AgentGitHub::Token { key, .. }
+            | AgentGitHub::Refused { key, .. }
+            | AgentGitHub::Posted { key, .. } => key.clone(),
+        };
+        let found = {
+            let inner = lock(&self.inner);
+            // Every key is compared, in constant time, so the answer's timing says nothing of any key.
+            let mut found = None;
+            for (key, owner) in &inner.owners {
+                if owner
+                    .github_key
+                    .as_deref()
+                    .is_some_and(|known| same_key(known, &asked))
+                {
+                    found = Some((key.clone(), owner.handle.clone()));
+                }
+            }
+            found
+        };
+        let (key, handle) = found.ok_or("not a running agent's key")?;
+        match request {
+            AgentGitHub::Token { repo, .. } => {
+                let handle = handle.ok_or("the agent isn't running")?;
+                let token = handle.github_token(repo, false).await?;
+                Ok(serde_json::json!({ "token": token }))
+            }
+            AgentGitHub::Refused { repo, .. } => {
+                let handle = handle.ok_or("the agent isn't running")?;
+                handle.github_token(repo, true).await?;
+                Ok(serde_json::json!({}))
+            }
+            AgentGitHub::Posted { repo, id, text, .. } => {
+                let posted = devora_agent_space::github::Posted {
+                    repo,
+                    id,
+                    text: text.as_deref().map(devora_agent_space::github::normalized),
+                    at: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |since| since.as_millis() as u64),
+                };
+                self.deliver(&key.profile, &key.name, ForAgent::Posted(posted))
+                    .await?;
+                Ok(serde_json::json!({}))
+            }
+        }
+    }
+
+    /// Writes `what` to the space of the agent `name` of `profile`, whatever it is doing, and without opening or
+    /// launching it.
+    ///
+    /// Only the holder of an agent's space writes to it. While the agent's task holds it (launching, held by the
+    /// Global Pause, running), it goes through that task's inbox; otherwise this opens the space for the write, as a
+    /// paused agent's model is stored. The two can meet: the space found in use means a task took it meanwhile, so
+    /// this looks for its inbox again, and an inbox whose task ended before answering means the space is free again.
+    /// An agent that doesn't exist is an error, and nothing is created.
+    pub async fn deliver(&self, profile: &Path, name: &str, what: ForAgent) -> Result<(), String> {
+        self.answer(profile, name, what).await.map(|_| ())
+    }
+
+    /// As `deliver`, answering what it reads.
+    async fn answer(&self, profile: &Path, name: &str, what: ForAgent) -> Result<Value, String> {
+        let event = what;
         let key = Key::new(profile, name)?;
         let started = std::time::Instant::now();
         loop {
@@ -828,9 +1066,7 @@ impl Agents {
             }
             let event = event.clone();
             // The open's refusal (another holder has the space) stays in `written`, to be retried as the write's is.
-            let written = self
-                .with_space(&key, move |space| space.notify(&event))
-                .await;
+            let written = self.with_space(&key, move |space| event.write(space)).await;
             match written {
                 Err(error)
                     if devora_agent_space::is_in_use(&error) && started.elapsed() < NOTIFY_WAIT =>
@@ -843,7 +1079,13 @@ impl Agents {
                         })
                         .await;
                 }
-                outcome => return outcome,
+                Ok((value, summary)) => {
+                    if let Some(summary) = summary {
+                        events::inbox(&self.state, &key.profile, &key.name, summary);
+                    }
+                    return Ok(value);
+                }
+                Err(error) => return Err(error),
             }
         }
     }
@@ -1270,6 +1512,7 @@ async fn run(
             owner.handle = None;
             owner.live = false;
             owner.launched_command = None;
+            owner.github_key = None;
             inner.changed.notify_one();
             if let Err(error) = outcome {
                 // The agent's chat says it, beside Retry, so it gets no error banner too; with no tab to say it, it
@@ -1396,7 +1639,13 @@ async fn run_session(
             _ = changes.next_batch(32) => {},
             // Held before its launch: stored for the batch its launch delivers.
             Some((event, stored)) = notified.recv() => {
-                let _ = stored.send(space.notify(&event));
+                let written = event.write(&mut space).map(|(value, summary)| {
+                    if let Some(summary) = summary {
+                        events::inbox(state, &key.profile, &key.name, summary);
+                    }
+                    value
+                });
+                let _ = stored.send(written);
             },
         }
     }
@@ -1422,6 +1671,24 @@ async fn run_session(
         set_pause(state, owner, AgentPause::None);
     }
     let run = lock(inner).run.clone();
+    let mut context = context;
+    let ipc_port = lock(inner).ipc_port;
+    if let Some(port) = ipc_port {
+        let github_key = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        context
+            .environment
+            .insert(AGENT_KEY.into(), github_key.clone());
+        context
+            .environment
+            .insert("DEVORA_IPC_PORT".into(), port.to_string());
+        if let Some(owner) = lock(inner).owners.get_mut(key) {
+            owner.github_key = Some(github_key);
+        }
+    }
     let mut running = match space
         .start_with_global_pause(&context, log.clone(), globally_paused, &run)
         .await
@@ -1497,7 +1764,7 @@ async fn run_session(
             Some((event, stored)) = notified.recv() => {
                 let handle = running.handle();
                 tokio::spawn(async move {
-                    match handle.notify(event).await {
+                    match event.hand(&handle).await {
                         // An actor that stopped before answering leaves `stored` unanswered, and the sender tries again.
                         Err(error) if devora_agent_space::actor_stopped(&error) => {}
                         outcome => { let _ = stored.send(outcome); }
@@ -1649,6 +1916,10 @@ fn note_forced_stop(inner: &Mutex<Inner>, key: &Key, stop: &devora_agent::sessio
 }
 
 fn publish(inner: &Mutex<Inner>, state: &Store, key: &Key, run_id: u64, event: SpaceEvent) {
+    if let SpaceEvent::Inbox(summary) = event {
+        events::inbox(state, &key.profile, &key.name, summary);
+        return;
+    }
     let mut inner = lock(inner);
     if matches!(event, SpaceEvent::Session(SessionEvent::Exited { .. })) {
         inner.generation += 1;
@@ -1690,6 +1961,7 @@ mod tests {
             command: None,
             launched_command: None,
             inbox: None,
+            github_key: None,
         }
     }
 

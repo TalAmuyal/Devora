@@ -49,3 +49,8 @@ A dialog's focus and keys live in its model, with three shared pieces (`DialogFo
 	Enter either submits whatever has the focus (`.submit`: Add Repo, Clone Repo, New Task, the confirmation dialog) or presses the focused button (`.pressFocused`: New Agent, Repurpose, the profile form).
 	A repo list's own keys go to its `RepoPicker` first.
 - `.syncedFocus` keeps the model's focus and the view's `@FocusState` in step, for the dialogs, the profile form, the Settings cards, the palette's field and the Workspace Hub's filter. The model's focus reaches the view on the main actor's next turn, since a field made in the same update (a dialog a key opens, an input a choice reveals) never gets a focus it's given then; the view's reaches the model at once (`FocusSync`).
+
+## Copying a value, and the Mac's state
+
+`CopyableValue` (`CopyableValue.swift`) is a small tag for a value worth quoting elsewhere (a subscription's ID): on hover it shows a copy glyph and the pointing hand, and a click copies it through the environment's `Pasteboard` and hands its owner "Copied …" for a toast, which VoiceOver also announces (`CopyAction`). A test run copies into a pasteboard of its own (`TestBridge.pasteboard`, which the bridge reports), and the unit tests into a fake, so no test touches the user's clipboard.
+`MacSystemMonitor` tells the core what macOS says of the Mac (`Store.watchSystem`, from the launch): online while `NWPathMonitor`'s path is satisfied, attended while it's awake, its screens are awake and its screen isn't locked. The lock is read at launch from the session dictionary and followed through the distributed `com.apple.screenIsLocked`/`screenIsUnlocked`, both undocumented. A test run doesn't start it: the bridge's `POST /test/system-state` says it instead.

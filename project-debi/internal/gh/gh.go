@@ -168,11 +168,14 @@ var prAlreadyExistsRE = regexp.MustCompile(
 	`a pull request for branch "([^"]+)".*?already exists(?::\s*(https?://\S+))?`,
 )
 
-// CreatePR runs `gh pr create --title <title> --body <body> --assignee @me [--draft]`.
-// Self-assigning here saves a separate round-trip.
+// CreatePR runs `gh pr create --title <title> --body <body> [--assignee @me] [--draft]`.
+// Self-assigning here (assignSelf) saves a separate round-trip; a GitHub App's installation token can't assign itself, so its caller asks for none.
 // Returns the PR URL (trimmed stdout), or *PRAlreadyExistsError on gh's "already exists" stderr.
-func CreatePR(title, body string, draft bool) (string, error) {
-	args := []string{"pr", "create", "--title", title, "--body", body, "--assignee", "@me"}
+func CreatePR(title, body string, draft, assignSelf bool) (string, error) {
+	args := []string{"pr", "create", "--title", title, "--body", body}
+	if assignSelf {
+		args = append(args, "--assignee", "@me")
+	}
 	if draft {
 		args = append(args, "--draft")
 	}

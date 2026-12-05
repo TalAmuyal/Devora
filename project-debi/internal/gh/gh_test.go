@@ -245,12 +245,34 @@ func TestCreatePR_Success(t *testing.T) {
 		return "https://github.com/owner/repo/pull/42\n", nil
 	}
 
-	url, err := CreatePR("My title", "Body", false)
+	url, err := CreatePR("My title", "Body", false, true)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
 	if url != "https://github.com/owner/repo/pull/42" {
 		t.Fatalf("expected trimmed URL, got %q", url)
+	}
+}
+
+func TestCreatePR_AssignsItsAuthorOnlyWhenAsked(t *testing.T) {
+	stubGHDeps(t)
+
+	var got [][]string
+	runGHGetOutput = func(args []string, opts ...process.ExecOption) (string, error) {
+		got = append(got, args)
+		return "https://github.com/owner/repo/pull/42\n", nil
+	}
+
+	for _, assignSelf := range []bool{true, false} {
+		if _, err := CreatePR("t", "b", false, assignSelf); err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+	}
+	if !strings.Contains(strings.Join(got[0], " "), "--assignee @me") {
+		t.Fatalf("expected --assignee @me, got %v", got[0])
+	}
+	if strings.Contains(strings.Join(got[1], " "), "--assignee") {
+		t.Fatalf("expected no --assignee, got %v", got[1])
 	}
 }
 
@@ -265,7 +287,7 @@ func TestCreatePR_AlreadyExists_WithURL(t *testing.T) {
 		}
 	}
 
-	_, err := CreatePR("t", "b", false)
+	_, err := CreatePR("t", "b", false, true)
 	if err == nil {
 		t.Fatal("expected PRAlreadyExistsError")
 	}
@@ -292,7 +314,7 @@ func TestCreatePR_AlreadyExists_WithoutURL(t *testing.T) {
 		}
 	}
 
-	_, err := CreatePR("t", "b", false)
+	_, err := CreatePR("t", "b", false, true)
 	if err == nil {
 		t.Fatal("expected PRAlreadyExistsError")
 	}
@@ -318,7 +340,7 @@ func TestCreatePR_GhNotInstalled(t *testing.T) {
 		}
 	}
 
-	_, err := CreatePR("t", "b", false)
+	_, err := CreatePR("t", "b", false, true)
 	if err == nil {
 		t.Fatal("expected error when gh not installed")
 	}

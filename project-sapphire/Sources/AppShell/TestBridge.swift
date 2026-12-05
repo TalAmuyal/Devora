@@ -16,6 +16,8 @@ import TerminalKit
 @MainActor
 final class TestBridge {
 	static var isEnabled: Bool { ProcessInfo.processInfo.environment["DEVORA_TEST_MODE"] == "1" }
+	/// What the app copied in a test run, which the state reports as `copied`, in place of the user's clipboard.
+	static let pasteboard = RecordingPasteboard()
 
 	/// Keeps the bridge alive for the rest of the process.
 	private static var running: TestBridge?
@@ -177,7 +179,15 @@ final class TestBridge {
 					"enabled": pause.action != .none, "keepPaused": pause.keepPaused, "keptPaused": pause.keptPaused,
 				] as [String: Any]
 				observation["anchor"] = panel.chat.anchor.map { String($0.sequence) as Any } ?? NSNull()
+				observation["githubIdentity"] = GitHubIdentitySummary.text(panel.githubIdentity)
 				observation["questions"] = panel.chat.chat?.questions.count ?? 0
+				// The inbox widget: its label and what it says needs attention, as the core words the agent's summary; null while hidden.
+				observation["copied"] = TestBridge.pasteboard.copied
+				observation["inboxWidget"] = panel.inbox?.summary.flatMap { summary in
+					(try? inboxWidgetLabel(summary: summary)).flatMap { $0 }.map { label in
+						["label": label, "attention": ((try? inboxAttentionLabel(summary: summary)) ?? nil) ?? NSNull()] as [String: Any]
+					}
+				} ?? NSNull()
 				observation["error"] = panel.chat.error.map { $0 as Any } ?? NSNull()
 				// What the chat's failure line says, beside its Retry: a failed launch, or a failed call of the chat's own.
 				observation["failure"] = (panel.chat.chat?.error ?? panel.chat.error).map { $0 as Any } ?? NSNull()
@@ -217,6 +227,32 @@ final class TestBridge {
 				case "setCommand":
 					let refused = await panel.chat.setCommand(body["text"] as? String ?? "")
 					return .init(status: 200, body: ["refused": refused ?? NSNull()])
+				// The More menu's GitHub identity…, which opens the sheet.
+				case "githubIdentity": panel.editGitHubIdentity()
+				// What the inbox popover shows once it has read the inbox: each subscription and each queued notification.
+				case "inbox":
+					guard let inbox = panel.inbox else { throw BridgeError(status: 409, "the agent has no inbox") }
+					await inbox.load()
+					guard let read = inbox.inbox, let wording = inbox.wording(at: AgentInboxModel.wallClock()) else {
+						throw BridgeError(status: 409, "the inbox couldn't be read")
+					}
+					let subscriptions = read.subscriptions.enumerated().map { index, subscription in
+						[
+							"id": subscription.id, "subject": subscription.subject, "watches": subscription.watches,
+							"health": "\(subscription.health)".components(separatedBy: "(").first ?? "", "status": wording.statuses[safe: index] ?? "",
+						] as [String: Any]
+					}
+					return .init(status: 200, body: ["subscriptions": subscriptions, "queued": read.queued.map { ["subject": $0.subject, "line": $0.line] }])
+				// The popover's Remove, then the form's Remove, with the message typed into it.
+				case "removeSubscription":
+					guard let inbox = panel.inbox, let id = body["id"] as? Int else { throw BridgeError(status: 400, "missing subscription id") }
+					await inbox.load()
+					guard let subscription = inbox.inbox?.subscriptions.first(where: { $0.id == Int64(id) }) else {
+						throw BridgeError(status: 409, "no subscription #\(id)")
+					}
+					inbox.startRemoving(subscription)
+					inbox.message = body["text"] as? String ?? ""
+					await inbox.confirmRemoval()
 				// The restart line's Restart Now, and the failure line's Revert and (confirmed) Clear conversation.
 				case "restart": await panel.chat.restart()
 				case "revertCommand": await panel.chat.revertCommand()
@@ -227,6 +263,12 @@ final class TestBridge {
 				case "scrollTop": panel.transcript?.scrollToTop()
 				default: throw BridgeError(status: 400, "unknown chat action")
 				}
+				return .init(status: 200, body: [:])
+			// What macOS would say of the Mac (`MacSystemMonitor`, which a test run doesn't start): online, and attended.
+			case ("POST", "/test/system-state"):
+				let body = try request.json()
+				guard let online = body["online"] as? Bool else { throw BridgeError(status: 400, "missing online") }
+				try setSystemState(state: SystemState(online: online, attended: body["attended"] as? Bool ?? true))
 				return .init(status: 200, body: [:])
 			// A notification for an agent, as a source in the core would queue it; the agent needs no tab.
 			case ("POST", "/test/agent-notify"):
@@ -239,6 +281,8 @@ final class TestBridge {
 			case ("POST", "/test/agent-hub"):
 				try agentHubAction(request.json())
 				return .init(status: 200, body: [:])
+			case ("POST", "/test/github-identity"):
+				return .init(status: 200, body: try await githubIdentityAction(request.json()))
 			case ("POST", "/test/new-agent"):
 				try newAgentAction(request.json())
 				return .init(status: 200, body: [:])
@@ -1051,6 +1095,7 @@ final class TestBridge {
 				}
 			} ?? NSNull(),
 			"canCreate": dialog.canCreate,
+			"githubIdentity": GitHubIdentitySummary.text(dialog.githubIdentity),
 			"fields": dialog.fields.map { field in
 				let value: Any = field.source == .derived ? field.value.map { $0 as Any } ?? NSNull() : dialog.value(of: field)
 				return [
@@ -1085,12 +1130,76 @@ final class TestBridge {
 		case "save":
 			guard let field = dialog.editableFields.first(where: { $0.key == body["key"] as? String }) else { throw BridgeError(status: 404, "no such field") }
 			dialog.save(field)
+		case "setGitHubIdentity":
+			guard !dialog.trimmedName.isEmpty else { throw BridgeError(status: 409, "Set… is disabled until there is a name") }
+			dialog.editGitHubIdentity()
 		case "create":
 			guard dialog.canCreate else { throw BridgeError(status: 409, "Create is disabled") }
 			dialog.create()
 		case "cancel": dialog.cancel()
 		default: throw BridgeError(status: 400, "unknown new agent action \(String(describing: body["action"]))")
 		}
+	}
+
+	/// The open GitHub identity sheet: the New Agent dialog's, else the active agent chat's.
+	private var githubIdentitySheet: GitHubIdentitySheetModel? {
+		if let sheet = surfaces.newAgent?.identitySheet { return sheet }
+		guard let tab = store.app.window.activeTab else { return nil }
+		return surfaces.agentPanels[tab]?.identitySheet
+	}
+
+	private func githubIdentitySheetState() -> Any {
+		guard let sheet = githubIdentitySheet else { return NSNull() }
+		let checked: Any = switch sheet.checked {
+		case .checking: "checking"
+		case .actsAs(let login): ["actsAs": login]
+		case .refused(let reason): ["refused": reason]
+		case nil: NSNull()
+		}
+		return [
+			"agent": sheet.agent, "kind": sheet.kind.rawValue, "appID": sheet.appID, "home": sheet.home.rawValue,
+			"path": sheet.path, "service": sheet.keychainService, "account": sheet.keychainAccount,
+			// Whether anything pasted is still held: never once it's stored.
+			"pasting": !sheet.pasting.isEmpty, "pasteRefused": sheet.pasteRefused ?? NSNull(),
+			"guide": GitHubIdentitySheetModel.guide(of: sheet.kind), "itemStays": sheet.kind == .you && sheet.startedInDevorasKeychainItem,
+			"nextLaunch": sheet.running, "canSave": sheet.canSave, "canCheck": sheet.canCheck,
+			"checked": checked, "refused": sheet.refused ?? NSNull(),
+		] as [String: Any]
+	}
+
+	/// Fills in and clicks what the GitHub identity sheet draws: `setKind`, `setAppID`, `setHome`, `setPath`, `setRepo` and
+	/// `setKeychain` (with `service` and `account`) set a `value`; `paste` types a `value` into the secure field and
+	/// stores it; `check` and `save` press their button and answer once done (`save` with why it was refused); `cancel`.
+	private func githubIdentityAction(_ body: [String: Any]) async throws -> [String: Any] {
+		guard let sheet = githubIdentitySheet else { throw BridgeError(status: 409, "the GitHub identity sheet isn't open") }
+		let value = body["value"] as? String ?? ""
+		switch body["action"] as? String {
+		case "setKind":
+			guard let kind = GitHubIdentitySheetModel.Kind(rawValue: value) else { throw BridgeError(status: 400, "no such kind") }
+			sheet.kind = kind
+		case "setAppID": sheet.appID = value
+		case "setHome":
+			guard let home = GitHubIdentitySheetModel.Home(rawValue: value) else { throw BridgeError(status: 400, "no such home") }
+			sheet.home = home
+		case "setPath": sheet.path = value
+		case "setRepo": sheet.repo = value
+		case "setKeychain":
+			sheet.keychainService = body["service"] as? String ?? ""
+			sheet.keychainAccount = body["account"] as? String ?? ""
+		case "paste":
+			sheet.pasting = value
+			await sheet.paste()
+		case "check":
+			guard sheet.canCheck else { throw BridgeError(status: 409, "Check is disabled") }
+			await sheet.check()
+		case "save":
+			guard sheet.canSave else { throw BridgeError(status: 409, "Save is disabled") }
+			await sheet.save()
+			return ["refused": sheet.refused ?? NSNull()]
+		case "cancel": sheet.cancel()
+		default: throw BridgeError(status: 400, "unknown GitHub identity action \(String(describing: body["action"]))")
+		}
+		return [:]
 	}
 
 	private func newTaskState() -> Any {
@@ -1204,6 +1313,7 @@ final class TestBridge {
 			"hub": hubState(),
 			"agentHub": agentHubState(),
 			"newAgent": newAgentState(),
+			"githubIdentitySheet": githubIdentitySheetState(),
 			"health": healthState(),
 			"dialog": dialogState(),
 			"pauseProgress": pauseProgressState(),

@@ -63,6 +63,9 @@ export async function launch(configPath: string, stateDir: string | undefined, o
     .filter((p) => !p.includes('.app/Contents') && !p.includes('/Devora/'))
     .join(':');
   if (options.home) env.HOME = options.home;
+  // First on the agents' PATH, where a pull request scenario puts its fake `gh` (`agent-chat.steps.ts`), which the core
+  // polls through and an agent's own `gh` finds past its shim; no other scenario has the directory.
+  env.PATH = `${path.join(path.dirname(configPath), 'github')}:${env.PATH}`;
 
   // Launched directly rather than through `open`, so the harness owns the process and its stderr; Sapphire takes no bare arguments, so a window opens.
   const app = spawn(options.binary ?? APP_BINARY, [], {
@@ -77,6 +80,8 @@ export async function launch(configPath: string, stateDir: string | undefined, o
       DEVORA_TEST_NOTIFICATION_QUIET_MS: String(NOTIFICATION_QUIET_MS),
       // A subscribed pull request is polled this often, not every two minutes (`devora-agent-space`'s `github.rs`).
       DEVORA_TEST_GITHUB_POLL_MS: '300',
+      // A subscription failing while online asks for the user after this long, not ten minutes (`devora-agent-space`'s `inbox.rs`).
+      DEVORA_TEST_WARN_AFTER_MS: '1000',
       // Models a step has the fake CLI list beside its recording's, once the file exists (`fake_cli.py`).
       DEVORA_FAKE_MODELS: path.join(path.dirname(configPath), 'fake-models.json'),
       ...options.environment,

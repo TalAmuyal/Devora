@@ -1009,6 +1009,7 @@ func TestRun_Submit_AllFlagsParsed(t *testing.T) {
 		"-b",
 		"-o",
 		"--skip-tracker",
+		"--no-assignee",
 		"--json",
 	})
 	if err != nil {
@@ -1028,6 +1029,9 @@ func TestRun_Submit_AllFlagsParsed(t *testing.T) {
 	}
 	if !captured.OpenBrowser {
 		t.Fatal("expected OpenBrowser=true")
+	}
+	if !captured.NoAssignee {
+		t.Fatal("expected NoAssignee=true")
 	}
 	if !captured.SkipTracker {
 		t.Fatal("expected SkipTracker=true")

@@ -1,6 +1,7 @@
 //! `debi`, Devora's CLI.
 //!
-//! Commands ported to Rust run here: `repo` and `ccc`, also reachable as a `ccc` symlink to this binary.
+//! Commands ported to Rust run here: `repo` and `ccc`, also reachable as a `ccc` symlink to this binary, and `gh`, an
+//! agent's `gh` (`gh.rs`).
 //! Every other command is handed to the Go `debi-go` by `exec`, so its arguments, stdio, exit code and signals pass through untouched.
 //! Command groups move here one at a time, and `debi-go` is retired once none is left (ADR-007, TalAmuyal/Devora#210).
 
@@ -12,6 +13,7 @@ use std::process::{Command, ExitCode, ExitStatus};
 use devora_agent::Ccc;
 use devora_config::config::DEFAULT_CLAUDE_COMMAND;
 
+mod gh;
 mod repo;
 
 /// The Go CLI that runs every command not yet ported.
@@ -37,6 +39,7 @@ fn main() -> ExitCode {
     match args.split_first() {
         Some((command, rest)) if command == "ccc" => ccc(rest),
         Some((command, rest)) if command == "repo" => ExitCode::from(repo::run(rest)),
+        Some((command, rest)) if command == "gh" => gh::run(rest),
         _ => delegate(&args),
     }
 }

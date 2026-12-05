@@ -23,6 +23,85 @@ pub struct AgentCreationForm {
     pub keep_coding_instructions: bool,
     /// The model and effort for every launch; `None` follows the profile's Claude settings.
     pub model: Option<AgentModelChoice>,
+    /// Who the agent acts as on GitHub; `None`: as the user.
+    pub github_identity: Option<AgentGitHubIdentity>,
+}
+
+/// Who an agent acts as on GitHub (`devora_agent_space::github_identity`), set by the user only.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum AgentGitHubIdentity {
+    /// A personal access token.
+    Token { secret: AgentSecret },
+    /// A GitHub App, by its ID; its secret is its private key (PEM).
+    App { app_id: u64, secret: AgentSecret },
+}
+
+/// Where a secret is: a file of the user's alone (absolute or `~/…`), or a keychain item.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum AgentSecret {
+    File { path: String },
+    Keychain { service: String, account: String },
+}
+
+/// The keychain service a secret pasted into Devora is stored under (`store_github_secret`).
+pub const GITHUB_SECRET_SERVICE: &str = agents::PASTED_SERVICE;
+
+impl From<AgentSecret> for agents::Secret {
+    fn from(secret: AgentSecret) -> Self {
+        match secret {
+            AgentSecret::File { path } => agents::Secret::File(path),
+            AgentSecret::Keychain { service, account } => {
+                agents::Secret::Keychain { service, account }
+            }
+        }
+    }
+}
+
+impl From<AgentGitHubIdentity> for agents::GitHubIdentity {
+    fn from(identity: AgentGitHubIdentity) -> Self {
+        let secret = agents::Secret::from;
+        match identity {
+            AgentGitHubIdentity::Token { secret: given } => Self::Token {
+                secret: secret(given),
+            },
+            AgentGitHubIdentity::App {
+                app_id,
+                secret: given,
+            } => Self::App {
+                app_id,
+                secret: secret(given),
+            },
+        }
+    }
+}
+
+impl From<agents::Secret> for AgentSecret {
+    fn from(secret: agents::Secret) -> Self {
+        match secret {
+            agents::Secret::File(path) => AgentSecret::File { path },
+            agents::Secret::Keychain { service, account } => {
+                AgentSecret::Keychain { service, account }
+            }
+        }
+    }
+}
+
+impl From<agents::GitHubIdentity> for AgentGitHubIdentity {
+    fn from(identity: agents::GitHubIdentity) -> Self {
+        let secret = AgentSecret::from;
+        match identity {
+            agents::GitHubIdentity::Token { secret: given } => Self::Token {
+                secret: secret(given),
+            },
+            agents::GitHubIdentity::App {
+                app_id,
+                secret: given,
+            } => Self::App {
+                app_id,
+                secret: secret(given),
+            },
+        }
+    }
 }
 
 /// An agent's model, and its effort; no effort leaves it to Claude Code.
@@ -67,6 +146,7 @@ impl AgentCreationForm {
                 effort: choice.effort,
             }),
             command: None,
+            github_identity: self.github_identity.map(Into::into),
         }
     }
 }
@@ -167,11 +247,16 @@ pub fn model_name(models: Vec<ModelRow>, id: String) -> Result<Option<String>, C
 }
 
 impl AgentLaunch {
-    fn context(self, global_config: PathBuf) -> Result<LaunchContext, CoreError> {
+    fn context(
+        self,
+        global_config: PathBuf,
+        keychain: Arc<dyn devora_core::credentials::Keychain>,
+    ) -> Result<LaunchContext, CoreError> {
         let settings = serde_json::from_str(&self.settings_json)
             .map_err(|e| format!("invalid agent settings: {e}"))?;
         Ok(LaunchContext {
             global_config,
+            keychain,
             settings,
             plugins: self
                 .plugins
@@ -498,6 +583,7 @@ pub enum ChatEvent {
     Snapshot {
         chats: Vec<Chat>,
         running: RunningAgents,
+        inboxes: Vec<devora_core::state::AgentInbox>,
     },
     Started {
         chat: Chat,
@@ -512,6 +598,9 @@ pub enum ChatEvent {
     },
     Running {
         running: RunningAgents,
+    },
+    Inbox {
+        inbox: devora_core::state::AgentInbox,
     },
 }
 #[uniffi::remote(Enum)]
@@ -665,7 +754,7 @@ impl DevoraCore {
             .open(
                 Path::new(&profile_path),
                 &name,
-                launch.context(self.config_path.clone())?,
+                launch.context(self.config_path.clone(), self.keychain.clone())?,
             )
             .await?)
     }
@@ -723,6 +812,72 @@ impl DevoraCore {
             .await?;
         Ok(())
     }
+    /// The GitHub identity of the agent `name` of `profile_path`; nil when it acts as the user.
+    pub async fn agent_github_identity(
+        &self,
+        profile_path: String,
+        name: String,
+    ) -> Result<Option<AgentGitHubIdentity>, CoreError> {
+        let identity = self
+            .agents
+            .github_identity(Path::new(&profile_path), &name)
+            .await?;
+        Ok(identity.map(Into::into))
+    }
+    /// Sets who the agent `name` of `profile_path` acts as on GitHub (nil: as the user), whatever it is doing: its
+    /// polls use it from the next one, its own `gh` from its next call, and its pushes from its next launch.
+    pub async fn set_agent_github_identity(
+        &self,
+        profile_path: String,
+        name: String,
+        identity: Option<AgentGitHubIdentity>,
+    ) -> Result<(), CoreError> {
+        self.agents
+            .set_github_identity(Path::new(&profile_path), &name, identity.map(Into::into))
+            .await?;
+        Ok(())
+    }
+    /// Who `identity` acts as on GitHub (its login, a bot's `name[bot]`), asked as an agent launched with `launch`
+    /// would; with `repo` (`owner/name`), an App's installation there is checked too. The error says why it can't act.
+    pub async fn check_github_identity(
+        &self,
+        identity: AgentGitHubIdentity,
+        repo: Option<String>,
+        launch: AgentLaunch,
+    ) -> Result<String, CoreError> {
+        let context = launch.context(self.config_path.clone(), self.keychain.clone())?;
+        Ok(self
+            .agents
+            .check_github_identity(identity.into(), repo, context)
+            .await?)
+    }
+    /// Stores `secret` (a token, or an App's private key) in a keychain item of its own for the agent named `agent`, so
+    /// the user needs no file, and answers where it is: a new account each time, never one in use
+    /// (`Secret::store_pasted`).
+    pub fn store_github_secret(
+        &self,
+        agent: String,
+        secret: String,
+    ) -> Result<AgentSecret, CoreError> {
+        Ok(agents::Secret::store_pasted(self.keychain.as_ref(), &agent, &secret)?.into())
+    }
+    /// Why `secret` can't be read as the agent's polls will read it (a file that isn't the user's alone, a keychain
+    /// item that isn't there), asking GitHub nothing; Save refuses an identity with that reason.
+    pub async fn check_github_secret(&self, secret: AgentSecret) -> Result<(), CoreError> {
+        Ok(self
+            .agents
+            .check_github_secret(secret.into(), self.keychain.clone())
+            .await?)
+    }
+    /// Removes the keychain item `store_github_secret` made as `account`, which no agent uses (the sheet cancelled, or
+    /// the agent never created); only Devora's own service, so nothing else of the user's can be removed through it.
+    pub fn remove_github_secret(&self, account: String) -> Result<(), CoreError> {
+        let item = devora_core::credentials::Item {
+            service: GITHUB_SECRET_SERVICE.into(),
+            account,
+        };
+        Ok(self.keychain.clear(&item)?)
+    }
     /// The models an agent of the profile is offered, from the CLI launched with `launch` (cached per profile and CLI
     /// version, and refreshed daily): its aliases with what each resolves to, then any other models its login offers, with
     /// the CLI's version.
@@ -731,7 +886,7 @@ impl DevoraCore {
         profile_path: String,
         launch: AgentLaunch,
     ) -> Result<AgentModelList, CoreError> {
-        let context = launch.context(self.config_path.clone())?;
+        let context = launch.context(self.config_path.clone(), self.keychain.clone())?;
         let list = self
             .agents
             .model_options(Path::new(&profile_path), context)
@@ -878,7 +1033,7 @@ impl DevoraCore {
     /// Call after supplying the host launch context on relaunch, before rendering
     /// restored agent tabs. Each failed launch is projected on its existing tab.
     pub async fn restore_agent_spaces(&self, launch: AgentLaunch) -> Result<(), CoreError> {
-        let context = launch.context(self.config_path.clone())?;
+        let context = launch.context(self.config_path.clone(), self.keychain.clone())?;
         self.agents.restore(context).await?;
         Ok(())
     }

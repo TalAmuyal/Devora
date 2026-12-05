@@ -222,6 +222,7 @@ fn add_to_an_open_agent_space_preserves_its_instruction_layout() {
             keep_coding_instructions: true,
             model: None,
             command: None,
+            github_identity: None,
         },
         BTreeMap::new(),
         &f.global,
@@ -239,6 +240,48 @@ fn add_to_an_open_agent_space_preserves_its_instruction_layout() {
         String::from_utf8(output.stdout).unwrap(),
         format!("{}/repo\n", space.path().display())
     );
+}
+
+#[test]
+fn add_finds_the_agent_space_it_runs_in_when_agent_spaces_is_a_symlink() {
+    let f = Fixture::new();
+    f.repo(&f.profile.join("repos/repo"));
+    let elsewhere = f
+        .root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("spaces-elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, f.profile.join("agent-spaces")).unwrap();
+    let events: EventSink = Arc::new(|_| {});
+    let space = Space::create(
+        &f.profile,
+        CreationForm {
+            name: "agent".into(),
+            role: None,
+            repos: vec![],
+            inputs: BTreeMap::new(),
+            keep_coding_instructions: true,
+            model: None,
+            command: None,
+            github_identity: None,
+        },
+        BTreeMap::new(),
+        &f.global,
+        &CreationHandle::new(),
+        &events,
+        &mut vec![],
+    )
+    .unwrap();
+    assert_eq!(space.path(), elsewhere.join("agent"));
+    // A shell in the space has the symlink's path; `debi` resolves it, as it does any directory it runs in.
+    let output = f.run(
+        &f.profile.join("agent-spaces/agent/memory"),
+        &["add", "repo"],
+    );
+    assert_code(&output, 0);
+    assert!(elsewhere.join("agent/repo/.git").exists());
 }
 
 #[test]
