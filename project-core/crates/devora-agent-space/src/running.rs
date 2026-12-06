@@ -37,7 +37,9 @@ pub enum SpaceEvent {
     ChosenModel(ChosenModel),
     /// The effort the user set the agent to in this run, whenever that or its telling changes.
     ChosenEffort(ChosenEffort),
-    /// What the agent's subscriptions and queue come to, at the start and whenever that changes.
+    /// What the agent's subscriptions and queue come to, at the start and whenever that changes: after a report, a
+    /// command, a tool call, a batch, a change of the system's state, and when the first failing subscription becomes
+    /// a Warning.
     Inbox(crate::inbox::InboxSummary),
     /// A turn the space sent itself: compaction's, the restart notice, or a batch of notifications.
     TurnStarted,

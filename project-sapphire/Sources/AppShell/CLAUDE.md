@@ -11,7 +11,7 @@
 
 ## Appearance
 
-`AppAppearance` applies the User Defaults' Appearance (ADR-010) to `NSApp.appearance`: none on Automatic, so that the app follows the system, or aqua or darkAqua. `RootView.init` applies it before the window first shows (SwiftUI builds the window's content as the app finishes launching), so a user on Dark with a light system sees no light frame, and again whenever `Store.appearance` changes. Its `effective` appearance, light or dark, follows `NSApp.effectiveAppearance` (KVO), a system switch on Automatic included; it is what the panes Sapphire draws itself are to read. The terminals follow it too, through `TerminalRuntime.apply` (`RootView`).
+`AppAppearance` applies the User Defaults' Appearance (ADR-010) to `NSApp.appearance`, from `RootView.init` and again whenever `Store.appearance` changes; its `effective` appearance is what the panes Sapphire draws itself are to read, and the terminals follow it too, through `TerminalRuntime.apply` (`RootView`).
 
 ## Terminal colors
 
@@ -24,9 +24,9 @@ The title-bar toolbar and command palette dispatch `Command.setGlobalPaused` thr
 While held, the toolbar shows "Pausing… (n of m)" until every agent's runtime has stopped, then "Paused" (`Store.pauseIndicator`), from the core's `RunningAgents`, which counts an agent whose tab was closed mid-turn until its runtime stops.
 The pause status and the Pause/Resume toggle are separate toolbar items, each in its own capsule; clicking the status opens the pause progress (`PauseProgress.swift`, `Surfaces.showPauseProgress`), an opaque native popover anchored to it that lists each agent still running and why (a turn, a permission question, stopping), with Show, which hides it and activates the agent's tab.
 The popover leaves the window, and so the agents' permission cards, usable; Escape or a click elsewhere only hides it.
-A quit (Cmd+Q, the bridge's quit, a system logout, or closing the window, which `WindowCloseQuits` routes through the quit) waits while an agent runs a turn or waits for an answer, or while the hold is still stopping someone (`Store.quitMustWait`): it holds Devora, shows the same popover with Cancel Quit (the default; the hold stays) and Interrupt and Quit, and quits by itself once no runtime is live (`Surfaces.finishPendingQuit`), even with the popover hidden. The store calls it on every change of the running agents (`Store.runningAgentsChanged`), not a view's `onChange`: that runs only when SwiftUI next updates the view, coalesced, and missed the last change now and then, leaving the quit waiting.
+A quit (Cmd+Q, the bridge's quit, a system logout, or closing the window, which `WindowCloseQuits` routes through the quit) waits while an agent runs a turn or waits for an answer, or while the hold is still stopping someone (`Store.quitMustWait`): it holds Devora, shows the same popover with Cancel Quit (the default; the hold stays) and Interrupt and Quit, and quits by itself once no runtime is live (`Surfaces.finishPendingQuit`), even with the popover hidden. The store calls it on every change of the running agents (`Store.runningAgentsChanged`), never a view's `onChange`.
 The log says what a held quit waits for ("Quit held: waiting for Echo (waiting for your answer to a permission question)"), each change in it (an agent's activity changing, or its stopping), and when it goes on, so a quit that never finished can be read afterwards.
-Interrupt and Quit stops the agents at once, as quitting used to; a quit with nothing working is immediate.
+Interrupt and Quit stops the agents at once; a quit with nothing working is immediate.
 What went wrong while stopping (a forced kill after the grace period, a repo update still running) is shown in the popover, whose Quit then quits; nothing is swallowed.
 The agents are stopped by then, so the problems are kept (`Surfaces.shutdownProblems`): the toolbar's status reads "Stopped" and reopens them, with their Quit, until the app quits.
 The hold stays committed after a graceful quit, so the next launch starts held (ADR-013).
@@ -38,7 +38,7 @@ The chat's Keep paused switch sets the core-owned, generation-scoped release cho
 The typed `globallyHeld` and `keepPaused` chat projections control its availability and selection.
 The choice survives a relaunch while globally paused and can be reversed before Devora resumes.
 The initial restored snapshot carries the global hold before agent restore launches work.
-After a restart, an agent's first launch sends it a notice to re-check its waits, shown as a system row ("Devora restarted: asked the agent to re-check its waits", "(resent)" when resent after a crash); see `project-core/crates/devora-agent-space/CLAUDE.md`.
+After a restart, an agent's first launch sends it a notice to re-check its waits, shown as a system row ("Devora restarted: asked the agent to re-check its waits", "(resent)" when resent after a crash).
 
 ## Dialog focus and keys
 
@@ -52,9 +52,10 @@ A dialog's focus and keys live in its model, with three shared pieces (`DialogFo
 
 ## Copying a value, and the Mac's state
 
-`CopyableValue` (`CopyableValue.swift`) is a small tag for a value worth quoting elsewhere (a subscription's ID): on hover it shows a copy glyph and the pointing hand, and a click copies it through the environment's `Pasteboard` and hands its owner "Copied …" for a toast, which VoiceOver also announces (`CopyAction`). A test run copies into a pasteboard of its own (`TestBridge.pasteboard`, which the bridge reports), and the unit tests into a fake, so no test touches the user's clipboard.
-`MacSystemMonitor` tells the core what macOS says of the Mac (`Store.watchSystem`, from the launch): online while `NWPathMonitor`'s path is satisfied, attended while it's awake, its screens are awake and its screen isn't locked. The lock is read at launch from the session dictionary and followed through the distributed `com.apple.screenIsLocked`/`screenIsUnlocked`, both undocumented. A test run doesn't start it: the bridge's `POST /test/system-state` says it instead.
+`CopyableValue` copies through the environment's `Pasteboard`: a test run into `TestBridge.pasteboard`, which the bridge reports, and the unit tests into a fake, so no test touches the user's clipboard.
+`MacSystemMonitor` tells the core what macOS says of the Mac (`Store.watchSystem`); a test run doesn't start it, and says the Mac's state through the bridge (`POST /test/system-state`) instead.
 
 ## The message composer
 
-`MessageComposer` (`Composer/`) is where the user writes a message to an agent: the agent chat's prompt, and every other place that is to take the same editor. It is AppKit's plain multi-line editor, sending on `ComposerKeys`' chords (Command+Return and Control+Return, and a bare Return with `agent.enter-sends`; never while input-method text is marked). Its owner holds a `ComposerFocus`, which focuses it and takes the keys its layer routes to it first, since AppKit takes Control+Return as a context menu before the editor sees it. The caller keeps the rest: what the text is stored as, the buttons around it and its size. Its interface (text, send, focus, keys) is what the embedded Neovim prompt editor (ADR-010) is to implement, inside the composer, so every composer gets it.
+`MessageComposer` (`Composer/`) is where the user writes a message to an agent, wherever one is written: AppKit's plain multi-line editor, sending on `ComposerKeys`' chords, with a `ComposerFocus` that takes the keys its layer routes to it first.
+Its interface is what the embedded Neovim prompt editor (ADR-010) is to implement, inside the composer, so every composer gets it.
