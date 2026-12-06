@@ -1,4 +1,16 @@
 //! The global hold reuses the actor's turn boundary and the registry's ownership barrier.
+//!
+//! A new hold wakes the actor, and its current turn, permission answers and Stop can complete; the actor checks the
+//! committed hold before user turns and later compaction turns (`check`). A released hold cancels its pending boundary
+//! request, or resumes through the ownership barrier once stopping already began. Resume eligibility ends on an
+//! individual pause or a tab close, and stays in memory. The registry keeps each held owner through process reaping,
+//! and uses a new generation when its runtime restarts. A fresh process restores all open agent tabs under the saved
+//! hold, showing history before any CLI launch, and releases all of them on global resume.
+//!
+//! Keep paused is a reversible release choice on a globally held owner (`Agents::set_keep_paused`, generation-scoped,
+//! only while the hold is active), and changes no worker or process while held. On release, an owner kept paused
+//! completes its current turn and stays individually paused; its admission check keeps that boundary even if the
+//! release arrives before the turn ends.
 use super::*;
 
 pub(super) fn check(

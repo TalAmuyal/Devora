@@ -1,3 +1,14 @@
+//! The space's database. The schema is one list of steps, one per version (`MIGRATOR`): a new space runs them all, so a
+//! schema change is one more step, and opening for writing migrates in one transaction. Read-only listing and history
+//! reads take older versions as they are (their items have no time); newer versions are rejected.
+//!
+//! History is sequence-paginated both ways (`Db::history`, `Db::history_before`, with an exclusive cursor; `Space`
+//! clamps the limit to 1–500). The pinned native resume contract verifies retained model context with no replayed
+//! earlier messages, so history has no replay deduplication.
+//!
+//! Each item's time (`created_at`, Unix ms) belongs to the database alone, so it's not in the payload (`save_items`):
+//! what the actor forwards and what history reads carry the same `TranscriptItem::created_at_ms`.
+
 use crate::github::{Posted, POSTED_KEPT};
 use crate::github_identity::GitHubIdentity;
 use crate::notifications::{Notification, Queued};
@@ -469,7 +480,8 @@ impl Db {
         Ok(())
     }
 
-    /// Records the CLI running for this agent, or that none is.
+    /// Records the CLI running for this agent (from `SessionEvent::Spawned`), or that none is, once it ended under
+    /// Devora's watch. A launch that finds a recorded CLI still running stops its whole tree first.
     pub fn record_cli(&mut self, cli: Option<&CliProcess>) -> Result<(), String> {
         let cli = cli
             .map(serde_json::to_string)
