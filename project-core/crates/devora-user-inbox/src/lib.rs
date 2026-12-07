@@ -115,6 +115,30 @@ pub struct List {
     pub limit: u32,
 }
 
+/// A subscription of the user's to store. What it watches (`source`) and how its runs go (`state`) are its runner's JSON,
+/// kept as given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewSubscription {
+    /// The canonical path of the profile its messages belong to.
+    pub profile: String,
+    pub subject: String,
+    pub source: String,
+    pub once: bool,
+    pub state: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredSubscription {
+    pub id: i64,
+    pub profile: String,
+    pub subject: String,
+    pub source: String,
+    pub once: bool,
+    pub state: String,
+    /// The conversation its messages go to, once the first has started it.
+    pub thread: Option<i64>,
+}
+
 /// The unread conversations not archived: what the button, the tab and the profile filter count.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -253,6 +277,31 @@ impl UserInbox {
     /// Deletes every archived conversation (of one profile, or of all), for good, and returns how many.
     pub fn delete_archived(&self, profile: Option<&str>) -> Result<u32, Error> {
         self.change(|conn| db::delete_archived(conn, profile))
+    }
+
+    /// Stores a subscription of the user's, unless there are `limit` already, and returns its id.
+    pub fn add_subscription(&self, new: &NewSubscription, limit: usize) -> Result<i64, Error> {
+        db::add_subscription(&mut self.lock().conn, new, limit, now_ms())
+    }
+
+    /// The user's subscriptions, oldest first.
+    pub fn subscriptions(&self) -> Result<Vec<StoredSubscription>, Error> {
+        db::subscriptions(&self.lock().conn)
+    }
+
+    pub fn set_subscription_state(&self, id: i64, state: &str) -> Result<(), Error> {
+        db::set_subscription_state(&self.lock().conn, id, state)
+    }
+
+    /// Removes the subscription; false when there was none by that id. What it posted stays.
+    pub fn remove_subscription(&self, id: i64) -> Result<bool, Error> {
+        db::remove_subscription(&self.lock().conn, id)
+    }
+
+    /// Posts what the subscription `id` reported into its conversation (a new one when it has none, or the user deleted
+    /// it), and returns the message's id; None when the subscription is gone, as after its removal.
+    pub fn post_from_subscription(&self, id: i64, body: &str) -> Result<Option<i64>, Error> {
+        self.change(|conn| db::post_from_subscription(conn, id, body, now_ms()))
     }
 
     /// Makes a change, then tells every subscriber, with the counts it left.

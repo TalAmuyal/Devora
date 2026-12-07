@@ -17,11 +17,20 @@ pub struct InboxWording {
 }
 
 pub fn wording(inbox: &Inbox, now_ms: u64) -> InboxWording {
+    worded(inbox, now_ms, "fires when the agent runs")
+}
+
+/// `wording` for the user's own subscriptions, which run while Devora is open.
+pub fn user_wording(inbox: &Inbox, now_ms: u64) -> InboxWording {
+    worded(inbox, now_ms, "fires when Devora is open")
+}
+
+fn worded(inbox: &Inbox, now_ms: u64, due: &str) -> InboxWording {
     InboxWording {
         statuses: inbox
             .subscriptions
             .iter()
-            .map(|subscription| status(subscription, now_ms))
+            .map(|subscription| status(subscription, now_ms, due))
             .collect(),
         arrivals: inbox
             .queued
@@ -78,7 +87,8 @@ fn runs(count: u32) -> String {
     }
 }
 
-fn status(subscription: &InboxSubscription, now: u64) -> String {
+/// `due` says when a timer that is due fires.
+fn status(subscription: &InboxSubscription, now: u64, due: &str) -> String {
     let pull = subscription.kind == SubscriptionKind::PullRequest;
     let ran = if pull { "polled" } else { "ran" };
     let every = subscription.every_seconds.map(duration).unwrap_or_default();
@@ -108,7 +118,7 @@ fn status(subscription: &InboxSubscription, now: u64) -> String {
                 Some(due) if due > now => {
                     format!("Fires in {} · once", duration((due - now).div_ceil(1000)))
                 }
-                Some(due) => format!("Due {} · fires when the agent runs", ago(now, due)),
+                Some(at) => format!("Due {} · {due}", ago(now, at)),
                 None => "Once".into(),
             },
             SubscriptionKind::Command if subscription.once => {

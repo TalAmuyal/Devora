@@ -11,9 +11,10 @@ use devora_sqlite::{Migrator, Open, Step};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::Path;
 
-const MIGRATOR: Migrator = Migrator {
-    steps: &[Step::Sql(
-        "CREATE TABLE messages (
+pub(crate) const MIGRATOR: Migrator = Migrator {
+    steps: &[
+        Step::Sql(
+            "CREATE TABLE messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             profile TEXT NOT NULL,
             thread INTEGER NOT NULL,
@@ -28,7 +29,22 @@ const MIGRATOR: Migrator = Migrator {
         );
         CREATE INDEX messages_list ON messages (archived, profile, created_at);
         CREATE INDEX messages_thread ON messages (thread);",
-    )],
+        ),
+        // The user's own subscriptions (`devora-core`'s `UserSubscriptions`): what they watch and how their runs go, as
+        // JSON this crate doesn't read, and the conversation their messages go to, set by the first.
+        Step::Sql(
+            "CREATE TABLE subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            profile TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            source TEXT NOT NULL,
+            once INTEGER NOT NULL,
+            state TEXT NOT NULL,
+            thread INTEGER,
+            created_at INTEGER NOT NULL
+        );",
+        ),
+    ],
 };
 
 pub(crate) fn open(path: &Path) -> Result<Connection, Error> {
@@ -103,6 +119,14 @@ fn check_length(what: &str, text: &str, limit: usize) -> Result<(), Error> {
 }
 
 pub(crate) fn post(conn: &mut Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Error> {
+    let tx = conn.transaction()?;
+    let id = insert(&tx, message, now_ms)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Checks and inserts a message in `tx`, the caller's transaction.
+fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Error> {
     if !message.profile.starts_with('/') {
         return Err(Error::Invalid(format!(
             "the profile must be a profile's path, not {:?}",
@@ -135,7 +159,6 @@ pub(crate) fn post(conn: &mut Connection, message: &NewMessage, now_ms: i64) -> 
         }
     }
 
-    let tx = conn.transaction()?;
     let subject = match message.thread {
         Some(thread) => {
             let (profile, subject): (String, String) = tx
@@ -194,7 +217,6 @@ pub(crate) fn post(conn: &mut Connection, message: &NewMessage, now_ms: i64) -> 
         )?,
         None => tx.execute("UPDATE messages SET thread = id WHERE id = ?1", [id])?,
     };
-    tx.commit()?;
     Ok(id)
 }
 
@@ -356,4 +378,121 @@ pub(crate) fn delete_archived(conn: &mut Connection, profile: Option<&str>) -> R
     )?;
     tx.commit()?;
     Ok(threads)
+}
+
+pub(crate) fn add_subscription(
+    conn: &mut Connection,
+    new: &crate::NewSubscription,
+    limit: usize,
+    now_ms: i64,
+) -> Result<i64, Error> {
+    if !new.profile.starts_with('/') {
+        return Err(Error::Invalid(format!(
+            "the profile must be a profile's path, not {:?}",
+            new.profile
+        )));
+    }
+    if new.subject.trim().is_empty() {
+        return Err(Error::Invalid("a subscription needs a subject".into()));
+    }
+    check_length("subject", &new.subject, SUBJECT_LIMIT)?;
+    let tx = conn.transaction()?;
+    let count: usize = tx.query_row("SELECT COUNT(*) FROM subscriptions", [], |row| row.get(0))?;
+    if count >= limit {
+        return Err(Error::Invalid(format!(
+            "You have {limit} subscriptions, the most there can be: remove one first."
+        )));
+    }
+    tx.execute(
+        "INSERT INTO subscriptions (profile, subject, source, once, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![new.profile, new.subject.trim(), new.source, new.once, new.state, now_ms],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.commit()?;
+    Ok(id)
+}
+
+pub(crate) fn subscriptions(conn: &Connection) -> Result<Vec<crate::StoredSubscription>, Error> {
+    let mut statement = conn.prepare(
+        "SELECT id, profile, subject, source, once, state, thread FROM subscriptions ORDER BY id",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(crate::StoredSubscription {
+            id: row.get(0)?,
+            profile: row.get(1)?,
+            subject: row.get(2)?,
+            source: row.get(3)?,
+            once: row.get(4)?,
+            state: row.get(5)?,
+            thread: row.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn set_subscription_state(conn: &Connection, id: i64, state: &str) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE subscriptions SET state = ?2 WHERE id = ?1",
+        params![id, state],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn remove_subscription(conn: &Connection, id: i64) -> Result<bool, Error> {
+    Ok(conn.execute("DELETE FROM subscriptions WHERE id = ?1", [id])? > 0)
+}
+
+/// Posts what the subscription `id` reported into its conversation, or a new one when it has none or the user deleted
+/// it; None when the subscription is gone, as after its removal.
+pub(crate) fn post_from_subscription(
+    conn: &mut Connection,
+    id: i64,
+    body: &str,
+    now_ms: i64,
+) -> Result<Option<i64>, Error> {
+    let tx = conn.transaction()?;
+    let found = tx
+        .query_row(
+            "SELECT profile, subject, thread FROM subscriptions WHERE id = ?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((profile, subject, thread)) = found else {
+        return Ok(None);
+    };
+    let thread = match thread {
+        Some(thread) => tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM messages WHERE thread = ?1)",
+                [thread],
+                |row| row.get::<_, bool>(0),
+            )?
+            .then_some(thread),
+        None => None,
+    };
+    let message = NewMessage {
+        profile,
+        thread,
+        sender_kind: SenderKind::Subscription,
+        sender: format!("Subscription #{id}"),
+        kind: Some(MessageKind::Fyi),
+        subject,
+        body: body.chars().take(BODY_LIMIT).collect(),
+    };
+    let posted = insert(&tx, &message, now_ms)?;
+    if thread.is_none() {
+        tx.execute(
+            "UPDATE subscriptions SET thread = ?2 WHERE id = ?1",
+            params![id, posted],
+        )?;
+    }
+    tx.commit()?;
+    Ok(Some(posted))
 }

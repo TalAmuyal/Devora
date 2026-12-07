@@ -96,7 +96,7 @@ fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
 }
 
 #[test]
@@ -106,14 +106,14 @@ fn a_database_from_a_newer_build_is_refused() {
     drop(UserInbox::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 2)
+        .pragma_update(None, "user_version", 3)
         .unwrap();
 
     let error = UserInbox::open(&path)
         .err()
         .expect("a newer schema can't be read");
 
-    assert!(error.to_string().contains("schema version 2"), "{error}");
+    assert!(error.to_string().contains("schema version 3"), "{error}");
 }
 
 #[test]
@@ -645,4 +645,109 @@ fn a_closed_subscription_is_dropped() {
         .unwrap();
 
     assert!(inbox.lock().subscribers.is_empty());
+}
+
+fn subscription(profile: &str, subject: &str) -> NewSubscription {
+    NewSubscription {
+        profile: profile.into(),
+        subject: subject.into(),
+        source: r#"{"Command":{"command":"/bin/true","wait":60}}"#.into(),
+        once: false,
+        state: "{}".into(),
+    }
+}
+
+#[test]
+fn an_inbox_from_before_subscriptions_keeps_its_messages_and_gains_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    let mut conn = Connection::open(&path).unwrap();
+    db::MIGRATOR.build(&mut conn, 1).unwrap();
+    drop(conn);
+    let thread = {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "INSERT INTO messages (profile, thread, sender_kind, sender, kind, subject, body, created_at)
+             VALUES (?1, 1, 'agent', 'Bravo', 'fyi', 'Kept', 'Kept, in full.', 1)",
+            [DEVORA],
+        )
+        .unwrap();
+        1
+    };
+
+    let inbox = UserInbox::open(&path).unwrap();
+
+    assert_eq!(inbox.thread(thread).unwrap()[0].body, "Kept, in full.");
+    let id = inbox
+        .add_subscription(&subscription(DEVORA, "Nightly"), 20)
+        .unwrap();
+    assert_eq!(inbox.subscriptions().unwrap()[0].id, id);
+}
+
+#[test]
+fn a_subscriptions_messages_share_its_conversation_until_the_user_deletes_it() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let id = inbox
+        .add_subscription(&subscription(DEVORA, " Nightly "), 20)
+        .unwrap();
+    let first = inbox
+        .post_from_subscription(id, "Published.")
+        .unwrap()
+        .unwrap();
+    let second = inbox
+        .post_from_subscription(id, "Published again.")
+        .unwrap()
+        .unwrap();
+    let messages = inbox.thread(first).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].id, second);
+    assert_eq!(messages[0].subject, "Nightly");
+    assert_eq!(messages[0].sender, format!("Subscription #{id}"));
+    assert_eq!(messages[0].sender_kind, SenderKind::Subscription);
+    assert_eq!(messages[0].kind, Some(MessageKind::Fyi));
+    assert_eq!(inbox.subscriptions().unwrap()[0].thread, Some(first));
+
+    // An archived one comes back with the next message.
+    inbox.set_archived(first, true).unwrap();
+    inbox.post_from_subscription(id, "Third.").unwrap();
+    assert!(!inbox.thread(first).unwrap()[0].archived);
+
+    // A deleted one is started again, and that one is kept.
+    inbox.delete(first).unwrap();
+    let restarted = inbox.post_from_subscription(id, "After.").unwrap().unwrap();
+    assert_ne!(restarted, first);
+    assert_eq!(inbox.thread(restarted).unwrap().len(), 1);
+    assert_eq!(inbox.subscriptions().unwrap()[0].thread, Some(restarted));
+    inbox.post_from_subscription(id, "And again.").unwrap();
+    assert_eq!(inbox.thread(restarted).unwrap().len(), 2);
+}
+
+#[test]
+fn a_removed_subscription_posts_nothing_and_what_it_posted_stays() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let id = inbox
+        .add_subscription(&subscription(DEVORA, "Nightly"), 20)
+        .unwrap();
+    let thread = inbox
+        .post_from_subscription(id, "Published.")
+        .unwrap()
+        .unwrap();
+    assert!(inbox.remove_subscription(id).unwrap());
+    assert!(!inbox.remove_subscription(id).unwrap());
+    assert_eq!(inbox.post_from_subscription(id, "Late.").unwrap(), None);
+    assert_eq!(inbox.thread(thread).unwrap().len(), 1);
+}
+
+#[test]
+fn a_subscription_needs_a_profile_and_a_subject_and_room() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let refused =
+        |new: NewSubscription, limit| inbox.add_subscription(&new, limit).unwrap_err().to_string();
+    assert!(refused(subscription("devora", "Nightly"), 20).contains("profile"));
+    assert!(refused(subscription(DEVORA, "  "), 20).contains("subject"));
+    inbox
+        .add_subscription(&subscription(DEVORA, "One"), 1)
+        .unwrap();
+    assert!(refused(subscription(DEVORA, "Two"), 1).contains("1 subscriptions"));
+    assert_eq!(inbox.subscriptions().unwrap().len(), 1);
 }

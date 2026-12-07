@@ -7,7 +7,7 @@
 //! still pushes with the user's SSH key, while the pull request is opened by the identity; the tool says so.
 //!
 //! It runs apart from the actor, which shouldn't wait on git and GitHub, and its answer comes once the subscription is
-//! stored (`sources::Report::Submitted`). Judgess judges the call as the `debi pr submit` command line it runs
+//! stored (`sources::Submitting::Submitted`). Judgess judges the call as the `debi pr submit` command line it runs
 //! (`project-judgess`'s `decide.rs`).
 
 use crate::github::PullRequest;

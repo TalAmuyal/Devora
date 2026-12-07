@@ -267,6 +267,17 @@ pub async fn resolve_launch_context(
     launch::resolve(global_config, resources).await
 }
 
+/// The user's login-shell environment, for their own subscriptions; the app's own, logged, when the shell can't give it.
+pub async fn user_environment(log: Arc<Log>) -> BTreeMap<String, String> {
+    launch::user_environment().await.unwrap_or_else(|error| {
+        log.write(
+            Level::Warn,
+            &format!("the user's subscriptions run with the app's environment: the login shell's couldn't be read: {error}"),
+        );
+        std::env::vars().collect()
+    })
+}
+
 /// Whether this is a test run (`DEVORA_TEST_MODE`) that names no fake Claude CLI (`DEVORA_TEST_CLAUDE_PROGRAM`): such a
 /// run must look up no models, which would launch the user's own `claude`.
 pub fn test_run_without_fake_claude() -> bool {

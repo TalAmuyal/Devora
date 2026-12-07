@@ -29,11 +29,11 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 /// The wall clock, in Unix milliseconds.
-pub(crate) trait Clock: Send + Sync {
+pub trait Clock: Send + Sync {
     fn now(&self) -> u64;
 }
 
-pub(crate) struct WallClock;
+pub struct WallClock;
 
 impl Clock for WallClock {
     fn now(&self) -> u64 {
@@ -52,15 +52,20 @@ const LOOK: Duration = Duration::from_secs(30);
 /// The most of one line Devora reads; the rest of it is skipped.
 const LINE_LIMIT: u64 = 64 * 1024;
 
-/// What a subscription's task tells the actor.
+/// What a subscription's task tells whoever holds its subscriptions (an agent's actor, or the user's runner).
 #[derive(Debug)]
-pub(crate) enum Report {
-    /// Something to tell the agent, from the subscription `id`; dropped if it was removed meanwhile.
+pub enum Report {
+    /// Something to tell the subscriber, from the subscription `id`; dropped if it was removed meanwhile.
     Event(i64, Notification),
     /// How the subscription's runs go now.
     State(i64, State),
     /// The subscription is over, and leaves the table.
     Ended(i64),
+}
+
+/// What an agent's `submit_pr` tells its actor, on a channel of its own beside the subscriptions' `Report`.
+#[derive(Debug)]
+pub(crate) enum Submitting {
     /// A `submit_pr` that an earlier actor of this agent ran opened this, which the pump subscribes the agent to,
     /// telling it by a notification, since the call's own answer can't reach it (`submit::orphaned`).
     Opened(Submitted),
@@ -73,19 +78,52 @@ pub(crate) enum Report {
     },
 }
 
-/// The running subscriptions of one agent.
-pub(crate) struct Sources {
-    /// Where a command runs, and with what environment: the agent's space, and its CLI's launch environment.
+/// Whose subscriptions a runner runs, which decides how a pull request is polled.
+#[derive(Clone)]
+enum Owner {
+    /// An agent's: polled as its GitHub identity when the user set one, else as the user, telling apart what it
+    /// posted by its marker (`github::marker`) and its records.
+    Agent {
+        marker: String,
+        github: GitHubAccess,
+    },
+    /// The user's: polled as their own `gh` login (`github::Own::User`).
+    User,
+}
+
+/// The running subscriptions of one subscriber: a task each, reporting what it finds (`Report`).
+pub struct Runner {
+    /// Where a command runs, and with what environment: an agent's space and its CLI's launch environment, or the
+    /// user's home directory and login-shell environment.
     directory: PathBuf,
     environment: BTreeMap<String, String>,
-    /// What the agent marks its own comments with (`github::marker`).
-    marker: String,
-    github: GitHubAccess,
+    owner: Owner,
     clock: Arc<dyn Clock>,
     reports: mpsc::UnboundedSender<Report>,
     running: HashMap<i64, JoinHandle<()>>,
     /// Where each failing subscription's failures began to count (`crate::inbox`).
     marks: Marks,
+}
+
+/// The running subscriptions of one agent, and its `submit_pr` calls.
+pub(crate) struct Sources {
+    runner: Runner,
+    github: GitHubAccess,
+    submitting: mpsc::UnboundedSender<Submitting>,
+}
+
+impl std::ops::Deref for Sources {
+    type Target = Runner;
+
+    fn deref(&self) -> &Runner {
+        &self.runner
+    }
+}
+
+impl std::ops::DerefMut for Sources {
+    fn deref_mut(&mut self) -> &mut Runner {
+        &mut self.runner
+    }
 }
 
 /// How the agent's pull request subscriptions reach GitHub: the real `gh` (past the agent's shim, looked up at each
@@ -157,7 +195,7 @@ impl Sources {
         }
     }
 
-    /// Runs a `submit_pr` call apart, reporting how it went (`Report::Submitted`). It isn't stopped with the agent,
+    /// Runs a `submit_pr` call apart, reporting how it went (`Submitting::Submitted`). It isn't stopped with the agent,
     /// since a push cut short would leave a branch half there: what it opens after its actor stopped is stored all the
     /// same (`submit::orphaned`).
     pub fn submit(&self, request_id: String, call: Call, mut submission: Submission) {
@@ -168,19 +206,19 @@ impl Sources {
         ) {
             submission.arguments.push("--no-assignee".into());
         }
-        let (reports, environment) = (self.reports.clone(), self.environment.clone());
+        let (submitting, environment) = (self.submitting.clone(), self.environment.clone());
         let directory = self.directory.clone();
         tokio::spawn(async move {
             let outcome = crate::submit::run(&submission, &environment).await;
-            let report = Report::Submitted {
+            let report = Submitting::Submitted {
                 request_id,
                 call,
                 outcome,
             };
-            if let Err(mpsc::error::SendError(Report::Submitted {
+            if let Err(mpsc::error::SendError(Submitting::Submitted {
                 outcome: Ok(opened),
                 ..
-            })) = reports.send(report)
+            })) = submitting.send(report)
             {
                 crate::submit::orphaned(directory, opened).await;
             }
@@ -194,29 +232,66 @@ impl Sources {
         all.push(posted);
     }
 
+    /// The agent's runner, and the receivers of its subscriptions' reports and of its `submit_pr` calls; it is the
+    /// agent's live pump (`hand_to_live`) until it is dropped.
     pub fn new(
         directory: PathBuf,
         environment: BTreeMap<String, String>,
         agent: &str,
         github: GitHubAccess,
         clock: Arc<dyn Clock>,
-    ) -> (Self, mpsc::UnboundedReceiver<Report>) {
-        let (reports, received) = mpsc::unbounded_channel();
+    ) -> (
+        Self,
+        mpsc::UnboundedReceiver<Report>,
+        mpsc::UnboundedReceiver<Submitting>,
+    ) {
+        let owner = Owner::Agent {
+            marker: github::marker(agent),
+            github: github.clone(),
+        };
+        let (runner, reports) = Runner::new(directory, environment, owner, clock);
+        let (submitting, submissions) = mpsc::unbounded_channel();
         live()
             .lock()
             .unwrap()
-            .insert(directory.clone(), reports.clone());
+            .insert(runner.directory.clone(), submitting.clone());
         let sources = Self {
+            runner,
+            github,
+            submitting,
+        };
+        (sources, reports, submissions)
+    }
+}
+
+impl Runner {
+    /// The user's runner: commands run in `directory` (their home) with `environment` (their login shell's), and pull
+    /// requests are polled as their own `gh` login.
+    pub fn for_user(
+        directory: PathBuf,
+        environment: BTreeMap<String, String>,
+        clock: Arc<dyn Clock>,
+    ) -> (Self, mpsc::UnboundedReceiver<Report>) {
+        Self::new(directory, environment, Owner::User, clock)
+    }
+
+    fn new(
+        directory: PathBuf,
+        environment: BTreeMap<String, String>,
+        owner: Owner,
+        clock: Arc<dyn Clock>,
+    ) -> (Self, mpsc::UnboundedReceiver<Report>) {
+        let (reports, received) = mpsc::unbounded_channel();
+        let runner = Self {
             directory,
             environment,
-            marker: github::marker(agent),
-            github,
+            owner,
             clock,
             reports,
             running: HashMap::new(),
             marks: Marks::default(),
         };
-        (sources, received)
+        (runner, received)
     }
 
     pub fn now(&self) -> u64 {
@@ -234,8 +309,7 @@ impl Sources {
             subscription,
             directory: self.directory.clone(),
             environment: self.environment.clone(),
-            marker: self.marker.clone(),
-            github: self.github.clone(),
+            owner: self.owner.clone(),
             clock: self.clock.clone(),
             reports: self.reports.clone(),
             queued: VecDeque::new(),
@@ -255,7 +329,7 @@ impl Sources {
     /// Stops the subscription `id` and waits until its task has ended, so it reports nothing more: what it started is
     /// killed with it (its process group, `gh` dropped with its request), and an aborted task ends at its next await
     /// point, so the wait is short; `STOP_WAIT` bounds it all the same. False when that ran out, which leaves the
-    /// task's late reports to the actor, which drops those of a subscription it no longer has.
+    /// task's late reports to its holder, which drops those of a subscription it no longer has.
     pub async fn stop_and_wait(&mut self, id: i64) -> bool {
         self.marks.lock().unwrap().remove(&id);
         let Some(task) = self.running.remove(&id) else {
@@ -277,31 +351,36 @@ impl Sources {
     }
 }
 
-impl Drop for Sources {
+impl Drop for Runner {
     fn drop(&mut self) {
         self.stop_all();
+    }
+}
+
+impl Drop for Sources {
+    fn drop(&mut self) {
         let mut live = live().lock().unwrap();
         if live
-            .get(&self.directory)
-            .is_some_and(|reports| reports.same_channel(&self.reports))
+            .get(&self.runner.directory)
+            .is_some_and(|submitting| submitting.same_channel(&self.submitting))
         {
-            live.remove(&self.directory);
+            live.remove(&self.runner.directory);
         }
     }
 }
 
 /// The pumps of the agents running in this process, by space directory, for a `submit_pr` that outlives the actor
 /// that ran it.
-fn live() -> &'static Mutex<HashMap<PathBuf, mpsc::UnboundedSender<Report>>> {
-    static LIVE: std::sync::OnceLock<Mutex<HashMap<PathBuf, mpsc::UnboundedSender<Report>>>> =
+fn live() -> &'static Mutex<HashMap<PathBuf, mpsc::UnboundedSender<Submitting>>> {
+    static LIVE: std::sync::OnceLock<Mutex<HashMap<PathBuf, mpsc::UnboundedSender<Submitting>>>> =
         std::sync::OnceLock::new();
     LIVE.get_or_init(Default::default)
 }
 
 /// Hands what a `submit_pr` opened to the running actor of the agent in `directory`; false when none runs.
 pub(crate) fn hand_to_live(directory: &Path, opened: &Submitted) -> bool {
-    let reports = live().lock().unwrap().get(directory).cloned();
-    reports.is_some_and(|reports| reports.send(Report::Opened(opened.clone())).is_ok())
+    let submitting = live().lock().unwrap().get(directory).cloned();
+    submitting.is_some_and(|submitting| submitting.send(Submitting::Opened(opened.clone())).is_ok())
 }
 
 /// Sleeps until the wall clock reaches `at`, however long the machine sleeps meanwhile.
@@ -341,8 +420,7 @@ struct Task {
     test_poll_ms: Option<u64>,
     directory: PathBuf,
     environment: BTreeMap<String, String>,
-    marker: String,
-    github: GitHubAccess,
+    owner: Owner,
     clock: Arc<dyn Clock>,
     reports: mpsc::UnboundedSender<Report>,
     /// When each of the last hour's events was queued.
@@ -481,20 +559,36 @@ impl Task {
     }
 
     /// One poll as the agent's identity, if it has one, asked again once with freshly minted credentials when GitHub
-    /// refuses them (a minted token revoked early); the cursor moves only when it went through.
+    /// refuses them (a minted token revoked early), else as the user's own `gh` login; the cursor moves only when it
+    /// went through.
     async fn polled(
         &self,
         pull: &PullRequest,
         cursor: &mut github::Cursor,
     ) -> Result<Polled, Failed> {
         let now = self.clock.now();
+        let (marker, github) = match &self.owner {
+            Owner::Agent { marker, github } => (marker, github),
+            Owner::User => {
+                let gh = real_gh(&self.environment).ok_or_else(|| {
+                    Failed::from("there is no `gh` on your login shell's PATH".to_owned())
+                })?;
+                let mut fetch = Gh {
+                    program: &gh,
+                    directory: &self.directory,
+                    environment: &self.environment,
+                    token: None,
+                };
+                return github::poll(&mut fetch, pull, None, &Own::User, cursor, now).await;
+            }
+        };
         let gh = real_gh(&self.environment).ok_or_else(|| {
             Failed::from("there is no `gh` on the PATH your agent was launched with".to_owned())
         })?;
-        let identity = self.github.identity.read().unwrap().clone();
-        let posted = self.github.posted.lock().unwrap().clone();
-        let own = Own {
-            marker: &self.marker,
+        let identity = github.identity.read().unwrap().clone();
+        let posted = github.posted.lock().unwrap().clone();
+        let own = Own::Agent {
+            marker,
             posted: &posted,
         };
         let mut fetch = Gh {
@@ -509,7 +603,7 @@ impl Task {
         let home = self.environment.get("HOME").map(String::as_str);
         let secret = identity
             .secret()
-            .read_apart(home, self.github.keychain.clone())
+            .read_apart(home, github.keychain.clone())
             .await
             .map_err(|error| Failed::from(format!("your GitHub identity's secret: {error}")))?;
         let mut stale = false;
@@ -828,7 +922,7 @@ mod tests {
             posted: Default::default(),
             keychain: Arc::new(devora_platform::credentials::MemoryKeychain::default()),
         };
-        let (sources, reports) = Sources::new(
+        let (sources, reports, _) = Sources::new(
             space.path().to_path_buf(),
             environment,
             "agent",
