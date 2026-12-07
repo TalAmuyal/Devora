@@ -34,15 +34,20 @@ final class UserSubscriptionsModel {
 	var form = Form()
 	/// Why the core refused the form, shown in it.
 	private(set) var refusal: String?
+	/// While a subscribe is in flight: the first of a run waits for the login shell (seconds, 30 at most). The form
+	/// can't be changed or cancelled meanwhile; a subscription it didn't mean to keep is removed from the list.
 	private(set) var busy = false
 	/// The subscriptions and their health, read at the start and after every change.
 	private(set) var inbox: Inbox?
 	/// The subscription whose removal the alert asks about.
 	var removing: InboxSubscription?
 	@ObservationIgnored private var following = false
+	/// How a subscribe reaches the core (the store); a test holds it to see the form while one is in flight.
+	@ObservationIgnored var subscribeUser: (_ profile: String, _ subject: String, _ source: UserSource) async -> String?
 
 	init(store: Store) {
 		self.store = store
+		subscribeUser = { await store.subscribeUser(profile: $0, subject: $1, source: $2) }
 	}
 
 	var summary: InboxSummary? { store.userSubscriptionsSummary }
@@ -88,6 +93,7 @@ final class UserSubscriptionsModel {
 	}
 
 	func cancelForm() {
+		guard !busy else { return }
 		refusal = nil
 		if inbox?.subscriptions.isEmpty ?? true { managing = false } else { subscribing = false }
 	}
@@ -120,8 +126,9 @@ final class UserSubscriptionsModel {
 			return
 		}
 		busy = true
-		defer { busy = false }
-		if let refused = await store.subscribeUser(profile: profile, subject: form.subject, source: source) {
+		let refused = await subscribeUser(profile, form.subject, source)
+		busy = false
+		if let refused {
 			refusal = refused
 			return
 		}

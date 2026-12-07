@@ -121,6 +121,7 @@ private struct UserSubscribeForm: View {
 				ForEach(UserSubscriptionsModel.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
 			}
 			.pickerStyle(.segmented).labelsHidden()
+			.disabled(model.busy)
 			.accessibilityIdentifier("user-subscribe-kind")
 			Form {
 				TextField("Subject", text: $model.form.subject, prompt: Text("What its messages are about"))
@@ -155,6 +156,7 @@ private struct UserSubscribeForm: View {
 				.accessibilityIdentifier("user-subscribe-profile")
 			}
 			.formStyle(.columns)
+			.disabled(model.busy)
 			if let refusal = model.refusal {
 				Label(refusal, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red).font(.callout)
 					.fixedSize(horizontal: false, vertical: true)
@@ -163,10 +165,21 @@ private struct UserSubscribeForm: View {
 			HStack {
 				Spacer()
 				Button("Cancel") { model.cancelForm() }.keyboardShortcut(.cancelAction)
+					.disabled(model.busy)
 					.accessibilityIdentifier("user-subscribe-cancel")
-				Button("Subscribe") { Task { await model.subscribe() } }.keyboardShortcut(.defaultAction)
-					.disabled(!model.canSubscribe)
-					.accessibilityIdentifier("user-subscribe-confirm")
+				Button { Task { await model.subscribe() } } label: {
+					if model.busy {
+						HStack(spacing: 6) {
+							ProgressView().controlSize(.mini)
+							Text("Subscribing…")
+						}
+					} else {
+						Text("Subscribe")
+					}
+				}
+				.keyboardShortcut(.defaultAction)
+				.disabled(!model.canSubscribe)
+				.accessibilityIdentifier("user-subscribe-confirm")
 			}
 		}
 		.padding(20)

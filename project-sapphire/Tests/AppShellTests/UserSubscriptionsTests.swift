@@ -48,4 +48,30 @@ struct UserSubscriptionsTests {
 		model.cancelForm()
 		#expect(!model.managing, "with no subscriptions, the sheet closes")
 	}
+
+	@Test func aSubscribeInFlightCantBeCancelledAndDisablesSubscribe() async throws {
+		let model = try model()
+		model.managing = true
+		model.startSubscribing()
+		model.form.profile = "/profiles/work"
+		model.form.subject = "Review"
+		model.form.kind = .timer
+		// The core's answer waits until the test releases it, as the first subscribe of a run waits for the login shell.
+		var release: CheckedContinuation<Void, Never>?
+		model.subscribeUser = { _, _, _ in
+			await withCheckedContinuation { release = $0 }
+			return nil
+		}
+		let subscribing = Task { await model.subscribe() }
+		for _ in 0..<1000 where release == nil { await Task.yield() }
+		let answer = try #require(release, "the subscribe must reach the core")
+		#expect(model.busy)
+		#expect(!model.canSubscribe, "no second subscribe meanwhile")
+		model.cancelForm()
+		#expect(model.subscribing && model.managing, "Cancel does nothing while it's in flight")
+		answer.resume()
+		await subscribing.value
+		#expect(!model.busy)
+		#expect(!model.subscribing, "once subscribed, the sheet goes back to its list")
+	}
 }
