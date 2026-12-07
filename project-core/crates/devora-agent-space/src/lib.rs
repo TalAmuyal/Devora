@@ -891,7 +891,13 @@ fn described(command: &str, profile: &Path) -> String {
     format!("“{command}” for profile {profile}")
 }
 
-/// The host's launch settings, with the profile's model tiers in their `env` unless the host set them already.
+/// The environment variable that switches Claude Code's auto-memory off.
+const AUTO_MEMORY_OFF: &str = "CLAUDE_CODE_DISABLE_AUTO_MEMORY";
+
+/// The host's launch settings, with the profile's model tiers in their `env` unless the host set them already, and
+/// Claude Code's auto-memory off (ADR-012): an agent's one memory is its space's `memory/`. The switch is the
+/// environment variable, which wins even over a user's `autoMemoryEnabled: true`; a folder auto-memory wrote before is
+/// left where it is, unread.
 fn launch_settings(
     context: &LaunchContext,
     settings: &config::ClaudeSettingsResponse,
@@ -907,6 +913,7 @@ fn launch_settings(
     for (key, value) in settings.model_alias_env() {
         env.entry(key).or_insert(Value::String(value));
     }
+    env.insert(AUTO_MEMORY_OFF.into(), Value::String("1".into()));
     Ok(behavior)
 }
 

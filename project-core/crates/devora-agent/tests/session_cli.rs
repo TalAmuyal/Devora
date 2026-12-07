@@ -367,6 +367,122 @@ async fn pinned_cli_exposes_usage_and_suppresses_reactive_automatic_compaction()
     backend.stop().await;
 }
 
+// Devora compacts an agent with `/compact <instructions>` naming what the summary keeps (`devora-agent-space`'s
+// compaction): the text after `/compact` reaches the request that asks the model for the summary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_sends_the_compact_instructions_with_the_summary_request() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    backend.command(json!({"action":"configure"})).await;
+    let options = fixture.options(
+        backend.port,
+        Instructions::Append("Offline compact probe".into()),
+    );
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    let handle = session.handle();
+    handle
+        .send_turn(turn_id(), "Reply briefly.".into())
+        .await
+        .unwrap();
+    result(&mut session).await;
+    let before = backend.command(json!({"action":"snapshot"})).await["requests"]
+        .as_array()
+        .unwrap()
+        .len();
+    handle
+        .send_turn(
+            turn_id(),
+            "/compact Keep DEVORA_COMPACT_PROBE word for word.".into(),
+        )
+        .await
+        .unwrap();
+    let compacted = tokio::time::timeout(Duration::from_secs(45), async {
+        let mut compacted = false;
+        while let Some(event) = session.next_event().await {
+            match event {
+                SessionEvent::Compacted(metadata) => {
+                    assert_eq!(metadata.trigger, "manual");
+                    compacted = true;
+                }
+                SessionEvent::Message(Message::Known(KnownMessage::Result(result))) => {
+                    assert!(!result.is_error, "{result:?}");
+                    return compacted;
+                }
+                SessionEvent::Failed(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+        panic!("CLI ended before the compaction's result");
+    })
+    .await
+    .expect("compaction deadline");
+    assert!(compacted, "the /compact turn compacts");
+    session.pause().await.unwrap();
+    let snapshot = backend.command(json!({"action":"snapshot"})).await;
+    let summary_requests = &snapshot["requests"].as_array().unwrap()[before..];
+    assert!(!summary_requests.is_empty());
+    assert!(
+        serde_json::to_string(summary_requests)
+            .unwrap()
+            .contains("Keep DEVORA_COMPACT_PROBE word for word."),
+        "the instructions reach the summary request"
+    );
+    backend.stop().await;
+}
+
+// Agent Spaces switch Claude Code's auto-memory off with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in their inline settings
+// (`devora-agent-space`'s `launch_settings`). Without it, the pinned CLI's default (the fixture's user settings don't
+// set `autoMemoryEnabled`) puts a memory directory under `~/.claude/projects/` in the system prompt and creates it, so
+// the check can't pass vacuously; with it, neither happens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_auto_memory_is_off_with_the_switch_agent_spaces_pass() {
+    check_pin().await;
+    let server_root = tempfile::tempdir().unwrap();
+    let mut backend = Backend::start(server_root.path()).await;
+    for switched_off in [false, true] {
+        backend.command(json!({"action":"configure"})).await;
+        let fixture = Fixture::new();
+        let mut options = fixture.options(
+            backend.port,
+            Instructions::Append("Offline memory probe".into()),
+        );
+        if switched_off {
+            options.settings["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = json!("1");
+        }
+        let mut session = Session::start(options, fixture.log()).await.unwrap();
+        session
+            .handle()
+            .send_turn(turn_id(), "Reply briefly.".into())
+            .await
+            .unwrap();
+        result(&mut session).await;
+        session.pause().await.unwrap();
+        let snapshot = backend.command(json!({"action":"snapshot"})).await;
+        let system = serde_json::to_string(&snapshot["requests"][0]["body"]["system"]).unwrap();
+        let projects = fixture.home.join(".claude/projects");
+        let in_prompt = system.contains(projects.to_str().unwrap());
+        let folder = std::fs::read_dir(&projects)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.path().join("memory").is_dir())
+            })
+            .unwrap_or(false);
+        assert_eq!(
+            in_prompt, !switched_off,
+            "auto-memory in the system prompt, switched off: {switched_off}"
+        );
+        assert_eq!(
+            folder, !switched_off,
+            "an auto-memory folder, switched off: {switched_off}"
+        );
+    }
+    backend.stop().await;
+}
+
 // Counterfactual wire driver for the compaction switch. The product runtime
 // always disables CLI auto-compaction, so this peer intentionally enables it.
 async fn automatic_compaction_control(options: &SessionOptions, root: &std::path::Path) {

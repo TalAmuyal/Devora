@@ -494,7 +494,7 @@ for line in sys.stdin:
             result()
         elif text == "malformed":
             print("{not JSON}",flush=True)
-        elif text in ("compact", "/compact"):
+        elif text == "compact" or text == "/compact" or text.startswith("/compact "):
             emit({"type":"system","subtype":"compact_boundary","session_id":session_id,
                 "compact_metadata":{"trigger":"manual","pre_tokens":20000,"post_tokens":2000}})
             result()

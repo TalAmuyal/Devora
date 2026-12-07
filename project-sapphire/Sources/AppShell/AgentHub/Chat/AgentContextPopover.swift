@@ -82,7 +82,7 @@ struct AgentContextPresentation {
 		default: break
 		}
 		if (context?.usedTokens ?? 0) == 0 { return "Nothing to compact yet" }
-		return "Saves the agent's memory, then compacts: the same steps the threshold starts"
+		return "Asks the agent for a short sweep, then compacts: the same steps the threshold starts"
 	}
 }
 
@@ -153,7 +153,7 @@ struct AgentContextPopover: View {
 				.disabled(presentation.compactAction == .none)
 				.help(presentation.compactHelp)
 				.accessibilityIdentifier("agent-compact-now")
-				Text("Saves the agent's memory, then runs /compact: the same steps the threshold starts.")
+				Text("Asks the agent for a short sweep, then runs /compact: the same steps the threshold starts.")
 					.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 			}
 		}

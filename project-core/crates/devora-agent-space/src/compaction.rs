@@ -1,8 +1,10 @@
-//! Devora owns compaction (ADR-012): near the threshold, the agent saves what
-//! matters to `memory/`, then Devora compacts with `/compact`. The CLI's own
-//! auto-compaction is off; if it compacts anyway, the agent refreshes `memory/`.
-//! When the context is already too full for the save-memory turn, Devora
-//! compacts without it, and the agent refreshes `memory/` afterwards.
+//! Devora owns compaction (ADR-012), and compaction only compacts: near the
+//! threshold, or when the user asks, Devora sends the agent one short sweep
+//! turn, then `/compact` with instructions naming what the summary keeps. The
+//! sweep isn't a save: the summary carries the state of the work, and the sweep
+//! only asks for loose ends and for lessons not yet written where they belong.
+//! When the context is already too full for the sweep, Devora compacts without
+//! it. Nothing follows a compaction, Devora's or one the CLI made itself.
 //!
 //! A pure state machine over the session's usage, results and compaction
 //! boundaries; the space actor sends the turns it asks for.
@@ -33,40 +35,30 @@ pub enum Progress {
     Idle,
     /// The user asked for one, which starts when the running turn ends.
     Requested,
-    /// Its turns are running (saving memory, compacting, refreshing memory).
+    /// Its turns are running (the sweep, then compacting).
     Underway,
 }
 
-/// Why the agent saves its memory before a compaction.
+/// Why the agent sweeps before a compaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
     Threshold,
     Requested,
 }
 
-/// Whether the agent saved its memory before Devora compacts.
+/// Whether the agent swept before Devora compacts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Memory {
-    Saved,
-    /// The save-memory turn was refused: the context was too full for it.
-    TooFullToSave,
-}
-
-/// Why the agent refreshes its memory after a compaction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refresh {
-    /// Claude Code compacted the conversation itself.
-    ClaudeCompacted,
-    /// Devora compacted it before the agent could save its memory.
-    NotSavedFirst,
+pub enum Sweep {
+    Swept,
+    /// The sweep turn was refused: the context was too full for it.
+    TooFullToSweep,
 }
 
 /// A turn Devora sends on the agent's behalf.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    SaveMemory(Trigger),
-    Compact(Memory),
-    RefreshMemory(Refresh),
+    Sweep(Trigger),
+    Compact(Sweep),
 }
 
 /// What the end of a turn asks of the space.
@@ -84,19 +76,18 @@ pub const COMPACTION_FAILED: &str = "Devora couldn't compact the conversation. P
 impl Step {
     pub fn prompt(&self) -> String {
         match self {
-            Self::SaveMemory(Trigger::Threshold) => SAVE_MEMORY.into(),
-            Self::SaveMemory(Trigger::Requested) => SAVE_MEMORY_REQUESTED.into(),
-            Self::RefreshMemory(_) => REFRESH_MEMORY.into(),
-            Self::Compact(_) => "/compact".into(),
+            Self::Sweep(Trigger::Threshold) => format!("{SWEEP_AT_THRESHOLD} {SWEEP}"),
+            Self::Sweep(Trigger::Requested) => format!("{SWEEP_REQUESTED} {SWEEP}"),
+            Self::Compact(_) => format!("/compact {SUMMARY_KEEPS}"),
         }
     }
 
     /// The kind of row its announcement is: a system message, except that compacting
-    /// without the save is a warning, which the chat shows whether or not it shows
+    /// without the sweep is a warning, which the chat shows whether or not it shows
     /// system messages, right after the error that caused it.
     pub fn row_kind(&self) -> SystemKind {
         match self {
-            Self::Compact(Memory::TooFullToSave) => SystemKind::Warning,
+            Self::Compact(Sweep::TooFullToSweep) => SystemKind::Warning,
             _ => SystemKind::Compaction,
         }
     }
@@ -104,22 +95,17 @@ impl Step {
     /// What the transcript says Devora did, before the turn it sends.
     pub fn announcement(&self, context: &Context) -> String {
         match self {
-            Self::SaveMemory(Trigger::Threshold) => format!(
-                "The context is {}% full: Devora asks the agent to save its memory, then compacts.",
+            Self::Sweep(Trigger::Threshold) => format!(
+                "The context is {}% full: Devora asks the agent for a short sweep, then compacts.",
                 context.percent()
             ),
-            Self::SaveMemory(Trigger::Requested) => format!(
-                "Compaction requested at {}% full: Devora asks the agent to save its memory, then compacts.",
+            Self::Sweep(Trigger::Requested) => format!(
+                "Compaction requested at {}% full: Devora asks the agent for a short sweep, then compacts.",
                 context.percent()
             ),
-            Self::Compact(Memory::Saved) => "Devora compacts the conversation.".into(),
-            Self::Compact(Memory::TooFullToSave) => "The context is too full for the agent to save its memory first: Devora compacts the conversation now, and asks the agent to refresh its memory afterwards.".into(),
-            Self::RefreshMemory(Refresh::ClaudeCompacted) => {
-                "Claude compacted the conversation itself: Devora asks the agent to refresh its memory."
-                    .into()
-            }
-            Self::RefreshMemory(Refresh::NotSavedFirst) => {
-                "The conversation was compacted before the agent could save its memory: the agent is asked to refresh it."
+            Self::Compact(Sweep::Swept) => "Devora compacts the conversation.".into(),
+            Self::Compact(Sweep::TooFullToSweep) => {
+                "The context is too full for the agent's sweep: Devora compacts the conversation now."
                     .into()
             }
         }
@@ -137,11 +123,8 @@ impl Context {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Idle,
-    SavingMemory,
-    Compacting(Memory),
-    /// The CLI compacted on its own; the refresh goes after the current turn.
-    NeedsRefresh,
-    RefreshingMemory,
+    Sweeping,
+    Compacting(Sweep),
 }
 
 pub struct Compaction {
@@ -194,8 +177,8 @@ impl Compaction {
             return None;
         }
         self.requested = false;
-        self.stage = Stage::SavingMemory;
-        Some(Step::SaveMemory(Trigger::Requested))
+        self.stage = Stage::Sweeping;
+        Some(Step::Sweep(Trigger::Requested))
     }
 
     /// The user asks for a compaction while a turn runs: it starts when that
@@ -236,10 +219,10 @@ impl Compaction {
             self.requested = false;
             return match stage {
                 // The context is too full for any ordinary turn, while `/compact`
-                // still works: compact without the save.
-                Stage::SavingMemory if result.prompt_too_long() => {
-                    self.stage = Stage::Compacting(Memory::TooFullToSave);
-                    Some(Next::Send(Step::Compact(Memory::TooFullToSave)))
+                // still works: compact without the sweep.
+                Stage::Sweeping if result.prompt_too_long() => {
+                    self.stage = Stage::Compacting(Sweep::TooFullToSweep);
+                    Some(Next::Send(Step::Compact(Sweep::TooFullToSweep)))
                 }
                 Stage::Compacting(_) if !stopped => Some(Next::CompactionFailed),
                 // Any other interrupted or failed turn abandons the compaction, and
@@ -250,26 +233,18 @@ impl Compaction {
         let step = match self.stage {
             Stage::Idle if self.requested => {
                 self.requested = false;
-                self.stage = Stage::SavingMemory;
-                Some(Step::SaveMemory(Trigger::Requested))
+                self.stage = Stage::Sweeping;
+                Some(Step::Sweep(Trigger::Requested))
             }
             Stage::Idle if self.over_threshold() => {
-                self.stage = Stage::SavingMemory;
-                Some(Step::SaveMemory(Trigger::Threshold))
+                self.stage = Stage::Sweeping;
+                Some(Step::Sweep(Trigger::Threshold))
             }
-            Stage::SavingMemory => {
-                self.stage = Stage::Compacting(Memory::Saved);
-                Some(Step::Compact(Memory::Saved))
+            Stage::Sweeping => {
+                self.stage = Stage::Compacting(Sweep::Swept);
+                Some(Step::Compact(Sweep::Swept))
             }
-            Stage::NeedsRefresh => {
-                self.stage = Stage::RefreshingMemory;
-                Some(Step::RefreshMemory(Refresh::ClaudeCompacted))
-            }
-            Stage::Compacting(Memory::TooFullToSave) => {
-                self.stage = Stage::RefreshingMemory;
-                Some(Step::RefreshMemory(Refresh::NotSavedFirst))
-            }
-            Stage::Compacting(Memory::Saved) | Stage::RefreshingMemory => {
+            Stage::Compacting(_) => {
                 self.stage = Stage::Idle;
                 None
             }
@@ -300,22 +275,18 @@ impl Compaction {
         } else {
             return None;
         };
-        self.stage = Stage::SavingMemory;
-        Some(Step::SaveMemory(trigger))
+        self.stage = Stage::Sweeping;
+        Some(Step::Sweep(trigger))
     }
 
-    /// A compaction boundary: Devora's own `/compact`, or one the CLI made itself,
-    /// after which the agent refreshes its memory once the current turn ends.
-    /// `post_tokens` is how full the context is now.
+    /// A compaction boundary, Devora's own `/compact` or one the CLI made itself: `post_tokens` is how full the context
+    /// is now. Nothing more is sent after either.
     pub fn compacted(&mut self, metadata: &CompactMetadata) {
         self.context.used_tokens = metadata
             .extra
             .get("post_tokens")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        if !matches!(self.stage, Stage::Compacting(_)) {
-            self.stage = Stage::NeedsRefresh;
-        }
     }
 
     /// The process was replaced or stopped: any step in flight is gone.
@@ -331,11 +302,34 @@ impl Compaction {
     }
 }
 
-const SAVE_MEMORY: &str = "Devora: your context is nearly full, and Devora will compact the conversation after this turn. Before that, save to memory/ everything you will need afterwards: the current task and its state, decisions and their reasons, open questions, and your next steps. Reply briefly once it is saved.";
+const SWEEP_AT_THRESHOLD: &str =
+    "Devora: your context is nearly full, and Devora will compact the conversation after this turn.";
 
-const SAVE_MEMORY_REQUESTED: &str = "Devora: the user asked to compact the conversation, and Devora will compact it after this turn. Before that, save to memory/ everything you will need afterwards: the current task and its state, decisions and their reasons, open questions, and your next steps. Reply briefly once it is saved.";
+const SWEEP_REQUESTED: &str =
+    "Devora: the user asked to compact the conversation, and Devora will compact it after this turn.";
 
-const REFRESH_MEMORY: &str = "Devora: the conversation was just compacted. Update memory/ from what you still know, so that nothing important is lost. Reply briefly once it is updated.";
+/// The sweep (ADR-012): loose ends, lessons not yet in their homes, and what misled the agent (optional), but not
+/// the state of the work, which the summary keeps. Not eager: a lesson costs every later reader, and "nothing" is the
+/// usual answer. It names the save it replaces, since agents created before it have a template that asks for one.
+const SWEEP: &str = "Before it does, take a short sweep, not a save (this replaces any instruction you have to save \
+what matters to memory/ before a compaction):
+1. Loose ends: anything you skipped or promised that isn't done. Do it now if it's quick, or say it in your reply so \
+the summary carries it.
+2. Optional: anything you learned since the last compaction that isn't written down where it belongs: a rule or correction from \
+your user, or a recipe you would need again, goes in memory/; a lesson about a project goes in its nearest CLAUDE.md or \
+a code comment, in your current or next pull request. Put it there now.
+3. Optional: if something in your instructions, a CLAUDE.md or the code misled you, and your user should know, tell \
+them with message_user as an FYI: what misled you, the wording you suggest, and what it might break.
+
+Don't write the state of your work to memory/: the summary keeps it. Most sweeps produce nothing, and \"nothing\" is a \
+complete answer: every line you write costs each later reader, so record something only if it would have saved real \
+time or prevented a real mistake, and is likely to come up again. Never write one to have something to report. Reply \
+briefly when you're done.";
+
+/// What `/compact` asks the summary to keep, since the summary, not `memory/`, carries the state of the work.
+const SUMMARY_KEEPS: &str = "Keep what is needed to carry on: the item or task in flight, its state and its next step; \
+who or what you are waiting on; open pull requests; uncommitted local work, and where it is; and the user's recent \
+instructions, word for word.";
 
 /// The threshold compaction runs at: the agent's own, as stored, limited to the range (one stored before it, 1 to 100,
 /// is used as its nearest limit), else the profile's, which its config already limits.
@@ -389,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn over_the_threshold_saves_memory_then_compacts_then_rests() {
+    fn over_the_threshold_sweeps_then_compacts_then_rests() {
         let mut compaction = Compaction::new(None, 80);
         compaction.usage(
             &json!({"input_tokens": 10, "cache_read_input_tokens": 700, "output_tokens": 50}),
@@ -406,19 +400,46 @@ mod tests {
         );
         assert!(matches!(
             compaction.result(&result(false), false),
-            Some(Next::Send(Step::SaveMemory(_)))
+            Some(Next::Send(Step::Sweep(_)))
         ));
         assert_eq!(
             compaction.result(&result(false), false),
-            Some(Next::Send(Step::Compact(Memory::Saved)))
+            Some(Next::Send(Step::Compact(Sweep::Swept)))
         );
         compaction.compacted(&boundary("manual"));
         assert_eq!(compaction.context().used_tokens, 100);
         assert_eq!(
             compaction.result(&result(false), false),
             None,
-            "Devora's own compaction needs no refresh"
+            "nothing follows Devora's own compaction"
         );
+    }
+
+    #[test]
+    fn the_sweep_is_no_save_and_compact_says_what_the_summary_keeps() {
+        for trigger in [Trigger::Threshold, Trigger::Requested] {
+            let sweep = Step::Sweep(trigger).prompt();
+            assert!(sweep.contains("take a short sweep, not a save"), "{sweep}");
+            assert!(
+                sweep.contains("Don't write the state of your work to memory/"),
+                "{sweep}"
+            );
+            assert!(
+                sweep.contains("\"nothing\" is a complete answer"),
+                "{sweep}"
+            );
+        }
+        for swept in [Sweep::Swept, Sweep::TooFullToSweep] {
+            let compact = Step::Compact(swept).prompt();
+            assert!(
+                compact.starts_with("/compact Keep what is needed to carry on:"),
+                "{compact}"
+            );
+            assert!(
+                compact.contains("the user's recent instructions, word for word"),
+                "{compact}"
+            );
+        }
     }
 
     #[test]
@@ -427,34 +448,30 @@ mod tests {
         compaction.usage(&json!({"input_tokens": 600}));
         assert!(matches!(
             compaction.result(&result(false), false),
-            Some(Next::Send(Step::SaveMemory(_)))
+            Some(Next::Send(Step::Sweep(_)))
         ));
         assert_eq!(compaction.result(&result(true), false), None);
         assert!(
             matches!(
                 compaction.result(&result(false), false),
-                Some(Next::Send(Step::SaveMemory(_)))
+                Some(Next::Send(Step::Sweep(_)))
             ),
             "still over the threshold, it starts again"
         );
     }
 
     #[test]
-    fn a_compaction_the_cli_made_itself_refreshes_memory_after_its_turn() {
+    fn a_compaction_the_cli_made_itself_is_followed_by_nothing() {
         let mut compaction = Compaction::new(None, 80);
+        compaction.usage(&json!({"input_tokens": 900}));
         compaction.compacted(&boundary("auto"));
-        assert!(
-            matches!(
-                compaction.result(&result(false), false),
-                Some(Next::Send(Step::RefreshMemory(Refresh::ClaudeCompacted)))
-            ),
-            "after the turn it happened in"
-        );
+        assert_eq!(compaction.context().used_tokens, 100);
         assert_eq!(
             compaction.result(&result(false), false),
             None,
-            "the refresh turn's own result ends it"
+            "no turn after the one it happened in, and 10% is under the threshold"
         );
+        assert_eq!(compaction.context().progress, Progress::Idle);
     }
 
     #[test]
@@ -467,9 +484,11 @@ mod tests {
             "10% is under 80%"
         );
         let step = compaction.begin();
-        assert_eq!(step, Some(Step::SaveMemory(Trigger::Requested)));
+        assert_eq!(step, Some(Step::Sweep(Trigger::Requested)));
         let step = step.unwrap();
-        assert!(step.prompt().contains("the user asked to compact"));
+        assert!(step
+            .prompt()
+            .starts_with("Devora: the user asked to compact"));
         assert!(step
             .announcement(&compaction.context())
             .starts_with("Compaction requested at 10% full"));
@@ -478,7 +497,7 @@ mod tests {
         assert!(!compaction.request(), "nor a second one queued behind it");
         assert_eq!(
             compaction.result(&result(false), false),
-            Some(Next::Send(Step::Compact(Memory::Saved)))
+            Some(Next::Send(Step::Compact(Sweep::Swept)))
         );
         assert_eq!(compaction.result(&result(false), false), None);
         assert_eq!(compaction.context().progress, Progress::Idle);
@@ -491,7 +510,7 @@ mod tests {
         assert_eq!(compaction.context().progress, Progress::Requested);
         assert_eq!(
             compaction.result(&result(false), false),
-            Some(Next::Send(Step::SaveMemory(Trigger::Requested))),
+            Some(Next::Send(Step::Sweep(Trigger::Requested))),
             "under the threshold, but asked for"
         );
 
@@ -526,7 +545,7 @@ mod tests {
         );
         assert_eq!(
             compaction.result(&result(false), false),
-            Some(Next::Send(Step::SaveMemory(Trigger::Threshold)))
+            Some(Next::Send(Step::Sweep(Trigger::Threshold)))
         );
     }
 
@@ -547,7 +566,7 @@ mod tests {
         );
         assert_eq!(
             compaction.agents_turn_ended(&result(false)),
-            Some(Step::SaveMemory(Trigger::Threshold))
+            Some(Step::Sweep(Trigger::Threshold))
         );
         assert_eq!(
             compaction.agents_turn_ended(&result(false)),
@@ -573,40 +592,33 @@ mod tests {
         assert_eq!(compaction.context().threshold_percent, 80);
     }
 
-    /// From a save-memory turn the API refused: `/compact` without the save, then the refresh.
+    /// From a sweep turn the API refused: `/compact` without the sweep, and nothing after it.
     fn falls_back(compaction: &mut Compaction) {
         assert_eq!(
             compaction.result(&too_long(), false),
-            Some(Next::Send(Step::Compact(Memory::TooFullToSave)))
+            Some(Next::Send(Step::Compact(Sweep::TooFullToSweep)))
         );
         assert_eq!(compaction.context().progress, Progress::Underway);
         compaction.compacted(&boundary("manual"));
-        assert_eq!(
-            compaction.result(&result(false), false),
-            Some(Next::Send(Step::RefreshMemory(Refresh::NotSavedFirst)))
-        );
-    }
-
-    #[test]
-    fn a_save_refused_as_too_long_at_the_threshold_compacts_without_it_then_refreshes() {
-        let mut compaction = Compaction::new(None, 80);
-        compaction.usage(&json!({"input_tokens": 900}));
-        assert_eq!(
-            compaction.result(&result(false), false),
-            Some(Next::Send(Step::SaveMemory(Trigger::Threshold)))
-        );
-        falls_back(&mut compaction);
         assert_eq!(compaction.result(&result(false), false), None);
         assert_eq!(compaction.context().progress, Progress::Idle);
     }
 
     #[test]
-    fn a_requested_save_refused_as_too_long_compacts_without_it_whichever_turn_it_waited_for() {
+    fn a_sweep_refused_as_too_long_at_the_threshold_compacts_without_it() {
         let mut compaction = Compaction::new(None, 80);
+        compaction.usage(&json!({"input_tokens": 900}));
         assert_eq!(
-            compaction.begin(),
-            Some(Step::SaveMemory(Trigger::Requested))
+            compaction.result(&result(false), false),
+            Some(Next::Send(Step::Sweep(Trigger::Threshold)))
         );
+        falls_back(&mut compaction);
+    }
+
+    #[test]
+    fn a_requested_sweep_refused_as_too_long_compacts_without_it_whichever_turn_it_waited_for() {
+        let mut compaction = Compaction::new(None, 80);
+        assert_eq!(compaction.begin(), Some(Step::Sweep(Trigger::Requested)));
         falls_back(&mut compaction);
 
         let mut compaction = Compaction::new(None, 80);
@@ -616,44 +628,13 @@ mod tests {
         );
         assert_eq!(
             compaction.agents_turn_ended(&result(false)),
-            Some(Step::SaveMemory(Trigger::Requested))
+            Some(Step::Sweep(Trigger::Requested))
         );
         falls_back(&mut compaction);
     }
 
     #[test]
-    fn the_fallback_happens_once_a_refresh_refused_as_too_long_ends_it() {
-        let mut compaction = Compaction::new(None, 80);
-        compaction.begin();
-        falls_back(&mut compaction);
-        assert_eq!(compaction.result(&too_long(), false), None);
-        assert_eq!(compaction.context().progress, Progress::Idle);
-    }
-
-    #[test]
-    fn a_compaction_after_a_crashed_fallback_needs_no_refresh() {
-        let mut compaction = Compaction::new(None, 80);
-        compaction.begin();
-        assert!(matches!(
-            compaction.result(&too_long(), false),
-            Some(Next::Send(Step::Compact(Memory::TooFullToSave)))
-        ));
-        compaction.reset();
-        compaction.begin();
-        assert_eq!(
-            compaction.result(&result(false), false),
-            Some(Next::Send(Step::Compact(Memory::Saved)))
-        );
-        compaction.compacted(&boundary("manual"));
-        assert_eq!(
-            compaction.result(&result(false), false),
-            None,
-            "the memory was saved this time"
-        );
-    }
-
-    #[test]
-    fn only_a_save_refused_as_too_long_falls_back() {
+    fn only_a_sweep_refused_as_too_long_falls_back() {
         let mut compaction = Compaction::new(None, 80);
         compaction.begin();
         assert_eq!(
@@ -671,16 +652,16 @@ mod tests {
 
     #[test]
     fn a_failed_compact_is_reported_unless_the_user_stopped_it() {
-        for memory in [Memory::Saved, Memory::TooFullToSave] {
+        for sweep in [Sweep::Swept, Sweep::TooFullToSweep] {
             let mut compaction = Compaction::new(None, 80);
             compaction.begin();
-            let save = match memory {
-                Memory::Saved => result(false),
-                Memory::TooFullToSave => too_long(),
+            let swept = match sweep {
+                Sweep::Swept => result(false),
+                Sweep::TooFullToSweep => too_long(),
             };
             assert_eq!(
-                compaction.result(&save, false),
-                Some(Next::Send(Step::Compact(memory)))
+                compaction.result(&swept, false),
+                Some(Next::Send(Step::Compact(sweep)))
             );
             assert_eq!(
                 compaction.result(&result(true), false),
@@ -689,7 +670,7 @@ mod tests {
             assert_eq!(compaction.context().progress, Progress::Idle);
             assert_eq!(
                 compaction.begin(),
-                Some(Step::SaveMemory(Trigger::Requested)),
+                Some(Step::Sweep(Trigger::Requested)),
                 "Compact Now works again"
             );
         }
