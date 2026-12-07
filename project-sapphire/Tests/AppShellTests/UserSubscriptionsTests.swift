@@ -48,4 +48,22 @@ struct UserSubscriptionsTests {
 		model.cancelForm()
 		#expect(!model.managing, "with no subscriptions, the sheet closes")
 	}
+
+	@Test func aSubscribeInFlightCantBeCancelledAndDisablesSubscribe() async throws {
+		let model = try model()
+		model.managing = true
+		model.startSubscribing()
+		model.form.profile = "/profiles/work"
+		model.form.subject = "Review"
+		model.form.kind = .timer
+		let subscribing = Task { await model.subscribe() }
+		// Once it's busy, the subscribe waits for the core, and resumes only after this test gives up the main actor.
+		for _ in 0..<1000 where !model.busy { await Task.yield() }
+		try #require(model.busy, "the subscribe must be in flight")
+		#expect(!model.canSubscribe, "no second subscribe meanwhile")
+		model.cancelForm()
+		#expect(model.subscribing && model.managing, "Cancel does nothing while it's in flight")
+		await subscribing.value
+		#expect(!model.busy)
+	}
 }

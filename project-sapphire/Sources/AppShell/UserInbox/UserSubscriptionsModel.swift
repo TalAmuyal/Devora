@@ -34,6 +34,8 @@ final class UserSubscriptionsModel {
 	var form = Form()
 	/// Why the core refused the form, shown in it.
 	private(set) var refusal: String?
+	/// While a subscribe is in flight: the first of a run waits for the login shell (seconds, 30 at most). The form
+	/// can't be changed or cancelled meanwhile; a subscription it didn't mean to keep is removed from the list.
 	private(set) var busy = false
 	/// The subscriptions and their health, read at the start and after every change.
 	private(set) var inbox: Inbox?
@@ -88,6 +90,7 @@ final class UserSubscriptionsModel {
 	}
 
 	func cancelForm() {
+		guard !busy else { return }
 		refusal = nil
 		if inbox?.subscriptions.isEmpty ?? true { managing = false } else { subscribing = false }
 	}
