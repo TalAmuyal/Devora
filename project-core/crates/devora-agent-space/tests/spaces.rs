@@ -3837,6 +3837,83 @@ async fn events_reach_an_idle_agent_as_one_batch_once_no_more_come() {
     assert_eq!(detail["events"][1]["subject"], "Task 12");
 }
 
+/// Reads the updates until a turn has started and a row of `kind` is shown, and fails unless the turn started first: a
+/// chat that showed the row with no turn running would look idle to a sender, whose turn the actor then refuses.
+async fn its_turn_runs_before_its_row_is_shown(running: &mut RunningSpace, kind: SystemKind) {
+    let mut started = false;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match running.next_update().await.expect("the space stopped") {
+                SpaceEvent::TurnStarted => started = true,
+                SpaceEvent::Transcript(TranscriptChange::Upsert { item }) => {
+                    if let TranscriptContent::System {
+                        kind: shown, text, ..
+                    } = &item.content
+                    {
+                        if *shown == kind {
+                            assert!(started, "“{text}” was shown before its turn started");
+                            return;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no {kind:?} row within 10 s"));
+}
+
+#[tokio::test]
+async fn a_batchs_turn_runs_before_its_row_is_shown() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    running
+        .handle()
+        .notify(event("PR #7", "CI passed", None))
+        .await
+        .unwrap();
+    its_turn_runs_before_its_row_is_shown(&mut running, SystemKind::Notifications).await;
+    running.pause().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_restart_notices_turn_runs_before_its_row_is_shown() {
+    let fixture = Fixture::new();
+    let context = fixture.context();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    fixture.create(fixture.form("Delta")).unwrap();
+    // The first launch gives the agent a conversation, which a restart owes the notice for.
+    launch_and_settle(&fixture, &context, &log, &fixture.run).await;
+    let mut running = Space::open(&fixture.profile, "Delta")
+        .unwrap()
+        .start(&context, log, &AppRun::new())
+        .await
+        .unwrap();
+    its_turn_runs_before_its_row_is_shown(&mut running, SystemKind::RestartNotice).await;
+    running.pause().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_compaction_steps_turn_runs_before_its_row_is_shown() {
+    let fixture = Fixture::new();
+    let context = fixture.context();
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
+    running
+        .handle()
+        .send_turn("first turn".into())
+        .await
+        .unwrap();
+    turn_end(&mut running, &mut BTreeMap::new()).await;
+    running.handle().compact_now().await.unwrap();
+    its_turn_runs_before_its_row_is_shown(&mut running, SystemKind::Compaction).await;
+    running.pause().await.unwrap();
+}
+
 // An event never interrupts: it waits for the end of a turn the CLI started itself, and of one Devora sent.
 #[tokio::test]
 async fn a_batch_waits_for_a_turn_of_either_kind_to_end() {

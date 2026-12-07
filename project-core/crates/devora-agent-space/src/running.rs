@@ -714,6 +714,11 @@ fn persist(
 
 /// Sends `command`'s turn or intention, its row committed first, and returns the row's sequence. A prompt that `joins`
 /// a turn the agent's CLI started itself waits for the agent's next step, so its row says so from the start.
+///
+/// A turn the actor starts itself (the restart notice, a batch, a compaction step) publishes `SpaceEvent::TurnStarted`
+/// before this publishes its row, so a chat never shows that row with no turn running, a state a sender takes for idle.
+/// That order is safe when the turn fails: a failed send ends it (`Completion::failed_turn`), and an error returned here
+/// ends the actor, whose registry then publishes the chat's failure, which ends its turn too.
 fn begin(
     space: &mut Space,
     transcript: &mut Transcript,
@@ -1520,7 +1525,7 @@ async fn pump(
                             }
                             _ => {}
                         }
-                        let notice = matches!(command.action, Action::RestartNotice { .. });
+                        if matches!(command.action, Action::RestartNotice { .. }) { let _ = events.send(SpaceEvent::TurnStarted); }
                         let sequence = begin(space,transcript,command,joins,session.handle(),completed.clone(),events)?;
                         match prompt {
                             Some(id) if joins => { waiting.insert(id, sequence); }
@@ -1528,7 +1533,6 @@ async fn pump(
                             None => {}
                         }
                         pending += 1;
-                        if notice { let _ = events.send(SpaceEvent::TurnStarted); }
                     }
                     None => {}
                 }
@@ -1586,11 +1590,11 @@ async fn pump(
                     // Nobody waits for the outcome; it is recorded like any turn's.
                     let (reply, _) = oneshot::channel();
                     let command = Command { action: Action::Batch { id: id.clone(), batch }, reply };
+                    let _ = events.send(SpaceEvent::TurnStarted);
                     let sequence = begin(space,transcript,command,false,session.handle(),completed.clone(),events)?;
                     turn_running = Some(ActiveTurn::Ours(id.clone()));
                     batch_turn = Some((id, sequence));
                     pending += 1;
-                    let _ = events.send(SpaceEvent::TurnStarted);
                 }
             }
         }
@@ -1685,6 +1689,7 @@ fn send_step(
     completions: mpsc::UnboundedSender<Completion>,
     events: &mpsc::UnboundedSender<SpaceEvent>,
 ) -> Result<String, String> {
+    let _ = events.send(SpaceEvent::TurnStarted);
     announce(
         space,
         transcript,
@@ -1711,7 +1716,6 @@ fn send_step(
         completions,
         events,
     )?;
-    let _ = events.send(SpaceEvent::TurnStarted);
     Ok(id)
 }
 
