@@ -1555,6 +1555,7 @@ async fn pump(
                 }
                 Report::Submitted { request_id, call, outcome } => {
                     let opened = outcome.as_ref().ok().map(|opened| opened.url.clone());
+                    let was_opened = opened.is_some();
                     let said = submitted(space, &mut sources, outcome, stopping);
                     // A pausing CLI may never read the answer, so the agent hears it again when it runs.
                     if let (Some(url), true) = (opened, stopping) {
@@ -1563,6 +1564,7 @@ async fn pump(
                             space.db.queue_notification(&event)?;
                         }
                     }
+                    let said = if was_opened { crate::submit::asking_for_lessons(said) } else { said };
                     let answer = call.answer(said);
                     let runtime = session.handle();
                     tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
