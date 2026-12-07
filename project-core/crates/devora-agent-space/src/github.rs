@@ -1197,6 +1197,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_users_own_comments_are_left_out_but_not_what_an_agent_posted_as_them() {
+        let mut github = GitHub::new();
+        let mut cursor = Cursor::default();
+        let user_polled = async |github: &mut GitHub, cursor: &mut Cursor| {
+            poll(github, &pull(), None, &Own::User, cursor, 1_000)
+                .await
+                .unwrap()
+        };
+        user_polled(&mut github, &mut cursor).await;
+        // The fake's login, "agent", is the user's own here.
+        github.comment("agent", "I'll look tomorrow.", "2026-12-01T09:00:00Z");
+        github.comment(
+            "agent",
+            &format!("Fixed in 1a2b3c4. {}", marker("Vitus")),
+            "2026-12-01T09:01:00Z",
+        );
+        github.review("agent", "APPROVED", "", "2026-12-01T09:02:00Z");
+        github.comment("reviewer", "Thanks!", "2026-12-01T09:03:00Z");
+        let found = user_polled(&mut github, &mut cursor).await;
+        assert_eq!(
+            lines(&found),
+            [
+                "comment by agent: Fixed in 1a2b3c4.",
+                "comment by reviewer: Thanks!"
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn new_comments_reviews_and_review_comments_are_reported_but_not_the_agents_marked_own_drafts_or_edits(
     ) {
         let mut github = GitHub::new();

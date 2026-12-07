@@ -28,3 +28,4 @@ pub mod format;
 pub mod inbox;
 
 pub mod repo_updater;
+pub mod user_subscriptions;

@@ -50,13 +50,20 @@ pub(super) async fn resolve(
     Ok(context(global_config, resources.as_deref(), inherited))
 }
 
-/// The pure part of [`resolve`], given what the login shell reported.
-fn context(
-    global_config: PathBuf,
-    resources: Option<&Path>,
-    inherited: BTreeMap<String, String>,
-) -> LaunchContext {
-    let mut environment: BTreeMap<String, String> = inherited
+/// The user's login-shell environment, for their own subscriptions (`crate::user_subscriptions`): what an agent's launch
+/// starts from, without the agents' shims and bundle paths. A test run uses the app's own.
+pub(super) async fn user_environment() -> Result<BTreeMap<String, String>, String> {
+    let inherited = if super::test_run() {
+        std::env::vars().collect()
+    } else {
+        capture_login_shell().await?
+    };
+    Ok(filtered(inherited))
+}
+
+/// `inherited` without what a terminal's or Devora's own session set for itself.
+fn filtered(inherited: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    inherited
         .into_iter()
         .filter(|(key, _)| {
             !REMOVED.contains(&key.as_str())
@@ -64,7 +71,16 @@ fn context(
                     .iter()
                     .any(|prefix| key.starts_with(prefix))
         })
-        .collect();
+        .collect()
+}
+
+/// The pure part of [`resolve`], given what the login shell reported.
+fn context(
+    global_config: PathBuf,
+    resources: Option<&Path>,
+    inherited: BTreeMap<String, String>,
+) -> LaunchContext {
+    let mut environment = filtered(inherited);
     let mut plugins = vec![];
     if let Some(resources) = resources {
         let mut path = vec![];

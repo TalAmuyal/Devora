@@ -1037,6 +1037,10 @@ impl DevoraCore {
     }
     /// Stops every agent, interrupting live turns; fails with what went wrong, once every agent has stopped.
     pub async fn shutdown_agents(&self) -> Result<(), CoreError> {
+        // The user's subscriptions stop too, so that no command of theirs outlives the app.
+        if let Some(subscriptions) = &self.user_subscriptions {
+            subscriptions.stop().await;
+        }
         let problems = self.agents.shutdown().await;
         if problems.is_empty() {
             Ok(())

@@ -26,7 +26,7 @@ use tokio::sync::watch;
 pub const WARN_AFTER: u64 = 10 * 60 * 1000;
 
 /// `WARN_AFTER` for a launch in `environment`: a test run may shorten it (`DEVORA_TEST_WARN_AFTER_MS`).
-pub(crate) fn warn_after(environment: &std::collections::BTreeMap<String, String>) -> u64 {
+pub fn warn_after(environment: &std::collections::BTreeMap<String, String>) -> u64 {
     let variable = |name: &str| environment.get(name).map(String::as_str);
     match variable("DEVORA_TEST_WARN_AFTER_MS").and_then(|ms| ms.parse().ok()) {
         Some(ms) if variable("DEVORA_TEST_MODE") == Some("1") => ms,
@@ -126,7 +126,7 @@ pub(crate) fn attended_now() -> u64 {
 }
 
 /// Wakes whenever the host says the system's state changed.
-pub(crate) fn system_changes() -> watch::Receiver<SystemState> {
+pub fn system_changes() -> watch::Receiver<SystemState> {
     system().changes.subscribe()
 }
 
@@ -310,7 +310,7 @@ pub(crate) fn seen(
 }
 
 /// How much more of the attended clock the first of `inbox`'s Failing subscriptions needs to become a Warning.
-pub(crate) fn next_warning(
+pub fn next_warning(
     inbox: &Inbox,
     marks: &HashMap<i64, u64>,
     attended: u64,
@@ -323,6 +323,32 @@ pub(crate) fn next_warning(
         .filter_map(|subscription| marks.get(&subscription.id))
         .map(|mark| (mark + warn_after).saturating_sub(attended))
         .min()
+}
+
+/// The inbox of subscriptions held outside a space (the user's own, `devora-core`'s `UserSubscriptions`), which have no
+/// queue, given the marks of those running.
+pub fn of(subscriptions: &[Subscription], marks: &HashMap<i64, u64>, warn_after: u64) -> Inbox {
+    let (system, attended) = (system_state(), attended_now());
+    Inbox {
+        subscriptions: subscriptions
+            .iter()
+            .map(|subscription| {
+                seen(
+                    subscription,
+                    marks.get(&subscription.id).copied(),
+                    system,
+                    attended,
+                    warn_after,
+                )
+            })
+            .collect(),
+        queued: vec![],
+    }
+}
+
+/// The attended clock now, which `next_warning` counts in.
+pub fn attended() -> u64 {
+    attended_now()
 }
 
 /// Reads the inbox from the space's database, given the marks of the subscriptions running (none for an agent that
