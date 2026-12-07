@@ -1,7 +1,7 @@
 name: Unpack Sapphire's build
 description: >-
   Downloads what sapphire-build packed (the app, the UI tests' runner and .xctestrun, the test tools and the release
-  Debi) and unpacks it where the tasks expect it, so the test jobs run them without building (`mise run --no-deps`).
+  Debi) and unpacks it where the tasks expect it, so the test jobs run them without building (`mise run --skip-deps`).
 runs:
   using: composite
   steps:

@@ -301,7 +301,7 @@ jobs:
         timeout-minutes: 30
         run: |
           xctestrun=(project-sapphire/build/DerivedData/Build/Products/*.xctestrun)
-          SAPPHIRE_UI_XCTESTRUN="$PWD/${xctestrun[0]}" mise run --no-deps -C project-sapphire test-ui
+          SAPPHIRE_UI_XCTESTRUN="$PWD/${xctestrun[0]}" mise run --skip-deps -C project-sapphire test-ui
 
       - name: Record test outcomes
         if: always()
@@ -361,12 +361,12 @@ jobs:
 
       - name: Acceptance
         timeout-minutes: 25
-        run: mise run --no-deps -C project-sapphire test-acceptance
+        run: mise run --skip-deps -C project-sapphire test-acceptance
 
       # Packaging and its smoke test, from the built app and test tools; this job has the time for it while sapphire-ui runs.
       - name: Bundle
         timeout-minutes: 10
-        run: mise run --no-deps -C project-sapphire test-bundle
+        run: mise run --skip-deps -C project-sapphire test-bundle
 
       - name: Record test outcomes
         if: always()
