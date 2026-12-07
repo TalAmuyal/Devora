@@ -2325,7 +2325,7 @@ async fn turn_with_devoras_tool(
     (asked, calls, messages)
 }
 
-// What Devora's own tools rest on (ADR-009's amendment): the CLI takes a tool server that lives in its host and names
+// What Devora's own tools rest on (ADR-009): the CLI takes a tool server that lives in its host and names
 // its tools `mcp__devora__<tool>`; it gives the agent the server's instructions, and a tool marked to load with its
 // description, where it would otherwise show only the tool's name; and a call Judgess allows (a timer, which runs no
 // command) goes to Devora's server in auto mode, the mode agents launch in, with nothing asked.

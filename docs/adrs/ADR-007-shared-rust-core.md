@@ -4,10 +4,6 @@
 
 Accepted
 
-## Date
-
-2026-10-28
-
 ## Context
 
 Devora's non-UI logic is split across three places:

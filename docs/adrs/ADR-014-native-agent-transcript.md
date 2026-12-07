@@ -4,10 +4,6 @@
 
 Accepted.
 
-## Date
-
-2026-11-09
-
 ## Context
 
 ADR-012 rendered an Agent Space's chat transcript through the shared web renderer (a `WKWebView` that previews and the User Guide also use), with a native renderer as the fallback if that proved better.

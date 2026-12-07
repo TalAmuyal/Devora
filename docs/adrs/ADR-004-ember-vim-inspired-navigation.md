@@ -4,10 +4,6 @@
 
 Accepted
 
-## Date
-
-2026-07-19
-
 ## Context
 
 Devora is a keyboard-friendly IDE that sprinkled a bit of Vim key-bindings, as they are very useful.

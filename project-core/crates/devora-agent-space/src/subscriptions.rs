@@ -1,6 +1,6 @@
 //! The agent's subscriptions: what it asked Devora to watch for it, each a source of notifications
-//! (`crate::notifications`). The agent manages them itself, through the tools Devora serves it (`tools`, ADR-009's
-//! amendment): `subscribe`, `list` and `unsubscribe`. Judgess judges a subscription's command when it is subscribed to,
+//! (`crate::notifications`). The agent manages them itself, through the tools Devora serves it (`tools`, ADR-009):
+//! `subscribe`, `list` and `unsubscribe`. Judgess judges a subscription's command when it is subscribed to,
 //! as it would a Bash call of it; the command's runs after that are judged by nobody.
 //!
 //! A subscription is durable (the space's `subscriptions` table) and runs only while its agent does (`crate::sources`).

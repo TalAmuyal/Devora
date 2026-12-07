@@ -4,10 +4,6 @@
 
 Accepted
 
-## Date
-
-2026-10-28, amended on 2026-12-01
-
 ## Context
 
 Ember runs Claude Code as an interactive TUI (`ccc`) in a terminal pane.
@@ -33,14 +29,14 @@ It recorded protocol fixtures that seed the contract tests.
 	- Claude is spawned with the user's login-shell environment, less the variables of other sessions: another Claude session's (such as `CLAUDECODE` and `CLAUDE_CODE_SESSION_ID`), Neovim's and a parent terminal's Devora variables.
 		Otherwise a launcher running inside a Claude Code session leaks that session's identity, and the child reuses its session id.
 		The rest stays, because the agent's tools run in the same environment and need what they need in a terminal, such as `SSH_AUTH_SOCK` for `git push` and the user's tokens.
-		(Amended: the first decision kept only auth and proxy variables, which left an agent's tools without the user's environment.)
+		Keeping only auth and proxy variables would leave an agent's tools without the user's environment.
 - **Judgess is linked in-process as a `PreToolUse` hook callback**
 	- Sapphire registers it in `initialize`; the plugin is left out of Sapphire's sessions, so nothing is judged twice.
 	- Approve maps to `allow`, Deny to `deny` with the redirect message, and Defer to `ask` (which forces a prompt even in auto mode). An abstention returns nothing, so the CLI's own flow decides.
 	- It runs before both the native prompt and auto mode's classifier, with no race.
 	- The user's own settings `deny`/`ask` rules still win over an `allow`.
 	- A decision costs 40–96 µs, and an approval skips auto mode's ~0.5 s classification.
-- **Devora serves tools to its agents in-process** (amended on 2026-12-01)
+- **Devora serves tools to its agents in-process**
 	- Each agent session declares one tool server that lives in the core ("devora"): named at launch (`--mcp-config`, type `sdk`) and in `initialize` (`sdkMcpServers`), and answered over `mcp_message`, the control request listed above. The session worker answers the handshake and the tool list; a call goes to the agent's space, which owns what the tools act on.
 	- The tools are Devora's own and few: they exist for what only Devora can do for an agent (the first are the agent's notification subscriptions), never to replace a tool Claude Code has.
 	- Judgess judges a call, through the same hook: a subscription's command as it would judge a Bash call of that command, and the calls that run nothing (a timer, listing, unsubscribing) it approves. What it leaves alone goes to the CLI's permission flow, in auto mode its classifier; a question to the user about one of these tools offers no "always allow", since the rule the CLI suggests is the whole tool. What is judged is the call: the command then runs with nobody judging each run, for as long as the agent runs.
@@ -62,7 +58,7 @@ It recorded protocol fixtures that seed the contract tests.
 
 - **Agent SDK sidecar (TypeScript or Python).** Rejected: it bundles a runtime for a typed wrapper over the same CLI protocol.
 - **The Messages API directly.** Rejected: it would reimplement tools, hooks, plugins, compaction, caching and auto mode.
-- **A `debi` command for Devora's own tools** (considered with the amendment of 2026-12-01), which the agent would run from its shell, reaching the core over the app's local port. Rejected: the agent's shell would have to hold a way into the app, and the call would look like a shell command, not like what it does.
+- **A `debi` command for Devora's own tools**, which the agent would run from its shell, reaching the core over the app's local port. Rejected: the agent's shell would have to hold a way into the app, and the call would look like a shell command, not like what it does.
 - **Judgess as the plugin's `PermissionRequest` hook, or as an in-process `PermissionRequest` callback.** Rejected: that hook fires only when a prompt is raised, so it races the prompt in manual mode and never fires in auto mode. TalAmuyal/Devora#213 tracks moving the plugin itself to `PreToolUse`.
 - **Judgess answering `can_use_tool`.** Rejected: `can_use_tool` is never sent in auto mode.
 - **A scrubbed environment (auth and proxy only), or one with extra variables listed per profile.** Rejected: the agent's tools would fail where they work in the user's terminal, starting with `git push` over SSH, and a list would grow one failure at a time.

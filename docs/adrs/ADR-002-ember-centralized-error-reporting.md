@@ -4,10 +4,6 @@
 
 Accepted
 
-## Date
-
-2026-06-11
-
 ## Context
 
 Tauri `invoke()` errors in the Devora-Ember frontend were silently swallowed: of 21 call sites, only 4 surfaced errors to the user, each with its own hand-rolled handling (`console.error`, ad-hoc banners private to the Workspace Hub, or nothing).

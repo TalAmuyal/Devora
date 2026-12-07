@@ -4,10 +4,6 @@
 
 Accepted.
 
-## Date
-
-2026-11-20
-
 ## Context
 
 A pull request's CI decides which macOS jobs to run with two hand-kept deny-lists, `scripts/ci/sapphire-affected.sh` and `scripts/ci/ember-affected.sh`: each lists the paths that can't affect its app, and anything else runs the app's whole job.

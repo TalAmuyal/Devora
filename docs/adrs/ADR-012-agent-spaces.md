@@ -5,10 +5,6 @@
 Accepted.
 It builds on the agent runtime (ADR-009) and the state model (ADR-008).
 
-## Date
-
-2026-11-05
-
 ## Context
 
 Today a profile has `repos/` and `workspaces/`, and a workspace is a space for one task: the user runs Claude Code in it through `ccc`.

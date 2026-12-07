@@ -4,15 +4,11 @@
 
 Accepted
 
-## Date
-
-2026-07-09, revised 2026-07-29
-
 ## Scope
 
 Devora Ember.
 Sapphire borrows only its key-routing model: one router, app-wide shortcuts before any surface, stacks for what has no native form.
-Which of Sapphire's surfaces are native controls and which are layers is ADR-010's decision (amended on 2026-11-18), not this one's.
+Which of Sapphire's surfaces are native controls and which are layers is ADR-010's decision, not this one's.
 
 ## Context
 
