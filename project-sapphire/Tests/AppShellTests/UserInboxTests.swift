@@ -99,4 +99,17 @@ struct UserInboxRowLabelTests {
 		row.senderKind = .user
 		#expect(UserInboxRow.label(row) == "You, What next?")
 	}
+
+	@Test func aPreviewDropsTheMarkdownOfAnAgentOrTheUserButNotOfASubscription() {
+		var conversation = UserInboxConversation(
+			thread: 1, profile: "/p", subject: "Build 7", latest: 1, senderKind: .agent, sender: "Echo", kind: .fyi,
+			preview: "", latestAtMs: 0, messages: 1, unread: false, archived: false)
+		conversation.preview = "**Build 7** failed:\nsee [the run](https://example.invalid/7)"
+		#expect(UserInboxRow.preview(conversation) == "Build 7 failed: see the run")
+		conversation.senderKind = .user
+		#expect(UserInboxRow.preview(conversation) == "Build 7 failed: see the run")
+		conversation.senderKind = .subscription
+		conversation.preview = "* 3 _failed_\n# done"
+		#expect(UserInboxRow.preview(conversation) == "* 3 _failed_ # done", "a program's output, as it came, on one line")
+	}
 }

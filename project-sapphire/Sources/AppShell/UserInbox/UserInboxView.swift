@@ -2,6 +2,7 @@ import CoreBindings
 import Foundation
 import Store
 import SwiftUI
+import TranscriptKit
 
 /// The inbox's symbol, on the toolbar button, the tab and the empty pane.
 enum UserInboxIcon {
@@ -253,7 +254,7 @@ struct UserInboxRow: View {
 					if row.kind == .question { UserInboxQuestionTag() }
 					Text(row.subject).fontWeight(row.unread ? .bold : .regular).lineLimit(1)
 				}
-				Text(row.preview.replacingOccurrences(of: "\n", with: " ")).font(.callout)
+				Text(Self.preview(row)).font(.callout)
 					.foregroundStyle(.secondary).lineLimit(2)
 			}
 		}
@@ -261,6 +262,12 @@ struct UserInboxRow: View {
 		.accessibilityElement(children: .ignore)
 		.accessibilityLabel(Self.label(row))
 		.accessibilityIdentifier("user-inbox-row-\(row.thread)")
+	}
+
+	/// The latest message as one line: an agent's or the user's without its Markdown, a subscription's as it came.
+	static func preview(_ row: UserInboxConversation) -> String {
+		let text = row.senderKind == .subscription ? row.preview : MarkdownText.plain(row.preview)
+		return text.replacingOccurrences(of: "\n", with: " ")
 	}
 
 	/// What VoiceOver reads for a row: who, whether it's a question, the subject, and whether it's unread.
@@ -389,7 +396,16 @@ private struct UserInboxMessageView: View {
 				Spacer()
 				Text(UserInboxTime.full(message.createdAtMs)).font(.callout).foregroundStyle(.secondary)
 			}
-			Text(message.body).textSelection(.enabled)
+			Group {
+				// A subscription's lines are a program's output, drawn as they came with their web links; what an agent or the user
+				// writes is Markdown.
+				if message.senderKind == .subscription {
+					LinkedText(message.body)
+				} else {
+					MarkdownText(message.body)
+				}
+			}
+			.textSelection(.enabled)
 		}
 		.padding(12)
 		.frame(maxWidth: .infinity, alignment: .leading)

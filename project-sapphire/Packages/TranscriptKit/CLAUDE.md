@@ -8,6 +8,7 @@ How it fits together:
 - Which rows show is `TranscriptVisibility`: system messages (tools, thinking, the session's notes) only while the chat's `showsSystem` says so, the Messages only switch's inverse; errors and cards always.
 - `RowHeights` holds the heights, exact once measured and estimated until then, so the table never waits for a measurement.
 - Markdown is parsed once per content by `MarkdownDocument` (`swift-markdown`) and drawn by `MarkdownView`; Mermaid blocks are drawn into images by `MermaidRenderer`, in `WebRendering`'s `WebPalette` colors.
+- Outside the transcript (the user inbox), `MarkdownText` draws Markdown the same way, Mermaid blocks as their source, and `LinkedText` draws text as written with its web URLs as links; both open links under the transcript's rule.
 
 Rules every change here keeps:
 - Rows are keyed by sequence or request id (`TranscriptEntry.Key`), so a card is diffed, measured and pinned as any row; a saved position is an item's.
