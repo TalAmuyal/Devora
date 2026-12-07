@@ -729,6 +729,10 @@ impl Space {
     /// can't resume the conversation through the new command can go back to. Changing the command again before any
     /// launch through a new one got ready leaves it the last that actually ran. None for an agent never launched, or
     /// launched only before commands were recorded.
+    ///
+    /// The pinned-CLI suite asserts what a changed command does to the conversation: a command that only runs Claude
+    /// Code resumes it, and one under which Claude Code keeps its sessions elsewhere exits before it's ready, saying
+    /// "No conversation found with session ID: …" (`clear_conversation` is the way out that keeps the new command).
     pub fn changed_command(&self) -> Result<Option<String>, String> {
         Ok(self
             .db

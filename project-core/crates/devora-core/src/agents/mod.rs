@@ -638,6 +638,9 @@ impl Agents {
 
     /// Reserve a pause without interrupting the active turn. Permission answers
     /// and Stop remain available, while further sends are rejected immediately.
+    /// Returns once the actor command is queued; the actor orders the pause
+    /// against compaction, and its completion is awaited here, apart from the
+    /// caller. A repeated request reuses the pending one.
     pub fn pause_after_turn(&self, tab: u64, generation: u64) -> Result<(), String> {
         let mut inner = lock(&self.inner);
         let (key, owner) = inner.owner_for_mut(tab, Some(generation), Guard::Running)?;

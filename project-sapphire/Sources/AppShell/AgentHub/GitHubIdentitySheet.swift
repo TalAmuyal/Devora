@@ -294,6 +294,10 @@ final class GitHubIdentitySheetModel: Identifiable {
 	}
 }
 
+/// The sheet's view, in numbered steps: who the agent acts as (you, a token, or a GitHub App, each with its guide), the
+/// App's ID, where the secret is (a file, or a keychain item), and Check. A native sheet is a window of its own, so
+/// Return saves and Escape cancels there, past the layer router. The bridge's `POST /test/github-identity` drives the
+/// open one, and the state's `githubIdentitySheet` reports it.
 struct GitHubIdentitySheet: View {
 	@Bindable var model: GitHubIdentitySheetModel
 

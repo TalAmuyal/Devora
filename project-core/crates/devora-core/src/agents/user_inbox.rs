@@ -83,7 +83,8 @@ impl UserMessages for AgentMessages {
 
 impl Agents {
     /// The user's reply in an agent's conversation: stored in it, then its agent is told by a notification, whether it
-    /// runs, is paused or its tab is closed. Returns the reply's id. An agent that no longer exists gets no reply.
+    /// runs, is paused or its tab is closed. Returns the reply's id. An agent that no longer exists gets no reply, and
+    /// nothing is stored.
     pub async fn reply(&self, inbox: &UserInbox, thread: i64, body: String) -> Result<i64, String> {
         let messages = inbox.thread(thread).map_err(|error| error.to_string())?;
         let first = &messages[0];
