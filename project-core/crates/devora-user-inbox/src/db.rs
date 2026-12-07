@@ -119,6 +119,14 @@ fn check_length(what: &str, text: &str, limit: usize) -> Result<(), Error> {
 }
 
 pub(crate) fn post(conn: &mut Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Error> {
+    let tx = conn.transaction()?;
+    let id = insert(&tx, message, now_ms)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Checks and inserts a message in `tx`, the caller's transaction.
+fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Error> {
     if !message.profile.starts_with('/') {
         return Err(Error::Invalid(format!(
             "the profile must be a profile's path, not {:?}",
@@ -151,7 +159,6 @@ pub(crate) fn post(conn: &mut Connection, message: &NewMessage, now_ms: i64) -> 
         }
     }
 
-    let tx = conn.transaction()?;
     let subject = match message.thread {
         Some(thread) => {
             let (profile, subject): (String, String) = tx
@@ -210,7 +217,6 @@ pub(crate) fn post(conn: &mut Connection, message: &NewMessage, now_ms: i64) -> 
         )?,
         None => tx.execute("UPDATE messages SET thread = id WHERE id = ?1", [id])?,
     };
-    tx.commit()?;
     Ok(id)
 }
 
@@ -444,7 +450,8 @@ pub(crate) fn post_from_subscription(
     body: &str,
     now_ms: i64,
 ) -> Result<Option<i64>, Error> {
-    let found = conn
+    let tx = conn.transaction()?;
+    let found = tx
         .query_row(
             "SELECT profile, subject, thread FROM subscriptions WHERE id = ?1",
             [id],
@@ -461,7 +468,7 @@ pub(crate) fn post_from_subscription(
         return Ok(None);
     };
     let thread = match thread {
-        Some(thread) => conn
+        Some(thread) => tx
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM messages WHERE thread = ?1)",
                 [thread],
@@ -479,12 +486,13 @@ pub(crate) fn post_from_subscription(
         subject,
         body: body.chars().take(BODY_LIMIT).collect(),
     };
-    let posted = post(conn, &message, now_ms)?;
+    let posted = insert(&tx, &message, now_ms)?;
     if thread.is_none() {
-        conn.execute(
+        tx.execute(
             "UPDATE subscriptions SET thread = ?2 WHERE id = ?1",
             params![id, posted],
         )?;
     }
+    tx.commit()?;
     Ok(Some(posted))
 }

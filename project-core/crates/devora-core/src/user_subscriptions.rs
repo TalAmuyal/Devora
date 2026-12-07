@@ -7,6 +7,12 @@
 //! - **Where they run:** a command with `/bin/sh -c` in the user's home directory, with their login shell's
 //!   environment; it must start with the absolute path of its program. A pull request is polled as the user's own `gh`
 //!   login, which tells apart the user's own comments and reviews: those with no agent's marker.
+//! - **Their environment** is the login shell's, asked once when it is first needed: at the start when subscriptions
+//!   are stored, else at the first subscribe, so a user who never subscribes runs no shell for them. It is kept for
+//!   the rest of the run (an agent's is asked at each launch), so a change to the shell's startup files reaches them at
+//!   the next launch of Devora.
+//! - **A row this build can't read** (stored by a newer one) doesn't run: it is listed as stopped, saying so, so the
+//!   user can remove it, and still counts toward the limit.
 //! - **What they post:** each event is one message, an FYI from "Subscription #N" under the subscription's subject,
 //!   in the subscription's conversation, which its first message starts; one the user deleted is started again.
 //! - **Their end:** a pull request merged or closed, a one-off command that succeeded, or a timer that fired posts its
@@ -17,16 +23,20 @@
 //! One actor owns the runner and the subscriptions' rows, on a runtime of its own; every change is published as the
 //! subscriptions' summary (`UserSubscriptionsEvent`), so a view re-reads them rather than polling.
 
-use devora_agent_space::inbox::{self as health, Inbox};
+use devora_agent_space::inbox::{
+    self as health, Inbox, InboxSubscription, SubscriptionHealth, SubscriptionKind,
+};
 use devora_agent_space::watch::{
-    PullRequest, Report, Runner, Source, State, Subscription, WallClock, FARTHEST, LIMIT,
+    Clock, PullRequest, Report, Runner, Source, State, Subscription, WallClock, FARTHEST, LIMIT,
     SHORTEST_WAIT, USUAL_WAIT,
 };
 use devora_app::log::{Level, Log};
 use devora_state::{feed, Feed, InboxSummary, Subscription as Events};
 use devora_user_inbox::{NewSubscription, StoredSubscription, UserInbox};
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
 
@@ -57,7 +67,7 @@ pub struct UserSubscriptions {
     asks: mpsc::UnboundedSender<Ask>,
     feeds: Arc<Mutex<Vec<Feed<UserSubscriptionsEvent>>>>,
     summary: Arc<Mutex<InboxSummary>>,
-    /// Dropped with the runner's owner, which ends its start too while the login shell is still being asked.
+    /// Dropped with the subscriptions, which ends a wait for the login shell too (killing the shell).
     stop: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -83,7 +93,7 @@ enum Ask {
 
 impl UserSubscriptions {
     /// Starts the user's subscriptions, on a thread of their own, from what `inbox` stores. `environment` is what their
-    /// commands run with (the user's login shell's; resolved apart, so the start doesn't wait for the shell).
+    /// commands run with (the user's login shell's), awaited only once it is needed.
     pub fn start(
         inbox: Arc<UserInbox>,
         environment: impl std::future::Future<Output = BTreeMap<String, String>> + Send + 'static,
@@ -109,15 +119,19 @@ impl UserSubscriptions {
                         )
                     }
                 };
-                runtime.block_on(async move {
-                    // A drop during the start (the login shell is slow) ends it then, killing the shell, rather than waiting.
-                    let environment = tokio::select! {
-                        environment = environment => environment,
-                        _ = stopped => return,
-                    };
-                    let actor = Actor::new(inbox, environment, actor_feeds, actor_summary, log);
-                    actor.run(received).await;
-                });
+                let actor = Actor {
+                    inbox,
+                    runner: None,
+                    reports: None,
+                    environment: Some(Box::pin(environment)),
+                    stopped,
+                    unreadable: vec![],
+                    feeds: actor_feeds,
+                    summary: actor_summary,
+                    warn_after: health::warn_after(&std::env::vars().collect()),
+                    log,
+                };
+                runtime.block_on(actor.run(received));
             })
             .map_err(|error| error.to_string())?;
         Ok(Self {
@@ -194,10 +208,18 @@ impl Drop for UserSubscriptions {
     }
 }
 
+/// The user's login shell's environment, once asked.
+type Environment = Pin<Box<dyn Future<Output = BTreeMap<String, String>> + Send>>;
+
 struct Actor {
     inbox: Arc<UserInbox>,
-    runner: Runner,
+    /// None until the environment is first needed (the module comment); `reports` comes with it.
+    runner: Option<Runner>,
     reports: Option<mpsc::UnboundedReceiver<Report>>,
+    environment: Option<Environment>,
+    stopped: oneshot::Receiver<()>,
+    /// The rows this build can't read, as listed, read at the start.
+    unreadable: Vec<InboxSubscription>,
     feeds: Arc<Mutex<Vec<Feed<UserSubscriptionsEvent>>>>,
     summary: Arc<Mutex<InboxSummary>>,
     warn_after: u64,
@@ -205,36 +227,51 @@ struct Actor {
 }
 
 impl Actor {
-    fn new(
-        inbox: Arc<UserInbox>,
-        environment: BTreeMap<String, String>,
-        feeds: Arc<Mutex<Vec<Feed<UserSubscriptionsEvent>>>>,
-        summary: Arc<Mutex<InboxSummary>>,
-        log: Arc<Log>,
-    ) -> Self {
-        let home = environment
-            .get("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/"));
-        let warn_after = health::warn_after(&environment);
-        let (runner, reports) = Runner::for_user(home, environment, Arc::new(WallClock));
-        Self {
-            inbox,
-            runner,
-            reports: Some(reports),
-            feeds,
-            summary,
-            warn_after,
-            log,
+    /// The runner, made with the environment the first time; None when the subscriptions were dropped while the login
+    /// shell was being asked.
+    async fn runner(&mut self) -> Option<&mut Runner> {
+        if self.runner.is_none() {
+            let environment = self.environment.take()?;
+            let environment = tokio::select! {
+                environment = environment => environment,
+                _ = &mut self.stopped => return None,
+            };
+            let home = match environment.get("HOME") {
+                Some(home) => PathBuf::from(home),
+                None => {
+                    self.log.write(
+                        Level::Warn,
+                        "the user's subscriptions run their commands in /: their environment has no HOME",
+                    );
+                    PathBuf::from("/")
+                }
+            };
+            let (runner, reports) = Runner::for_user(home, environment, Arc::new(WallClock));
+            self.runner = Some(runner);
+            self.reports = Some(reports);
         }
+        self.runner.as_mut()
     }
 
     async fn run(mut self, mut asks: mpsc::UnboundedReceiver<Ask>) {
-        let mut reports = self.reports.take().expect("the reports, once");
         match self.stored() {
-            Ok(subscriptions) => subscriptions
-                .into_iter()
-                .for_each(|subscription| self.runner.start(subscription)),
+            Ok((subscriptions, unreadable)) => {
+                for row in &unreadable {
+                    self.failed(&format!(
+                        "#{} can't be read by this version of Devora",
+                        row.id
+                    ));
+                }
+                self.unreadable = unreadable;
+                if !subscriptions.is_empty() {
+                    let Some(runner) = self.runner().await else {
+                        return;
+                    };
+                    subscriptions
+                        .into_iter()
+                        .for_each(|subscription| runner.start(subscription));
+                }
+            }
             Err(error) => self.log.write(
                 Level::Error,
                 &format!("the user's subscriptions couldn't be read: {error}"),
@@ -249,17 +286,29 @@ impl Actor {
                     None => std::future::pending().await,
                 }
             };
+            let report = async {
+                match self.reports.as_mut() {
+                    Some(reports) => reports.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 ask = asks.recv() => match ask {
                     Some(Ask::Stop { reply }) => {
-                        self.runner.stop_all();
+                        if let Some(runner) = self.runner.as_mut() {
+                            runner.stop_all();
+                        }
                         let _ = reply.send(());
                         return;
                     }
-                    Some(ask) => self.answer(ask).await,
+                    Some(ask) => {
+                        if !self.answer(ask).await {
+                            return;
+                        }
+                    }
                     None => return,
                 },
-                Some(report) = reports.recv() => self.reported(report),
+                Some(report) = report => self.reported(report),
                 _ = system.changed() => {}
                 _ = warning => {}
             }
@@ -267,7 +316,8 @@ impl Actor {
         }
     }
 
-    async fn answer(&mut self, ask: Ask) {
+    /// Answers `ask`; false when the subscriptions were dropped meanwhile, which ends the actor.
+    async fn answer(&mut self, ask: Ask) -> bool {
         match ask {
             Ask::Subscribe {
                 profile,
@@ -275,11 +325,18 @@ impl Actor {
                 source,
                 reply,
             } => {
-                let _ = reply.send(self.subscribe(profile, subject, source));
+                let subscribed = match self.subscribe(profile, subject, source).await {
+                    Some(subscribed) => subscribed,
+                    None => return false,
+                };
+                let _ = reply.send(subscribed);
             }
             Ask::Remove { id, reply } => {
                 // The task first, so that nothing it found is posted after the row went.
-                self.runner.stop_and_wait(id).await;
+                if let Some(runner) = self.runner.as_mut() {
+                    runner.stop_and_wait(id).await;
+                }
+                self.unreadable.retain(|row| row.id != id);
                 let removed = self
                     .inbox
                     .remove_subscription(id)
@@ -296,16 +353,32 @@ impl Actor {
             }
             Ask::Stop { .. } => unreachable!("the loop stops"),
         }
+        true
     }
 
-    fn subscribe(
+    /// Subscribes, or says what to change; None when the subscriptions were dropped while the login shell was asked.
+    async fn subscribe(
         &mut self,
         profile: String,
         subject: String,
         source: UserSource,
-    ) -> Result<i64, String> {
+    ) -> Option<Result<i64, String>> {
         let subject = subject.trim().to_owned();
-        let (source, once) = checked(source, self.runner.now())?;
+        let (source, once) = match checked(source, WallClock.now()) {
+            Ok(checked) => checked,
+            Err(refusal) => return Some(Err(refusal)),
+        };
+        self.runner().await?;
+        Some(self.subscribed(profile, subject, source, once))
+    }
+
+    fn subscribed(
+        &mut self,
+        profile: String,
+        subject: String,
+        source: Source,
+        once: bool,
+    ) -> Result<i64, String> {
         let new = NewSubscription {
             profile,
             subject: subject.clone(),
@@ -317,7 +390,8 @@ impl Actor {
             .inbox
             .add_subscription(&new, LIMIT)
             .map_err(|error| error.to_string())?;
-        self.runner.start(Subscription {
+        let runner = self.runner.as_mut().expect("made before subscribing");
+        runner.start(Subscription {
             id,
             subject,
             source,
@@ -342,7 +416,9 @@ impl Actor {
                 Err(error) => return self.failed(&error.to_string()),
             },
             Report::Ended(id) => {
-                self.runner.stop(id);
+                if let Some(runner) = self.runner.as_mut() {
+                    runner.stop(id);
+                }
                 self.inbox.remove_subscription(id).map(|_| ())
             }
         };
@@ -358,30 +434,29 @@ impl Actor {
         );
     }
 
-    /// The stored subscriptions, as the runner takes them; a row this build can't read is logged and skipped.
-    fn stored(&self) -> Result<Vec<Subscription>, String> {
+    /// The stored subscriptions, as the runner takes them, and the rows this build can't read, as listed.
+    fn stored(&self) -> Result<(Vec<Subscription>, Vec<InboxSubscription>), String> {
         let rows = self
             .inbox
             .subscriptions()
             .map_err(|error| error.to_string())?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| match subscription(&row) {
-                Ok(subscription) => Some(subscription),
-                Err(error) => {
-                    self.failed(&format!("#{} can't be read: {error}", row.id));
-                    None
-                }
-            })
-            .collect())
+        let (mut readable, mut unreadable) = (vec![], vec![]);
+        for row in rows {
+            match subscription(&row) {
+                Ok(subscription) => readable.push(subscription),
+                Err(_) => unreadable.push(unreadable_row(&row)),
+            }
+        }
+        Ok((readable, unreadable))
     }
 
     fn read(&self) -> Result<Inbox, String> {
-        Ok(health::of(
-            &self.stored()?,
-            &self.runner.marks(),
-            self.warn_after,
-        ))
+        let (readable, _) = self.stored()?;
+        let marks = self.runner.as_ref().map(Runner::marks).unwrap_or_default();
+        let mut inbox = health::of(&readable, &marks, self.warn_after);
+        inbox.subscriptions.extend(self.unreadable.iter().cloned());
+        inbox.subscriptions.sort_by_key(|row| row.id);
+        Ok(inbox)
     }
 
     /// Tells the subscribers of a changed summary, and returns when the first failing subscription becomes a Warning.
@@ -412,7 +487,7 @@ impl Actor {
                 .unwrap_or_else(|e| e.into_inner())
                 .retain(|feed| feed.push(&event));
         }
-        let marks: HashMap<i64, u64> = self.runner.marks();
+        let marks: HashMap<i64, u64> = self.runner.as_ref().map(Runner::marks).unwrap_or_default();
         health::next_warning(&inbox, &marks, health::attended(), self.warn_after)
             .map(|wait| tokio::time::Instant::now() + std::time::Duration::from_millis(wait))
     }
@@ -426,6 +501,37 @@ fn subscription(row: &StoredSubscription) -> Result<Subscription, String> {
         once: row.once,
         state: serde_json::from_str(&row.state).map_err(|error| error.to_string())?,
     })
+}
+
+/// A row this build can't read, listed as stopped so that the user can remove it.
+fn unreadable_row(row: &StoredSubscription) -> InboxSubscription {
+    let kind = match serde_json::from_str::<serde_json::Value>(&row.source)
+        .ok()
+        .as_ref()
+        .and_then(|source| source.as_object()?.keys().next().cloned())
+        .as_deref()
+    {
+        Some("PullRequest") => SubscriptionKind::PullRequest,
+        Some("Timer") => SubscriptionKind::Timer,
+        _ => SubscriptionKind::Command,
+    };
+    InboxSubscription {
+        id: row.id,
+        kind,
+        subject: row.subject.clone(),
+        watches: String::new(),
+        every_seconds: None,
+        once: row.once,
+        due_at: None,
+        last_run_at: None,
+        failing_since: None,
+        failed_runs: 0,
+        last_failure: None,
+        health: SubscriptionHealth::Stopped {
+            reason: "This version of Devora can't read it: remove it, or open the newer version that subscribed it."
+                .into(),
+        },
+    }
 }
 
 /// What the form gave, as a source and whether it is a one-off; the error says what to change.

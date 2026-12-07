@@ -130,12 +130,12 @@ impl Own<'_> {
     }
 }
 
-/// What the agent named `agent` ends each comment and review it posts with, so that it isn't told of its own.
 /// How every agent's marker begins.
 const MARKER_START: &str = "<!-- devora-agent:";
 
+/// What the agent named `agent` ends each comment and review it posts with, so that it isn't told of its own.
 pub(crate) fn marker(agent: &str) -> String {
-    format!("<!-- devora-agent:{agent} -->")
+    format!("{MARKER_START}{agent} -->")
 }
 
 /// How much of a comment a notification quotes.

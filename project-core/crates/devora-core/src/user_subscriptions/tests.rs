@@ -259,3 +259,78 @@ async fn a_stop_ends_every_subscription_and_answers() {
     let after = fixture.subscriptions.inbox().await.unwrap_err();
     assert!(after.contains("stopped"), "{after}");
 }
+
+#[tokio::test]
+async fn the_login_shell_is_asked_only_once_a_subscription_needs_it() {
+    let root = tempfile::tempdir().unwrap();
+    let inbox = Arc::new(UserInbox::open(&root.path().join("user-inbox.db")).unwrap());
+    let log = Arc::new(Log::open(&root.path().join("app.log")).unwrap());
+    let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let environment = {
+        let asked = asked.clone();
+        let mut environment: BTreeMap<String, String> = std::env::vars().collect();
+        environment.insert("HOME".into(), root.path().display().to_string());
+        async move {
+            asked.store(true, std::sync::atomic::Ordering::SeqCst);
+            environment
+        }
+    };
+    let subscriptions = UserSubscriptions::start(inbox, environment, log).unwrap();
+    assert!(subscriptions
+        .inbox()
+        .await
+        .unwrap()
+        .subscriptions
+        .is_empty());
+    let refused = subscriptions
+        .subscribe(PROFILE.into(), "Report".into(), command("report.sh", false))
+        .await;
+    assert!(refused.is_err());
+    assert!(
+        !asked.load(std::sync::atomic::Ordering::SeqCst),
+        "no subscription asked for it yet"
+    );
+    let at_ms = WallClock.now() + 3_600_000;
+    subscriptions
+        .subscribe(PROFILE.into(), "Review".into(), UserSource::Timer { at_ms })
+        .await
+        .unwrap();
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn a_row_this_build_cant_read_is_listed_as_stopped_and_can_be_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let inbox = Arc::new(UserInbox::open(&root.path().join("user-inbox.db")).unwrap());
+    let id = inbox
+        .add_subscription(
+            &NewSubscription {
+                profile: PROFILE.into(),
+                subject: "From a newer build".into(),
+                source: r#"{"Webhook":{"url":"https://example.com"}}"#.into(),
+                once: false,
+                state: serde_json::to_string(&State::default()).unwrap(),
+            },
+            LIMIT,
+        )
+        .unwrap();
+    let fixture = started(inbox, root);
+    let listed = fixture.subscriptions.inbox().await.unwrap();
+    assert_eq!(listed.subscriptions.len(), 1);
+    let row = &listed.subscriptions[0];
+    assert_eq!((row.id, row.subject.as_str()), (id, "From a newer build"));
+    assert!(
+        matches!(&row.health, SubscriptionHealth::Stopped { reason } if reason.contains("can't read")),
+        "{:?}",
+        row.health
+    );
+    fixture.subscriptions.remove(id).await.unwrap();
+    assert!(fixture
+        .subscriptions
+        .inbox()
+        .await
+        .unwrap()
+        .subscriptions
+        .is_empty());
+    assert!(fixture.inbox.subscriptions().unwrap().is_empty());
+}
