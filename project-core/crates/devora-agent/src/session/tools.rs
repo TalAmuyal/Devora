@@ -1,4 +1,4 @@
-//! The tools Devora serves to an agent from its own process (ADR-009's amendment): one tool server, `SERVER`,
+//! The tools Devora serves to an agent from its own process (ADR-009): one tool server, `SERVER`,
 //! declared to the CLI at launch and in `initialize`, which the CLI then talks to over `mcp_message`.
 //!
 //! The session worker answers the handshake and the tool list here, from the tools its launch was given. A call goes

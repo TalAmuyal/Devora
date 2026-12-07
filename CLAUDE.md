@@ -56,9 +56,9 @@ ADRs, stored in `docs/adrs/` and listed below, document significant architectura
 An ADR is for a decision that is expensive to reverse, so that it isn't argued again; not every feature needs one, and nothing a `CLAUDE.md` or a code comment can say belongs in one.
 The maintainer signs off an ADR before it is executed.
 When making such a decision, create a new ADR file following the format of existing ones (context, decision, alternatives considered, consequences) and add it to this list.
-A later change to a decision is a dated amendment in its ADR, or a new ADR that supersedes it; an accepted ADR isn't otherwise rewritten.
+A later change to a decision edits its ADR in place, so that the ADR states the decision as it stands, or is a new ADR that supersedes it. ADRs carry no dates and no amendment notes: git holds when each was written and how it changed.
 
-An ADR records the *decision and its history*.
+An ADR records the *decision*, as it stands.
 Knowledge that describes *current* behavior belongs where it is implemented (see "CLAUDE.md files" above).
 Reference those homes rather than restating them.
 
@@ -70,8 +70,8 @@ Reference those homes rather than restating them.
 - [ADR-006: Two Builds Side by Side](docs/adrs/ADR-006-two-builds-side-by-side.md) — Ember stays the general Mac/Linux build (shipped as `Devora Ember.app`); Sapphire is a native macOS-only build (`Devora Sapphire.app`); features land in the core first and Ember opts in
 - [ADR-007: Shared Rust Core and Debi in Rust](docs/adrs/ADR-007-shared-rust-core.md) — `project-core/` owns every non-UI behavior behind one `DevoraCore` facade (commands in, events out); Debi is ported to Rust by command group, starting with `ccc` as `debi ccc`
 - [ADR-008: Core-Owned App State and Durability](docs/adrs/ADR-008-core-owned-state-and-durability.md) — the core owns tabs, splits, panes, drafts and agents; every mutation is a named command written through to SQLite; conversation history lives in a separate `conversations.db`
-- [ADR-009: Agent Runtime](docs/adrs/ADR-009-agent-runtime.md) — one persistent `claude -p` stream-json process per agent session, driven over the control protocol, with Judgess linked in-process as a `PreToolUse` hook callback, and Devora's own tools served to its agents in-process (amended 2026-12-01)
-- [ADR-010: Sapphire UI Stack and Build](docs/adrs/ADR-010-sapphire-ui-stack.md) — SwiftUI on macOS 27 over UniFFI, libghostty terminal, natively drawn `nvim --embed` prompt editor, `WKWebView` panes, SwiftPM modules plus a generated app target; native controls (sheets, popovers, alerts, menus) first, layers only for full-window pages and single-tab surfaces; the system's appearance (Automatic, Light or Dark), with no user themes except a choice among the terminal palettes Devora ships (amended 2026-11-21)
+- [ADR-009: Agent Runtime](docs/adrs/ADR-009-agent-runtime.md) — one persistent `claude -p` stream-json process per agent session, driven over the control protocol, with Judgess linked in-process as a `PreToolUse` hook callback, and Devora's own tools served to its agents in-process
+- [ADR-010: Sapphire UI Stack and Build](docs/adrs/ADR-010-sapphire-ui-stack.md) — SwiftUI on macOS 27 over UniFFI, libghostty terminal, natively drawn `nvim --embed` prompt editor, `WKWebView` panes, SwiftPM modules plus a generated app target; native controls (sheets, popovers, alerts, menus) first, layers only for full-window pages and single-tab surfaces; the system's appearance (Automatic, Light or Dark), with no user themes except a choice among the terminal palettes Devora ships
 - [ADR-011: Sapphire Testing](docs/adrs/ADR-011-sapphire-testing.md) — unit tests against the real core, Gherkin over a test bridge shared with Ember, and XCUITests for real input and drawing, all under one `mise run test`; `project-sapphire/acceptance/PARITY.md` tracks what Sapphire doesn't share
 - [ADR-012: Agent Spaces](docs/adrs/ADR-012-agent-spaces.md) — a persistent agent per `<profile>/agent-spaces/<name>/`, with its own `memory/` and SQLite database; opened from the Agent Hub as a tab with a chat panel; closing the tab pauses the agent and reopening resumes it
 - [ADR-013: Global Pause](docs/adrs/ADR-013-global-pause.md) — a durable per-app hold with subscribed integrations and graceful work boundaries

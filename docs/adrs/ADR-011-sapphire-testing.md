@@ -5,10 +5,6 @@
 Proposed, as part of TalAmuyal/Devora#230 (M6).
 It records the approach Sapphire's tests have followed since TalAmuyal/Devora#244.
 
-## Date
-
-2026-11-04
-
 ## Context
 
 Sapphire (ADR-006, ADR-010) must keep feature parity with Ember, whose acceptance tests (ADR-001) drive the real, built app through an eval bridge, with Gherkin scenarios run by Cucumber.js.

@@ -1,4 +1,4 @@
-//! The terminals' palette, a User Defaults setting (ADR-010, amended 2026-11-21): Selenized (the default), Catppuccin
+//! The terminals' palette, a User Defaults setting (ADR-010): Selenized (the default), Catppuccin
 //! or Gruvbox, each a light and a dark variant that the terminals switch between with the app's appearance.
 use crate::config;
 use std::path::Path;

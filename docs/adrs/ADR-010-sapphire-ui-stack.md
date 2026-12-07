@@ -5,10 +5,6 @@
 Accepted, after all three Mac spikes reported go: TalAmuyal/Devora#206 (UniFFI and the build skeleton, [report](https://github.com/TalAmuyal/Devora/issues/206#issuecomment-6479354609)), TalAmuyal/Devora#208 (embedded Neovim, [report](https://github.com/TalAmuyal/Devora/issues/208#issuecomment-6480548262)) and TalAmuyal/Devora#207 (libghostty, [report](https://github.com/TalAmuyal/Devora/issues/207#issuecomment-6518346541)).
 Their findings are folded in below.
 
-## Date
-
-2026-10-28 (proposed), 2026-10-30 (accepted), amended on 2026-11-05, 2026-11-18 and 2026-11-19
-
 ## Context
 
 Sapphire (ADR-006) is the hyper-modern, hyper-optimized macOS build.
@@ -18,7 +14,7 @@ Besides the agent pane (ADR-009), it needs:
 - a prompt editor that keeps Neovim's editing model, so living in Neovim is no longer necessary;
 - web pages (Slack threads, GitHub PRs) as tabs, splits or overlays;
 - file and diff review;
-- light/dark/system theming with user themes (amended on 2026-11-19: the system's appearance, with no user themes; see the decision);
+- light/dark/system theming, with no user themes (see the decision);
 - Vim-like ergonomics (ADR-004): two levels of tabs, splits, a `:` command line, `Ctrl-w h/j/k/l` and `Ctrl-h/j/k/l`.
 
 All of it sits over the shared core (ADR-007) and its state model (ADR-008).
@@ -29,7 +25,7 @@ All of it sits over the shared core (ADR-007) and its state model (ADR-008).
 	- AppKit is used through `NSViewRepresentable` where SwiftUI falls short (Metal surfaces, precise key handling, the text grid).
 	- Observation and Swift concurrency are used throughout.
 	- There are no back-deploy shims.
-	- Amended on 2026-11-05: the deployment target is temporarily macOS 26.6, so that the maintainer can run Sapphire on a Mac that can't upgrade yet.
+	- The deployment target is temporarily macOS 26.6, so that the maintainer can run Sapphire on a Mac that can't upgrade yet.
 		macOS 27 stays the supported and tested platform: CI builds and tests only on macOS 27, and nothing runs on 26.6 except the maintainer's own local builds.
 		The code used no API newer than 26.6 when this was done; a later one needs an availability check, or the target goes back to 27.
 - **The core is bound through UniFFI, under three facade rules**
@@ -97,22 +93,22 @@ All of it sits over the shared core (ADR-007) and its state model (ADR-008).
 	- No `com.apple.security.cs.*` exceptions are needed: spawning `claude`, `nvim`, `zsh` and `git`, Metal, and `WKWebView` all work under the hardened runtime.
 	- Every bundled helper binary (`debi`, `judgess`, …) is signed the same way.
 	- The `NS*UsageDescription` strings cover the privacy prompts that child processes trigger, since Sapphire becomes their responsible process.
-- **The system's appearance, with no user themes** (amended on 2026-11-19; this replaces theme tokens from the core mapped to every pane)
+- **The system's appearance, with no user themes**
 	- Sapphire's colors come from the system: semantic colors and materials in native views, following the effective appearance (light or dark).
 		Surfaces Sapphire draws itself follow the same appearance with native-looking colors: the transcript and its Mermaid diagrams, the terminals' palette and the web panes.
 	- A User Defaults setting, Appearance, picks Automatic (the system's, the default), Light or Dark, and applies live; every pane repaints when the effective appearance changes.
 	- There is no theme choice: one look per appearance keeps Sapphire simple, and a themed surface beside native controls reads as two apps in one window.
 	- The one exception is the embedded Neovim editor, which keeps its own colorscheme and follows the appearance through its `background` option.
-	- Amended on 2026-11-21: the terminals are a second exception. The user chooses among the terminal palettes Devora ships (Selenized, the default, Catppuccin and Gruvbox), each with a light and a dark variant that follows the appearance. Devora takes no custom or imported palettes, and nothing but the terminals draws from them.
+	- The terminals are a second exception. The user chooses among the terminal palettes Devora ships (Selenized, the default, Catppuccin and Gruvbox), each with a light and a dark variant that follows the appearance. Devora takes no custom or imported palettes, and nothing but the terminals draws from them.
 	- Ember keeps its themes, and the core keeps loading them for Ember; Sapphire stops reading them as each surface moves to the system's colors.
-- **Native controls first** (amended on 2026-11-18)
+- **Native controls first**
 	- A surface that macOS has a control for uses that control: a sheet for a window-modal dialog, a popover for details anchored to a control, an alert for a confirmation, a menu for a dropdown.
 		They look and behave as the platform's do, and they handle their own keys (Escape, Tab, Return).
 	- Sapphire's own layers, which borrow ADR-003's routing model, are for what has no native form: full-window pages (the hubs, the User Guide, the Command Palette) and surfaces over a single tab (task-creation progress).
 	- The key router stays: app-wide shortcuts still have to be handled before libghostty sees a key.
 		It only routes keys for the main window, and a native sheet, popover or alert is a window of its own, so it never intercepts their keys.
 		When a native control closes, the focus goes back to the active tab's top layer.
-	- Surfaces built as layers before this amendment move to native controls as their own items.
+	- Surfaces that are still built as layers move to native controls as their own items.
 
 ## Alternatives considered
 

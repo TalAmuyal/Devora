@@ -5,10 +5,6 @@
 Accepted.
 ADR-012 keeps an Agent Space agent's conversation history in the space's own database instead of `conversations.db`.
 
-## Date
-
-2026-10-28
-
 ## Context
 
 Sapphire must be durable: after a crash, a kill or a quit, reopening it restores every tab, pane, conversation and unsent prompt as if nothing happened.
