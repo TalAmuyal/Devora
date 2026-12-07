@@ -71,6 +71,10 @@
     },
     "sapphire": {
       "jobs": [
+        "sapphire-build",
+        "sapphire-ui",
+        "sapphire-acceptance",
+        "sapphire-rest",
         "sapphire"
       ],
       "inputs": [

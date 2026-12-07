@@ -143,8 +143,8 @@ for app in sapphire ember; do
 	done < <(bash "$root/bundler/macos-ember/populate-app-resources.sh" --app "$app" --list-sources)
 done
 
-# A build manifest runs every app, since it may change the graph the lock was derived from (and the sapphire job, which
-# runs then, checks the lock); so does a path no module holds.
+# A build manifest runs every app, since it may change the graph the lock was derived from (and the sapphire-rest job,
+# which runs then, checks the lock); so does a path no module holds.
 check sapphire true project-ember/package.json
 check ember true project-sapphire/Package.swift
 check ember true project-core/crates/devora-ffi/Cargo.toml

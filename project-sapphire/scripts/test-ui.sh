@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the XCUITests (UITests/) against the app, or says why they can't run here.
 # Arguments go to xcodebuild (stress-ui passes `-only-testing:` and `-test-iterations`).
+# With SAPPHIRE_UI_XCTESTRUN, the tests run from what `build-for-testing` made elsewhere (CI's build job), without building.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -51,10 +52,14 @@ started=$(date '+%Y-%m-%d %H:%M:%S')
 watchdog=$!
 # The watchdog has usually ended with xcodebuild already; under `set -e`, a failing kill here would fail the script.
 trap 'kill "$watchdog" 2>/dev/null || true' EXIT
-if ! xcodebuild -project App/DevoraSapphire.xcodeproj -scheme DevoraSapphire -configuration Release \
-	-derivedDataPath build/DerivedData -destination 'platform=macOS,arch=arm64' -resultBundlePath "$results" \
+if [ -n "${SAPPHIRE_UI_XCTESTRUN:-}" ]; then
+	what=(-xctestrun "$SAPPHIRE_UI_XCTESTRUN" test-without-building)
+else
+	what=(-project App/DevoraSapphire.xcodeproj -scheme DevoraSapphire -configuration Release -derivedDataPath build/DerivedData test)
+fi
+if ! xcodebuild "${what[@]}" -destination 'platform=macOS,arch=arm64' -resultBundlePath "$results" \
 	-test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-	-maximum-test-execution-time-allowance 300 "$@" test -quiet; then
+	-maximum-test-execution-time-allowance 300 "$@" -quiet; then
 	xcodebuild_failed=true
 else
 	xcodebuild_failed=false
