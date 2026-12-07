@@ -42,9 +42,12 @@ final class UserSubscriptionsModel {
 	/// The subscription whose removal the alert asks about.
 	var removing: InboxSubscription?
 	@ObservationIgnored private var following = false
+	/// How a subscribe reaches the core (the store); a test holds it to see the form while one is in flight.
+	@ObservationIgnored var subscribeUser: (_ profile: String, _ subject: String, _ source: UserSource) async -> String?
 
 	init(store: Store) {
 		self.store = store
+		subscribeUser = { await store.subscribeUser(profile: $0, subject: $1, source: $2) }
 	}
 
 	var summary: InboxSummary? { store.userSubscriptionsSummary }
@@ -123,8 +126,9 @@ final class UserSubscriptionsModel {
 			return
 		}
 		busy = true
-		defer { busy = false }
-		if let refused = await store.subscribeUser(profile: profile, subject: form.subject, source: source) {
+		let refused = await subscribeUser(profile, form.subject, source)
+		busy = false
+		if let refused {
 			refusal = refused
 			return
 		}

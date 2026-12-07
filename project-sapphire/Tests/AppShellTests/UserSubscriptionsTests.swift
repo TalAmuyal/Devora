@@ -56,14 +56,22 @@ struct UserSubscriptionsTests {
 		model.form.profile = "/profiles/work"
 		model.form.subject = "Review"
 		model.form.kind = .timer
+		// The core's answer waits until the test releases it, as the first subscribe of a run waits for the login shell.
+		var release: CheckedContinuation<Void, Never>?
+		model.subscribeUser = { _, _, _ in
+			await withCheckedContinuation { release = $0 }
+			return nil
+		}
 		let subscribing = Task { await model.subscribe() }
-		// Once it's busy, the subscribe waits for the core, and resumes only after this test gives up the main actor.
-		for _ in 0..<1000 where !model.busy { await Task.yield() }
-		try #require(model.busy, "the subscribe must be in flight")
+		for _ in 0..<1000 where release == nil { await Task.yield() }
+		let answer = try #require(release, "the subscribe must reach the core")
+		#expect(model.busy)
 		#expect(!model.canSubscribe, "no second subscribe meanwhile")
 		model.cancelForm()
 		#expect(model.subscribing && model.managing, "Cancel does nothing while it's in flight")
+		answer.resume()
 		await subscribing.value
 		#expect(!model.busy)
+		#expect(!model.subscribing, "once subscribed, the sheet goes back to its list")
 	}
 }
