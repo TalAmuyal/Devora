@@ -103,6 +103,12 @@ public final class Store {
 	/// Bumped by every change to the user inbox, whoever made it, so that an open inbox reads what's new.
 	public internal(set) var userInboxRevision = 0
 	@ObservationIgnored var userInboxEvents: Task<Void, Never>?
+	/// The user's own subscriptions' summary, as the core last said (`UserSubscriptions.swift`); nil before it has, or without
+	/// an inbox.
+	public internal(set) var userSubscriptionsSummary: InboxSummary?
+	/// Bumped by every change to the user's subscriptions or their health, so that an open list reads them again.
+	public internal(set) var userSubscriptionsRevision = 0
+	@ObservationIgnored var userSubscriptionsEvents: Task<Void, Never>?
 	/// The replies being written in the inbox, by conversation, kept while the app runs.
 	public var userInboxDrafts: [Int64: String] = [:]
 
@@ -161,6 +167,7 @@ public final class Store {
 			stateEvents = pullStateEvents(from: try core.subscribe())
 			agentChats = pullAgentStatuses(from: try core.subscribeAgentChats())
 			userInboxEvents = pullUserInbox(core)
+			userSubscriptionsEvents = pullUserSubscriptions(core)
 		} catch CoreError.StateInUse(let path, _) {
 			startupProblem = .stateInUse(path: path)
 		} catch CoreError.StateUnreadable(let path, let message) {
@@ -175,6 +182,7 @@ public final class Store {
 		reportedErrors?.cancel()
 		agentChats?.cancel()
 		userInboxEvents?.cancel()
+		userSubscriptionsEvents?.cancel()
 	}
 
 	@discardableResult

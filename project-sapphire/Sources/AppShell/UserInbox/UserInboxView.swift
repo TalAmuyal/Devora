@@ -50,7 +50,9 @@ struct UserInboxView: View {
 					if model.selected != nil {
 						UserInboxConversationView(model: model)
 					} else {
-						UserInboxNothingSelected(empty: model.loaded && model.rows.isEmpty, filter: model.filter)
+						UserInboxNothingSelected(empty: model.loaded && model.rows.isEmpty, filter: model.filter) {
+							UserSubscriptionsCard(model: model.subscriptions, profile: model.profile)
+						}
 					}
 				}
 			}
@@ -58,6 +60,21 @@ struct UserInboxView: View {
 		.background(.windowBackground)
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier(UserInboxModel.layerName)
+		.sheet(isPresented: Binding(get: { model.subscriptions.managing }, set: { if !$0 { model.subscriptions.done() } })) { UserSubscriptionsSheet(model: model.subscriptions) }
+		// A conversation's Remove Subscription…; the sheet asks its own while it's up.
+		.alert(
+			model.subscriptions.removing.map { "Remove subscription #\($0.id), “\($0.subject)”?" } ?? "",
+			isPresented: Binding(
+				get: { model.subscriptions.removing != nil && !model.subscriptions.managing },
+				set: { if !$0 { model.subscriptions.removing = nil } })
+		) {
+			Button("Remove", role: .destructive) {
+				if let subscription = model.subscriptions.removing { Task { await model.subscriptions.confirmRemoval(of: subscription) } }
+			}
+			Button("Cancel", role: .cancel) { model.subscriptions.removing = nil }
+		} message: {
+			Text("Nothing more arrives from it. What it already sent stays in your inbox.")
+		}
 		.alert(alertTitle, isPresented: Binding(get: { model.confirming != nil }, set: { if !$0 { model.confirming = nil } })) {
 			Button("Delete", role: .destructive) {
 				if let deletion = model.confirming { Task { await model.delete(deletion) } }
@@ -102,15 +119,21 @@ private struct UserInboxUnavailable: View {
 	}
 }
 
-private struct UserInboxNothingSelected: View {
+/// The right pane with no conversation open: what the list holds, and the actions under it (the user's subscriptions' card).
+private struct UserInboxNothingSelected<Actions: View>: View {
 	let empty: Bool
 	let filter: UserInboxFilter
+	@ViewBuilder let actions: Actions
 	var body: some View {
-		VStack(spacing: 6) {
-			Image(systemName: UserInboxIcon.symbol).font(.system(size: 34)).foregroundStyle(.quaternary)
-			Text(empty ? (filter == .archived ? "Nothing archived" : "No messages") : "No message selected")
-				.font(.title3).foregroundStyle(.tertiary)
+		VStack(spacing: 24) {
+			VStack(spacing: 6) {
+				Image(systemName: UserInboxIcon.symbol).font(.system(size: 34)).foregroundStyle(.quaternary)
+				Text(empty ? (filter == .archived ? "Nothing archived" : "No messages") : "No message selected")
+					.font(.title3).foregroundStyle(.tertiary)
+			}
+			actions
 		}
+		.padding(30)
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 	}
 }
@@ -128,7 +151,7 @@ private struct UserInboxList: View {
 					Text("All").tag(UserInboxFilter.all)
 					Text("Archived").tag(UserInboxFilter.archived)
 				}
-				.pickerStyle(.segmented).labelsHidden().fixedSize()
+				.pickerStyle(.menu).labelsHidden().fixedSize()
 				.accessibilityIdentifier("user-inbox-filter")
 				Spacer(minLength: 4)
 				Picker("Profile", selection: $model.profile) {
@@ -301,8 +324,17 @@ private struct UserInboxConversationView: View {
 						.accessibilityIdentifier("user-inbox-send")
 				}
 				.padding(10)
+			} else if let subscription = runningSubscription {
+				Divider()
+				UserSubscriptionFooter(model: model.subscriptions, subscription: subscription)
 			}
 		}
+	}
+
+	/// The subscription a subscription's conversation comes from, while it still runs.
+	private var runningSubscription: InboxSubscription? {
+		guard let first = model.messages.first(where: { $0.senderKind == .subscription }) else { return nil }
+		return model.subscriptions.subscription(sentAs: first.sender)
 	}
 
 	@ViewBuilder private var header: some View {

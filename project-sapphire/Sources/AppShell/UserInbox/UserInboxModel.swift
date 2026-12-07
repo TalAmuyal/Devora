@@ -48,13 +48,17 @@ final class UserInboxModel {
 
 	@ObservationIgnored let store: Store
 	@ObservationIgnored let composer = ComposerFocus()
+	/// The user's own subscriptions: the empty pane's card, the Manage sheet, and a subscription conversation's footer.
+	let subscriptions: UserSubscriptionsModel
 	/// Bumped by each reload, so a slower, earlier read can't land after it.
 	@ObservationIgnored private var generation = 0
 
 	init(store: Store) {
 		self.store = store
+		subscriptions = UserSubscriptionsModel(store: store)
 		follow()
 		Task { await reload() }
+		Task { [subscriptions] in await subscriptions.start() }
 	}
 
 	/// Follows `Store.userInboxRevision` whether or not the tab is shown, so a message that comes while another tab is

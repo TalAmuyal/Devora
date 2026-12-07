@@ -242,3 +242,20 @@ async fn the_limit_is_an_agents() {
         .unwrap_err();
     assert!(refused.contains("20 subscriptions"));
 }
+
+#[tokio::test]
+async fn a_stop_ends_every_subscription_and_answers() {
+    let fixture = fixture();
+    fixture
+        .subscriptions
+        .subscribe(
+            PROFILE.into(),
+            "Slow".into(),
+            command("/bin/sleep 30", false),
+        )
+        .await
+        .unwrap();
+    fixture.subscriptions.stop().await;
+    let after = fixture.subscriptions.inbox().await.unwrap_err();
+    assert!(after.contains("stopped"), "{after}");
+}
