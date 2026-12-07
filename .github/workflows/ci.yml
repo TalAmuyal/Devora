@@ -227,12 +227,16 @@ jobs:
           echo "$affected" >> "$GITHUB_OUTPUT"
           echo "Affected: $(echo $affected)"
 
-  sapphire:
+  # Sapphire's suites run in four jobs, so that the UI tests and acceptance, the two long ones, run side by side:
+  # sapphire-build builds the app and its UI test runner once and passes them on to sapphire-ui and sapphire-acceptance,
+  # while sapphire-rest, whose suites never use the app (they build their own debug targets), starts beside it.
+  # sapphire, the last, is the one check to look at: it fails when any of the four didn't pass.
+  sapphire-build:
     needs: changes
     if: needs.changes.outputs.sapphire == 'true'
     # macOS 27 with Xcode 27; GitHub names this generation's images after the Xcode major, so there is no macos-27 label.
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
       # The image's default Xcode moves with patch releases; pin the one Sapphire builds with.
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
@@ -243,102 +247,71 @@ jobs:
         with:
           experimental: true
 
-      # The changes job selects from the committed lock, and can't derive it (no Swift on Linux); this job runs whenever
-      # a change could make it stale (a manifest, scripts/ci/, or a push to master), so it checks it here.
-      - name: Check the module map's lock is current
-        run: mise run ci-modules --check
-
-      - name: Resolve the GhosttyKit cache key
-        id: ghostty-key
-        run: echo "key=$(mise run -C project-sapphire ghostty-cache-key)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache GhosttyKit.xcframework
-        id: cache-ghostty
-        uses: actions/cache@v5
+      - uses: ./.github/actions/sapphire-core
         with:
-          path: project-sapphire/build/GhosttyKit.xcframework
-          key: ${{ steps.ghostty-key.outputs.key }}
+          rust-cache: sapphire-rust
 
-      - name: Cache Rust build artifacts
-        uses: actions/cache@v5
+      # The app, and the UI tests' runner and .xctestrun, which test-without-building runs in sapphire-ui.
+      - name: Build the app and its UI tests
+        run: mise run -C project-sapphire build-for-testing
+
+      - name: Build the test tools
+        run: mise run -C project-sapphire test-tools
+
+      # A tar, so that the bundles' symlinks, modes and signatures survive; the .xctestrun's paths are __TESTROOT__-relative,
+      # so it runs from another runner's checkout. About 75 MB.
+      - name: Pack what the test jobs need
+        run: |
+          products=project-sapphire/build/DerivedData/Build/Products
+          tar -cf "$RUNNER_TEMP/sapphire-build.tar" \
+            "$products"/*.xctestrun "$products/Release/Devora Sapphire.app" "$products/Release/DevoraSapphireUITests-Runner.app" \
+            project-sapphire/build/test-tools project-core/target/release/debi
+          ls -lh "$RUNNER_TEMP/sapphire-build.tar"
+
+      - uses: actions/upload-artifact@v7
         with:
-          path: project-core/target
-          key: sapphire-rust-${{ hashFiles('project-core/Cargo.lock', 'mise.toml') }}
-          restore-keys: sapphire-rust-
+          name: sapphire-build
+          path: ${{ runner.temp }}/sapphire-build.tar
+          # Kept for a day at least, so that re-running a failed test job alone still finds it.
+          retention-days: 2
 
-      # The Swift packages the app depends on (swift-markdown, swift-cmark): SwiftPM's shared clone cache, used by both `swift build` and `xcodebuild`.
-      - name: Cache Swift packages
-        uses: actions/cache@v5
+      - name: Disk usage
+        if: always()
+        run: df -h . && du -sh project-sapphire/build project-sapphire/vendor project-core/target 2>/dev/null || true
+
+  sapphire-ui:
+    needs: [changes, sapphire-build]
+    if: needs.changes.outputs.sapphire == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: jdx/mise-action@v4
         with:
-          path: ~/Library/Caches/org.swift.swiftpm
-          key: sapphire-swiftpm-${{ hashFiles('project-sapphire/Package.resolved', 'project-sapphire/Packages/*/Package.resolved') }}
-          restore-keys: sapphire-swiftpm-
+          experimental: true
 
-      # Building libghostty is slow and needs the Metal Toolchain (missing from the image, actions/runner-images#14548), so it only happens on a cache miss.
-      - name: Install GhosttyKit prerequisites
-        if: steps.cache-ghostty.outputs.cache-hit != 'true'
-        run: mise run -C project-sapphire ghostty-prereqs
+      - uses: ./.github/actions/sapphire-unpack
 
-      - name: Build GhosttyKit.xcframework
-        if: steps.cache-ghostty.outputs.cache-hit != 'true'
-        run: mise run -C project-sapphire ghostty-build
-
-      - name: Build the Rust core and its Swift bindings
-        run: mise run -C project-sapphire core
-
-      - name: Build the app
-        run: mise run -C project-sapphire build
-
-      # The version is pinned in scripts/ci/tools/package.json, see its README.md.
-      - name: Install Claude Code CLI
+      # Its own limit, under the job's, so that a hang outside any one test (xcodebuild or the runner stuck between tests)
+      # still ends early and leaves time for the uploads.
+      - name: UI tests
+        timeout-minutes: 30
         run: |
-          version=$(mise exec -C project-sapphire -- node -p "require(process.env.GITHUB_WORKSPACE + '/scripts/ci/tools/package.json').dependencies['@anthropic-ai/claude-code']")
-          mise exec -C project-sapphire -- npm install -g "@anthropic-ai/claude-code@$version"
-          mise exec -C project-sapphire -- claude --version
-
-      # Unit, acceptance, XCUITests where available, then packaging/smoke reusing the built app and test-tools.
-      - name: Tests
-        # Its own limit, under the job's 60 minutes, so that a hang outside any one test (xcodebuild or the test runner stuck between tests) still ends early and leaves time for the uploads: green runs take 18 to 28 minutes.
-        timeout-minutes: 40
-        # The output is kept for the agent CLI's Rust tests' outcomes.
-        run: |
-          set -o pipefail
-          mise run -C project-sapphire test 2>&1 | tee "$RUNNER_TEMP/sapphire-tests.log"
-
-      - name: Core tests (macOS)
-        run: |
-          set -o pipefail
-          mise run -C project-core test 2>&1 | tee "$RUNNER_TEMP/core-tests.log"
+          xctestrun=(project-sapphire/build/DerivedData/Build/Products/*.xctestrun)
+          SAPPHIRE_UI_XCTESTRUN="$PWD/${xctestrun[0]}" mise run --no-deps -C project-sapphire test-ui
 
       - name: Record test outcomes
         if: always()
         continue-on-error: true
         uses: ./.github/actions/record-test-outcomes
         with:
-          job: sapphire
+          job: sapphire-ui
           results: |
-            swift-testing=project-sapphire/build/test-outcomes/unit.jsonl
-            swift-testing=project-sapphire/build/test-outcomes/transcript.jsonl
-            cucumber=project-sapphire/build/test-outcomes/acceptance.json
-            acceptance-watchdog=project-sapphire/test-results/failures/hang.json
             xcresult=project-sapphire/build/ui-tests.xcresult
             watchdog=project-sapphire/build/ui-test-hang/verdict.json
-            cucumber=project-sapphire/build/test-outcomes/bundle.json
-            rust=${{ runner.temp }}/sapphire-tests.log
-            rust=${{ runner.temp }}/core-tests.log
-
-      # With each acceptance run's progress (the scenarios as they started), which names the one running even when the job
-      # was stopped at the step's time limit.
-      - name: Upload acceptance failure captures
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@v7
-        with:
-          name: sapphire-failure-captures
-          path: |
-            project-sapphire/test-results/failures/
-            project-sapphire/build/test-outcomes/*-progress.txt
-          if-no-files-found: ignore
-          retention-days: 14
 
       - name: Upload native UI failure results
         if: failure() || cancelled()
@@ -360,9 +333,135 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  sapphire-acceptance:
+    needs: [changes, sapphire-build]
+    if: needs.changes.outputs.sapphire == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: jdx/mise-action@v4
+        with:
+          experimental: true
+
+      - uses: ./.github/actions/sapphire-unpack
+
+      # The version is pinned in scripts/ci/tools/package.json, see its README.md.
+      - name: Install Claude Code CLI
+        run: |
+          version=$(mise exec -C project-sapphire -- node -p "require(process.env.GITHUB_WORKSPACE + '/scripts/ci/tools/package.json').dependencies['@anthropic-ai/claude-code']")
+          mise exec -C project-sapphire -- npm install -g "@anthropic-ai/claude-code@$version"
+          mise exec -C project-sapphire -- claude --version
+
+      - name: Install the npm modules
+        run: mise run -C project-sapphire npm-install
+
+      - name: Acceptance
+        timeout-minutes: 25
+        run: mise run --no-deps -C project-sapphire test-acceptance
+
+      # Packaging and its smoke test, from the built app and test tools; this job has the time for it while sapphire-ui runs.
+      - name: Bundle
+        timeout-minutes: 10
+        run: mise run --no-deps -C project-sapphire test-bundle
+
+      - name: Record test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/record-test-outcomes
+        with:
+          job: sapphire-acceptance
+          results: |
+            cucumber=project-sapphire/build/test-outcomes/acceptance.json
+            acceptance-watchdog=project-sapphire/test-results/failures/hang.json
+            cucumber=project-sapphire/build/test-outcomes/bundle.json
+
+      # With each acceptance run's progress (the scenarios as they started), which names the one running even when the job
+      # was stopped at the step's time limit.
+      - name: Upload acceptance failure captures
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sapphire-failure-captures
+          path: |
+            project-sapphire/test-results/failures/
+            project-sapphire/build/test-outcomes/*-progress.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  sapphire-rest:
+    needs: changes
+    if: needs.changes.outputs.sapphire == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: jdx/mise-action@v4
+        with:
+          experimental: true
+
+      # The changes job selects from the committed lock, and can't derive it (no Swift on Linux); this job runs whenever
+      # a change could make it stale (a manifest, scripts/ci/, or a push to master), so it checks it here.
+      - name: Check the module map's lock is current
+        run: mise run ci-modules --check
+
+      - uses: ./.github/actions/sapphire-core
+        with:
+          rust-cache: sapphire-rest-rust
+
+      - name: Unit tests
+        timeout-minutes: 15
+        run: mise run -C project-sapphire test-unit
+
+      # The output is kept for the agent CLI's Rust tests' outcomes.
+      - name: Pinned Claude Code contracts
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          mise run -C project-sapphire test-agent-cli 2>&1 | tee "$RUNNER_TEMP/sapphire-tests.log"
+
+      - name: The acceptance hang watchdog's own test
+        run: mise run -C project-sapphire test-hang-watchdog
+
+      - name: Core tests (macOS)
+        run: |
+          set -o pipefail
+          mise run -C project-core test 2>&1 | tee "$RUNNER_TEMP/core-tests.log"
+
+      - name: Record test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/record-test-outcomes
+        with:
+          job: sapphire-rest
+          results: |
+            swift-testing=project-sapphire/build/test-outcomes/unit.jsonl
+            swift-testing=project-sapphire/build/test-outcomes/transcript.jsonl
+            rust=${{ runner.temp }}/sapphire-tests.log
+            rust=${{ runner.temp }}/core-tests.log
+
       - name: Disk usage
         if: always()
-        run: df -h . && du -sh project-sapphire/build project-sapphire/vendor project-sapphire/.build project-core/target 2>/dev/null || true
+        run: df -h . && du -sh project-sapphire/build project-sapphire/.build project-core/target 2>/dev/null || true
+
+  # The one check that says whether Sapphire's suites passed: the reuse jobs read it, and so can a reviewer.
+  sapphire:
+    needs: [changes, sapphire-build, sapphire-ui, sapphire-acceptance, sapphire-rest]
+    if: always() && needs.changes.outputs.sapphire == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: All four passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | select(.key != "changes") | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e '[to_entries[] | select(.key != "changes") | .value.result] | all(. == "success")' >/dev/null
 
   # Measuring how often a push to master repeats what its pull request's run already tested green (step 1 of reusing PR
   # results; nothing reads it yet). These two jobs only record and report: neither is a required check, both continue on
