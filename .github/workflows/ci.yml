@@ -236,6 +236,7 @@ jobs:
     if: needs.changes.outputs.sapphire == 'true'
     # macOS 27 with Xcode 27; GitHub names this generation's images after the Xcode major, so there is no macos-27 label.
     runs-on: xcode-27
+    # About 11 minutes warm; a GhosttyKit cache miss (a Ghostty or Xcode bump) adds a 7-10 minute build, still within the limit.
     timeout-minutes: 40
     env:
       # The image's default Xcode moves with patch releases; pin the one Sapphire builds with.
@@ -396,6 +397,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.sapphire == 'true'
     runs-on: xcode-27
+    # About 14 minutes warm; a GhosttyKit cache miss (a Ghostty or Xcode bump) adds a 7-10 minute build, still within the limit.
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
