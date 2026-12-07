@@ -4,10 +4,6 @@
 
 Accepted
 
-## Date
-
-2026-10-18
-
 ## Context
 
 By default, Claude code protects the user by providing a tool-usage permission system.

@@ -1,0 +1,54 @@
+name: Sapphire's core
+description: >-
+  Restores GhosttyKit.xcframework (building it on a cache miss), the Rust build and the Swift packages, then builds the
+  Rust core and its Swift bindings: what both sapphire-build and sapphire-rest start from.
+inputs:
+  rust-cache:
+    description: >-
+      The Rust cache's key prefix. Each job has its own, since they build different targets (release for the app, debug
+      for the tests), and one job's cache would otherwise replace the other's.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Resolve the GhosttyKit cache key
+      id: ghostty-key
+      shell: bash
+      run: echo "key=$(mise run -C project-sapphire ghostty-cache-key)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache GhosttyKit.xcframework
+      id: cache-ghostty
+      uses: actions/cache@v5
+      with:
+        path: project-sapphire/build/GhosttyKit.xcframework
+        key: ${{ steps.ghostty-key.outputs.key }}
+
+    - name: Cache Rust build artifacts
+      uses: actions/cache@v5
+      with:
+        path: project-core/target
+        key: ${{ inputs.rust-cache }}-${{ hashFiles('project-core/Cargo.lock', 'mise.toml') }}
+        restore-keys: ${{ inputs.rust-cache }}-
+
+    # The Swift packages the app depends on (swift-markdown, swift-cmark): SwiftPM's shared clone cache, used by both `swift build` and `xcodebuild`.
+    - name: Cache Swift packages
+      uses: actions/cache@v5
+      with:
+        path: ~/Library/Caches/org.swift.swiftpm
+        key: sapphire-swiftpm-${{ hashFiles('project-sapphire/Package.resolved', 'project-sapphire/Packages/*/Package.resolved') }}
+        restore-keys: sapphire-swiftpm-
+
+    # Building libghostty is slow and needs the Metal Toolchain (missing from the image, actions/runner-images#14548), so it only happens on a cache miss.
+    - name: Install GhosttyKit prerequisites
+      if: steps.cache-ghostty.outputs.cache-hit != 'true'
+      shell: bash
+      run: mise run -C project-sapphire ghostty-prereqs
+
+    - name: Build GhosttyKit.xcframework
+      if: steps.cache-ghostty.outputs.cache-hit != 'true'
+      shell: bash
+      run: mise run -C project-sapphire ghostty-build
+
+    - name: Build the Rust core and its Swift bindings
+      shell: bash
+      run: mise run -C project-sapphire core

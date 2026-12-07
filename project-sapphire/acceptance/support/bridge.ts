@@ -478,7 +478,34 @@ export interface UserInboxView {
     replyRefusal: string | null;
     alert: string | null;
     deleteArchived: boolean;
+    subscriptions: UserSubscriptionsView;
   } | null;
+}
+
+/** The user's own subscriptions as the inbox tab shows them. */
+export interface UserSubscriptionsView {
+  /** The card's count and attention label; the count is null before the core has said. */
+  count: number | null;
+  attention: string | null;
+  /** The subscription the open conversation's footer removes, while it runs. */
+  footer: number | null;
+  managing: boolean;
+  subscribing: boolean;
+  rows: { id: number; subject: string; watches: string; status: string; health: string }[];
+  refusal: string | null;
+  removing: number | null;
+  form: { kind: string; subject: string; profile: string | null; canSubscribe: boolean };
+}
+
+export interface SubscribeForm {
+  kind?: 'pullRequest' | 'command' | 'timer';
+  subject?: string;
+  pullRequest?: string;
+  command?: string;
+  everySeconds?: number;
+  once?: boolean;
+  inSeconds?: number;
+  profile?: string;
 }
 
 export type UserInboxAction =
@@ -487,7 +514,10 @@ export type UserInboxAction =
   | { action: 'escape' | 'archive' | 'unarchive' | 'markUnread' | 'delete' | 'deleteArchived' | 'confirm' | 'send' }
   | { action: 'filter'; filter: 'inbox' | 'all' | 'archived' }
   | { action: 'profile'; profile: string | null }
-  | { action: 'type'; text: string };
+  | { action: 'type'; text: string }
+  | { action: 'manage' | 'startSubscribing' | 'subscribe' | 'cancelSubscribing' | 'confirmRemoval' | 'doneManaging' }
+  | ({ action: 'subscribeForm' } & SubscribeForm)
+  | { action: 'removeSubscription'; id: number };
 
 export class Bridge {
   constructor(private readonly port: number) {}

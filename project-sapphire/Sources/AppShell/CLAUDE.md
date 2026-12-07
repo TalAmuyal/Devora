@@ -15,7 +15,7 @@
 
 ## Terminal colors
 
-The terminals draw in the palette chosen in User Defaults (`terminal.palette`: Selenized, the default, Catppuccin or Gruvbox; `Store.terminalPalette`, read as the appearance is), its light or dark variant after the effective appearance (ADR-010's amendment of 2026-11-21). `TerminalPalette.Family` holds the three, each tuned so that every text color reads at 4.5:1 on its page (`TerminalPaletteTests`, which names the background roles it exempts). `TerminalRuntime.apply` hands both variants and the effective appearance to TerminalKit, which switches the terminals' colors. The bridge's state has `appearance`: the setting, the effective appearance and the system's.
+The terminals draw in the palette chosen in User Defaults (`terminal.palette`: Selenized, the default, Catppuccin or Gruvbox; `Store.terminalPalette`, read as the appearance is), its light or dark variant after the effective appearance (ADR-010). `TerminalPalette.Family` holds the three, each tuned so that every text color reads at 4.5:1 on its page (`TerminalPaletteTests`, which names the background roles it exempts). `TerminalRuntime.apply` hands both variants and the effective appearance to TerminalKit, which switches the terminals' colors. The bridge's state has `appearance`: the setting, the effective appearance and the system's.
 
 ## Global Pause
 

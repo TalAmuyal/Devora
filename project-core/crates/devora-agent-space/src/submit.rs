@@ -8,7 +8,7 @@
 //! still pushes with the user's SSH key, while the pull request is opened by the identity; the tool says so.
 //!
 //! It runs apart from the actor, which shouldn't wait on git and GitHub, and its answer comes once the subscription is
-//! stored (`sources::Report::Submitted`). Judgess judges the call as the `debi pr submit` command line it runs
+//! stored (`sources::Submitting::Submitted`). Judgess judges the call as the `debi pr submit` command line it runs
 //! (`project-judgess`'s `decide.rs`).
 
 use crate::github::PullRequest;
@@ -143,8 +143,8 @@ pub(crate) async fn run(
 /// its own pull request. Not eager, as the compaction sweep isn't: a lesson costs every later reader, and most pull
 /// requests need none.
 const LESSONS: &str = "Does this pull request carry the `CLAUDE.md` or code comment updates for what you \
-    learned on it? This is the last moment a lesson about this project can ride its own pull request; push it there \
-    now, or put it in your next one. Most pull requests need none, and \"nothing\" is a complete answer: every line \
+    learned on it? This is the last moment a lesson about this project can ride its own pull request; add it to this \
+    pull request now, or to your next one. Most pull requests need none, and \"nothing\" is a complete answer: every line \
     costs each later reader, and a `CLAUDE.md` line is paid for by every agent. Add one only if it would have saved \
     real time or prevented a real mistake, and is likely to come up again; never write one to have something to report.";
 

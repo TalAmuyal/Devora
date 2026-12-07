@@ -54,7 +54,7 @@ manifests = [
 
 [modules.sapphire]
 paths = ["project-sapphire/"]
-jobs = ["sapphire"]
+jobs = ["sapphire-build", "sapphire-ui", "sapphire-acceptance", "sapphire-rest", "sapphire"]
 # Its app bundle: what bundler/macos-ember/populate-app-resources.sh --app sapphire packs.
 bundle = "sapphire"
 # The mise tasks' `sources` in this file are its build inputs.

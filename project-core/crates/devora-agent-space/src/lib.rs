@@ -17,6 +17,15 @@ mod restart_notice;
 mod running;
 mod sources;
 pub use sources::{check_github_identity, AGENT_KEY, SHIMS};
+/// What runs subscriptions, for a subscriber other than an agent: the user's (`devora-core`'s `UserSubscriptions`), with the
+/// rules an agent's follow (`subscriptions`) and a runner of its own (`Runner::for_user`).
+pub mod watch {
+    pub use crate::github::PullRequest;
+    pub use crate::sources::{Clock, Report, Runner, WallClock};
+    pub use crate::subscriptions::{
+        Source, State, Subscription, BUDGET, FARTHEST, LIMIT, SHORTEST_WAIT, USUAL_WAIT,
+    };
+}
 mod submit;
 mod subscriptions;
 pub mod template;

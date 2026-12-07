@@ -113,7 +113,15 @@ final class TestBridge {
 				// The app may exit before the response is out, so the harness waits for the exit instead.
 				// `interrupt` quits as "Interrupt and quit" does, without waiting for agents still working (the teardown's quit).
 				let interrupt = (try? request.json())?["interrupt"] as? Bool == true
-				Task { interrupt ? AppTermination.interruptAndQuit() : NSApp.terminate(nil) }
+				// AppKit doesn't quit while a window has a sheet up (the inbox's Manage sheet), so a scenario that ends with one
+				// open closes it first, as the user would, and quits once it has gone.
+				surfaces.userInbox?.subscriptions.done()
+				Task {
+					for _ in 0..<100 where NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+						try? await Task.sleep(for: .milliseconds(50))
+					}
+					interrupt ? AppTermination.interruptAndQuit() : NSApp.terminate(nil)
+				}
 				return .init(status: 200, body: [:])
 			case ("GET", "/test/terminal/text"):
 				let session = try terminal(request.query["tab"].flatMap { UInt64($0) })
@@ -1117,6 +1125,35 @@ final class TestBridge {
 			"replyRefusal": model.replyRefusal ?? NSNull(),
 			"alert": alert,
 			"deleteArchived": model.filter != .inbox && model.archivedCount > 0,
+			"subscriptions": userSubscriptionsState(model),
+		]
+	}
+
+	/// The user's subscriptions as the tab shows them: the card's count and attention, a subscription conversation's footer,
+	/// the Manage sheet (its rows, with their status as worded now, or the form and its refusal) and the removal alert.
+	private func userSubscriptionsState(_ inbox: UserInboxModel) -> [String: Any] {
+		let model = inbox.subscriptions
+		let now = AgentInboxModel.wallClock()
+		let statuses = model.inbox.flatMap { try? userSubscriptionsWording(inbox: $0, nowMs: now) }?.statuses ?? []
+		let footer = inbox.messages.first { $0.senderKind == .subscription }.flatMap { model.subscription(sentAs: $0.sender) }
+		return [
+			"count": model.summary.map { Int($0.subscriptions) } ?? NSNull(),
+			"attention": model.summary.flatMap { try? inboxAttentionLabel(summary: $0) } ?? NSNull(),
+			"footer": footer.map { $0.id } ?? NSNull(),
+			"managing": model.managing,
+			"subscribing": model.subscribing,
+			"rows": (model.inbox?.subscriptions ?? []).enumerated().map { index, subscription in
+				[
+					"id": subscription.id, "subject": subscription.subject, "watches": subscription.watches,
+					"status": index < statuses.count ? statuses[index] : "", "health": "\(subscription.health)",
+				] as [String: Any]
+			},
+			"refusal": model.refusal ?? NSNull(),
+			"removing": model.removing.map { $0.id } ?? NSNull(),
+			"form": [
+				"kind": "\(model.form.kind)", "subject": model.form.subject, "profile": model.form.profile ?? NSNull(),
+				"canSubscribe": model.canSubscribe,
+			] as [String: Any],
 		]
 	}
 
@@ -1124,7 +1161,9 @@ final class TestBridge {
 	/// the rest act through the app: `open` (the toolbar button), and, in the open tab, `select` (`thread`, or null),
 	/// `escape`, `filter` (`inbox`, `all`, `archived`), `profile` (a path, or null), `archive`, `unarchive`,
 	/// `markUnread`, `delete` and `deleteArchived` (each opening its alert), `confirm` (the alert's Delete), `type`
-	/// (`text`, into the reply bar) and `send` (its Send).
+	/// (`text`, into the reply bar) and `send` (its Send); and the user's subscriptions: `manage` (the card's button),
+	/// `startSubscribing`, `subscribeForm` (`fillSubscribeForm`), `subscribe`, `cancelSubscribing`, `removeSubscription`
+	/// (`id`, opening the alert), `confirmRemoval` and `doneManaging`.
 	private func userInboxAction(_ body: [String: Any]) async throws -> [String: Any] {
 		let action = body["action"] as? String
 		if action == "reply" {
@@ -1164,6 +1203,22 @@ final class TestBridge {
 		case "send":
 			guard model.replyTo != nil, model.canSend else { throw BridgeError(status: 409, "Send is disabled") }
 			await model.send()
+		// The user's subscriptions (`subscriptions` in the tab's state).
+		case "manage": await model.subscriptions.manage(profile: model.profile)
+		case "startSubscribing": model.subscriptions.startSubscribing()
+		case "subscribeForm": try fillSubscribeForm(model.subscriptions, body)
+		case "subscribe":
+			guard model.subscriptions.canSubscribe else { throw BridgeError(status: 409, "Subscribe is disabled") }
+			await model.subscriptions.subscribe()
+		case "cancelSubscribing": model.subscriptions.cancelForm()
+		case "removeSubscription":
+			guard let id = body["id"] as? Int, let subscription = model.subscriptions.inbox?.subscriptions.first(where: { $0.id == Int64(id) })
+			else { throw BridgeError(status: 404, "no such subscription") }
+			model.subscriptions.removing = subscription
+		case "confirmRemoval":
+			guard let subscription = model.subscriptions.removing else { throw BridgeError(status: 409, "no removal alert is open") }
+			await model.subscriptions.confirmRemoval(of: subscription)
+		case "doneManaging": model.subscriptions.done()
 		default: throw BridgeError(status: 400, "unknown user inbox action \(String(describing: action))")
 		}
 		return [:]
@@ -1661,5 +1716,27 @@ private final class HTTPExchange: @unchecked Sendable {
 		let body = (try? JSONSerialization.data(withJSONObject: response.body)) ?? Data("{}".utf8)
 		let head = "HTTP/1.1 \(response.status) \(response.status == 200 ? "OK" : "Error")\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
 		connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in self.connection.cancel() })
+	}
+}
+
+extension TestBridge {
+	/// Types into the subscribe form what `body` gives: `kind` (`pullRequest`, `command`, `timer`), `subject`,
+	/// `pullRequest`, `command`, `everySeconds`, `once`, `inSeconds` (the timer's time from now) and `profile` (a path).
+	func fillSubscribeForm(_ model: UserSubscriptionsModel, _ body: [String: Any]) throws {
+		guard model.subscribing else { throw BridgeError(status: 409, "the subscribe form isn't open") }
+		switch body["kind"] as? String {
+		case "pullRequest": model.form.kind = .pullRequest
+		case "command": model.form.kind = .command
+		case "timer": model.form.kind = .timer
+		case nil: break
+		default: throw BridgeError(status: 400, "unknown subscription kind")
+		}
+		if let subject = body["subject"] as? String { model.form.subject = subject }
+		if let pull = body["pullRequest"] as? String { model.form.pullRequest = pull }
+		if let command = body["command"] as? String { model.form.command = command }
+		if let every = body["everySeconds"] { model.form.everySeconds = "\(every)" }
+		if let once = body["once"] as? Bool { model.form.once = once }
+		if let seconds = body["inSeconds"] as? Double { model.form.at = Date.now.addingTimeInterval(seconds) }
+		if let profile = body["profile"] as? String { model.form.profile = profile }
 	}
 }

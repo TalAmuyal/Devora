@@ -1,0 +1,15 @@
+name: Unpack Sapphire's build
+description: >-
+  Downloads what sapphire-build packed (the app, the UI tests' runner and .xctestrun, the test tools and the release
+  Debi) and unpacks it where the tasks expect it, so the test jobs run them without building (`mise run --skip-deps`).
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: sapphire-build
+        path: ${{ runner.temp }}
+
+    - name: Unpack it
+      shell: bash
+      run: tar -xf "$RUNNER_TEMP/sapphire-build.tar"

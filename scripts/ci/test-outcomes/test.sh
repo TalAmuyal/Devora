@@ -133,13 +133,13 @@ expect "acceptance-watchdog: a hang outside any scenario records nothing" "" "$(
 # record.sh: the run's identity on every outcome, and a missing or unreadable result logged, never failing.
 echo 'not json' >"$scratch/broken.json"
 log=$(GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=2 GITHUB_SHA=abc GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/7/merge \
-	"$here/record.sh" sapphire "$scratch/out/outcomes.jsonl" \
+	"$here/record.sh" sapphire-acceptance "$scratch/out/outcomes.jsonl" \
 	"cucumber=$fixtures/cucumber.json" "cucumber=$scratch/missing.json" "cucumber=$scratch/broken.json" \
 	"watchdog=$scratch/no-stop.json" "acceptance-watchdog=$scratch/no-hang.json" 2>&1)
 expect "record.sh exits 0" "0" "$?"
-expect "record.sh adds the run" '{"job":"sapphire","format":"cucumber","suite":"File preview pane","name":"Refreshing an existing path preserves its stacked siblings","outcome":"passed","run_id":"42","run_attempt":2,"sha":"abc","event":"pull_request","ref":"refs/pull/7/merge"}' \
+expect "record.sh adds the run" '{"job":"sapphire-acceptance","format":"cucumber","suite":"File preview pane","name":"Refreshing an existing path preserves its stacked siblings","outcome":"passed","run_id":"42","run_attempt":2,"sha":"abc","event":"pull_request","ref":"refs/pull/7/merge"}' \
 	"$(jq -c 'del(.duration)' "$scratch/out/outcomes.jsonl")"
-"$here/record.sh" sapphire "$scratch/out/watchdog.jsonl" "watchdog=$scratch/verdict.json" >/dev/null
+"$here/record.sh" sapphire-ui "$scratch/out/watchdog.jsonl" "watchdog=$scratch/verdict.json" >/dev/null
 expect "record.sh keeps the watchdog's verdict" "runner" "$(jq -r .watchdog "$scratch/out/watchdog.jsonl")"
 expect "record.sh says what it recorded and what it couldn't" "$(printf '%s\n' \
 	"test-outcomes: cucumber at $fixtures/cucumber.json: 1 passed" \

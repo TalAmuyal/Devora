@@ -1,6 +1,6 @@
 //! The agent's subscriptions: what it asked Devora to watch for it, each a source of notifications
-//! (`crate::notifications`). The agent manages them itself, through the tools Devora serves it (`tools`, ADR-009's
-//! amendment): `subscribe`, `list` and `unsubscribe`. Judgess judges a subscription's command when it is subscribed to,
+//! (`crate::notifications`). The agent manages them itself, through the tools Devora serves it (`tools`, ADR-009):
+//! `subscribe`, `list` and `unsubscribe`. Judgess judges a subscription's command when it is subscribed to,
 //! as it would a Bash call of it; the command's runs after that are judged by nobody.
 //!
 //! A subscription is durable (the space's `subscriptions` table) and runs only while its agent does (`crate::sources`).
@@ -33,15 +33,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// The most subscriptions one agent holds.
-pub(crate) const LIMIT: usize = 20;
+pub const LIMIT: usize = 20;
 
 /// The shortest wait between two runs of a command, so one that exits at once can't spin; and the wait when none is
 /// given.
-const SHORTEST_WAIT: u64 = 5;
-const USUAL_WAIT: u64 = 60;
+pub const SHORTEST_WAIT: u64 = 5;
+pub const USUAL_WAIT: u64 = 60;
 /// The longest wait or timer an agent may ask for: beyond a year it is a mistake, and the arithmetic stays far from
 /// its limits.
-const FARTHEST: u64 = 366 * 24 * 60 * 60;
+pub const FARTHEST: u64 = 366 * 24 * 60 * 60;
 /// The longest the wait grows to while a command keeps failing.
 const LONGEST_WAIT: u64 = 15 * 60;
 
@@ -50,11 +50,11 @@ const STOP_AFTER_RUNS: u32 = 20;
 const STOP_AFTER: u64 = 24 * 60 * 60 * 1000;
 
 /// The most events one command subscription may queue in `BUDGET_WINDOW`; past it, it is stopped, saying so.
-pub(crate) const BUDGET: usize = 200;
+pub const BUDGET: usize = 200;
 pub(crate) const BUDGET_WINDOW: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Source {
+pub enum Source {
     /// A command line, and the seconds to wait after a run before the next.
     Command { command: String, wait: u64 },
     /// A wall-clock time, in Unix milliseconds.
@@ -76,7 +76,7 @@ impl Source {
 
 /// How a subscription's runs have gone, which `list` shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct State {
+pub struct State {
     /// When its latest run ended, in Unix milliseconds.
     pub last_run: Option<u64>,
     /// Since when its runs fail, how many have in a row, and what the latest said.
@@ -91,7 +91,7 @@ pub(crate) struct State {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Subscription {
+pub struct Subscription {
     pub id: i64,
     /// What its events are about, which a batch groups them under.
     pub subject: String,
@@ -134,7 +134,7 @@ pub(crate) enum Then {
 impl Subscription {
     /// Folds a run of this command subscription, or a poll of this pull request, that ended at `now` into its state,
     /// and says what follows.
-    pub fn after_run(&mut self, now: u64, run: Run) -> Next {
+    pub(crate) fn after_run(&mut self, now: u64, run: Run) -> Next {
         let wait = match &self.source {
             Source::Command { wait, .. } => *wait,
             Source::PullRequest { .. } => github::POLL,

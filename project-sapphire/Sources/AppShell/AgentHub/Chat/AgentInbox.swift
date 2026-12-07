@@ -237,11 +237,14 @@ struct AgentInboxPopover: View {
 	}
 }
 
-private struct SubscriptionRow: View {
+/// A subscription in a list of them: the agent popover's, and the user's own in the inbox's Manage sheet.
+struct SubscriptionRow: View {
 	let subscription: InboxSubscription
 	let status: String
 	let onCopied: (String) -> Void
 	let onRemove: () -> Void
+	/// What its accessibility identifier starts with, before the subscription's number.
+	var identifier = "agent-subscription"
 
 	var body: some View {
 		HStack(alignment: .top, spacing: 8) {
@@ -268,7 +271,7 @@ private struct SubscriptionRow: View {
 		}
 		.padding(.vertical, 4)
 		.accessibilityElement(children: .contain)
-		.accessibilityIdentifier("agent-subscription-\(subscription.id)")
+		.accessibilityIdentifier("\(identifier)-\(subscription.id)")
 	}
 
 	/// A timer's time in the user's own calendar and clock, as the system formats it; anything else as it is.

@@ -4,10 +4,6 @@
 
 Accepted
 
-## Date
-
-2026-05-12
-
 ## Context
 
 Devora-Ember is a Tauri 2 desktop app (Rust + TypeScript + xterm.js) running on macOS. We needed a testing framework that:

@@ -60,6 +60,7 @@ mod terminal;
 #[cfg(test)]
 mod test_support;
 mod user_inbox;
+mod user_subscriptions;
 
 pub use log::{AppLog, ErrorSubscription};
 
@@ -197,6 +198,8 @@ pub struct DevoraCore {
     keychain: Arc<dyn devora_core::credentials::Keychain>,
     /// The user's inbox, beside the app state (`user_inbox.rs`).
     user_inbox: user_inbox::Opened,
+    /// The user's own subscriptions, which report into the inbox, so there are none without it (`user_subscriptions.rs`).
+    user_subscriptions: Option<devora_core::user_subscriptions::UserSubscriptions>,
 }
 
 impl DevoraCore {
@@ -216,6 +219,8 @@ impl DevoraCore {
         };
         // After the state, so that a second process, which the state refuses, never opens the inbox.
         let user_inbox = user_inbox::open(state_path.as_deref(), &log);
+        let user_subscriptions =
+            user_subscriptions::start_user_subscriptions(&user_inbox, state_path.is_none(), &log);
         if let Err(error) = creation::recover_pending(&state, &log) {
             log.report(&format!("couldn't recover interrupted creations: {error}"));
         }
@@ -236,6 +241,7 @@ impl DevoraCore {
                 devora_core::credentials::keychain()
             },
             user_inbox,
+            user_subscriptions,
         });
         let weak = Arc::downgrade(&core);
         let agents_core = Arc::downgrade(&core);

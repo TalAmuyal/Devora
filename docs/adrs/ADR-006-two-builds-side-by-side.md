@@ -4,10 +4,6 @@
 
 Accepted
 
-## Date
-
-2026-10-28
-
 ## Context
 
 Devora was built for macOS, and its only build, Ember, is Tauri + TypeScript + xterm.js.
