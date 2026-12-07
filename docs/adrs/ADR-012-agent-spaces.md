@@ -7,7 +7,7 @@ It builds on the agent runtime (ADR-009) and the state model (ADR-008).
 
 ## Date
 
-2026-11-05
+2026-11-05, amended on 2026-12-07
 
 ## Context
 
@@ -25,6 +25,12 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 		The agent moves from task to task in the same space and the same conversation.
 	- It starts with worktrees of some of the profile's repos, chosen at creation; the agent adds more as it needs them, following its instructions.
 	- `memory/`, in its root, is the agent's own persistent memory, which it organizes itself.
+		- Amended on 2026-12-07: it has a core, `memory/README.md`, of at most 4 KB, which holds the agent's own standing rules and a one-line index of the folder's other files.
+			Devora puts the core in front of the agent when a session starts and after every compaction, so reading it doesn't depend on the agent remembering to; the rest of the folder is read on demand.
+		- Devora checks the core's size.
+			Over the budget, it tells the agent; if the core stays over through further compactions, it tells the user once, in the user's inbox.
+		- The folder holds what is the agent's alone and has to outlive the conversation.
+			The state of the task in hand is not written there: the conversation holds it, and a compaction's summary carries it on.
 	- Its own SQLite database, `.agent-space.db` in its root, holds the agent's identity, the creation form's values, the Claude session ID and the agent's conversation history.
 		The history uses ADR-008's events model, but lives with the space instead of in an app-wide `conversations.db`, so it moves, backs up and is deleted with the space.
 	- Agent Spaces are a Sapphire feature; Ember may adopt them later.
@@ -43,6 +49,9 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 		The instructions and settings are passed on Claude's command line, for example as `--system-prompt` or `--append-system-prompt` text (depending on whether Claude Code's own coding instructions are kept), `--agents` JSON with `--agent`, and `--settings` JSON, plus `--model` and `--effort`.
 		The exact flags are chosen by testing them against the pinned CLI.
 		`--bare` is not an option: it accepts only an API key, so it would break Claude subscriptions.
+	- Amended on 2026-12-07: Claude Code's own auto-memory is switched off in Agent Spaces, through the settings Devora passes.
+		An agent has one memory, the space's `memory/`.
+		Until now Devora set neither switch, so whether an agent also had a second memory under `~/.claude/projects/` depended on the user's own settings, against the rule above.
 - **An Agent Space's agent lives as a tab**
 	- Opening its tab starts the agent, resuming its session (`--resume`) if it has one.
 	- Closing the tab *pauses* the agent: a running turn is interrupted, the process stops, and everything is kept.
@@ -74,11 +83,25 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 	- Judgess's verdicts show as non-actionable badges on tool calls.
 	- A question the CLI asks (`can_use_tool`, from a Judgess Defer, or from an `ask` rule in the space's or the user's settings) shows as an inline card in the chat, answered from the keyboard (allow, deny, always allow with the CLI's suggested rule).
 		A question the CLI withdraws (`control_cancel_request`) disappears.
-- **Devora owns compaction, and saves memory before it**
+- **Devora owns compaction, and compaction only compacts** (amended on 2026-12-07; this replaces "and saves memory before it")
 	- Devora watches the context usage the CLI reports.
-		Near a threshold, it asks the agent to save what matters to `memory/`, then compacts (`/compact`), so memory doesn't depend on the agent remembering to save.
+		Near a threshold, it sends the agent one short sweep turn, and then compacts (`/compact`).
+	- The sweep is not a save.
+		It asks the agent for three things:
+		- loose ends: whatever was skipped or promised and isn't done is done now, or said, so that the summary carries it;
+		- anything learned since the last compaction that isn't yet where it belongs (a rule, a lesson, a recipe) is put there now;
+		- optionally, what in its instructions or in the code misled it, which goes to the user as an FYI in the user's inbox.
+	- The sweep tells the agent not to write the state of its task to `memory/`, and not to be eager: every saved line costs each later reader, and "nothing to save" is the normal answer.
+		Asking for lessons must not make an agent invent them.
+	- `/compact` is sent with instructions that name what the summary has to keep: the task in hand with its state and next step, what the agent waits for and from whom, open pull requests and uncommitted work, and the user's recent instructions word for word.
+	- After a compaction, Devora supplies the memory core again, and asks for nothing: there is no turn that refreshes `memory/`.
+		That holds for a compaction the CLI triggered itself too (a `compact_boundary` Devora didn't ask for), which Devora still records.
+	- When the context is too full for the sweep turn, Devora compacts without it.
 	- The CLI's own auto-compaction is turned off for these sessions, so that the two can't race; how it is turned off is verified against the pinned CLI.
-		If the CLI compacts anyway (a `compact_boundary` it triggered), Devora records it and asks the agent to refresh `memory/` from what it still knows.
+	- What this replaces: Devora asked the agent to save the task, its state, the decisions and the next steps to `memory/` before each compaction, and to read `memory/` again after it.
+		That list is what the summary keeps anyway, so each agent's memory grew into an append-only log of states, too long to read back and with its current state in the last lines.
+	- Verified against Claude Code 2.1.336, run as Devora runs it: the text after `/compact` reaches the summary; a `SessionStart` hook runs after a compaction Devora sent, and its output is in the next request; and either off switch for auto-memory works from the settings Devora passes.
+		How Devora supplies the core (such a hook, or text of its own) is chosen by testing against the pinned CLI, and nothing is written into the space for it.
 	- A hand-off to a fresh session, as a better alternative to compaction, is left for later.
 - **Delegation uses Claude's own sub-agents**
 	- An agent delegates through Claude Code's built-in sub-agents in its own session.
@@ -98,6 +121,15 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 - **Agents that keep running without a tab.** Deferred to later agent kinds; this one is a tab.
 - **No permission UI, with every remaining question denied automatically.** Rejected: the user answers what Judgess and auto mode leave open.
 - **Leaving memory to the agent alone.** Rejected: the CLI compacts on its own schedule, so an agent that hadn't saved would lose that context.
+	Amended on 2026-12-07: what Devora takes on is the sweep before a compaction and the loading of the core, not a save of the task's state.
+- **A state file the agent writes before each compaction and reads after it** (considered with the amendment of 2026-12-07).
+	Rejected: it is a second copy of what the summary carries, it drifts from it, and reading it back spends the context the compaction just freed.
+	What the summary keeps is steered by `/compact`'s instructions instead.
+- **Claude Code's auto-memory as the agent's memory** (considered with the same amendment).
+	Rejected: it lives under `~/.claude/projects/`, outside the space, so it wouldn't move, back up or be deleted with it, and it brings its own layout and instructions.
+	Its shape is what the core borrows: a small capped index that is always loaded, files beside it read on demand, and a warning near the cap.
+- **A dedicated memory tool, or saving on a calendar** (considered with the same amendment).
+	Rejected: the agent already edits files, and what triggers a write is an event (a rule given, a lesson learned), named in its instructions, with the sweep as the net.
 
 ## Consequences
 
