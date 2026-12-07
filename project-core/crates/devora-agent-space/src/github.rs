@@ -96,22 +96,31 @@ pub fn normalized(text: &str) -> String {
         .to_owned()
 }
 
-/// How the agent's own comments and reviews are told apart, from the login it acts as.
-pub(crate) struct Own<'a> {
-    /// `marker`'s, for the agent.
-    pub marker: &'a str,
-    pub posted: &'a [Posted],
+/// How the subscriber's own comments and reviews are told apart, from the login it acts as.
+pub(crate) enum Own<'a> {
+    /// An agent's: what carries its `marker`, or what it posted through its `gh` (`Posted`).
+    Agent {
+        marker: &'a str,
+        posted: &'a [Posted],
+    },
+    /// The user's, polling as their own `gh` login: what carries no agent's marker. An agent with no GitHub identity of
+    /// its own posts as the user too, and the user subscribes to hear what it posts.
+    User,
 }
 
 impl Own<'_> {
     fn posted(&self, repo: &str, item: &Value) -> bool {
         let body = item["body"].as_str().unwrap_or_default();
-        if body.contains(self.marker) {
+        let (marker, posted) = match self {
+            Own::Agent { marker, posted } => (*marker, *posted),
+            Own::User => return !body.contains(MARKER_START),
+        };
+        if body.contains(marker) {
             return true;
         }
         let text = normalized(body);
         let id = item["id"].as_u64();
-        self.posted
+        posted
             .iter()
             .filter(|posted| posted.repo == repo)
             .any(|posted| match posted.id {
@@ -122,6 +131,9 @@ impl Own<'_> {
 }
 
 /// What the agent named `agent` ends each comment and review it posts with, so that it isn't told of its own.
+/// How every agent's marker begins.
+const MARKER_START: &str = "<!-- devora-agent:";
+
 pub(crate) fn marker(agent: &str) -> String {
     format!("<!-- devora-agent:{agent} -->")
 }
@@ -130,7 +142,7 @@ pub(crate) fn marker(agent: &str) -> String {
 const EXCERPT: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PullRequest {
+pub struct PullRequest {
     /// `owner/name`.
     pub repo: String,
     pub number: u64,
@@ -294,30 +306,30 @@ pub(crate) trait Fetch {
 
 /// What the polls of one pull request have seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Cursor {
+pub struct Cursor {
     /// The login the last poll acted as, for `list` to say. (A cursor from before identities has its `me` instead,
     /// which the agent named then and which isn't read.)
     #[serde(default)]
-    pub acting_as: Option<String>,
+    pub(crate) acting_as: Option<String>,
     /// The login the user's own `gh` acts as, as `gh api user` answered it: what a poll acts as without an identity.
     #[serde(default)]
-    pub user: Option<String>,
+    pub(crate) user: Option<String>,
     /// Whether a poll has gone through: the first reports nothing that came before it.
     #[serde(default)]
-    pub primed: bool,
+    pub(crate) primed: bool,
     #[serde(default)]
-    pub pull: Option<Pull>,
+    pub(crate) pull: Option<Pull>,
     #[serde(default)]
-    pub comments: Listed,
+    pub(crate) comments: Listed,
     #[serde(default)]
-    pub reviews: Listed,
+    pub(crate) reviews: Listed,
     #[serde(default)]
-    pub review_comments: Listed,
+    pub(crate) review_comments: Listed,
     #[serde(default)]
-    pub ci: Option<Ci>,
+    pub(crate) ci: Option<Ci>,
     /// The ETag of each path's last answer, for the paths the last poll asked.
     #[serde(default)]
-    pub etags: BTreeMap<String, String>,
+    pub(crate) etags: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -876,7 +888,7 @@ fn excerpt(body: &str) -> String {
 
 /// `body` without any agent's marker, which says nothing to the reader.
 fn without_markers(body: &str) -> String {
-    let (start, end) = ("<!-- devora-agent:", "-->");
+    let (start, end) = (MARKER_START, "-->");
     let mut rest = body;
     let mut kept = String::new();
     while let Some(at) = rest.find(start) {
@@ -1076,7 +1088,7 @@ mod tests {
     }
 
     fn own(posted: &[Posted]) -> Own<'_> {
-        Own {
+        Own::Agent {
             marker: MARKER,
             posted,
         }

@@ -3,7 +3,7 @@ use crate::github::Posted;
 use crate::github_identity::GitHubIdentity;
 use crate::notifications::{Batch, Countdown, Notification};
 use crate::restart_notice::{AppRun, RestartNotice, StoppedTask};
-use crate::sources::{Clock, GitHubAccess, Report, Sources, WallClock};
+use crate::sources::{Clock, GitHubAccess, Report, Sources, Submitting, WallClock};
 use crate::subscriptions::{self, Asked};
 use crate::Space;
 use devora_agent::protocol::{BackgroundTask, CommandState, KnownMessage, Message, System};
@@ -532,7 +532,7 @@ pub(crate) async fn start(
         posted: Arc::new(std::sync::Mutex::new(space.db.posted(WallClock.now())?)),
         keychain,
     };
-    let (sources, reports) = Sources::new(
+    let (sources, reports, submissions) = Sources::new(
         space.path.clone(),
         options.environment.clone(),
         &space.identity.name,
@@ -577,7 +577,7 @@ pub(crate) async fn start(
     };
     let launch_model = model.clone();
     let worker = tokio::spawn(async move {
-        let mut reports = reports;
+        let (mut reports, mut submissions) = (reports, submissions);
         let result = pump(
             &mut space,
             &mut session,
@@ -591,19 +591,20 @@ pub(crate) async fn start(
             warn_after,
             sources,
             &mut reports,
+            &mut submissions,
             &log,
             user_messages.as_ref(),
         )
         .await;
         // What a `submit_pr` opened that the pump never read: once the channel is closed, a late one finds no one
         // here and stores itself (`submit::orphaned`), and those already sent are handed over the same way.
-        reports.close();
-        while let Ok(report) = reports.try_recv() {
-            if let Report::Submitted {
+        submissions.close();
+        while let Ok(submitted) = submissions.try_recv() {
+            if let Submitting::Submitted {
                 outcome: Ok(opened),
                 ..
             }
-            | Report::Opened(opened) = report
+            | Submitting::Opened(opened) = submitted
             {
                 tokio::spawn(crate::submit::orphaned(space.path.clone(), opened));
             }
@@ -975,6 +976,7 @@ async fn pump(
     warn_after: u64,
     mut sources: Sources,
     reports: &mut mpsc::UnboundedReceiver<Report>,
+    submissions: &mut mpsc::UnboundedReceiver<Submitting>,
     log: &Arc<Log>,
     user_messages: &dyn crate::user_messages::UserMessages,
 ) -> Result<Option<StopInfo>, String> {
@@ -1542,7 +1544,10 @@ async fn pump(
                     space.db.remove_subscription(id)?;
                     sources.stop(id);
                 }
-                Report::Opened(opened) => {
+            }},
+            // What the agent's `submit_pr` calls opened (`Submitting`), which subscribes it.
+            Some(submission) = submissions.recv() => { inbox_changed = true; match submission {
+                Submitting::Opened(opened) => {
                     let (said, subscription) = crate::submit::subscribe_to(&mut space.db, &space.identity.name, &opened);
                     if let (Some(subscription), false) = (subscription, stopping) {
                         sources.start(subscription);
@@ -1553,7 +1558,7 @@ async fn pump(
                         countdown.event(tokio::time::Instant::now());
                     }
                 }
-                Report::Submitted { request_id, call, outcome } => {
+                Submitting::Submitted { request_id, call, outcome } => {
                     let opened = outcome.as_ref().ok().map(|opened| opened.url.clone());
                     let said = submitted(space, &mut sources, outcome, stopping);
                     // A pausing CLI may never read the answer, so the agent hears it again when it runs.
