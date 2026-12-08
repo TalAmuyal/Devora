@@ -2837,18 +2837,23 @@ fn the_user_starts_a_conversation_with_an_agent_which_reads_and_answers_it() {
         limit: 10,
     };
 
-    let refused = block_on(f.core.user_inbox_start(
-        f.profile.path_string(),
-        "Nobody".into(),
-        "Hello".into(),
-        "Anyone?".into(),
-    ))
-    .err()
-    .expect("there's no agent named Nobody");
-    assert!(
-        refused.to_string().contains("no agent named Nobody"),
-        "{refused}"
-    );
+    // Not an agent's name: none reaches the disk, `..` and an absolute path (which are directories) included.
+    for name in ["Nobody", "..", "Vitus/..", "/tmp", ""] {
+        let refused = block_on(f.core.user_inbox_start(
+            f.profile.path_string(),
+            name.into(),
+            "Hello".into(),
+            "Anyone?".into(),
+        ))
+        .err()
+        .unwrap_or_else(|| panic!("{name:?} isn't an agent"));
+        assert!(
+            refused
+                .to_string()
+                .contains(&format!("no agent named {name} ")),
+            "{refused}"
+        );
+    }
     assert!(
         f.core.user_inbox_list(page.clone()).unwrap().is_empty(),
         "nothing is stored"
@@ -2857,7 +2862,8 @@ fn the_user_starts_a_conversation_with_an_agent_which_reads_and_answers_it() {
     let started = block_on(f.core.user_inbox_start(
         f.profile.path_string(),
         "Vitus".into(),
-        "Release notes".into(),
+        // Made one line, as an agent's subject is.
+        "Release\n  notes".into(),
         "Could you draft the **0.9** notes?".into(),
     ))
     .unwrap();

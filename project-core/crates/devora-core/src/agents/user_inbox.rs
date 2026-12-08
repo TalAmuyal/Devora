@@ -149,9 +149,12 @@ impl Agents {
         let profile = profile
             .canonicalize()
             .unwrap_or_else(|_| profile.to_owned());
-        if name.trim().is_empty() || !exists(&profile, name) {
+        // The name comes as the user typed it: one that isn't an agent's (`..`, a path) never reaches the disk.
+        if devora_agent_space::validate_name(name).is_err() || !exists(&profile, name) {
             return Err(format!("There's no agent named {name} in this profile."));
         }
+        // One line, as an agent's subject is (`message_user`): it heads the list's row and the agent's notification.
+        let subject = devora_agent_space::one_line(&subject, usize::MAX);
         let thread = inbox
             .post(NewMessage {
                 profile: profile.to_string_lossy().into_owned(),
