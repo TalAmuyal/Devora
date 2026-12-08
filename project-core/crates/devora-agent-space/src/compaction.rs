@@ -124,6 +124,8 @@ impl Context {
 enum Stage {
     Idle,
     Sweeping,
+    /// The CLI compacted on its own while the sweep ran: the sweep's end ends the compaction, with no `/compact`.
+    CompactedWhileSweeping,
     Compacting(Sweep),
 }
 
@@ -244,7 +246,7 @@ impl Compaction {
                 self.stage = Stage::Compacting(Sweep::Swept);
                 Some(Step::Compact(Sweep::Swept))
             }
-            Stage::Compacting(_) => {
+            Stage::Compacting(_) | Stage::CompactedWhileSweeping => {
                 self.stage = Stage::Idle;
                 None
             }
@@ -280,13 +282,16 @@ impl Compaction {
     }
 
     /// A compaction boundary, Devora's own `/compact` or one the CLI made itself: `post_tokens` is how full the context
-    /// is now. Nothing more is sent after either.
+    /// is now. Nothing more is sent after either; one the CLI made during the sweep makes Devora's `/compact` needless.
     pub fn compacted(&mut self, metadata: &CompactMetadata) {
         self.context.used_tokens = metadata
             .extra
             .get("post_tokens")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+        if self.stage == Stage::Sweeping {
+            self.stage = Stage::CompactedWhileSweeping;
+        }
     }
 
     /// The process was replaced or stopped: any step in flight is gone.
@@ -470,6 +475,24 @@ mod tests {
             compaction.result(&result(false), false),
             None,
             "no turn after the one it happened in, and 10% is under the threshold"
+        );
+        assert_eq!(compaction.context().progress, Progress::Idle);
+    }
+
+    #[test]
+    fn a_compaction_the_cli_made_during_the_sweep_ends_it_without_compact() {
+        let mut compaction = Compaction::new(None, 80);
+        compaction.usage(&json!({"input_tokens": 900}));
+        assert_eq!(
+            compaction.result(&result(false), false),
+            Some(Next::Send(Step::Sweep(Trigger::Threshold)))
+        );
+        compaction.compacted(&boundary("auto"));
+        assert_eq!(compaction.context().progress, Progress::Underway);
+        assert_eq!(
+            compaction.result(&result(false), false),
+            None,
+            "the context was just compacted: no second compaction"
         );
         assert_eq!(compaction.context().progress, Progress::Idle);
     }

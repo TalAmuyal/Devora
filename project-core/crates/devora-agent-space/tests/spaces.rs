@@ -3229,7 +3229,7 @@ async fn a_compaction_asked_for_during_a_turn_the_cli_started_itself_starts_at_i
 const SAVE_MEMORY: &str = "user Devora: your context is nearly full";
 
 // An agent that works from its background tasks is compacted too: a turn the CLI started itself that ends over the
-// threshold starts the save-memory turn, as a turn Devora sent does.
+// threshold starts the sweep turn, as a turn Devora sent does.
 #[tokio::test]
 async fn a_turn_the_cli_started_itself_that_ends_over_the_threshold_starts_the_compaction() {
     let space = OwnTurns::new();
@@ -3245,7 +3245,7 @@ async fn a_turn_the_cli_started_itself_that_ends_over_the_threshold_starts_the_c
 }
 
 // A pause asked for during the agent's own turn wins over the compaction that turn's end would start, as it does after
-// a turn Devora sent: the agent pauses at that end, and no save-memory turn is sent.
+// a turn Devora sent: the agent pauses at that end, and no sweep turn is sent.
 #[tokio::test]
 async fn a_pause_during_the_agents_own_turn_wins_over_the_compaction_its_end_would_start() {
     let space = OwnTurns::new();
