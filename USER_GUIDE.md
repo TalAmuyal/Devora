@@ -264,7 +264,7 @@ The secret (the token, or the App's private key) is a file, which must be yours 
 
 What this protects, and no more: the secret, and any token minted from it, never lands in the transcript, a notification, a tool's answer, the agent's database or the log, and the agent can't switch its identity through Devora. The agent's `gh` won't print the token on its own commands (`gh auth token`, `gh auth status --show-token`), but the agent runs as you, so it can still obtain the token, or read the secret's file or keychain item itself. With an identity, the agent's launch drops your own `GH_TOKEN` and `GITHUB_TOKEN`, so nothing it runs acts as you through them.
 
-A repository whose remote is SSH is still pushed with your SSH key, while the pull request is opened by the identity. An identity's pushes take effect from the agent's next launch; its `gh` calls and subscriptions, at once.
+With an identity, the agent's git reaches github.com over HTTPS as the identity, a repository whose remote is SSH (`git@github.com:` or `ssh://git@github.com/`) included, so a repository the identity can't read or push to fails for that agent, even where your own SSH key could. Its remotes on disk stay as they are, and your own terminals keep your git. If your own git config sends github.com to SSH (`insteadOf`, or `pushInsteadOf` for pushes), your rule still applies where it matches: an HTTPS remote then fetches or pushes over SSH with your key, and so does an SSH remote's push with a `pushInsteadOf` for `git@github.com:`. An identity's git takes effect from the agent's next launch; its `gh` calls and subscriptions, at once.
 
 ## Agent permission questions (Sapphire)
 

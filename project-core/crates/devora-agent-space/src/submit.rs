@@ -4,8 +4,8 @@
 //! ([`LESSONS`]).
 //!
 //! `debi` runs with the agent's launch environment, so its `gh` is the agent's (`debi gh`, as the agent's GitHub
-//! identity when the user set one) and so is git's credential helper for github.com. A repository whose remote is SSH
-//! still pushes with the user's SSH key, while the pull request is opened by the identity; the tool says so.
+//! identity when the user set one) and so is its git: with an identity, it reaches github.com over HTTPS as the
+//! identity, an SSH remote included (`github_identity::git_as_identity`).
 //!
 //! It runs apart from the actor, which shouldn't wait on git and GitHub, and its answer comes once the subscription is
 //! stored (`sources::Submitting::Submitted`). Judgess judges the call as the `debi pr submit` command line it runs
@@ -261,8 +261,8 @@ pub(crate) fn tool() -> Tool {
             the worktree, makes a branch, pushes it and opens the pull request), and subscribe to that pull request \
             at once, as `subscribe` with its `pull_request` would: you are told of its comments, reviews, pushes, CI \
             and its merge or close. Give the worktree's `directory` in your space. It acts on GitHub as your `gh` \
-            does (the GitHub identity your user set for you, or your user); a repository whose remote is SSH is \
-            still pushed with your user's SSH key."
+            does (the GitHub identity your user set for you, or your user); with an identity, it pushes over HTTPS \
+            as the identity, even to a repository whose remote is SSH."
             .into(),
         input_schema: json!({
             "type": "object",

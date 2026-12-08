@@ -10,7 +10,7 @@
 //!   Only a post runs as a child, to read what it printed (and a 401 on it, which the app is told of so the next token
 //!   is minted afresh); every other command is the real `gh` itself (`exec`).
 //! - answering git's credential requests for github.com (`auth git-credential get`), which an agent with an identity
-//!   is launched with (`devora_agent_space::github_identity::credential_helper`), with the identity's token for the
+//!   is launched with (`devora_agent_space::github_identity::git_as_identity`), with the identity's token for the
 //!   repository git names; git's `erase`, after GitHub refused it, marks it stale.
 //! - not printing the identity's token on its own commands (`auth token`, `auth status --show-token`). That keeps it
 //!   out of a transcript by accident, not from the agent: it runs as the user, and could still obtain it.
