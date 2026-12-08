@@ -9,7 +9,7 @@ struct UserInboxTests {
 	private func row(_ thread: Int64, latest: Int64, unread: Bool = false) -> UserInboxConversation {
 		UserInboxConversation(
 			thread: thread, profile: "/profiles/work", subject: "S\(thread)", latest: latest, senderKind: .agent,
-			sender: "Echo", kind: .fyi, preview: "", latestAtMs: latest, messages: 1, unread: unread, archived: false)
+			sender: "Echo", kind: .fyi, preview: "", latestAtMs: latest, messages: 1, unread: unread, archived: false, recipient: nil)
 	}
 
 	private func threads(_ rows: [UserInboxConversation]) -> [Int64] { rows.map(\.thread) }
@@ -92,7 +92,7 @@ struct UserInboxRowLabelTests {
 	@Test func aRowReadsItsSenderKindSubjectAndUnreadState() {
 		var row = UserInboxConversation(
 			thread: 1, profile: "/p", subject: "What next?", latest: 1, senderKind: .agent, sender: "Echo", kind: .question,
-			preview: "", latestAtMs: 0, messages: 1, unread: true, archived: false)
+			preview: "", latestAtMs: 0, messages: 1, unread: true, archived: false, recipient: nil)
 		#expect(UserInboxRow.label(row) == "Echo, Question, What next?, unread")
 		row.kind = .fyi
 		row.unread = false
@@ -103,7 +103,7 @@ struct UserInboxRowLabelTests {
 	@Test func aPreviewDropsTheMarkdownOfAnAgentOrTheUserButNotOfASubscription() {
 		var conversation = UserInboxConversation(
 			thread: 1, profile: "/p", subject: "Build 7", latest: 1, senderKind: .agent, sender: "Echo", kind: .fyi,
-			preview: "", latestAtMs: 0, messages: 1, unread: false, archived: false)
+			preview: "", latestAtMs: 0, messages: 1, unread: false, archived: false, recipient: nil)
 		conversation.preview = "**Build 7** failed:\nsee [the run](https://example.invalid/7)"
 		#expect(UserInboxRow.preview(conversation) == "Build 7 failed: see the run")
 		conversation.senderKind = .user

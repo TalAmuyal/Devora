@@ -2820,6 +2820,192 @@ fn notifications(chat: &Chat) -> Vec<String> {
         .collect()
 }
 
+// The user starts a conversation with an agent: it is told, reads it, and answers it, which the user sees unread;
+// another agent can't read it, there's no starting one with an agent that doesn't exist, a closed agent hears of it
+// once it runs again, and a deleted agent's conversation stays readable while a reply in it is refused.
+#[test]
+fn the_user_starts_a_conversation_with_an_agent_which_reads_and_answers_it() {
+    let f = Fixture::new(true);
+    f.create("Vitus");
+    f.create("Echo");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let vitus = f.open("Vitus");
+    let page = devora_core::user_inbox::List {
+        profile: None,
+        filter: devora_core::user_inbox::Filter::Inbox,
+        before: None,
+        limit: 10,
+    };
+
+    let refused = block_on(f.core.user_inbox_start(
+        f.profile.path_string(),
+        "Nobody".into(),
+        "Hello".into(),
+        "Anyone?".into(),
+    ))
+    .err()
+    .expect("there's no agent named Nobody");
+    assert!(
+        refused.to_string().contains("no agent named Nobody"),
+        "{refused}"
+    );
+    assert!(
+        f.core.user_inbox_list(page.clone()).unwrap().is_empty(),
+        "nothing is stored"
+    );
+
+    let started = block_on(f.core.user_inbox_start(
+        f.profile.path_string(),
+        "Vitus".into(),
+        "Release notes".into(),
+        "Could you draft the **0.9** notes?".into(),
+    ))
+    .unwrap();
+    assert_eq!(started.not_told, None);
+    let thread = started.thread;
+    let rows = f.core.user_inbox_list(page.clone()).unwrap();
+    assert_eq!(
+        (
+            rows[0].thread,
+            rows[0].sender.as_str(),
+            rows[0].recipient.as_deref(),
+            rows[0].unread
+        ),
+        (thread, "You", Some("Vitus"), false)
+    );
+    let canonical = fs::canonicalize(&f.profile.path).unwrap();
+    assert_eq!(
+        rows[0].profile,
+        canonical.to_string_lossy(),
+        "the agent's canonical profile"
+    );
+
+    let chat = f.wait(&events, |c| {
+        c.tab == vitus && !notifications(c).is_empty() && !c.turn_running
+    });
+    let told = notifications(&chat).remove(0);
+    assert!(
+        told.ends_with(&format!(
+            "Your user's inbox\n- The user wrote to you: “Release notes” (thread #{thread}). Read it with read_message, and answer with message_user on thread {thread}."
+        )),
+        "{told}"
+    );
+    let read = call_tool(
+        &f,
+        &events,
+        vitus,
+        "read_message",
+        json!({"thread": thread}),
+    );
+    assert_eq!(read["is_error"], false, "{read}");
+    let text = read["text"].as_str().unwrap();
+    assert!(
+        text.starts_with(&format!(
+            "Conversation {thread} with your user: “Release notes”."
+        )) && text.contains("Your user wrote, ")
+            && text.ends_with("Could you draft the **0.9** notes?"),
+        "{text}"
+    );
+    let answered = call_tool(
+        &f,
+        &events,
+        vitus,
+        "message_user",
+        json!({"kind": "fyi", "subject": "Drafted", "body": "In docs/0.9.md.", "thread": thread}),
+    );
+    assert_eq!(answered["is_error"], false, "{answered}");
+    let row = f.core.user_inbox_list(page.clone()).unwrap().remove(0);
+    assert_eq!(
+        (row.thread, row.sender.as_str(), row.unread, row.messages),
+        (thread, "Vitus", true, 2),
+        "the agent's answer comes in unread"
+    );
+    block_on(f.core.user_inbox_reply(thread, "Thanks, open a PR.".into())).unwrap();
+    assert_eq!(
+        f.core.user_inbox_thread(thread).unwrap().len(),
+        3,
+        "the user replies as in any conversation"
+    );
+
+    let echo = f.open("Echo");
+    for (tool, arguments) in [
+        ("read_message", json!({"thread": thread})),
+        (
+            "message_user",
+            json!({"kind": "fyi", "subject": "Me too", "body": "Hi.", "thread": thread}),
+        ),
+    ] {
+        let refused = call_tool(&f, &events, echo, tool, arguments);
+        assert_eq!(refused["is_error"], true, "{refused}");
+        assert_eq!(
+            refused["text"],
+            format!("You have no conversation {thread} with your user.")
+        );
+    }
+
+    // A closed agent hears of a conversation once it runs again.
+    f.core.close_agent_space(echo).unwrap();
+    let for_echo = block_on(f.core.user_inbox_start(
+        f.profile.path_string(),
+        "Echo".into(),
+        "While you were away".into(),
+        "Pick this up.".into(),
+    ))
+    .unwrap();
+    assert_eq!(for_echo.not_told, None, "stored in its queue");
+    let echo = f.open("Echo");
+    f.wait(&events, |c| {
+        c.tab == echo
+            && !c.turn_running
+            && notifications(c)
+                .last()
+                .is_some_and(|batch| batch.contains(&format!("(thread #{})", for_echo.thread)))
+    });
+
+    // A deleted agent's conversation stays readable; a reply in it is refused, and isn't stored.
+    block_on(
+        f.core
+            .delete_agent_space(f.profile.path_string(), "Echo".into()),
+    )
+    .unwrap();
+    assert_eq!(f.core.user_inbox_thread(for_echo.thread).unwrap().len(), 1);
+    let refused = block_on(
+        f.core
+            .user_inbox_reply(for_echo.thread, "Still there?".into()),
+    )
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("Echo no longer exists"),
+        "{refused}"
+    );
+    assert_eq!(f.core.user_inbox_thread(for_echo.thread).unwrap().len(), 1);
+    block_on(f.core.shutdown_agents()).unwrap();
+}
+
+/// A conversation the user starts is stored even when its agent can't be told (its space held throughout by another
+/// holder): it's started, and says why the agent wasn't told, so the UI opens it rather than offering to send again.
+#[test]
+fn a_conversation_whose_agent_couldnt_be_told_is_still_started_and_says_why() {
+    let f = Fixture::new(true);
+    f.create("Busy");
+    let held = devora_agent_space::Space::open(&f.profile.path, "Busy").unwrap();
+    let started = block_on(f.core.user_inbox_start(
+        f.profile.path_string(),
+        "Busy".into(),
+        "Hello".into(),
+        "Are you there?".into(),
+    ))
+    .unwrap();
+    drop(held);
+    let not_told = started.not_told.expect("its space was held throughout");
+    assert!(
+        not_told
+            .starts_with("Your message is in the conversation, but Busy couldn't be told of it: "),
+        "{not_told}"
+    );
+    assert_eq!(f.core.user_inbox_thread(started.thread).unwrap().len(), 1);
+}
+
 // A notification is stored whatever its agent is doing, by whoever holds the agent's space then (the registry for one
 // that isn't running, its task while it is held before a launch, its actor while it runs), and never opens or
 // launches it. The agent gets what was stored once it runs.

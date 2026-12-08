@@ -13,6 +13,7 @@ fn from_agent(profile: &str, agent: &str, subject: &str, kind: MessageKind) -> N
         kind: Some(kind),
         subject: subject.into(),
         body: format!("{subject}, in full."),
+        recipient: None,
     }
 }
 
@@ -25,6 +26,7 @@ fn reply(profile: &str, thread: i64, body: &str) -> NewMessage {
         kind: None,
         subject: String::new(),
         body: body.into(),
+        recipient: None,
     }
 }
 
@@ -37,6 +39,7 @@ fn answer(profile: &str, thread: i64, agent: &str, body: &str) -> NewMessage {
         kind: Some(MessageKind::Fyi),
         subject: String::new(),
         body: body.into(),
+        recipient: None,
     }
 }
 
@@ -96,7 +99,7 @@ fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
 }
 
 #[test]
@@ -106,14 +109,14 @@ fn a_database_from_a_newer_build_is_refused() {
     drop(UserInbox::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 3)
+        .pragma_update(None, "user_version", 4)
         .unwrap();
 
     let error = UserInbox::open(&path)
         .err()
         .expect("a newer schema can't be read");
 
-    assert!(error.to_string().contains("schema version 3"), "{error}");
+    assert!(error.to_string().contains("schema version 4"), "{error}");
 }
 
 #[test]
@@ -240,7 +243,7 @@ fn a_reply_needs_a_thread_of_its_own_profile() {
         thread: None,
         ..reply(DEVORA, thread, "Hi")
     }))
-    .contains("starting one"));
+    .contains("needs a recipient"));
     let first_reply = inbox.post(reply(DEVORA, thread, "#329.")).unwrap();
     assert!(
         matches!(
@@ -750,4 +753,179 @@ fn a_subscription_needs_a_profile_and_a_subject_and_room() {
         .unwrap();
     assert!(refused(subscription(DEVORA, "Two"), 1).contains("1 subscriptions"));
     assert_eq!(inbox.subscriptions().unwrap().len(), 1);
+}
+
+fn to_agent(profile: &str, agent: &str, subject: &str, body: &str) -> NewMessage {
+    NewMessage {
+        profile: profile.into(),
+        thread: None,
+        sender_kind: SenderKind::User,
+        sender: "You".into(),
+        kind: None,
+        subject: subject.into(),
+        body: body.into(),
+        recipient: Some(agent.into()),
+    }
+}
+
+#[test]
+fn the_user_starts_a_conversation_with_an_agent_and_its_answer_comes_in_unread() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(to_agent(
+            DEVORA,
+            "Bravo",
+            "Release notes",
+            "Could you draft them?",
+        ))
+        .unwrap();
+
+    let first = &inbox.thread(thread).unwrap()[0];
+    assert_eq!(
+        (
+            first.sender_kind,
+            first.sender.as_str(),
+            first.recipient.as_deref()
+        ),
+        (SenderKind::User, "You", Some("Bravo"))
+    );
+    assert_eq!(first.conversation_agent(), Some("Bravo"));
+    let rows = inbox.list(&page(Filter::Inbox)).unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(
+        (
+            row.sender.as_str(),
+            row.recipient.as_deref(),
+            row.kind,
+            row.unread
+        ),
+        ("You", Some("Bravo"), None, false),
+        "the user's own message, read, with no kind"
+    );
+
+    inbox
+        .post(answer(DEVORA, thread, "Bravo", "Drafted."))
+        .unwrap();
+    let row = &inbox.list(&page(Filter::Inbox)).unwrap()[0];
+    assert_eq!(
+        (
+            row.sender.as_str(),
+            row.recipient.as_deref(),
+            row.unread,
+            row.messages
+        ),
+        ("Bravo", Some("Bravo"), true, 2)
+    );
+    assert_eq!(inbox.thread(thread).unwrap()[1].recipient, None);
+}
+
+#[test]
+fn only_the_users_first_message_has_a_recipient_and_nothing_breaking_that_is_stored() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+
+    let refused = [
+        NewMessage {
+            recipient: Some("Bravo".into()),
+            ..from_agent(DEVORA, "Vitus", "Mine", MessageKind::Fyi)
+        },
+        NewMessage {
+            recipient: Some("Bravo".into()),
+            ..reply(DEVORA, thread, "And you?")
+        },
+        NewMessage {
+            recipient: Some("Vitus".into()),
+            ..answer(DEVORA, thread, "Vitus", "Me too.")
+        },
+        to_agent(DEVORA, "  ", "Release notes", "Draft them."),
+        to_agent(
+            DEVORA,
+            &"B".repeat(SENDER_LIMIT + 1),
+            "Release notes",
+            "Draft them.",
+        ),
+        to_agent(DEVORA, "Bravo", " ", "Draft them."),
+        NewMessage {
+            recipient: None,
+            ..to_agent(DEVORA, "Bravo", "Release notes", "Draft them.")
+        },
+    ];
+    for message in refused {
+        let refusal = invalid(inbox.post(message.clone()));
+        assert!(!refusal.is_empty(), "{message:?}");
+    }
+    assert_eq!(inbox.thread(thread).unwrap().len(), 1);
+    assert_eq!(inbox.list(&page(Filter::All)).unwrap().len(), 1);
+}
+
+#[test]
+fn the_database_itself_refuses_a_recipient_on_a_message_that_isnt_the_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    drop(UserInbox::open(&path).unwrap());
+    let conn = Connection::open(&path).unwrap();
+    let insert = |sender_kind: &str| {
+        conn.execute(
+            "INSERT INTO messages (profile, thread, sender_kind, sender, kind, subject, body, created_at, recipient)
+             VALUES ('/p', 0, ?1, 'Vitus', 'fyi', 's', 'b', 0, 'Bravo')",
+            [sender_kind],
+        )
+    };
+    assert!(insert("agent").is_err());
+    assert!(insert("subscription").is_err());
+}
+
+#[test]
+fn an_inbox_from_before_recipients_keeps_its_messages_with_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    let mut conn = Connection::open(&path).unwrap();
+    let tx = conn.transaction().unwrap();
+    devora_sqlite::Migrator {
+        steps: &db::MIGRATOR.steps[..2],
+    }
+    .migrate(&tx, 0)
+    .unwrap();
+    tx.execute(
+        "INSERT INTO messages (profile, thread, sender_kind, sender, kind, subject, body, created_at)
+         VALUES (?1, 1, 'agent', 'Vitus', 'question', 'What next?', 'Anything?', 5)",
+        [DEVORA],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    drop(conn);
+
+    let inbox = UserInbox::open(&path).unwrap();
+    let messages = inbox.thread(1).unwrap();
+    assert_eq!(
+        (
+            messages[0].subject.as_str(),
+            messages[0].recipient.as_deref()
+        ),
+        ("What next?", None)
+    );
+    assert_eq!(messages[0].conversation_agent(), Some("Vitus"));
+    assert_eq!(inbox.list(&page(Filter::Inbox)).unwrap()[0].recipient, None);
+}
+
+#[test]
+fn a_subscriptions_conversation_is_no_agents() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(NewMessage {
+            sender_kind: SenderKind::Subscription,
+            sender: "Subscription #1".into(),
+            kind: Some(MessageKind::Fyi),
+            ..from_agent(DEVORA, "x", "Nightly", MessageKind::Fyi)
+        })
+        .unwrap();
+    assert_eq!(inbox.thread(thread).unwrap()[0].conversation_agent(), None);
 }

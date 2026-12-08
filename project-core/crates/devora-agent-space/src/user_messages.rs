@@ -3,13 +3,15 @@
 //!
 //! The inbox belongs to the core; the space reaches it through [`UserMessages`], which the host hands each launch in
 //! `LaunchContext` (as it hands the keychain), so this crate stays independent of the core. The host scopes every call
-//! to the agent asking: a conversation is the agent's when it started it, in its own profile; any other is "not found".
+//! to the agent asking: a conversation is the agent's when it started it, or the user started it with the agent, in
+//! its own profile; any other is "not found".
 //! The agent is known by its name, so one deleted and created again under the same name in the same profile has the
 //! old one's conversations, which is acceptable since re-creating it is the user's own act.
 //!
 //! A message's body is Markdown, kept as written (the inbox shows it as plain text until it renders Markdown); its
-//! subject is one line. The user's reply reaches the agent as a notification naming the conversation (`devora-core`'s
-//! `Agents::reply`), and the agent reads it with `read_message`, since a reply is longer than a notification's line.
+//! subject is one line. The user's reply, or a conversation the user starts, reaches the agent as a notification
+//! naming the conversation (`devora-core`'s `Agents::reply` and `Agents::start`), and the agent reads it with
+//! `read_message`, since a message is longer than a notification's line.
 
 use crate::notifications::one_line;
 use devora_agent::session::tools::Tool;
@@ -78,9 +80,10 @@ pub(crate) fn tools() -> Vec<Tool> {
                  `kind` is `question` when you wait for an answer, `fyi` otherwise. Keep `subject` short (one line, \
                  at most {SUBJECT_LIMIT} characters); `body` is Markdown, with links, at most {BODY_LIMIT} \
                  characters, and should stand on its own: your user may read it hours later, away from your chat. \
-                 Without `thread` it starts a conversation; with the `thread` of one of yours it adds your next \
-                 message to it. It answers with the conversation's thread. When your user replies, Devora tells you \
-                 by a notification, and `read_message` reads the reply."
+                 Without `thread` it starts a conversation; with the `thread` of one of yours (one you started, or \
+                 one your user started with you) it adds your next message to it. It answers with the \
+                 conversation's thread. When your user replies or writes to you, Devora tells you by a \
+                 notification, and `read_message` reads it."
             ),
             input_schema: json!({
                 "type": "object",
@@ -88,15 +91,16 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "kind": {"type": "string", "enum": ["question", "fyi"], "description": "`question` when you wait for an answer, `fyi` otherwise."},
                     "subject": {"type": "string", "description": "One short line: what it is about."},
                     "body": {"type": "string", "description": "The message, in Markdown."},
-                    "thread": {"type": "integer", "description": "One of your conversations, to follow it up."},
+                    "thread": {"type": "integer", "description": "One of your conversations (yours or one your user started with you), to follow it up."},
                 },
                 "required": ["kind", "subject", "body"],
             }),
         },
         Tool {
             name: "read_message".into(),
-            description: "Read one of your conversations with your user, oldest first: your messages and their \
-                          replies, each with its time. A notification that your user replied names the `thread`."
+            description: "Read one of your conversations with your user, oldest first: your messages and theirs, \
+                          each with its time. A notification that your user replied or wrote to you names the \
+                          `thread`."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -174,10 +178,12 @@ pub(crate) fn thread_of(arguments: &Value) -> Result<i64, String> {
 pub(crate) fn conversation(thread: i64, messages: &[Read]) -> String {
     let subject = messages.first().map_or("", |first| first.subject.as_str());
     let mut text = format!("Conversation {thread} with your user: “{subject}”.");
-    for message in messages {
+    for (index, message) in messages.iter().enumerate() {
         let at = devora_app::log::local_minute(message.at_ms)
             .unwrap_or_else(|| format!("{} ms", message.at_ms));
         let who = match (message.from_user, message.question) {
+            // The first message is the user's when they started the conversation.
+            (true, _) if index == 0 => "Your user wrote",
             (true, _) => "Your user replied",
             (false, true) => "You asked",
             (false, false) => "You wrote",

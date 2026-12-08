@@ -4,6 +4,9 @@
 //! - **A message** belongs to a profile (its canonical path) and to a thread, the conversation it is part of, named by
 //!   the id of the thread's first message. It has a sender (an agent, a subscription, or the user, whose replies are
 //!   kept so a conversation shows both sides) and, unless it's the user's, a kind: a question or an FYI.
+//! - **The user starts a conversation with an agent** of its profile: its first message is the user's and names the
+//!   agent as its recipient. Only such a message has a recipient, so a conversation's agent is its first message's
+//!   sender or recipient.
 //! - **A conversation is what the user acts on:** the list shows one row per thread (its latest message), unread while
 //!   any message in it is; reading, archiving and deleting act on the whole thread. Read and archived are two flags,
 //!   so archiving keeps the read state. A new message in an archived thread brings it back to the inbox.
@@ -56,6 +59,8 @@ pub struct NewMessage {
     pub kind: Option<MessageKind>,
     pub subject: String,
     pub body: String,
+    /// The agent a conversation the user starts is for, in `profile`: set on that first message only.
+    pub recipient: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +76,21 @@ pub struct Message {
     pub created_at_ms: i64,
     pub read: bool,
     pub archived: bool,
+    /// The agent, when this is the first message of a conversation the user started.
+    pub recipient: Option<String>,
+}
+
+impl Message {
+    /// Whose conversation this is, when it is a thread's first message: the agent that started it, or the one the user
+    /// started it with, in `profile`; a subscription's is no agent's. The one rule for which agent a conversation is
+    /// with, for what it may read and answer and for who a reply goes to.
+    pub fn conversation_agent(&self) -> Option<&str> {
+        match self.sender_kind {
+            SenderKind::Agent => Some(&self.sender),
+            SenderKind::User => self.recipient.as_deref(),
+            SenderKind::Subscription => None,
+        }
+    }
 }
 
 /// Which conversations the list shows.
@@ -101,6 +121,8 @@ pub struct Conversation {
     pub messages: u32,
     pub unread: bool,
     pub archived: bool,
+    /// The agent, when the user started the conversation.
+    pub recipient: Option<String>,
 }
 
 /// A page of the list, newest first.
