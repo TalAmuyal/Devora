@@ -95,18 +95,23 @@ final class UserInboxUITests: XCTestCase {
 		app.buttons["user-inbox-button"].firstMatch.click()
 		let newMessage = app.buttons["user-inbox-new-message"].firstMatch
 		XCTAssertTrue(newMessage.waitForExistence(timeout: 10), "The empty pane must offer New Message…")
-		capture(app.windows.firstMatch, "the empty pane's cards")
+		capture(app.windows["main"].firstMatch, "the empty pane's cards")
 		newMessage.click()
 
 		let to = app.textFields["user-inbox-new-message-to"].firstMatch
 		XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message… must open the new message")
-		to.click()
-		to.typeText("Ec")
+		// What macOS 27 reports for the pane, whose To field (with its suggestions) it may give no hit point.
+		let tree = XCTAttachment(string: app.debugDescription)
+		tree.name = "the new message's elements"
+		tree.lifetime = .keepAlways
+		add(tree)
+		waitUntil("The new message must start in To", timeout: 10) { to.matches("hasKeyboardFocus == true") }
+		app.typeText("Ec")
 		// The suggestion row, a button named by the agent and its profile; clicked at its point, as a menu row may not
 		// report itself hittable.
 		let echo = app.buttons["Echo, Work"].firstMatch
 		XCTAssertTrue(echo.waitForExistence(timeout: 10), "To must suggest the agent whose name starts with what's typed")
-		capture(app.windows.firstMatch, "To's suggestions")
+		capture(app.windows["main"].firstMatch, "To's suggestions")
 		echo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
 		waitUntil("Choosing the suggestion must complete To", timeout: 10) { to.value as? String == "Echo" }
 		XCTAssertTrue(app.staticTexts["user-inbox-new-message-profile"].firstMatch.exists, "The chosen agent's profile shows")
@@ -118,7 +123,7 @@ final class UserInboxUITests: XCTestCase {
 		// The alert's, not the Touch Bar's copy of its default button.
 		let keep = app.sheets.buttons["Keep as Draft"].firstMatch
 		XCTAssertTrue(keep.waitForExistence(timeout: 10), "Cancel with something written must ask")
-		capture(app.windows.firstMatch, "Cancel's question")
+		capture(app.windows["main"].firstMatch, "Cancel's question")
 		keep.click()
 		XCTAssertTrue(newMessage.waitForExistence(timeout: 10), "Keeping the draft closes the new message")
 		newMessage.click()
@@ -130,7 +135,7 @@ final class UserInboxUITests: XCTestCase {
 		let text = app.textViews["user-inbox-new-message-body"].firstMatch
 		text.click()
 		text.typeText("Draft them.")
-		capture(app.windows.firstMatch, "a new message ready to send")
+		capture(app.windows["main"].firstMatch, "a new message ready to send")
 		let send = app.buttons["user-inbox-new-message-send"].firstMatch
 		waitUntil("Send must be enabled", timeout: 10) { send.isEnabled }
 		send.click()
@@ -141,7 +146,7 @@ final class UserInboxUITests: XCTestCase {
 		XCTAssertTrue(app.textViews["user-inbox-reply"].firstMatch.waitForExistence(timeout: 10), "It opens, with the reply bar")
 		XCTAssertTrue(app.staticTexts["Draft them."].firstMatch.exists, "with the message in it")
 		XCTAssertFalse(app.buttons["user-inbox-mark-unread"].firstMatch.isEnabled, "Nothing to mark unread until the agent writes")
-		capture(app.windows.firstMatch, "the conversation the user started")
+		capture(app.windows["main"].firstMatch, "the conversation the user started")
 	}
 
 	private func capture(_ element: XCUIElement, _ name: String) {
