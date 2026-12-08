@@ -73,6 +73,35 @@ extension Store {
 		}
 	}
 
+	/// A new conversation with the agent `agent` of the profile at `profile`, which the agent is told of.
+	public func startUserInboxConversation(profile: String, agent: String, subject: String, body: String) async -> UserInboxStart {
+		guard let core else { return .refused("the core isn't running") }
+		do {
+			let started = try await core.userInboxStart(profilePath: profile, agent: agent, subject: subject, body: body)
+			return .started(thread: started.thread, notTold: started.notTold)
+		} catch {
+			return .refused(Self.describe(error))
+		}
+	}
+
+	/// Every profile's agents, for a new message's To: by name in each profile, the profiles in their order, with
+	/// whether each runs now. A profile whose agents couldn't be listed is left out, with a banner.
+	public func userInboxAgents() async -> [UserInboxAgent] {
+		guard let core else { return [] }
+		let running = Set(runningAgents.running.map { inboxKey(profile: $0.profilePath, name: $0.name) })
+		var agents: [UserInboxAgent] = []
+		for profile in profiles {
+			guard let spaces = try? await call("list_agent_spaces", { try core.listAgentSpaces(profilePath: profile.path) }) else { continue }
+			for space in spaces.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) where space.error == nil {
+				let key = inboxKey(profile: profile.path, name: space.name)
+				agents.append(UserInboxAgent(
+					name: space.name, profilePath: profile.path, inboxProfile: key.profile, profileName: profile.name,
+					running: running.contains(key)))
+			}
+		}
+		return agents
+	}
+
 	/// Marks a whole conversation read or unread; false, with a banner, when it failed.
 	@discardableResult
 	public func markUserInbox(thread: Int64, read: Bool) async -> Bool {
@@ -101,6 +130,45 @@ extension Store {
 		guard let core else { return nil }
 		return try? await call("user_inbox_delete_archived") { try core.userInboxDeleteArchived(profile: profile) }
 	}
+}
+
+/// What starting a conversation came to: its thread, with why its agent wasn't told when it couldn't be (the message
+/// is stored, so the conversation opens and says so), or why it was refused (no such agent), with nothing stored.
+public enum UserInboxStart: Equatable {
+	case started(thread: Int64, notTold: String?)
+	case refused(String)
+}
+
+/// An agent a new message can go to.
+public struct UserInboxAgent: Equatable, Identifiable, Sendable {
+	public let name: String
+	/// Its profile's path as registered, which the core takes, and as the inbox keys it.
+	public let profilePath: String
+	public let inboxProfile: String
+	public let profileName: String
+	public let running: Bool
+	public var id: String { "\(inboxProfile)/\(name)" }
+
+	public init(name: String, profilePath: String, inboxProfile: String, profileName: String, running: Bool) {
+		self.name = name
+		self.profilePath = profilePath
+		self.inboxProfile = inboxProfile
+		self.profileName = profileName
+		self.running = running
+	}
+}
+
+/// A new message being written: who to (as typed), its subject and its text.
+public struct UserInboxNewMessage: Equatable, Sendable {
+	public var to = ""
+	public var subject = ""
+	public var body = ""
+	public init(to: String = "", subject: String = "", body: String = "") {
+		self.to = to
+		self.subject = subject
+		self.body = body
+	}
+	public var isEmpty: Bool { [to, subject, body].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
 }
 
 extension Store {
