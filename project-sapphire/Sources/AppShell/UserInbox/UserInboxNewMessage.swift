@@ -10,10 +10,13 @@ enum UserInboxRecipient: Equatable {
 	case refused(String)
 
 	/// The agents whose name starts with `typed` (in any case), the inbox's profile's first (`profile`, its canonical
-	/// path), then in the order given (by profile, then by name).
+	/// path), then in the order given (by profile, then by name). None until something is typed, nor once it is the one
+	/// matching agent's completion: the system's suggestions window covers the fields below To while it has rows.
 	static func suggestions(_ agents: [UserInboxAgent], typed: String, profile: String?) -> [UserInboxAgent] {
-		let typed = typed.trimmingCharacters(in: .whitespaces)
-		let matching = agents.filter { typed.isEmpty || $0.name.lowercased().hasPrefix(typed.lowercased()) }
+		let typed = typed.trimmingCharacters(in: .whitespaces).lowercased()
+		guard !typed.isEmpty else { return [] }
+		let matching = agents.filter { $0.name.lowercased().hasPrefix(typed) }
+		if matching.count == 1, completion(matching[0], among: agents).lowercased() == typed { return [] }
 		return matching.filter { $0.inboxProfile == profile } + matching.filter { $0.inboxProfile != profile }
 	}
 

@@ -152,11 +152,14 @@ struct UserInboxNewConversationTests {
 	}
 
 	@Test func toSuggestsTheAgentsWhoseNameStartsWithWhatsTypedTheFilteredProfilesFirst() {
-		#expect(UserInboxRecipient.suggestions(agents, typed: "", profile: nil).map(\.id) == agents.map(\.id))
+		#expect(UserInboxRecipient.suggestions(agents, typed: "", profile: nil).isEmpty, "nothing until something is typed")
 		#expect(UserInboxRecipient.suggestions(agents, typed: "v", profile: nil).map(\.name) == ["Vitus", "Vera"])
 		#expect(UserInboxRecipient.suggestions(agents, typed: "V", profile: "/real/Work").map(\.name) == ["Vera", "Vitus"])
 		#expect(UserInboxRecipient.suggestions(agents, typed: "a", profile: "/real/Devora").map(\.profileName) == ["Devora", "Work"])
 		#expect(UserInboxRecipient.suggestions(agents, typed: "x", profile: nil).isEmpty)
+		#expect(UserInboxRecipient.suggestions(agents, typed: "bravo", profile: nil).isEmpty, "a chosen agent's completion")
+		#expect(UserInboxRecipient.suggestions(agents, typed: "Ada", profile: nil).count == 2, "a shared name still to choose")
+		#expect(UserInboxRecipient.suggestions(agents, typed: "Ada (Work)", profile: nil).isEmpty)
 	}
 
 	@Test func aSuggestionCompletesToItsNameOrWithItsProfileWhenTheNameIsShared() {

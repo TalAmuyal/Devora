@@ -100,11 +100,8 @@ final class UserInboxUITests: XCTestCase {
 
 		let to = app.textFields["user-inbox-new-message-to"].firstMatch
 		XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message… must open the new message")
-		// What macOS 27 reports for the pane, whose To field (with its suggestions) it may give no hit point.
-		let tree = XCTAttachment(string: app.debugDescription)
-		tree.name = "the new message's elements"
-		tree.lifetime = .keepAlways
-		add(tree)
+		// No click into the pane while the system's suggestions window is up: macOS 27 reports the main window disabled
+		// meanwhile, with no hit point in it. Nothing is suggested until something is typed, nor once one is chosen.
 		waitUntil("The new message must start in To", timeout: 10) { to.matches("hasKeyboardFocus == true") }
 		app.typeText("Ec")
 		// The suggestion row, a button named by the agent and its profile; clicked at its point, as a menu row may not
@@ -115,10 +112,12 @@ final class UserInboxUITests: XCTestCase {
 		echo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
 		waitUntil("Choosing the suggestion must complete To", timeout: 10) { to.value as? String == "Echo" }
 		XCTAssertTrue(app.staticTexts["user-inbox-new-message-profile"].firstMatch.exists, "The chosen agent's profile shows")
+		XCTAssertTrue(echo.waitForNonExistence(timeout: 10), "Choosing the suggestion must close the suggestions")
 
 		let subject = app.textFields["user-inbox-new-message-subject"].firstMatch
-		subject.click()
-		subject.typeText("Notes")
+		app.typeKey(.tab, modifierFlags: [])
+		waitUntil("Tab must go from To to Subject", timeout: 10) { subject.matches("hasKeyboardFocus == true") }
+		app.typeText("Notes")
 		app.buttons["user-inbox-new-message-cancel"].firstMatch.click()
 		// The alert's, not the Touch Bar's copy of its default button.
 		let keep = app.sheets.buttons["Keep as Draft"].firstMatch
