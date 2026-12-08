@@ -85,10 +85,10 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "Send your user a message, into their inbox in Devora, where they read and answer it whenever they \
                  can. Use it for a decision or a question only your user can answer, or for something they should \
                  know (a result, a blocker, work that's ready for them); not for progress they didn't ask for. \
-                 `kind` is `question` when you wait for an answer, `suggestion` for what misled you, `fyi` \
-                 otherwise. Use `suggestion` when something in your instructions, a CLAUDE.md or the code misled you \
-                 and your user should know: what misled you, the wording you suggest, and what it might break. A \
-                 suggestion is optional and needs no answer; send one only when it matters. Keep `subject` short (one line, \
+                 `kind` is `question` when you wait for an answer, `suggestion` for what is misleading or can be \
+                 improved, `fyi` otherwise. Use `suggestion` when something in your instructions, a CLAUDE.md, or the \
+                 code misled you and your user should know: what misled you, the wording you suggest, and what it \
+                 might break. A suggestion needs no answer. Keep `subject` short (one line, \
                  at most {SUBJECT_LIMIT} characters); `body` is Markdown, with links, at most {BODY_LIMIT} \
                  characters, and should stand on its own: your user may read it hours later, away from your chat. \
                  Without `thread` it starts a conversation; with the `thread` of one of yours (one you started, or \
@@ -99,7 +99,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["question", "fyi", "suggestion"], "description": "`question` when you wait for an answer, `suggestion` for what misled you, `fyi` otherwise."},
+                    "kind": {"type": "string", "enum": ["question", "fyi", "suggestion"], "description": "`question` when you wait for an answer, `suggestion` for what is misleading or can be improved, `fyi` otherwise."},
                     "subject": {"type": "string", "description": "One short line: what it is about."},
                     "body": {"type": "string", "description": "The message, in Markdown."},
                     "thread": {"type": "integer", "description": "One of your conversations (yours or one your user started with you), to follow it up."},
