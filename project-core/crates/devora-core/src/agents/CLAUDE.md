@@ -64,4 +64,4 @@ The same key proves an agent's memory core hook (`agent_memory_core`), which the
 
 ## The model
 
-The registry presents the model the agent's replies come from (`SpaceEvent::Model`) on the chat (`ChatModel`), against the model list the agent's own launch was offered (`ModelOptions::cached`).
+The registry presents the model the agent's replies come from (`SpaceEvent::Model`) on the chat (`ChatModel`), against the model list the agent's own launch was offered, which the registry keeps with the agent while it runs (`Owner::offered`), apart from the lookups' cache (`ModelOptions`): its launch's settings (the memory core's hook) are none a lookup launches with, so the two would replace each other's list.

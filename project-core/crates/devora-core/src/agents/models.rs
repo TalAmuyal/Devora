@@ -1,8 +1,9 @@
-//! The models each profile's agents are offered (`devora_agent::models`), cached per profile and Claude Code command
-//! (an agent keeps the command it was created with, so one profile's agents may run several): every agent start fills it
-//! for free from its initialize reply, and `Agents::model_options` probes the CLI when the cache is missing, older than a
-//! day, from another CLI version, or from another launch ([`Launch`]: the profile's model tiers decide what an alias
-//! resolves to, and another Claude Code command may offer other models).
+//! The models each profile's agents are offered (`devora_agent::models`), as lookups find them: cached per profile and
+//! Claude Code command (an agent keeps the command it was created with, so one profile's agents may run several), and
+//! probed from the CLI when the cache is missing, older than a day, from another CLI version, or from another launch
+//! ([`Launch`]: the profile's model tiers decide what an alias resolves to, and another Claude Code command may offer
+//! other models). A running agent's own list, from its initialize reply, stays with the agent (`Owner::offered`): its
+//! launch carries settings no lookup has (the memory core's hook), so it would never serve one.
 
 use super::Agents;
 use devora_agent::models::{self, Described, ModelList};
@@ -42,7 +43,7 @@ const FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 /// What a model list was given under: the launch settings, and the file the Claude Code command ran, as it was then.
 /// A command that now finds another file, or the same file since replaced, is another launch.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Launch {
+struct Launch {
     settings: Value,
     program: PathBuf,
     /// The file's modification time and size; none for a file that can't be read.
@@ -50,7 +51,7 @@ pub(super) struct Launch {
 }
 
 impl Launch {
-    pub(super) fn new(program: &Path, settings: &Value) -> Self {
+    fn new(program: &Path, settings: &Value) -> Self {
         Self {
             settings: settings.clone(),
             program: program.to_path_buf(),
@@ -88,8 +89,8 @@ struct Probes {
     closed: bool,
 }
 
-/// The models each profile is offered, cached per profile. The agent registry keeps one, which every agent start fills;
-/// a host without agents (Ember's settings) keeps its own. It runs one lookup at a time per profile and launch
+/// The models each profile is offered, as lookups find them, cached per profile. The agent registry keeps one; a host
+/// without agents (Ember's settings) keeps its own. It runs one lookup at a time per profile and launch
 /// (callers asking meanwhile share it), each as a task of its own that `shutdown` ends, so that a quitting app leaves no
 /// CLI behind.
 pub struct ModelOptions {
@@ -111,9 +112,9 @@ impl ModelOptions {
         }
     }
 
-    /// What an agent of `profile`, launched as `launch`, was just offered: logged, as the record of what a real login
-    /// gets, and cached.
-    pub(super) fn learned(&self, profile: &Path, launch: &Launch, list: ModelList) {
+    /// Logs what a launch for `profile` was just offered, as the record of what a real login gets: an agent's own, and
+    /// each lookup's.
+    pub(super) fn logged(&self, profile: &Path, list: &ModelList) {
         for alias in list.unknown_aliases() {
             if self
                 .unknown_aliases
@@ -146,6 +147,11 @@ impl ModelOptions {
                 models.join(", ")
             ),
         );
+    }
+
+    /// What a lookup for `profile`, launched as `launch`, was just offered: logged, and cached.
+    fn learned(&self, profile: &Path, launch: &Launch, list: ModelList) {
+        self.logged(profile, &list);
         self.cache.lock().unwrap_or_else(|e| e.into_inner()).insert(
             (profile.to_path_buf(), launch.program.clone()),
             Cached {
@@ -154,17 +160,6 @@ impl ModelOptions {
                 at: Instant::now(),
             },
         );
-    }
-
-    /// The list cached for `profile` under exactly this launch, however old: what an agent launched so was offered, for
-    /// reading its replies' models without asking the CLI.
-    pub(super) fn cached(&self, profile: &Path, launch: &Launch) -> Option<ModelList> {
-        self.cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&(profile.to_path_buf(), launch.program.clone()))
-            .filter(|cached| cached.launch == *launch)
-            .map(|cached| cached.list.clone())
     }
 
     /// The models a new agent of `profile` is offered, launched with `context` (`offered`, for the profile's own Claude
@@ -180,21 +175,18 @@ impl ModelOptions {
         describe(list, &context.global_config, profile)
     }
 
-    /// The list an agent's chat names and checks its replies against (`cached`), with what its profile's config says
-    /// of the models as it is now. A config whose descriptions can't be read leaves the list without them, and is logged.
-    pub(super) fn cached_described(
+    /// `list` (what an agent's launch was offered), with what its profile's config says of the models as it is now. A
+    /// config whose descriptions can't be read leaves the list without them, and is logged.
+    pub(super) fn described(
         &self,
+        list: ModelList,
         profile: &Path,
-        launch: &Launch,
         global_config: &Path,
-    ) -> Option<ModelList> {
-        let list = self.cached(profile, launch)?;
-        Some(
-            describe(list.clone(), global_config, profile).unwrap_or_else(|error| {
-                self.log.write(Level::Warn, &error);
-                list
-            }),
-        )
+    ) -> ModelList {
+        describe(list.clone(), global_config, profile).unwrap_or_else(|error| {
+            self.log.write(Level::Warn, &error);
+            list
+        })
     }
 
     /// The models an agent of `profile` is offered, launched as `options` ask (`Space::probe_options`, or an agent's
