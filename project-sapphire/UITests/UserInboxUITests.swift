@@ -86,6 +86,68 @@ final class UserInboxUITests: XCTestCase {
 		XCTAssertEqual(recorded(), "https://example.invalid/runs/7\n", "A file: link must not open")
 	}
 
+	/// The user starts a conversation with an agent: To's suggestions (an agent picked from them), Cancel's choice to
+	/// keep a draft, which New Message… brings back, and the conversation Send opens.
+	@MainActor
+	func testTheUserStartsAConversationWithAnAgent() throws {
+		continueAfterFailure = false
+		let (app, _, _) = try launchWithANewAgent(self, scratchName: "sapphire-user-inbox-new-message")
+		app.buttons["user-inbox-button"].firstMatch.click()
+		let newMessage = app.buttons["user-inbox-new-message"].firstMatch
+		XCTAssertTrue(newMessage.waitForExistence(timeout: 10), "The empty pane must offer New Message…")
+		capture(app.windows["main"].firstMatch, "the empty pane's cards")
+		newMessage.click()
+
+		let to = app.textFields["user-inbox-new-message-to"].firstMatch
+		XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message… must open the new message")
+		// No click into the pane while the system's suggestions window is up: macOS 27 reports the main window disabled
+		// meanwhile, with no hit point in it. Nothing is suggested until something is typed, nor once one is chosen.
+		waitUntil("The new message must start in To", timeout: 10) { to.matches("hasKeyboardFocus == true") }
+		app.typeText("Ec")
+		// The suggestion row, a button named by the agent and its profile; clicked at its point, as a menu row may not
+		// report itself hittable.
+		let echo = app.buttons["Echo, Work"].firstMatch
+		XCTAssertTrue(echo.waitForExistence(timeout: 10), "To must suggest the agent whose name starts with what's typed")
+		capture(app.windows["main"].firstMatch, "To's suggestions")
+		echo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+		waitUntil("Choosing the suggestion must complete To", timeout: 10) { to.value as? String == "Echo" }
+		XCTAssertTrue(app.staticTexts["user-inbox-new-message-profile"].firstMatch.exists, "The chosen agent's profile shows")
+		XCTAssertTrue(echo.waitForNonExistence(timeout: 10), "Choosing the suggestion must close the suggestions")
+
+		let subject = app.textFields["user-inbox-new-message-subject"].firstMatch
+		app.typeKey(.tab, modifierFlags: [])
+		waitUntil("Tab must go from To to Subject", timeout: 10) { subject.matches("hasKeyboardFocus == true") }
+		app.typeText("Notes")
+		app.buttons["user-inbox-new-message-cancel"].firstMatch.click()
+		// The alert's, not the Touch Bar's copy of its default button.
+		let keep = app.sheets.buttons["Keep as Draft"].firstMatch
+		XCTAssertTrue(keep.waitForExistence(timeout: 10), "Cancel with something written must ask")
+		capture(app.windows["main"].firstMatch, "Cancel's question")
+		keep.click()
+		XCTAssertTrue(newMessage.waitForExistence(timeout: 10), "Keeping the draft closes the new message")
+		newMessage.click()
+		XCTAssertTrue(to.waitForExistence(timeout: 10))
+		waitUntil("New Message… must bring the draft back", timeout: 10) {
+			to.value as? String == "Echo" && subject.value as? String == "Notes"
+		}
+
+		let text = app.textViews["user-inbox-new-message-body"].firstMatch
+		text.click()
+		text.typeText("Draft them.")
+		capture(app.windows["main"].firstMatch, "a new message ready to send")
+		let send = app.buttons["user-inbox-new-message-send"].firstMatch
+		waitUntil("Send must be enabled", timeout: 10) { send.isEnabled }
+		send.click()
+
+		let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
+		XCTAssertTrue(row.waitForExistence(timeout: 15), "Send must start the conversation")
+		XCTAssertEqual(row.label, "To Echo, Notes", "Its row says who it's to")
+		XCTAssertTrue(app.textViews["user-inbox-reply"].firstMatch.waitForExistence(timeout: 10), "It opens, with the reply bar")
+		XCTAssertTrue(app.staticTexts["Draft them."].firstMatch.exists, "with the message in it")
+		XCTAssertFalse(app.buttons["user-inbox-mark-unread"].firstMatch.isEnabled, "Nothing to mark unread until the agent writes")
+		capture(app.windows["main"].firstMatch, "the conversation the user started")
+	}
+
 	private func capture(_ element: XCUIElement, _ name: String) {
 		let screenshot = XCTAttachment(screenshot: element.screenshot())
 		screenshot.name = name

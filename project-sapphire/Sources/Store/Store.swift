@@ -111,6 +111,9 @@ public final class Store {
 	@ObservationIgnored var userSubscriptionsEvents: Task<Void, Never>?
 	/// The replies being written in the inbox, by conversation, kept while the app runs.
 	public var userInboxDrafts: [Int64: String] = [:]
+	/// The new message being written in the inbox (to an agent, its subject and text), kept while the app runs; nil
+	/// with none.
+	public var userInboxNewMessage: UserInboxNewMessage?
 
 	/// Asks the window's display link to call `foldPending()` on its next frame; without one, events fold on the main actor's next turn.
 	@ObservationIgnored public var requestFrame: (@MainActor () -> Void)?
