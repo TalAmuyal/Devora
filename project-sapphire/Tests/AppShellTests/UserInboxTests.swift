@@ -28,6 +28,19 @@ struct UserInboxTests {
 		#expect(threads(merged.rows) == [4, 2, 1])
 	}
 
+	/// The user's own new conversation comes in as any new message does: first, read.
+	@Test func aConversationTheUserStartedGoesFirstLikeAnyNewOne() {
+		let shown = [row(2, latest: 20), row(1, latest: 10)]
+		var started = row(5, latest: 50)
+		started.senderKind = .user
+		started.sender = "You"
+		started.recipient = "Echo"
+		let merged = UserInboxRows.merge(shown: shown, fresh: [started, row(2, latest: 20)])
+		#expect(merged.met)
+		#expect(threads(merged.rows) == [5, 2, 1])
+		#expect(merged.rows[0].recipient == "Echo")
+	}
+
 	@Test func aConversationWithANewMessageMovesToTheTopAsItIsNow() {
 		let shown = [row(3, latest: 30), row(2, latest: 20), row(1, latest: 10)]
 		let moved = row(1, latest: 50, unread: true)
@@ -120,5 +133,62 @@ struct UserInboxRowLabelTests {
 		conversation.senderKind = .subscription
 		conversation.preview = "* 3 _failed_\n# done"
 		#expect(UserInboxRow.preview(conversation) == "* 3 _failed_ # done", "a program's output, as it came, on one line")
+	}
+}
+
+@MainActor
+struct UserInboxNewConversationTests {
+	private func agent(_ name: String, _ profile: String, running: Bool = true) -> UserInboxAgent {
+		UserInboxAgent(name: name, profilePath: "/p/\(profile)", inboxProfile: "/real/\(profile)", profileName: profile, running: running)
+	}
+
+	private var agents: [UserInboxAgent] {
+		[agent("Bravo", "Devora"), agent("Vitus", "Devora", running: false), agent("Ada", "Work"), agent("Vera", "Work"), agent("Ada", "Devora")]
+	}
+
+	@Test func toSuggestsTheAgentsWhoseNameStartsWithWhatsTypedTheFilteredProfilesFirst() {
+		#expect(UserInboxRecipient.suggestions(agents, typed: "", profile: nil).map(\.id) == agents.map(\.id))
+		#expect(UserInboxRecipient.suggestions(agents, typed: "v", profile: nil).map(\.name) == ["Vitus", "Vera"])
+		#expect(UserInboxRecipient.suggestions(agents, typed: "V", profile: "/real/Work").map(\.name) == ["Vera", "Vitus"])
+		#expect(UserInboxRecipient.suggestions(agents, typed: "a", profile: "/real/Devora").map(\.profileName) == ["Devora", "Work"])
+		#expect(UserInboxRecipient.suggestions(agents, typed: "x", profile: nil).isEmpty)
+	}
+
+	@Test func aSuggestionCompletesToItsNameOrWithItsProfileWhenTheNameIsShared() {
+		#expect(UserInboxRecipient.completion(agents[0], among: agents) == "Bravo")
+		#expect(UserInboxRecipient.completion(agents[2], among: agents) == "Ada (Work)")
+		#expect(UserInboxRecipient.completion(agents[4], among: agents) == "Ada (Devora)")
+	}
+
+	@Test func toNamesOneAgentOrSaysWhyNot() {
+		#expect(UserInboxRecipient.resolve("", among: agents, profile: nil) == .incomplete)
+		#expect(UserInboxRecipient.resolve("bra", among: agents, profile: nil) == .incomplete, "the start of a name")
+		#expect(UserInboxRecipient.resolve("bravo", among: agents, profile: nil) == .agent(agents[0]), "in any case")
+		#expect(UserInboxRecipient.resolve(" Ada (Work) ", among: agents, profile: nil) == .agent(agents[2]))
+		#expect(UserInboxRecipient.resolve("Ada", among: agents, profile: "/real/Devora") == .agent(agents[4]), "the filter's profile's")
+		#expect(UserInboxRecipient.resolve("Ada", among: agents, profile: nil)
+			== .refused("More than one profile has an agent named Ada: choose one from the list."))
+		#expect(UserInboxRecipient.resolve("Bob", among: agents, profile: nil) == .refused("No agent is named Bob. Choose one from the list."))
+	}
+
+	@Test func aConversationTheUserStartedIsItsAgentsAndItsRowSaysWhoItsTo() {
+		var row = UserInboxConversation(
+			thread: 9, profile: "/p", subject: "Release notes", latest: 9, senderKind: .user, sender: "You", kind: nil,
+			preview: "Draft them?", latestAtMs: 0, messages: 1, unread: false, archived: false, recipient: "Bravo")
+		#expect(UserInboxRow.sender(row) == "To Bravo")
+		#expect(UserInboxRow.label(row) == "To Bravo, Release notes")
+		row.recipient = nil
+		#expect(UserInboxRow.sender(row) == "You", "the user's reply in an agent's conversation")
+
+		let first = UserInboxMessage(
+			id: 9, profile: "/p", thread: 9, senderKind: .user, sender: "You", kind: nil, subject: "Release notes",
+			body: "Draft them?", createdAtMs: 0, read: true, archived: false, recipient: "Bravo")
+		#expect(UserInboxModel.agent(of: first) == "Bravo")
+	}
+
+	@Test func aNewMessageIsEmptyUntilSomethingIsWritten() {
+		#expect(UserInboxNewMessage(to: " ", subject: "\n", body: "").isEmpty)
+		#expect(!UserInboxNewMessage(to: "Bra").isEmpty)
+		#expect(!UserInboxNewMessage(body: "Hi").isEmpty)
 	}
 }

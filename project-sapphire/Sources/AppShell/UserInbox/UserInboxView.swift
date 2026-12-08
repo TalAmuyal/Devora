@@ -48,11 +48,16 @@ struct UserInboxView: View {
 				HStack(spacing: 0) {
 					UserInboxList(model: model).frame(width: 380)
 					Divider()
-					if model.selected != nil {
+					if model.composing {
+						UserInboxNewMessagePane(model: model)
+					} else if model.selected != nil {
 						UserInboxConversationView(model: model)
 					} else {
 						UserInboxNothingSelected(empty: model.loaded && model.rows.isEmpty, filter: model.filter) {
-							UserSubscriptionsCard(model: model.subscriptions, profile: model.profile)
+							VStack(spacing: 16) {
+								UserInboxNewMessageCard(model: model)
+								UserSubscriptionsCard(model: model.subscriptions, profile: model.profile)
+							}
 						}
 					}
 				}
@@ -238,7 +243,7 @@ struct UserInboxRow: View {
 			VStack(alignment: .leading, spacing: 2) {
 				HStack(spacing: 5) {
 					SenderGlyph(kind: row.senderKind).imageScale(.small)
-					Text(row.senderKind == .user ? "You" : row.sender).fontWeight(row.unread ? .bold : .regular)
+					Text(Self.sender(row)).fontWeight(row.unread ? .bold : .regular)
 					if let profile {
 						Text(profile).font(.caption).foregroundStyle(.secondary)
 							.padding(.horizontal, 5).padding(.vertical, 1)
@@ -270,9 +275,16 @@ struct UserInboxRow: View {
 		return text.replacingOccurrences(of: "\n", with: " ")
 	}
 
+	/// Who the row is from: the latest message's sender, or, when that's the user, "You", or "To" the agent of a
+	/// conversation the user started.
+	static func sender(_ row: UserInboxConversation) -> String {
+		guard row.senderKind == .user else { return row.sender }
+		return row.recipient.map { "To \($0)" } ?? "You"
+	}
+
 	/// What VoiceOver reads for a row: who, whether it's a question, the subject, and whether it's unread.
 	static func label(_ row: UserInboxConversation) -> String {
-		[row.senderKind == .user ? "You" : row.sender, row.kind == .question ? "Question" : nil, row.subject, row.unread ? "unread" : nil]
+		[sender(row), row.kind == .question ? "Question" : nil, row.subject, row.unread ? "unread" : nil]
 			.compactMap { $0 }.joined(separator: ", ")
 	}
 }
@@ -291,6 +303,8 @@ private struct UserInboxConversationView: View {
 					Task { await model.setArchived(!archived) }
 				}
 				action("envelope.badge", "Mark as Unread", id: "user-inbox-mark-unread") { Task { await model.markRead(false) } }
+					// A conversation the user started has nothing to mark until its agent writes.
+					.disabled(!model.canMarkUnread)
 				Spacer()
 			}
 			.padding(.horizontal, 10).frame(height: 40)
@@ -351,7 +365,11 @@ private struct UserInboxConversationView: View {
 				if conversation.kind == .question { UserInboxQuestionTag(compact: false) }
 			}
 			HStack(spacing: 6) {
-				if let first = model.messages.first(where: { $0.senderKind != .user }) {
+				if let first = model.messages.first, first.senderKind == .user, let agent = first.recipient {
+					// One the user started: its agent's name alone.
+					SenderGlyph(kind: .agent)
+					Text(agent).fontWeight(.semibold)
+				} else if let first = model.messages.first(where: { $0.senderKind != .user }) {
 					SenderGlyph(kind: first.senderKind)
 					Text(first.sender).fontWeight(.semibold)
 					Text(first.senderKind == .agent ? "agent" : "your subscription").font(.callout).foregroundStyle(.secondary)

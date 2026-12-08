@@ -7,9 +7,9 @@ import Store
 
 /// The inbox tab: the list of conversations, the one selected with its messages, and the reply being written.
 ///
-/// The list follows the inbox without reloading it. Only agents and subscriptions add to the inbox, and only the user
-/// changes its flags or deletes, here; so a change from elsewhere is new messages, which bring their conversations to
-/// the top. On each change the model reads from the top until it meets a conversation it shows as it is
+/// The list follows the inbox without reloading it. Only new messages add to it (an agent's, a subscription's, or the
+/// user's own, a new conversation's among them), and only the user changes its flags or deletes, here; so a change
+/// from elsewhere is new messages, which bring their conversations to the top. On each change the model reads from the top until it meets a conversation it shows as it is
 /// (`UserInboxRows.merge`), and the user's own actions update their rows at once. Archived is the exception: a new
 /// message takes its conversation out of the archive, which reading from the top can't see, so it reads the pages it
 /// shows again.
@@ -40,6 +40,15 @@ final class UserInboxModel {
 	/// What the delete alert asks about; nil while it's closed.
 	var confirming: Deletion?
 
+	/// Whether the right pane holds the new message being written (`Store.userInboxNewMessage`).
+	private(set) var composing = false
+	/// Every profile's agents, for the new message's To; read each time it opens.
+	private(set) var agents: [UserInboxAgent] = []
+	/// Why the new message was refused (no such agent); cleared by the next Send.
+	private(set) var startRefusal: String?
+	/// Cancel's question, with something written: keep it as a draft, or discard it.
+	var confirmingCancel = false
+
 	enum Deletion: Equatable {
 		case conversation(Int64)
 		/// `count` is nil while the list has pages not read yet, which may hold more.
@@ -48,6 +57,8 @@ final class UserInboxModel {
 
 	@ObservationIgnored let store: Store
 	@ObservationIgnored let composer = ComposerFocus()
+	/// The new message's text.
+	@ObservationIgnored let newMessageComposer = ComposerFocus()
 	/// The user's own subscriptions: the empty pane's card, the Manage sheet, and a subscription conversation's footer.
 	let subscriptions: UserSubscriptionsModel
 	/// Bumped by each reload, so a slower, earlier read can't land after it.
@@ -91,11 +102,22 @@ final class UserInboxModel {
 
 	var selectedConversation: UserInboxConversation? { rows.first { $0.thread == selected } }
 
-	/// The agent the selected conversation is with, whom a reply goes to; nil for a subscription's.
-	var replyTo: String? {
-		guard let first = messages.first(where: { $0.senderKind != .user }), first.senderKind == .agent else { return nil }
-		return first.sender
+	/// The agent the selected conversation is with, whom a reply goes to: the one that started it, or the one the user
+	/// started it with (the core's `conversation_agent`); nil for a subscription's.
+	var replyTo: String? { messages.first.flatMap(Self.agent) }
+
+	/// The agent a conversation is with, from its first message.
+	static func agent(of first: UserInboxMessage) -> String? {
+		switch first.senderKind {
+		case .agent: first.sender
+		case .user: first.recipient
+		case .subscription: nil
+		}
 	}
+
+	/// Whether the selected conversation has anything to mark unread: one the user started has nothing until its agent
+	/// writes.
+	var canMarkUnread: Bool { messages.contains { $0.senderKind != .user } }
 
 	var draft: String {
 		get { selected.flatMap { store.userInboxDrafts[$0] } ?? "" }
@@ -170,7 +192,9 @@ final class UserInboxModel {
 				enterSends = value
 			}
 		}
-		// Without a reply bar, nothing of the tab's takes the keys, which mustn't reach another tab's terminal.
+		// Without a reply bar, nothing of the tab's takes the keys, which mustn't reach another tab's terminal; the new
+		// message's view focuses its own fields.
+		if composing { return }
 		if composer.isAttached { composer.focus() } else { NSApp.keyWindow?.makeFirstResponder(nil) }
 	}
 
@@ -178,6 +202,8 @@ final class UserInboxModel {
 
 	/// Opens a conversation, which marks it read; nil closes the right pane.
 	func select(_ thread: Int64?) async {
+		// Opening a conversation leaves the new message, which stays as a draft.
+		if thread != nil { composing = false }
 		guard thread != selected else { return }
 		selected = thread
 		newFrom = nil
@@ -213,6 +239,11 @@ final class UserInboxModel {
 	/// too, since its draft is kept with its conversation. False once there's nothing left to close, or while an input
 	/// method composes in the reply bar.
 	func escape() -> Bool {
+		if composing {
+			if newMessageComposer.isComposing { return false }
+			cancelCompose()
+			return true
+		}
 		if composer.isComposing { return false }
 		if newFrom != nil {
 			newFrom = nil
@@ -226,7 +257,77 @@ final class UserInboxModel {
 
 	func handle(_ key: KeyPress) -> Bool {
 		if key.keyCode == KeyCode.escape, key.modifiers.isEmpty { return escape() }
-		return composer.handle(key)
+		return composing ? newMessageComposer.handle(key) : composer.handle(key)
+	}
+
+	// MARK: The new message
+
+	var newMessage: UserInboxNewMessage {
+		get { store.userInboxNewMessage ?? UserInboxNewMessage() }
+		set { store.userInboxNewMessage = newValue }
+	}
+
+	/// Who the To field names, among every profile's agents, the inbox's profile's first.
+	var recipient: UserInboxRecipient { UserInboxRecipient.resolve(newMessage.to, among: agents, profile: profile) }
+	var toSuggestions: [UserInboxAgent] { UserInboxRecipient.suggestions(agents, typed: newMessage.to, profile: profile) }
+
+	/// To names an agent and there's something to say; the subject may be left empty ("[no subject]").
+	var canStart: Bool {
+		guard !sending, case .agent = recipient else { return false }
+		return !newMessage.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+	}
+
+	/// New Message…: the right pane holds the new message, its draft if there is one, with the agents read afresh.
+	func compose() async {
+		await select(nil)
+		startRefusal = nil
+		composing = true
+		agents = await store.userInboxAgents()
+	}
+
+	/// Cancel: with nothing written it just closes; else it asks whether to keep a draft or discard it.
+	func cancelCompose() {
+		if newMessage.isEmpty {
+			discardDraft()
+		} else {
+			confirmingCancel = true
+		}
+	}
+
+	func keepDraft() {
+		confirmingCancel = false
+		composing = false
+	}
+
+	func discardDraft() {
+		confirmingCancel = false
+		store.userInboxNewMessage = nil
+		composing = false
+	}
+
+	/// Send: starts the conversation and opens it. A message stored but whose agent couldn't be told still opens, saying
+	/// why above its reply bar; a refused one (no such agent) stays here, with the reason.
+	func start() async {
+		guard canStart, case .agent(let agent) = recipient else { return }
+		let message = newMessage
+		sending = true
+		startRefusal = nil
+		let result = await store.startUserInboxConversation(
+			profile: agent.profilePath, agent: agent.name, subject: message.subject, body: message.body)
+		sending = false
+		switch result {
+		case .refused(let reason):
+			startRefusal = reason
+		case .started(let thread, let notTold):
+			if store.userInboxNewMessage == message { store.userInboxNewMessage = nil }
+			composing = false
+			// The new conversation is in the inbox, under every profile's or its own.
+			if filter == .archived { filter = .inbox }
+			if let profile, profile != agent.inboxProfile { self.profile = nil }
+			await reload()
+			await select(thread)
+			replyRefusal = notTold
+		}
 	}
 
 	// MARK: Actions
