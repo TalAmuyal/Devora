@@ -12,6 +12,7 @@ pub mod github_identity;
 pub mod inbox;
 use github_identity::GitHubIdentity;
 mod inputs;
+pub mod memory_core;
 mod notifications;
 mod restart_notice;
 mod running;
@@ -616,6 +617,10 @@ impl Space {
     pub fn saved_session(&self) -> &Resume {
         &self.resume
     }
+    /// The memory core's budget (`memory_core`), as the last compaction boundary left it.
+    pub fn memory_budget(&self) -> Result<memory_core::Budget, String> {
+        self.db.memory_budget()
+    }
 
     /// The model and effort the agent launches with: the ones stored with it, or its profile's for an agent created
     /// before they were chosen at creation. It needs no Claude Code command, so it holds for an agent whose command
@@ -652,7 +657,8 @@ impl Space {
 
     pub fn session_options(&self, context: &LaunchContext) -> Result<SessionOptions, String> {
         let (model, effort) = self.launch_model(context)?;
-        let behavior = launch_settings(context, &self.claude_settings(context)?)?;
+        let mut behavior = launch_settings(context, &self.claude_settings(context)?)?;
+        with_memory_core_hook(&mut behavior)?;
         Ok(SessionOptions {
             program: claude_program(self.command(), &self.profile, context)?,
             working_directory: self.path.clone(),
@@ -915,6 +921,27 @@ fn launch_settings(
     }
     env.insert(AUTO_MEMORY_OFF.into(), Value::String("1".into()));
     Ok(behavior)
+}
+
+/// Adds Devora's SessionStart hook, which loads the memory core (`memory_core`), to an agent's session settings (not
+/// to a probe's, which has no agent to answer it), beside any hooks the host's settings have; Claude Code runs the
+/// user's own settings files' hooks as well.
+fn with_memory_core_hook(settings: &mut Value) -> Result<(), String> {
+    settings
+        .as_object_mut()
+        .ok_or("settings must be a JSON object")?
+        .entry("hooks")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or("settings.hooks must be a JSON object")?
+        .entry("SessionStart")
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()
+        .ok_or("settings.hooks.SessionStart must be a JSON array")?
+        .push(serde_json::json!({
+            "hooks": [{"type": "command", "command": memory_core::HOOK}]
+        }));
+    Ok(())
 }
 
 #[cfg(test)]

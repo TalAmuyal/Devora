@@ -990,6 +990,27 @@ impl Worker {
                 compact_metadata,
                 ..
             })) => self.emit(SessionEvent::Compacted(compact_metadata.clone())),
+            // A hook that fails leaves the session running and gives the model nothing of its output, so only the log
+            // shows it: Devora's own SessionStart hook (the memory core) among them.
+            Message::Known(KnownMessage::System(System::HookResponse {
+                hook_name,
+                hook_event,
+                extra,
+                ..
+            })) if extra.get("outcome").and_then(Value::as_str) == Some("error") => {
+                self.log.write(
+                    Level::Warn,
+                    &format!(
+                        "a {hook_event} hook failed ({hook_name}): exit code {}, stderr: {}",
+                        extra.get("exit_code").unwrap_or(&Value::Null),
+                        extra
+                            .get("stderr")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .trim()
+                    ),
+                );
+            }
             Message::Known(KnownMessage::Result(result)) => {
                 if self
                     .active_turn

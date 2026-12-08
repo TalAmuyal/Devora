@@ -1087,7 +1087,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 10);
+    assert_eq!(version(), 11);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1125,7 +1125,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 10);
+    assert_eq!(version(), 11);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert_eq!(reopened.instructions(), "Frozen legacy instructions");
 }
@@ -2008,7 +2008,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -2021,7 +2021,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        10
+        11
     );
 }
 
@@ -5164,4 +5164,94 @@ async fn a_failing_subscription_needs_attention_at_the_crossing_without_another_
         "no other run made it so"
     );
     running.pause().await.unwrap();
+}
+
+/// The user inbox, as a test sees what agents post to it: each message gets the thread 42.
+#[derive(Default)]
+struct PostedToUser(std::sync::Mutex<Vec<devora_agent_space::user_messages::Outgoing>>);
+
+impl devora_agent_space::user_messages::UserMessages for PostedToUser {
+    fn post(
+        &self,
+        _: &devora_agent_space::user_messages::Agent,
+        message: devora_agent_space::user_messages::Outgoing,
+    ) -> Result<i64, String> {
+        self.0.lock().unwrap().push(message);
+        Ok(42)
+    }
+
+    fn read(
+        &self,
+        _: &devora_agent_space::user_messages::Agent,
+        _: i64,
+    ) -> Result<Vec<devora_agent_space::user_messages::Read>, String> {
+        Ok(vec![])
+    }
+}
+
+// The memory core's hook, as the actor answers it: a session's start only reads; each compaction boundary counts the
+// core's size as it is then (after the sweep), the second in a row over budget tells the user once, by the core's full
+// path, a boundary within budget starts the count again, and the count outlives a relaunch. The space's name has a
+// space and a quote in it, which reach the file and the message as they are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_memory_core_is_counted_at_compaction_boundaries_and_the_user_told_once_at_the_second_over_budget(
+) {
+    let fixture = Fixture::new();
+    let name = "Delta's notes";
+    let space = fixture.create(fixture.form(name)).unwrap();
+    let core = space.path().join("memory/README.md");
+    std::fs::create_dir_all(core.parent().unwrap()).unwrap();
+    let over = "o".repeat(5000);
+    std::fs::write(&core, &over).unwrap();
+    let posted = Arc::new(PostedToUser::default());
+    let mut context = fixture.context();
+    context.user_messages = posted.clone();
+    let log = Arc::new(Log::open(&fixture.root.path().join("core.log")).unwrap());
+    let mut running = space
+        .start(&context, log.clone(), &fixture.run)
+        .await
+        .unwrap();
+    let handle = running.handle();
+    let warning = "Your memory core is 5000 bytes, over its 4 KB budget";
+
+    let started = handle.memory_core("startup".into()).await.unwrap();
+    assert!(started.contains(warning) && started.ends_with(&over));
+    let first = handle.memory_core("compact".into()).await.unwrap();
+    assert!(first.contains(warning) && !first.contains("Devora told your user"));
+    assert!(posted.0.lock().unwrap().is_empty());
+
+    let second = handle.memory_core("compact".into()).await.unwrap();
+    assert!(second.contains(
+        "Devora told your user about this in their inbox (thread 42); a reply there reaches you."
+    ));
+    let told = posted.0.lock().unwrap().clone();
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        told[0].subject,
+        "Delta's notes's memory core is over its 4 KB budget"
+    );
+    assert!(told[0].body.starts_with(&format!(
+        "Delta's notes's memory core ({}) is 5000 bytes",
+        core.display()
+    )));
+    handle.memory_core("compact".into()).await.unwrap();
+    assert_eq!(posted.0.lock().unwrap().len(), 1, "told once");
+
+    // Pruned in the sweep: the boundary finds it within budget, and the count starts again.
+    std::fs::write(&core, "- one rule\n").unwrap();
+    let pruned = handle.memory_core("compact".into()).await.unwrap();
+    assert!(pruned.ends_with("- one rule\n") && !pruned.contains("budget"));
+    std::fs::write(&core, &over).unwrap();
+    handle.memory_core("compact".into()).await.unwrap();
+    running.pause().await.unwrap();
+
+    let reopened = Space::open(&fixture.profile, name).unwrap();
+    assert_eq!(
+        reopened.memory_budget().unwrap(),
+        devora_agent_space::memory_core::Budget {
+            over: 1,
+            thread: None
+        }
+    );
+    assert_eq!(posted.0.lock().unwrap().len(), 1);
 }

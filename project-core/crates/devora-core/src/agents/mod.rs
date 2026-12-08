@@ -17,6 +17,7 @@ use devora_agent::session::SessionEvent;
 pub use devora_agent::session::{PermissionAnswer, Plugin};
 pub use devora_agent_space::github_identity::{GitHubIdentity, Secret, PASTED_SERVICE};
 use devora_agent_space::inbox::{Inbox, InboxSummary};
+use devora_agent_space::memory_core::{self, Budget as MemoryBudget};
 use devora_agent_space::{
     ActiveModel, ChosenEffort, ChosenModel, RunningSpace, SpaceEvent, SpaceHandle,
 };
@@ -27,7 +28,7 @@ pub use devora_agent_space::{
 };
 use devora_app::log::{Level, Log};
 pub use devora_config::agent::Scope;
-use devora_ipc::AgentGitHub;
+use devora_ipc::{AgentGitHub, AgentMemoryCore};
 use devora_state::{
     AgentPause, ChatCommand, ChatPhase, ChatUpdate, Command, Event, SessionKind, Store,
 };
@@ -78,10 +79,16 @@ struct Owner {
     /// Takes what is written to the agent's space while its task holds it (`Agents::deliver`); it stops answering
     /// when that task ends.
     inbox: Option<mpsc::UnboundedSender<Notified>>,
-    /// The key its live CLI's `debi gh` proves itself with on the app's IPC server (`DEVORA_AGENT_KEY`), new at each
-    /// launch.
-    github_key: Option<String>,
+    /// The key its live CLI's `debi gh` and memory core hook prove themselves with on the app's IPC server
+    /// (`DEVORA_AGENT_KEY`), new at each launch.
+    agent_key: Option<String>,
+    /// Its space and its memory core's budget as its launch read them, which answer its SessionStart hook until its
+    /// actor runs (`agent_memory_core`).
+    memory: Option<(PathBuf, MemoryBudget)>,
 }
+
+/// The live agent a key is: its key in the registry, its actor's handle once it runs, and its `Owner::memory`.
+type AgentByKey = (Key, Option<SpaceHandle>, Option<(PathBuf, MemoryBudget)>);
 
 /// What is written to an agent's space from outside it, whatever the agent is doing, or read from it as its holder
 /// has it.
@@ -447,7 +454,8 @@ impl Agents {
                             command: None,
                             launched_command: None,
                             inbox: None,
-                            github_key: None,
+                            agent_key: None,
+                            memory: None,
                         },
                     );
                     inner.changed.notify_one();
@@ -1008,22 +1016,7 @@ impl Agents {
             | AgentGitHub::Refused { key, .. }
             | AgentGitHub::Posted { key, .. } => key.clone(),
         };
-        let found = {
-            let inner = lock(&self.inner);
-            // Every key is compared, in constant time, so the answer's timing says nothing of any key.
-            let mut found = None;
-            for (key, owner) in &inner.owners {
-                if owner
-                    .github_key
-                    .as_deref()
-                    .is_some_and(|known| same_key(known, &asked))
-                {
-                    found = Some((key.clone(), owner.handle.clone()));
-                }
-            }
-            found
-        };
-        let (key, handle) = found.ok_or("not a running agent's key")?;
+        let (key, handle, _) = self.by_agent_key(&asked)?;
         match request {
             AgentGitHub::Token { repo, .. } => {
                 let handle = handle.ok_or("the agent isn't running")?;
@@ -1049,6 +1042,40 @@ impl Agents {
                 Ok(serde_json::json!({}))
             }
         }
+    }
+
+    /// The live agent whose key `asked` is: its key, its actor's handle once it runs, and what its launch read of its
+    /// memory core.
+    fn by_agent_key(&self, asked: &str) -> Result<AgentByKey, String> {
+        let inner = lock(&self.inner);
+        // Every key is compared, in constant time, so the answer's timing says nothing of any key.
+        let mut found = None;
+        for (key, owner) in &inner.owners {
+            if owner
+                .agent_key
+                .as_deref()
+                .is_some_and(|known| same_key(known, asked))
+            {
+                found = Some((key.clone(), owner.handle.clone(), owner.memory.clone()));
+            }
+        }
+        found.ok_or_else(|| "not a running agent's key".to_owned())
+    }
+
+    /// Answers an agent's SessionStart hook (`devora_ipc::AgentMemoryCore`) with what it prints
+    /// (`devora_agent_space::memory_core`). Claude Code holds back its `initialize` reply until the hook has finished,
+    /// so at a session's start the actor isn't running yet, and this answers from what the launch read; once the
+    /// actor runs (a compaction's hook, which counts the budget), the actor answers.
+    pub async fn agent_memory_core(&self, request: AgentMemoryCore) -> Result<String, String> {
+        let (_, handle, memory) = self.by_agent_key(&request.key)?;
+        if let Some(handle) = handle {
+            return handle.memory_core(request.source).await;
+        }
+        let (space, budget) = memory.ok_or("the agent's launch read no memory core")?;
+        Ok(memory_core::text(
+            memory_core::read(&space).as_deref(),
+            budget,
+        ))
     }
 
     /// Writes `what` to the space of the agent `name` of `profile`, whatever it is doing, and without opening or
@@ -1529,7 +1556,8 @@ async fn run(
             owner.handle = None;
             owner.live = false;
             owner.launched_command = None;
-            owner.github_key = None;
+            owner.agent_key = None;
+            owner.memory = None;
             inner.changed.notify_one();
             if let Err(error) = outcome {
                 // The agent's chat says it, beside Retry, so it gets no error banner too; with no tab to say it, it
@@ -1691,19 +1719,21 @@ async fn run_session(
     let mut context = context;
     let ipc_port = lock(inner).ipc_port;
     if let Some(port) = ipc_port {
-        let github_key = format!(
+        let agent_key = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
         context
             .environment
-            .insert(AGENT_KEY.into(), github_key.clone());
+            .insert(AGENT_KEY.into(), agent_key.clone());
         context
             .environment
             .insert("DEVORA_IPC_PORT".into(), port.to_string());
+        let memory = (space.path().to_owned(), space.memory_budget()?);
         if let Some(owner) = lock(inner).owners.get_mut(key) {
-            owner.github_key = Some(github_key);
+            owner.agent_key = Some(agent_key);
+            owner.memory = Some(memory);
         }
     }
     let mut running = match space
@@ -1978,7 +2008,8 @@ mod tests {
             command: None,
             launched_command: None,
             inbox: None,
-            github_key: None,
+            agent_key: None,
+            memory: None,
         }
     }
 

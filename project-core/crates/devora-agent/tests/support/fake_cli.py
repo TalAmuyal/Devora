@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import time
 
@@ -237,6 +238,14 @@ for line in sys.stdin:
             if os.environ.get("DEVORA_FAKE_INIT_ERROR"):
                 emit({"type":"control_response","response":{"subtype":"error","request_id":message["request_id"],"error":"initialize refused"}})
                 continue
+            # With DEVORA_FAKE_SESSION_START_HOOKS, it runs the inline settings' SessionStart hooks first and reports what
+            # each printed, as the CLI holds back its initialize reply until they have finished.
+            if os.environ.get("DEVORA_FAKE_SESSION_START_HOOKS") and "--settings" in args:
+                hook_input = json.dumps({"hook_event_name":"SessionStart","source":"resume" if session_flag == "--resume" else "startup"})
+                for group in json.loads(argument("--settings")).get("hooks", {}).get("SessionStart", []):
+                    for hook in group.get("hooks", []):
+                        ran = subprocess.run(["/bin/sh", "-c", hook["command"]], input=hook_input, capture_output=True, text=True, timeout=30)
+                        report({"kind":"session-start-hook","command":hook["command"],"code":ran.returncode,"stdout":ran.stdout,"stderr":ran.stderr})
             response = recorded("control_response")
             response["response"]["request_id"] = message["request_id"]
             # Models the recording doesn't list (another provider's, under its own IDs), from a JSON file of entries.

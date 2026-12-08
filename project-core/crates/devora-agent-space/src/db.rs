@@ -106,6 +106,12 @@ CREATE TABLE github_posted (
  at INTEGER NOT NULL
 );
 ";
+// Version 11: the memory core's budget (`crate::memory_core::Budget`): how many compaction boundaries in a row found it
+// over, and the user inbox conversation Devora told the user of it in.
+const MEMORY_SCHEMA: &str = "
+ALTER TABLE space ADD COLUMN memory_over INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE space ADD COLUMN memory_thread INTEGER;
+";
 /// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
 const MIGRATOR: Migrator = Migrator {
     steps: &[
@@ -119,6 +125,7 @@ const MIGRATOR: Migrator = Migrator {
         Step::Sql(NOTIFICATIONS_SCHEMA),
         Step::Sql(SUBSCRIPTIONS_SCHEMA),
         Step::Sql(GITHUB_SCHEMA),
+        Step::Sql(MEMORY_SCHEMA),
     ],
 };
 
@@ -363,6 +370,32 @@ impl Db {
             .execute(
                 "UPDATE space SET compact_threshold=?1 WHERE id=0",
                 [percent],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// The memory core's budget, as the last compaction boundary left it.
+    pub fn memory_budget(&self) -> Result<crate::memory_core::Budget, String> {
+        self.conn
+            .query_row(
+                "SELECT memory_over, memory_thread FROM space WHERE id=0",
+                [],
+                |row| {
+                    Ok(crate::memory_core::Budget {
+                        over: row.get(0)?,
+                        thread: row.get(1)?,
+                    })
+                },
+            )
+            .map_err(storage)
+    }
+
+    pub fn set_memory_budget(&mut self, budget: crate::memory_core::Budget) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE space SET memory_over=?1, memory_thread=?2 WHERE id=0",
+                rusqlite::params![budget.over, budget.thread],
             )
             .map_err(storage)?;
         Ok(())
@@ -1124,7 +1157,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -1188,7 +1221,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
+                "ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
                  DROP TABLE notifications; PRAGMA user_version = 7;",
             )
             .unwrap();

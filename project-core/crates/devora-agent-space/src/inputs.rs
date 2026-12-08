@@ -68,17 +68,23 @@ pub(crate) fn prefilled(
     Ok(Inputs { template, values })
 }
 
-pub(crate) const DERIVED_KEYS: [&str; 4] =
-    ["agent.name", "space.path", "memory.path", "space.repos"];
+pub(crate) const DERIVED_KEYS: [&str; 5] = [
+    "agent.name",
+    "space.path",
+    "memory.path",
+    "space.repos",
+    "memory.budget",
+];
 
-/// What only the space supplies, in [`DERIVED_KEYS`] order: its name, its paths
-/// and its initial repos.
-pub(crate) fn derived(space: &Path, form: &CreationForm) -> [String; 4] {
+/// What only the space supplies, in [`DERIVED_KEYS`] order: its name, its paths,
+/// its initial repos, and its memory core's budget (`crate::memory_core`).
+pub(crate) fn derived(space: &Path, form: &CreationForm) -> [String; 5] {
     [
         form.name.clone(),
         space.to_string_lossy().into_owned(),
         space.join("memory").to_string_lossy().into_owned(),
         form.repos.join("\n"),
+        crate::memory_core::budget(),
     ]
 }
 

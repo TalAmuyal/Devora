@@ -483,6 +483,118 @@ async fn pinned_cli_auto_memory_is_off_with_the_switch_agent_spaces_pass() {
     backend.stop().await;
 }
 
+// Agent Spaces load the memory core through a SessionStart hook in their inline settings (`devora-agent-space`'s
+// `memory_core`), whose output is capped at 8 KB because Claude Code injects a longer one only as a preview. Here a hook
+// of exactly that size, beside the fixture's own (the user's, the project's and the inline one, which still run),
+// reaches the model in full at a session's start, after a compaction and on a resume, each with the hook's `source`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_gives_the_model_a_session_start_hooks_output_of_the_cap_in_full_at_start_compaction_and_resume(
+) {
+    const CAP: usize = 8 * 1024;
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    backend.command(json!({"action":"configure"})).await;
+    let script = fixture.root.path().join("core-hook.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "source=$(sed -n 's/.*\"source\":\"\\([a-z]*\\)\".*/\\1/p')\n\
+             head=\"DEVORA_CORE_$source:\"\n\
+             printf '%s' \"$head\"\n\
+             printf \"%$(({CAP} - ${{#head}} - 4))s\" '' | tr ' ' x\n\
+             printf 'END\\n'\n"
+        ),
+    )
+    .unwrap();
+    let core = |source: &str| {
+        let head = format!("DEVORA_CORE_{source}:");
+        let text = format!("{head}{}END", "x".repeat(CAP - head.len() - 4));
+        assert_eq!(text.len() + 1, CAP);
+        text
+    };
+    let mut options = fixture.options(
+        backend.port,
+        Instructions::Append("Offline memory core probe".into()),
+    );
+    options.settings["hooks"]["SessionStart"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"hooks":[{"type":"command","command":format!("sh {}", script.display())}]}));
+    let last_request = |snapshot: &Value| {
+        serde_json::to_string(snapshot["requests"].as_array().unwrap().last().unwrap()).unwrap()
+    };
+
+    let mut session = Session::start(options.clone(), fixture.log())
+        .await
+        .unwrap();
+    let handle = session.handle();
+    handle
+        .send_turn(turn_id(), "Reply briefly.".into())
+        .await
+        .unwrap();
+    result(&mut session).await;
+    let started = last_request(&backend.command(json!({"action":"snapshot"})).await);
+    assert!(
+        started.contains(&core("startup")),
+        "the start's output, in full"
+    );
+    assert!(fixture.root.path().join("user-loaded").exists());
+    assert!(fixture.root.path().join("project-loaded").exists());
+    assert!(fixture.root.path().join("precedence").exists());
+
+    handle
+        .send_turn(turn_id(), "/compact".into())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(45), async {
+        while let Some(event) = session.next_event().await {
+            match event {
+                SessionEvent::Message(Message::Known(KnownMessage::Result(result))) => {
+                    assert!(!result.is_error, "{result:?}");
+                    return;
+                }
+                SessionEvent::Failed(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+        panic!("CLI ended before the compaction's result");
+    })
+    .await
+    .expect("compaction deadline");
+    handle
+        .send_turn(turn_id(), "Reply briefly again.".into())
+        .await
+        .unwrap();
+    result(&mut session).await;
+    let compacted = last_request(&backend.command(json!({"action":"snapshot"})).await);
+    assert!(
+        compacted.contains(&core("compact")),
+        "the compaction's output, in full"
+    );
+
+    let paused = session.pause().await.unwrap();
+    options.resume = Some(Resume {
+        session_id: paused.session_id.clone(),
+        has_conversation: paused.has_conversation,
+    });
+    let mut resumed = Session::start(options, fixture.log()).await.unwrap();
+    resumed
+        .handle()
+        .send_turn(turn_id(), "Reply briefly once more.".into())
+        .await
+        .unwrap();
+    result(&mut resumed).await;
+    let resumed_request = last_request(&backend.command(json!({"action":"snapshot"})).await);
+    assert!(
+        resumed_request.contains(&core("resume")),
+        "the resume's output, in full"
+    );
+    resumed.pause().await.unwrap();
+    backend.stop().await;
+}
+
 // Counterfactual wire driver for the compaction switch. The product runtime
 // always disables CLI auto-compaction, so this peer intentionally enables it.
 async fn automatic_compaction_control(options: &SessionOptions, root: &std::path::Path) {

@@ -55,7 +55,11 @@ An agent's `message_user` and `read_message` reach the user inbox through `Agent
 
 ## GitHub
 
-Each launch (`run_session`) gives the agent a key of its own and the app's IPC port, which its `debi gh` proves itself with; `agent_github` answers only the live agent whose key it is (`Owner::github_key`, cleared when it stops), with its token, a fresh one after GitHub refused it, or by recording what it posted.
+Each launch (`run_session`) gives the agent a key of its own and the app's IPC port, which its `debi gh` proves itself with; `agent_github` answers only the live agent whose key it is (`Owner::agent_key`, cleared when it stops), with its token, a fresh one after GitHub refused it, or by recording what it posted.
+
+## The memory core
+
+The same key proves an agent's memory core hook (`agent_memory_core`). Claude Code runs the hook before it answers `initialize`, so until the actor runs, the registry answers from the space's path and budget its launch read (`Owner::memory`); after that, the actor answers (`devora-agent-space`'s `memory_core`).
 
 ## The model
 

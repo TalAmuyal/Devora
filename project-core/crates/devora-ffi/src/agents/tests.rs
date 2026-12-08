@@ -3182,3 +3182,53 @@ fn an_agent_asks_the_user_the_user_replies_and_the_agent_reads_the_reply() {
     });
     block_on(f.core.shutdown_agents()).unwrap();
 }
+
+// The memory core's SessionStart hook at a launch, through the app's IPC server: Claude Code runs it before it answers
+// `initialize` (the fake does too, with DEVORA_FAKE_SESSION_START_HOOKS), so the registry answers it while the launch
+// still waits, from what the launch read, and the agent starts with its core. The stand-in `debi` asks as the real one
+// does (`debi`'s `agent.rs`, tested on its own).
+#[test]
+fn an_agent_starts_with_its_memory_core_which_its_hook_gets_from_the_app_during_the_launch() {
+    let f = Fixture::new(false);
+    f.create("Delta");
+    let core = f.profile.path.join("agent-spaces/Delta/memory/README.md");
+    fs::create_dir_all(core.parent().unwrap()).unwrap();
+    fs::write(&core, "# Delta's memory\n- a rule\n").unwrap();
+    install_command(
+        &f,
+        "debi",
+        "#!/usr/bin/env python3\n\
+         import json, os, sys, urllib.request\n\
+         assert sys.argv[1:] == ['agent', 'memory-core'], sys.argv\n\
+         source = json.load(sys.stdin)['source']\n\
+         ask = json.dumps({'key': os.environ['DEVORA_AGENT_KEY'], 'source': source}).encode()\n\
+         url = 'http://127.0.0.1:' + os.environ['DEVORA_IPC_PORT'] + '/agent/memory-core'\n\
+         print(json.load(urllib.request.urlopen(urllib.request.Request(url, data=ask, method='POST')))['text'], end='')\n",
+    );
+    let mut launch = f.launch();
+    launch
+        .environment
+        .insert("DEVORA_FAKE_SESSION_START_HOOKS".into(), "1".into());
+    let tab = block_on(
+        f.core
+            .open_agent_space(f.profile.path_string(), "Delta".into(), launch),
+    )
+    .unwrap();
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
+    let hook = report
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|entry| {
+            entry["kind"] == "session-start-hook" && entry["command"] == "debi agent memory-core"
+        })
+        .expect("the memory core's hook ran");
+    assert_eq!(hook["code"], 0, "{hook}");
+    assert_eq!(
+        hook["stdout"],
+        "Your memory core (memory/README.md), which Devora loads at every session start and after every \
+         compaction:\n\n# Delta's memory\n- a rule\n"
+    );
+    block_on(f.core.shutdown_agents()).unwrap();
+}

@@ -6,7 +6,7 @@ It is being extracted from Ember's `src-tauri/` area by area (TalAmuyal/Devora#2
 ## Layout
 
 - `crates/debi`: the Rust `debi` CLI.
-  It runs `repo` and `ccc` (also as a `ccc` symlink) and hands every other command to the Go `debi-go` until each command group is ported (ADR-007).
+  It runs `repo`, `ccc` (also as a `ccc` symlink), and an agent's `gh` and `agent memory-core`, and hands every other command to the Go `debi-go` until each command group is ported (ADR-007).
 - `crates/devora-agent`: Claude Code launch specs, the stream-json/control protocol and the UI-agnostic persistent session process (ADR-009, ADR-012). SessionOptions owns the settings/transport environment contract. Recorded contract fixtures and re-recording instructions live in `crates/devora-agent/tests/fixtures/README.md`. `devora_agent::version` owns the public minimum-version check for runtime and future Rust health consumers.
 - `crates/devora-agent-space`: Agent Space directories, their versioned per-space SQLite database and immutable creation-time instructions. Space owns the OS lock, and RunningSpace persists lifecycle state before forwarding session events. Worktrees use the shared creation/deletion stages in devora-workspace.
 - `crates/devora-app`: the app process around the core: its per-app log file, error reporting (with a listener the UI surfaces errors through) and panic hook, and what its bundle ships (version, install suffix, user guide).
@@ -14,7 +14,7 @@ It is being extracted from Ember's `src-tauri/` area by area (TalAmuyal/Devora#2
 - `crates/devora-core`: the facade. `agents` owns Agent Space creation, the subscriber-independent runtime registry, nonblocking tab close/pause barriers and generation-scoped controls. A UI depends on this crate alone, never on the crates behind it.
 - `crates/devora-ffi`: the facade's UniFFI side, the `DevoraCore` object Sapphire binds; the records Swift sees are mapped here, so the other crates stay UniFFI-free.
 - `crates/devora-health`: the cancellable in-app health check (runs `debi health --json` through a login shell and derives the typed report shared by both UIs).
-- `crates/devora-ipc`: the app's local IPC server, through which tools in its terminals (`debi preview`) reach the UI, and agents' `debi gh` the agent registry (`/agent/github`, proven by the agent's key); it runs on its own thread and hands each request to a callback.
+- `crates/devora-ipc`: the app's local IPC server, through which tools in its terminals (`debi preview`) reach the UI, and agents' `debi gh` and memory core hook the agent registry (`/agent/github`, `/agent/memory-core`, proven by the agent's key); it runs on its own thread and hands each request to a callback.
 - `crates/devora-platform`: operating-system services (the keychain, the process table and signals, and `child::ChildRun`, the one way the core runs a child process that can be stopped or time out: its spawn in a process group of its own, its output's readers, and killing the group, only while the child is unreaped; and `lock::FileLock`, the core's one file lock, which unlocks explicitly when dropped).
 - `crates/devora-pty`: terminal sessions on pseudo-terminals, spawned from a `devora-terminal` spec, with output delivered through callbacks.
 - `crates/devora-sqlite`: what the core's SQLite databases share (the app state, each agent space's): opening and configuring one, and its schema as one list of steps (`Migrator`), which a new database runs in full and an older one from its version on.

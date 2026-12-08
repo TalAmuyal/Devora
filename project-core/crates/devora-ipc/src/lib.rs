@@ -2,7 +2,8 @@
 //!
 //! Terminals and agents find it through `DEVORA_IPC_PORT` (see `devora_terminal`).
 //! `POST /preview/open` (sent by `debi preview`) is handed to the UI through a callback; `POST /agent/github` (sent by
-//! an agent's `debi gh`) to the agents' host, where there is one, which checks the agent's key.
+//! an agent's `debi gh`) and `POST /agent/memory-core` (sent by an agent's `debi agent memory-core`, its SessionStart
+//! hook) to the agents' host, where there is one, which checks the agent's key.
 //! The server runs on its own thread, so it needs no async runtime from the UI.
 
 use std::io;
@@ -64,6 +65,32 @@ impl std::fmt::Debug for AgentGitHub {
     }
 }
 
+/// What an agent's SessionStart hook asks of the app: what to print, which loads its memory core.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct AgentMemoryCore {
+    pub key: String,
+    /// The hook's `source`: `startup`, `resume`, `clear` or `compact`.
+    pub source: String,
+}
+
+impl std::fmt::Debug for AgentMemoryCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentMemoryCore")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Answers an agent's `AgentMemoryCore`: the text its hook prints, or why it was refused.
+pub type AgentMemoryCoreHandler = Box<
+    dyn Fn(
+            AgentMemoryCore,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// Answers an agent's `AgentGitHub`: the answer's JSON, or why it was refused.
 pub type AgentGitHubHandler = Box<
     dyn Fn(
@@ -80,6 +107,8 @@ pub struct IpcHandlers {
     pub on_preview_open: Box<dyn Fn(PreviewOpen) -> Result<(), String> + Send + Sync>,
     /// Handles `POST /agent/github`, in a host that runs agents; without one it is a 404. A refusal is a 403.
     pub on_agent_github: Option<AgentGitHubHandler>,
+    /// Handles `POST /agent/memory-core` as `on_agent_github` does `/agent/github`; the answer is `{"text": …}`.
+    pub on_agent_memory_core: Option<AgentMemoryCoreHandler>,
     /// Reports a failure that no request can carry back, such as a failed accept.
     pub on_error: Box<dyn Fn(&str) + Send + Sync>,
 }
@@ -201,6 +230,23 @@ async fn handle(
                 Err(message) => error_response(StatusCode::FORBIDDEN, &message),
             })
         }
+        (&Method::POST, "/agent/memory-core") => {
+            let Some(on_agent_memory_core) = &handlers.on_agent_memory_core else {
+                let _ = body.collect().await;
+                return Ok(error_response(
+                    StatusCode::NOT_FOUND,
+                    "this app runs no agents",
+                ));
+            };
+            let request: AgentMemoryCore = match parse_json_body(body).await {
+                Ok(request) => request,
+                Err(message) => return Ok(error_response(StatusCode::BAD_REQUEST, &message)),
+            };
+            Ok(match on_agent_memory_core(request).await {
+                Ok(text) => json_response(StatusCode::OK, &serde_json::json!({ "text": text })),
+                Err(message) => error_response(StatusCode::FORBIDDEN, &message),
+            })
+        }
         _ => {
             // Read the body even so: closing the connection with it unread makes the kernel reset it, which can discard the response before the client reads it.
             let _ = body.collect().await;
@@ -249,6 +295,7 @@ mod tests {
                 reply.clone()
             }),
             on_agent_github: None,
+            on_agent_memory_core: None,
             on_error: Box::new(|message| panic!("unexpected IPC error: {message}")),
         })
         .unwrap();
@@ -393,6 +440,7 @@ mod tests {
                     }
                 })
             })),
+            on_agent_memory_core: None,
             on_error: Box::new(|message| panic!("unexpected IPC error: {message}")),
         })
         .unwrap();
@@ -410,5 +458,34 @@ mod tests {
             ],
             "the key never reaches a debug print"
         );
+    }
+
+    #[test]
+    fn an_agents_memory_core_request_is_answered_with_its_text_and_a_refusal_is_a_403() {
+        let server = start(IpcHandlers {
+            on_preview_open: Box::new(|_| Ok(())),
+            on_agent_github: None,
+            on_agent_memory_core: Some(Box::new(|request| {
+                Box::pin(async move {
+                    match request.key.as_str() {
+                        "k" => Ok(format!("core for {}", request.source)),
+                        _ => Err("not an agent's key".to_string()),
+                    }
+                })
+            })),
+            on_error: Box::new(|message| panic!("unexpected IPC error: {message}")),
+        })
+        .unwrap();
+        assert_eq!(
+            send(
+                &server,
+                "POST",
+                "/agent/memory-core",
+                r#"{"key":"k","source":"compact"}"#
+            ),
+            (200, r#"{"text":"core for compact"}"#.into())
+        );
+        let wrong = r#"{"key":"x","source":"startup"}"#;
+        assert_eq!(send(&server, "POST", "/agent/memory-core", wrong).0, 403);
     }
 }
