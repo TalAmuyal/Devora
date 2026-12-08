@@ -34,6 +34,7 @@ fn command(command: &str, once: bool) -> UserSource {
         command: command.into(),
         every_seconds: Some(3600),
         once,
+        structured: false,
     }
 }
 
@@ -67,7 +68,8 @@ fn what_the_form_gives_is_checked() {
     assert!(refused(UserSource::Command {
         command: "/bin/true".into(),
         every_seconds: Some(1),
-        once: false
+        once: false,
+        structured: false,
     })
     .contains("5 seconds"));
     assert!(refused(UserSource::PullRequest {
@@ -310,6 +312,7 @@ async fn a_row_this_build_cant_read_is_listed_as_stopped_and_can_be_removed() {
                 source: r#"{"Webhook":{"url":"https://example.com"}}"#.into(),
                 once: false,
                 state: serde_json::to_string(&State::default()).unwrap(),
+                structured: false,
             },
             LIMIT,
         )
@@ -333,4 +336,60 @@ async fn a_row_this_build_cant_read_is_listed_as_stopped_and_can_be_removed() {
         .subscriptions
         .is_empty());
     assert!(fixture.inbox.subscriptions().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_structured_commands_lines_go_to_their_keys_conversations_and_a_bad_line_to_its_own() {
+    let fixture = fixture();
+    let script = fixture._root.path().join("mentions.sh");
+    std::fs::write(
+        &script,
+        r#"echo '{"key":"435","title":"Structured subscriptions","body":"First mention."}'
+echo '{"key":"403","body":"Another task."}'
+echo 'not a structured line'
+echo '{"key":"435","title":"Ignored","body":"Second mention."}'
+"#,
+    )
+    .unwrap();
+    let id = fixture
+        .subscriptions
+        .subscribe(
+            PROFILE.into(),
+            "Mentions".into(),
+            UserSource::Command {
+                command: format!("/bin/sh {}", script.display()),
+                every_seconds: Some(3600),
+                once: false,
+                structured: true,
+            },
+        )
+        .await
+        .unwrap();
+    let found = eventually("all four lines", || {
+        let found = conversations(&fixture.inbox);
+        (found.iter().map(|c| c.messages).sum::<u32>() == 4).then_some(found)
+    })
+    .await;
+    let subjects = |subject: &str| {
+        let conversation = found.iter().find(|c| c.subject == subject).unwrap();
+        fixture
+            .inbox
+            .thread(conversation.thread)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.body)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        subjects("Structured subscriptions"),
+        ["First mention.", "Second mention."]
+    );
+    assert_eq!(subjects("Mentions: 403"), ["Another task."]);
+    assert_eq!(
+        subjects("Mentions"),
+        ["Not a structured message (not JSON); posted as it came.\n\nnot a structured line"]
+    );
+    let listed = fixture.subscriptions.inbox().await.unwrap();
+    assert!(listed.subscriptions[0].structured);
+    assert_eq!(listed.subscriptions[0].id, id);
 }

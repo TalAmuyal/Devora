@@ -14,6 +14,7 @@ pub enum UserSource {
         command: String,
         every_seconds: Option<u64>,
         once: bool,
+        structured: bool,
     },
     PullRequest {
         pull: String,

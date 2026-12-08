@@ -45,7 +45,7 @@ struct AgentInboxTests {
 		let model = AgentInboxModel(store: store, profile: "/nowhere", name: "Delta")
 		let subscription = InboxSubscription(
 			id: 5, kind: .command, subject: "Nightly build", watches: "./check.sh", everySeconds: 60, once: false, dueAt: nil,
-			lastRunAt: nil, failingSince: nil, failedRuns: 0, lastFailure: nil, health: .ok)
+			lastRunAt: nil, failingSince: nil, failedRuns: 0, lastFailure: nil, health: .ok, structured: false)
 		model.message = "left over"
 		model.startRemoving(subscription)
 		#expect(model.removing == subscription)

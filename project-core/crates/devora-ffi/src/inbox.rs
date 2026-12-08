@@ -35,6 +35,7 @@ pub struct InboxSubscription {
     pub failed_runs: u32,
     pub last_failure: Option<String>,
     pub health: SubscriptionHealth,
+    pub structured: bool,
 }
 #[uniffi::remote(Record)]
 pub struct InboxQueued {

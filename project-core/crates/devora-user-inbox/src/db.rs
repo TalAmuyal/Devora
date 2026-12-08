@@ -48,6 +48,17 @@ pub(crate) const MIGRATOR: Migrator = Migrator {
         Step::Sql(
             "ALTER TABLE messages ADD COLUMN recipient TEXT CHECK (recipient IS NULL OR sender_kind = 'user');",
         ),
+        // A structured subscription (`NewSubscription::structured`), and the conversation each of its keys posts to,
+        // set by the key's first message (`post_keyed`).
+        Step::Sql(
+            "ALTER TABLE subscriptions ADD COLUMN structured INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE subscription_threads (
+            subscription INTEGER NOT NULL,
+            key TEXT NOT NULL,
+            thread INTEGER NOT NULL,
+            PRIMARY KEY (subscription, key)
+        );",
+        ),
     ],
 };
 
@@ -425,8 +436,8 @@ pub(crate) fn add_subscription(
         )));
     }
     tx.execute(
-        "INSERT INTO subscriptions (profile, subject, source, once, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![new.profile, new.subject.trim(), new.source, new.once, new.state, now_ms],
+        "INSERT INTO subscriptions (profile, subject, source, once, state, created_at, structured) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![new.profile, new.subject.trim(), new.source, new.once, new.state, now_ms, new.structured],
     )?;
     let id = tx.last_insert_rowid();
     tx.commit()?;
@@ -435,7 +446,7 @@ pub(crate) fn add_subscription(
 
 pub(crate) fn subscriptions(conn: &Connection) -> Result<Vec<crate::StoredSubscription>, Error> {
     let mut statement = conn.prepare(
-        "SELECT id, profile, subject, source, once, state, thread FROM subscriptions ORDER BY id",
+        "SELECT id, profile, subject, source, once, state, thread, structured FROM subscriptions ORDER BY id",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(crate::StoredSubscription {
@@ -446,6 +457,7 @@ pub(crate) fn subscriptions(conn: &Connection) -> Result<Vec<crate::StoredSubscr
             once: row.get(4)?,
             state: row.get(5)?,
             thread: row.get(6)?,
+            structured: row.get(7)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -459,8 +471,80 @@ pub(crate) fn set_subscription_state(conn: &Connection, id: i64, state: &str) ->
     Ok(())
 }
 
-pub(crate) fn remove_subscription(conn: &Connection, id: i64) -> Result<bool, Error> {
-    Ok(conn.execute("DELETE FROM subscriptions WHERE id = ?1", [id])? > 0)
+pub(crate) fn remove_subscription(conn: &mut Connection, id: i64) -> Result<bool, Error> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "DELETE FROM subscription_threads WHERE subscription = ?1",
+        [id],
+    )?;
+    let removed = tx.execute("DELETE FROM subscriptions WHERE id = ?1", [id])? > 0;
+    tx.commit()?;
+    Ok(removed)
+}
+
+/// Posts a structured subscription's message for `key` into that key's conversation: a new one, under `title` (or
+/// "<the subscription's subject>: <key>"), when the key has none or the user deleted it; else one more message, under
+/// the conversation's subject. None when the subscription is gone.
+pub(crate) fn post_keyed(
+    conn: &mut Connection,
+    id: i64,
+    key: &str,
+    title: Option<&str>,
+    body: &str,
+    now_ms: i64,
+) -> Result<Option<i64>, Error> {
+    let tx = conn.transaction()?;
+    let found = tx
+        .query_row(
+            "SELECT profile, subject FROM subscriptions WHERE id = ?1",
+            [id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let Some((profile, own_subject)) = found else {
+        return Ok(None);
+    };
+    // The key's conversation, while it has messages; its first message's id is its thread, and its subject the
+    // conversation's.
+    let continued = tx
+        .query_row(
+            "SELECT t.thread, m.subject FROM subscription_threads t JOIN messages m ON m.id = t.thread
+             WHERE t.subscription = ?1 AND t.key = ?2",
+            params![id, key],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let (thread, subject) = match continued {
+        Some((thread, subject)) => (Some(thread), subject),
+        None => (
+            None,
+            title
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{own_subject}: {key}"))
+                .chars()
+                .take(SUBJECT_LIMIT)
+                .collect(),
+        ),
+    };
+    let message = NewMessage {
+        profile,
+        thread,
+        sender_kind: SenderKind::Subscription,
+        sender: format!("Subscription #{id}"),
+        kind: Some(MessageKind::Fyi),
+        subject,
+        body: body.chars().take(BODY_LIMIT).collect(),
+        recipient: None,
+    };
+    let posted = insert(&tx, &message, now_ms)?;
+    if thread.is_none() {
+        tx.execute(
+            "INSERT OR REPLACE INTO subscription_threads (subscription, key, thread) VALUES (?1, ?2, ?3)",
+            params![id, key, posted],
+        )?;
+    }
+    tx.commit()?;
+    Ok(Some(posted))
 }
 
 /// Posts what the subscription `id` reported into its conversation, or a new one when it has none or the user deleted

@@ -99,7 +99,7 @@ fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
 }
 
 #[test]
@@ -109,14 +109,14 @@ fn a_database_from_a_newer_build_is_refused() {
     drop(UserInbox::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 4)
+        .pragma_update(None, "user_version", 5)
         .unwrap();
 
     let error = UserInbox::open(&path)
         .err()
         .expect("a newer schema can't be read");
 
-    assert!(error.to_string().contains("schema version 4"), "{error}");
+    assert!(error.to_string().contains("schema version 5"), "{error}");
 }
 
 #[test]
@@ -657,6 +657,7 @@ fn subscription(profile: &str, subject: &str) -> NewSubscription {
         source: r#"{"Command":{"command":"/bin/true","wait":60}}"#.into(),
         once: false,
         state: "{}".into(),
+        structured: false,
     }
 }
 
@@ -928,4 +929,77 @@ fn a_subscriptions_conversation_is_no_agents() {
         })
         .unwrap();
     assert_eq!(inbox.thread(thread).unwrap()[0].conversation_agent(), None);
+}
+
+#[test]
+fn a_structured_subscriptions_keys_each_have_a_conversation_until_the_user_deletes_it() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let id = inbox
+        .add_subscription(
+            &NewSubscription {
+                structured: true,
+                ..subscription(DEVORA, "Mentions")
+            },
+            20,
+        )
+        .unwrap();
+    assert!(inbox.subscriptions().unwrap()[0].structured);
+    let first = inbox
+        .post_keyed(id, "435", Some("Structured subscription command"), "First.")
+        .unwrap()
+        .unwrap();
+    let other = inbox
+        .post_keyed(id, "403", None, "Other.")
+        .unwrap()
+        .unwrap();
+    // A later title is discarded: the conversation keeps its first subject.
+    let again = inbox
+        .post_keyed(id, "435", Some("Renamed"), "Second.")
+        .unwrap()
+        .unwrap();
+    // Keys are compared exactly.
+    let spaced = inbox
+        .post_keyed(id, " 435", None, "Spaced.")
+        .unwrap()
+        .unwrap();
+
+    let messages = inbox.thread(first).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].id, again);
+    assert!(messages
+        .iter()
+        .all(|message| message.subject == "Structured subscription command"));
+    assert_eq!(messages[1].sender, format!("Subscription #{id}"));
+    assert_eq!(messages[1].kind, Some(MessageKind::Fyi));
+    assert_eq!(inbox.thread(other).unwrap()[0].subject, "Mentions: 403");
+    assert_eq!(inbox.thread(spaced).unwrap()[0].subject, "Mentions:  435");
+    // The subscription's own conversation isn't started by keyed messages.
+    assert_eq!(inbox.subscriptions().unwrap()[0].thread, None);
+
+    // An archived one comes back with the next message; a deleted one is started again.
+    inbox.set_archived(first, true).unwrap();
+    inbox.post_keyed(id, "435", None, "Third.").unwrap();
+    assert!(!inbox.thread(first).unwrap()[0].archived);
+    inbox.delete(first).unwrap();
+    let restarted = inbox
+        .post_keyed(id, "435", Some("Started again"), "After.")
+        .unwrap()
+        .unwrap();
+    assert_eq!(inbox.thread(restarted).unwrap()[0].subject, "Started again");
+
+    // A removal forgets the keys; what was posted stays.
+    assert!(inbox.remove_subscription(id).unwrap());
+    assert_eq!(inbox.post_keyed(id, "435", None, "Late.").unwrap(), None);
+    assert_eq!(inbox.thread(restarted).unwrap().len(), 1);
+    assert_eq!(
+        inbox
+            .lock()
+            .conn
+            .query_row("SELECT COUNT(*) FROM subscription_threads", [], |row| row
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+        0
+    );
 }

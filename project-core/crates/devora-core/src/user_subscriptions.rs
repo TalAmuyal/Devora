@@ -15,6 +15,10 @@
 //!   user can remove it, and still counts toward the limit.
 //! - **What they post:** each event is one message, an FYI from "Subscription #N" under the subscription's subject,
 //!   in the subscription's conversation, which its first message starts; one the user deleted is started again.
+//! - **A structured command** (`UserSource::Command::structured`) prints one JSON object per line instead, each posted
+//!   to its key's own conversation, also from "Subscription #N"; a line that isn't one goes to the subscription's own
+//!   conversation, as it came, with a note. `structured.rs` has the format and its rules. Its lines count toward the
+//!   hourly limit one each, as any command's do. Only the user's command subscriptions can be structured.
 //! - **Their end:** a pull request merged or closed, a one-off command that succeeded, or a timer that fired posts its
 //!   last message and leaves the list; one Devora stopped (too many failures, or notifications) stays, saying why, until
 //!   the user removes it. A removal waits for the subscription's task to end, so nothing it found is posted after it.
@@ -44,11 +48,13 @@ use tokio::sync::{mpsc, oneshot};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UserSource {
     /// A command line starting with its program's absolute path, run again `every_seconds` after each run (60 when
-    /// none), or until its first run that succeeds when `once`.
+    /// none), or until its first run that succeeds when `once`; `structured` when each line it prints is a keyed
+    /// message (`structured.rs`).
     Command {
         command: String,
         every_seconds: Option<u64>,
         once: bool,
+        structured: bool,
     },
     /// `owner/name#123`, or the pull request's URL on github.com.
     PullRequest { pull: String },
@@ -364,12 +370,19 @@ impl Actor {
         source: UserSource,
     ) -> Option<Result<i64, String>> {
         let subject = subject.trim().to_owned();
+        let structured = matches!(
+            source,
+            UserSource::Command {
+                structured: true,
+                ..
+            }
+        );
         let (source, once) = match checked(source, WallClock.now()) {
             Ok(checked) => checked,
             Err(refusal) => return Some(Err(refusal)),
         };
         self.runner().await?;
-        Some(self.subscribed(profile, subject, source, once))
+        Some(self.subscribed(profile, subject, source, once, structured))
     }
 
     fn subscribed(
@@ -378,6 +391,7 @@ impl Actor {
         subject: String,
         source: Source,
         once: bool,
+        structured: bool,
     ) -> Result<i64, String> {
         let new = NewSubscription {
             profile,
@@ -385,6 +399,7 @@ impl Actor {
             source: serde_json::to_string(&source).map_err(|error| error.to_string())?,
             once,
             state: serde_json::to_string(&State::default()).map_err(|error| error.to_string())?,
+            structured,
         };
         let id = self
             .inbox
@@ -403,6 +418,18 @@ impl Actor {
 
     fn reported(&mut self, report: Report) {
         let done = match report {
+            Report::Event(id, event) if self.is_structured(id) => {
+                match structured::parse(event.line()) {
+                    Ok(keyed) => {
+                        self.inbox
+                            .post_keyed(id, &keyed.key, keyed.title.as_deref(), &keyed.body)
+                    }
+                    Err(refused) => self
+                        .inbox
+                        .post_from_subscription(id, &refused.note(event.line())),
+                }
+                .map(|_| ())
+            }
             Report::Event(id, event) => {
                 let mut body = event.line().to_owned();
                 if let Some(pointer) = event.pointer() {
@@ -425,6 +452,13 @@ impl Actor {
         if let Err(error) = done {
             self.failed(&error.to_string());
         }
+    }
+
+    /// Whether the subscription `id` is structured, as stored.
+    fn is_structured(&self, id: i64) -> bool {
+        self.inbox
+            .subscriptions()
+            .is_ok_and(|rows| rows.iter().any(|row| row.id == id && row.structured))
     }
 
     fn failed(&self, error: &str) {
@@ -454,6 +488,16 @@ impl Actor {
         let (readable, _) = self.stored()?;
         let marks = self.runner.as_ref().map(Runner::marks).unwrap_or_default();
         let mut inbox = health::of(&readable, &marks, self.warn_after);
+        let structured: Vec<i64> = self
+            .inbox
+            .subscriptions()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter_map(|row| row.structured.then_some(row.id))
+            .collect();
+        for row in &mut inbox.subscriptions {
+            row.structured = structured.contains(&row.id);
+        }
         inbox.subscriptions.extend(self.unreadable.iter().cloned());
         inbox.subscriptions.sort_by_key(|row| row.id);
         Ok(inbox)
@@ -531,6 +575,7 @@ fn unreadable_row(row: &StoredSubscription) -> InboxSubscription {
             reason: "This version of Devora can't read it: remove it, or open the newer version that subscribed it."
                 .into(),
         },
+        structured: row.structured,
     }
 }
 
@@ -541,6 +586,7 @@ fn checked(source: UserSource, now: u64) -> Result<(Source, bool), String> {
             command,
             every_seconds,
             once,
+            ..
         } => {
             let command = command.trim().to_owned();
             if command.is_empty() {
@@ -576,6 +622,8 @@ fn checked(source: UserSource, now: u64) -> Result<(Source, bool), String> {
         }
     }
 }
+
+mod structured;
 
 #[cfg(test)]
 mod tests;
