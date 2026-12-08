@@ -373,10 +373,13 @@ final class UserInboxModel {
 		confirming = nil
 		switch deletion {
 		case .conversation(let thread):
+			// A pending write landing after the core's delete would be refused, with a banner, for a draft being deleted.
+			store.flushUserInboxDrafts()
 			guard await store.deleteInUserInbox(thread: thread) else { return }
 			remove(thread)
 			store.forgetUserInboxDrafts([thread])
 		case .archived(_, let profile):
+			store.flushUserInboxDrafts()
 			guard await store.deleteArchivedInUserInbox(profile: profile) != nil else { return }
 			let gone = rows.filter(\.archived).map(\.thread)
 			gone.forEach(remove)

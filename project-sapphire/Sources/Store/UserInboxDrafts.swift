@@ -9,13 +9,17 @@ extension Store {
 	/// Reads the stored drafts once a run, when the inbox opens; a draft already changed in this run keeps its text.
 	public func readUserInboxDrafts() async {
 		guard !userInboxDraftsRead, let core else { return }
+		// Set before the reads, so a second call while they're out doesn't read again over what was written meanwhile.
+		userInboxDraftsRead = true
 		let drafts: [UserInboxDraft]
 		let stored: UserInboxNewMessageDraft?
 		do {
 			drafts = try await call("user_inbox_drafts") { try core.userInboxDrafts() }
 			stored = try await call("user_inbox_new_message") { try core.userInboxNewMessage() }
-		} catch { return }
-		userInboxDraftsRead = true
+		} catch {
+			userInboxDraftsRead = false
+			return
+		}
 		for draft in drafts where !unsavedUserInboxDrafts.contains(draft.thread) { userInboxDrafts[draft.thread] = draft.text }
 		if !unsavedUserInboxNewMessage, let stored {
 			userInboxNewMessage = UserInboxNewMessage(to: stored.to, subject: stored.subject, body: stored.body)
