@@ -145,33 +145,41 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
     Ok(config)
 }
 
-/// What one file sets the intro to: its `intro`, or else what its first-template keys compose, the role's details
-/// and then the user's, a blank line between and an empty one skipped (a JSON `null` when every one it has is one).
+/// The intro the first template's role details and user details make: the role's, then the user's, a blank line
+/// between and an empty one skipped. A config file's (`intro`) and a creation form stored before the intro both use it.
+pub fn compose_intro(role_details: Option<&str>, user_details: Option<&str>) -> String {
+    [role_details, user_details]
+        .into_iter()
+        .flatten()
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// What one file sets the intro to: its `intro`, or else what its first-template keys compose ([`compose_intro`]), a
+/// JSON `null` when every one it has is one.
 fn intro(section: &Map<String, Value>) -> Option<Value> {
     if let Some(intro) = section.get("intro") {
         return Some(intro.clone());
     }
-    let legacy: Vec<&Value> = [
-        section
-            .get("inputs")
-            .and_then(|inputs| inputs.get("role.details")),
-        section.get("user-details"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if legacy.is_empty() {
+    let role_details = section
+        .get("inputs")
+        .and_then(|inputs| inputs.get("role.details"));
+    let user_details = section.get("user-details");
+    if role_details.is_none() && user_details.is_none() {
         return None;
     }
-    if legacy.iter().all(|value| value.is_null()) {
+    if [role_details, user_details]
+        .into_iter()
+        .flatten()
+        .all(Value::is_null)
+    {
         return Some(Value::Null);
     }
-    let parts: Vec<&str> = legacy
-        .iter()
-        .filter_map(|value| value.as_str())
-        .filter(|text| !text.trim().is_empty())
-        .collect();
-    Some(Value::from(parts.join("\n\n")))
+    Some(Value::from(compose_intro(
+        role_details.and_then(Value::as_str),
+        user_details.and_then(Value::as_str),
+    )))
 }
 
 /// Removes the first template's intro keys from a file the intro is saved to, so they can't come back behind it.
