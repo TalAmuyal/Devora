@@ -275,6 +275,92 @@ fn what_an_agent_posts_is_told_to_the_app_once_gh_confirmed_it() {
     );
 }
 
+// In the identity's launch environment, git reaches github.com over HTTPS whatever the remote says, so through the
+// identity's credentials and not the user's SSH key; another host is left alone. The user's own rules that send
+// github.com to SSH still win where they match (git applies one rewrite, and theirs comes first), as git answers here.
+#[test]
+fn git_goes_to_github_com_over_https_as_the_identity_unless_the_users_own_rule_says_ssh() {
+    let agent = Agent::new();
+    let user_config = agent.root.path().join("user.gitconfig");
+    let mut users = agent.environment(0, "right");
+    users.insert(
+        "GIT_CONFIG_GLOBAL".into(),
+        user_config.display().to_string(),
+    );
+    users.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+    let mut identitys = users.clone();
+    devora_agent_space::github_identity::git_as_identity(&mut identitys);
+    let set_up = agent.run(
+        &users,
+        "git init -q repo && cd repo \
+         && git remote add scp git@github.com:o/r.git \
+         && git remote add ssh ssh://git@github.com/o/r.git \
+         && git remote add https https://github.com/o/r.git \
+         && git remote add other git@gitlab.com:o/r.git",
+        "",
+    );
+    assert!(set_up.status.success(), "{}", text(&set_up.stderr));
+    let urls = |environment: &BTreeMap<String, String>, user_rule: &str| -> Vec<String> {
+        std::fs::write(&user_config, user_rule).unwrap();
+        ["scp", "ssh", "https", "other"]
+            .iter()
+            .map(|remote| {
+                let asked = agent.run(
+                    environment,
+                    &format!("cd repo && git remote get-url {remote} && git remote get-url --push {remote}"),
+                    "",
+                );
+                assert!(asked.status.success(), "{}", text(&asked.stderr));
+                format!("{remote}: {}", text(&asked.stdout).trim().replace('\n', " / push "))
+            })
+            .collect()
+    };
+
+    assert_eq!(
+        urls(&identitys, ""),
+        [
+            "scp: https://github.com/o/r.git / push https://github.com/o/r.git",
+            "ssh: https://github.com/o/r.git / push https://github.com/o/r.git",
+            "https: https://github.com/o/r.git / push https://github.com/o/r.git",
+            "other: git@gitlab.com:o/r.git / push git@gitlab.com:o/r.git",
+        ]
+    );
+    assert_eq!(
+        urls(&users, ""),
+        [
+            "scp: git@github.com:o/r.git / push git@github.com:o/r.git",
+            "ssh: ssh://git@github.com/o/r.git / push ssh://git@github.com/o/r.git",
+            "https: https://github.com/o/r.git / push https://github.com/o/r.git",
+            "other: git@gitlab.com:o/r.git / push git@gitlab.com:o/r.git",
+        ],
+        "without the identity's entries, nothing is rewritten"
+    );
+    assert_eq!(
+        urls(
+            &identitys,
+            "[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/\n"
+        )[2],
+        "https: git@github.com:o/r.git / push git@github.com:o/r.git",
+        "a user who sends github.com to SSH keeps it for an HTTPS remote"
+    );
+    assert_eq!(
+        urls(
+            &identitys,
+            "[url \"git@github.com:\"]\n\tpushInsteadOf = https://github.com/\n"
+        )[2],
+        "https: https://github.com/o/r.git / push git@github.com:o/r.git",
+        "and with pushInsteadOf, for its push"
+    );
+    assert_eq!(
+        urls(
+            &identitys,
+            "[url \"ssh://git@github.com/\"]\n\tpushInsteadOf = git@github.com:\n"
+        )[0],
+        "scp: https://github.com/o/r.git / push ssh://git@github.com/o/r.git",
+        "a pushInsteadOf for git@github.com: keeps an SSH remote's push on SSH"
+    );
+}
+
 // git asks the agent's `gh` for github.com's credentials, as the identity's launch environment configures it, and
 // gets the identity's token for the repository it names, without a config file.
 #[test]
@@ -282,7 +368,7 @@ fn git_gets_the_identitys_token_for_the_repository_through_the_agents_gh() {
     let app = App::start();
     let agent = Agent::new();
     let mut environment = agent.environment(app.port, "right");
-    devora_agent_space::github_identity::credential_helper(&mut environment);
+    devora_agent_space::github_identity::git_as_identity(&mut environment);
     environment.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
     environment.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
     let filled = agent.run(
