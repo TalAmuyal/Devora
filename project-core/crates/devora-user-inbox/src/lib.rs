@@ -147,6 +147,8 @@ pub struct NewSubscription {
     pub source: String,
     pub once: bool,
     pub state: String,
+    /// Each line it reports is a keyed message (`devora-core`'s `user_subscriptions`), posted with `post_keyed`.
+    pub structured: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +161,7 @@ pub struct StoredSubscription {
     pub state: String,
     /// The conversation its messages go to, once the first has started it.
     pub thread: Option<i64>,
+    pub structured: bool,
 }
 
 /// The unread conversations not archived: what the button, the tab and the profile filter count.
@@ -317,7 +320,20 @@ impl UserInbox {
 
     /// Removes the subscription; false when there was none by that id. What it posted stays.
     pub fn remove_subscription(&self, id: i64) -> Result<bool, Error> {
-        db::remove_subscription(&self.lock().conn, id)
+        db::remove_subscription(&mut self.lock().conn, id)
+    }
+
+    /// Posts a structured subscription's message for `key` into the key's own conversation: a new one when the key has
+    /// none or the user deleted it, under `title` or, without one, "<the subscription's subject>: <key>"; else one more
+    /// message under the conversation's subject. Keys are compared exactly. None when the subscription is gone.
+    pub fn post_keyed(
+        &self,
+        id: i64,
+        key: &str,
+        title: Option<&str>,
+        body: &str,
+    ) -> Result<Option<i64>, Error> {
+        self.change(|conn| db::post_keyed(conn, id, key, title, body, now_ms()))
     }
 
     /// Posts what the subscription `id` reported into its conversation (a new one when it has none, or the user deleted

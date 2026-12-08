@@ -100,11 +100,20 @@ pub struct Subscription {
     pub state: State,
 }
 
+/// A line a command printed, as it came but for the whitespace around it: at most `sources`' read limit of one line
+/// (64 KiB), `cut` when it was longer. An agent is told it as a notification, made one short line; a structured
+/// subscription of the user's reads it whole (`devora-core`'s `user_subscriptions`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Printed {
+    pub line: String,
+    pub cut: bool,
+}
+
 /// How one run of a command, or one poll, ended.
 pub(crate) struct Run {
     pub succeeded: bool,
     /// What it printed, a line each.
-    pub lines: Vec<String>,
+    pub lines: Vec<Printed>,
     /// How it failed: its exit, and the end of what it wrote to stderr.
     pub failure: String,
     /// What it watches is over (a pull request merged or closed), which ends the subscription.
@@ -116,7 +125,9 @@ pub(crate) struct Run {
 /// What follows a run.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Next {
-    /// The events to queue.
+    /// What the command printed, to queue first.
+    pub printed: Vec<Printed>,
+    /// What Devora says of the run, to queue after it.
     pub events: Vec<String>,
     pub then: Then,
 }
@@ -140,6 +151,7 @@ impl Subscription {
             Source::PullRequest { .. } => github::POLL,
             Source::Timer { .. } => {
                 return Next {
+                    printed: vec![],
                     events: vec![],
                     then: Then::End,
                 }
@@ -156,14 +168,16 @@ impl Subscription {
                 let events = if run.lines.is_empty() {
                     vec!["The command succeeded.".into()]
                 } else {
-                    run.lines
+                    vec![]
                 };
                 return Next {
+                    printed: run.lines,
                     events,
                     then: Then::End,
                 };
             }
-            let mut events = run.lines;
+            let printed = run.lines;
+            let mut events = vec![];
             if failed > 0 {
                 events.push(format!(
                     "{runs} works again, after {failed} failed {}.",
@@ -172,11 +186,13 @@ impl Subscription {
             }
             if run.ended {
                 return Next {
+                    printed,
                     events,
                     then: Then::End,
                 };
             }
             return Next {
+                printed,
                 events,
                 then: Then::RunAt(
                     now.saturating_add(wait.saturating_mul(1000))
@@ -210,6 +226,7 @@ impl Subscription {
             ));
             self.state.stopped = Some(reason);
             return Next {
+                printed: vec![],
                 events,
                 then: Then::Stop,
             };
@@ -223,6 +240,7 @@ impl Subscription {
                 .clamp(wait, LONGEST_WAIT.max(wait))
         };
         Next {
+            printed: vec![],
             events,
             then: Then::RunAt(
                 now.saturating_add(wait.saturating_mul(1000))
@@ -574,17 +592,33 @@ mod tests {
     fn ran(lines: &[&str]) -> Run {
         Run {
             succeeded: true,
-            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+            lines: lines
+                .iter()
+                .map(|line| Printed {
+                    line: (*line).to_owned(),
+                    cut: false,
+                })
+                .collect(),
             failure: String::new(),
             ended: false,
             not_before: None,
         }
     }
 
+    fn said(printed: &[Printed]) -> Vec<&str> {
+        printed
+            .iter()
+            .map(|printed| printed.line.as_str())
+            .collect()
+    }
+
     fn failed() -> Run {
         Run {
             succeeded: false,
-            lines: vec!["half a line".into()],
+            lines: vec![Printed {
+                line: "half a line".into(),
+                cut: false,
+            }],
             failure: "exit code 2: no such host".into(),
             ended: false,
             not_before: None,
@@ -595,7 +629,8 @@ mod tests {
     fn a_run_that_succeeds_delivers_its_lines_and_is_run_again_after_the_wait() {
         let mut subscription = command(60, false);
         let next = subscription.after_run(1_000, ran(&["CI passed", "merged"]));
-        assert_eq!(next.events, ["CI passed", "merged"]);
+        assert_eq!(said(&next.printed), ["CI passed", "merged"]);
+        assert!(next.events.is_empty());
         assert_eq!(next.then, Then::RunAt(61_000));
         assert_eq!(subscription.state.last_run, Some(1_000));
     }
@@ -626,9 +661,10 @@ mod tests {
         );
 
         let recovered = subscription.after_run(5_000, ran(&["CI passed"]));
+        assert_eq!(said(&recovered.printed), ["CI passed"]);
         assert_eq!(
             recovered.events,
-            ["CI passed", "The command works again, after 6 failed runs."]
+            ["The command works again, after 6 failed runs."]
         );
         assert_eq!(recovered.then, Then::RunAt(65_000));
         assert_eq!(
@@ -701,7 +737,9 @@ mod tests {
         assert_eq!(done.events, ["The command succeeded."]);
         assert_eq!(done.then, Then::End);
         let mut printing = command(30, true);
-        assert_eq!(printing.after_run(0, ran(&["built"])).events, ["built"]);
+        let printed = printing.after_run(0, ran(&["built"]));
+        assert_eq!(said(&printed.printed), ["built"]);
+        assert!(printed.events.is_empty(), "what it printed says it");
     }
 
     #[test]

@@ -211,6 +211,10 @@ pub struct InboxSubscription {
     pub failed_runs: u32,
     pub last_failure: Option<String>,
     pub health: SubscriptionHealth,
+    /// A user's structured command (`devora-core`'s `user_subscriptions`): each line goes to its key's conversation.
+    /// An agent's never is.
+    #[serde(default)]
+    pub structured: bool,
 }
 
 /// A notification waiting for the agent's next batch.
@@ -306,6 +310,7 @@ pub(crate) fn seen(
         failed_runs: state.failed_runs,
         last_failure: state.last_failure.clone(),
         health,
+        structured: false,
     }
 }
 

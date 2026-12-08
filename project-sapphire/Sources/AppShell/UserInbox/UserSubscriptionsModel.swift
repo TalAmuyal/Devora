@@ -113,7 +113,7 @@ final class UserSubscriptionsModel {
 		case .pullRequest: return .pullRequest(pull: form.pullRequest)
 		case .command:
 			guard let seconds = UInt64(form.everySeconds.trimmingCharacters(in: .whitespaces)) else { return nil }
-			return .command(command: form.command, everySeconds: seconds, once: form.once)
+			return .command(command: form.command, everySeconds: seconds, once: form.once, structured: false)
 		case .timer: return .timer(atMs: UInt64(max(0, form.at.timeIntervalSince1970 * 1000)))
 		}
 	}

@@ -22,9 +22,9 @@ pub use sources::{check_github_identity, AGENT_KEY, SHIMS};
 /// rules an agent's follow (`subscriptions`) and a runner of its own (`Runner::for_user`).
 pub mod watch {
     pub use crate::github::PullRequest;
-    pub use crate::sources::{Clock, Report, Runner, WallClock};
+    pub use crate::sources::{Clock, Report, Runner, WallClock, LINE_LIMIT};
     pub use crate::subscriptions::{
-        Source, State, Subscription, BUDGET, FARTHEST, LIMIT, SHORTEST_WAIT, USUAL_WAIT,
+        Printed, Source, State, Subscription, BUDGET, FARTHEST, LIMIT, SHORTEST_WAIT, USUAL_WAIT,
     };
 }
 mod submit;

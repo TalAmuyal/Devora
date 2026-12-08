@@ -168,6 +168,7 @@ mod tests {
             failing_since: None,
             failed_runs: 0,
             last_failure: None,
+            structured: false,
             health,
         }
     }
