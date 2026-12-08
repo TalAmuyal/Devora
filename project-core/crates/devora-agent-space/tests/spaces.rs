@@ -5111,9 +5111,11 @@ async fn the_user_sees_and_removes_a_paused_agents_subscription() {
 async fn a_failing_subscription_needs_attention_at_the_crossing_without_another_run() {
     let space = OwnTurns::new();
     let mut context = counting_down(space.fixture.context(), 60_000);
+    // The time the actor has to handle the failed run before the crossing, so the test sees it Failing first: a loaded
+    // runner has taken longer than 400 ms. Don't shorten it to save time.
     context
         .environment
-        .insert("DEVORA_TEST_WARN_AFTER_MS".into(), "400".into());
+        .insert("DEVORA_TEST_WARN_AFTER_MS".into(), "3000".into());
     let mut running = space.launch(context).await;
     tool(
         &space,
@@ -5122,11 +5124,19 @@ async fn a_failing_subscription_needs_attention_at_the_crossing_without_another_
         json!({"subject":"Nightly build","command":"echo no >&2; exit 1","every_seconds":3600}),
     )
     .await;
-    until(&mut running, "the failing summary", |update| {
-        matches!(update, SpaceEvent::Inbox(summary) if summary.subscriptions == 1 && summary.attention == 0)
+    // Read from the inbox itself, not a summary, which is counts only: the failed run's queued event and its state
+    // reach the actor apart, and a summary changes with the first.
+    let failing = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let inbox = running.handle().inbox().await.unwrap();
+            if inbox.subscriptions[0].health != SubscriptionHealth::Ok {
+                return inbox;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     })
-    .await;
-    let failing = running.handle().inbox().await.unwrap();
+    .await
+    .expect("the run's failure within 10 s");
     assert_eq!(failing.subscriptions[0].health, SubscriptionHealth::Failing);
     assert_eq!(
         failing.subscriptions[0].last_failure.as_deref(),
