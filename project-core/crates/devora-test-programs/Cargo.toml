@@ -1,0 +1,9 @@
+[package]
+name = "devora-test-programs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "For tests only: writing a program a test then runs, without the test process holding it open for writing"
+
+[dev-dependencies]
+tempfile.workspace = true

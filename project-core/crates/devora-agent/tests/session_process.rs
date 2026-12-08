@@ -9,25 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Writes the fake CLI as an executable whose shebang is Python's own path, since the session clears `PATH`.
-/// Python writes it, not this process: a child another test thread forks while this process has the file open for
-/// writing would inherit that descriptor until its own exec, and exec'ing the file meanwhile fails on Linux with
-/// "Text file busy". The tests' spawns are inside `Session::start`, where no lock of theirs can reach.
+/// Writes the fake CLI, run by Python's absolute path, since the session clears `PATH`.
 fn write_fake_cli(path: &Path) {
     let source = include_str!("support/fake_cli.py")
         .split_once('\n')
         .unwrap()
         .1;
-    let status = std::process::Command::new("python3")
-        .args([
-            "-c",
-            "import os, sys\nwith open(sys.argv[1], 'w') as file: file.write('#!' + sys.executable + '\\n' + sys.argv[2])\nos.chmod(sys.argv[1], 0o755)",
-        ])
-        .arg(path)
-        .arg(source)
-        .status()
-        .expect("Python 3 is required for the deterministic subprocess peer");
-    assert!(status.success());
+    devora_test_programs::write_python_program(path, source);
 }
 
 struct Fixture {
@@ -486,7 +474,6 @@ async fn initialization_and_invalid_protocol_fail_visibly() {
 #[tokio::test]
 async fn a_cli_that_exits_before_it_is_ready_fails_even_while_something_keeps_writing_to_its_stderr(
 ) {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new();
     let (still_writing, writer) = (
         fixture.root.path().join("writer-done"),
@@ -494,18 +481,16 @@ async fn a_cli_that_exits_before_it_is_ready_fails_even_while_something_keeps_wr
     );
     let program = fixture.root.path().join("leaves-a-writer");
     // The writer goes on for ten seconds, a line every 50 ms, each well inside any per-line wait.
-    std::fs::write(
+    devora_test_programs::write_program(
         &program,
-        format!(
+        &format!(
             "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '2.1.330 (Claude Code)'; exit 0; }}\n\
              ( i=0; while [ $i -lt 200 ]; do echo noise >&2; sleep 0.05; i=$((i+1)); done; touch '{}' ) >/dev/null &\n\
              echo $! > '{}'\necho 'No conversation found' >&2\nexit 1\n",
             still_writing.display(),
             writer.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let mut options = fixture.options();
     options.program = program;
 

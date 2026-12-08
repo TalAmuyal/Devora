@@ -465,6 +465,7 @@ version = "0.1.0"
 dependencies = [
  "devora-app",
  "devora-platform",
+ "devora-test-programs",
  "judgess",
  "serde",
  "serde_json",
@@ -617,6 +618,13 @@ dependencies = [
  "devora-config",
  "serde",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "devora-test-programs"
+version = "0.1.0"
+dependencies = [
  "tempfile",
 ]
 

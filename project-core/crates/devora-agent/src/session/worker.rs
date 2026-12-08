@@ -1148,12 +1148,22 @@ mod tests {
         };
         process.child.wait().await.unwrap();
 
-        let written = process
-            .send(Message::request(
-                "devora-1".into(),
-                ControlRequest::Interrupt { extra: Map::new() },
-            ))
-            .await;
+        // A child another test thread forked while this pipe was being set up holds a copy of its read end until its
+        // own exec, and a write finds that reader meanwhile; on a loaded runner the wait can be long, so it's bounded
+        // by a deadline rather than a number of tries.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let written = loop {
+            let written = process
+                .send(Message::request(
+                    "devora-1".into(),
+                    ControlRequest::Interrupt { extra: Map::new() },
+                ))
+                .await;
+            if written.is_err() || tokio::time::Instant::now() >= deadline {
+                break written;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
 
         assert!(written.is_err(), "{written:?}");
         assert!(process.input_broken);
