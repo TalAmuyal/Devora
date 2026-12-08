@@ -5,8 +5,9 @@
 //! `custom-sections` fill `agent.role`, `intro` and `custom.sections`, and
 //! win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
 //!
-//! The first template's `inputs.role.details` and `user-details` are read, never rewritten: a file without `intro`
-//! has the intro they compose (`intro`), and saving the intro to a file removes them from it.
+//! The first template's `inputs.role.details` and `user-details` are read, never rewritten: a file with neither `intro`
+//! nor `inputs.intro` has the intro they compose (`intro`), `user-details` still fills a custom template's
+//! `user.details`, and saving the intro to a file removes them, and its `inputs.intro`, from it.
 use crate::config::{expand_tilde, read_json_file};
 use crate::doc::ConfigDoc;
 use serde_json::{Map, Value};
@@ -121,6 +122,11 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
                     .map_err(|e| format!("agent.{name} {e}"))?;
             }
         }
+        // A custom template from before the intro may still have the placeholder the user's details filled.
+        if let Some(value) = section.get("user-details") {
+            set(&mut config.inputs, "user.details", value, scope)
+                .map_err(|e| format!("agent.user-details {e}"))?;
+        }
         match section.get("compact-threshold") {
             None => {}
             Some(Value::Null) => config.compact_threshold = None,
@@ -156,10 +162,12 @@ pub fn compose_intro(role_details: Option<&str>, user_details: Option<&str>) -> 
         .join("\n\n")
 }
 
-/// What one file sets the intro to: its `intro`, or else what its first-template keys compose ([`compose_intro`]), a
-/// JSON `null` when every one it has is one.
+/// What one file sets the intro to: its `intro`, else its `inputs.intro` (which a custom template could use before the
+/// intro was named), else what its first-template keys compose ([`compose_intro`]), a JSON `null` when every one it
+/// has is one.
 fn intro(section: &Map<String, Value>) -> Option<Value> {
-    if let Some(intro) = section.get("intro") {
+    let input = section.get("inputs").and_then(|inputs| inputs.get("intro"));
+    if let Some(intro) = section.get("intro").or(input) {
         return Some(intro.clone());
     }
     let role_details = section
@@ -187,6 +195,7 @@ fn drop_legacy_intro(section: &mut Map<String, Value>) {
     section.remove("user-details");
     if let Some(Value::Object(inputs)) = section.get_mut("inputs") {
         inputs.remove("role.details");
+        inputs.remove("intro");
         if inputs.is_empty() {
             section.remove("inputs");
         }
@@ -345,12 +354,25 @@ mod tests {
         assert_eq!(
             intro(
                 json!({"user-details": "Tal"}),
+                json!({"inputs": {"intro": "Template intro."}, "user-details": "Tal"})
+            ),
+            Some(("Template intro.".into(), Scope::Profile)),
+            "an intro a custom template had as an input isn't composed over"
+        );
+        assert_eq!(
+            intro(
+                json!({"user-details": "Tal"}),
                 json!({"user-details": null})
             ),
             None
         );
-        let legacy = json!({"inputs": {"role.details": "Reviews PRs.", "team": "core"}, "user-details": "Tal"});
+        let legacy = json!({"inputs": {"role.details": "Reviews PRs.", "intro": "Template intro.", "team": "core"}, "user-details": "Tal"});
         intro(json!({}), legacy.clone());
+        assert_eq!(
+            read(&global, &profile).unwrap().inputs["user.details"],
+            ("Tal".into(), Scope::Profile),
+            "a custom template's user.details is still filled"
+        );
         assert_eq!(
             read_json_file(&profile_config).unwrap()["agent"],
             legacy,
