@@ -27,3 +27,15 @@ Feature: The user's own subscriptions
     When the user subscribes to a timer due in 2 seconds as "Review the notes"
     Then the inbox lists "Review the notes" as unread
     And the inbox's card counts 0 subscriptions
+
+  Scenario: A structured command's lines each go to their key's own conversation, which shows its subscription
+    Given a script that prints structured lines for "435" titled "Structured subscriptions", for "403" untitled, and a plain line
+    When the user subscribes to the script as "Mentions", structured
+    Then the inbox lists "Structured subscriptions" as unread
+    And the inbox lists "Mentions: 403" as unread
+    And the inbox lists "Mentions" as unread
+    When the user opens the conversation "Structured subscriptions"
+    Then the open conversation shows "First mention." and "Second mention." from "Subscription #1"
+    And the open conversation's footer says "Structured: one conversation per key"
+    When the user opens the conversation "Mentions"
+    Then the open conversation shows "Not a structured message (not JSON); posted as it came.\n\nnot a structured line" from "Subscription #1"

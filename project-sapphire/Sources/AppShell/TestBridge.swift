@@ -1140,6 +1140,7 @@ final class TestBridge {
 			"count": model.summary.map { Int($0.subscriptions) } ?? NSNull(),
 			"attention": model.summary.flatMap { try? inboxAttentionLabel(summary: $0) } ?? NSNull(),
 			"footer": footer.map { $0.id } ?? NSNull(),
+			"footerNote": footer.flatMap { $0.structured ? UserSubscriptionFooter.structuredNote : nil } ?? NSNull(),
 			"managing": model.managing,
 			"subscribing": model.subscribing,
 			"rows": (model.inbox?.subscriptions ?? []).enumerated().map { index, subscription in
@@ -1721,7 +1722,8 @@ private final class HTTPExchange: @unchecked Sendable {
 
 extension TestBridge {
 	/// Types into the subscribe form what `body` gives: `kind` (`pullRequest`, `command`, `timer`), `subject`,
-	/// `pullRequest`, `command`, `everySeconds`, `once`, `inSeconds` (the timer's time from now) and `profile` (a path).
+	/// `pullRequest`, `command`, `everySeconds`, `once`, `structured`, `inSeconds` (the timer's time from now) and `profile`
+	/// (a path).
 	func fillSubscribeForm(_ model: UserSubscriptionsModel, _ body: [String: Any]) throws {
 		guard model.subscribing else { throw BridgeError(status: 409, "the subscribe form isn't open") }
 		switch body["kind"] as? String {
@@ -1736,6 +1738,7 @@ extension TestBridge {
 		if let command = body["command"] as? String { model.form.command = command }
 		if let every = body["everySeconds"] { model.form.everySeconds = "\(every)" }
 		if let once = body["once"] as? Bool { model.form.once = once }
+		if let structured = body["structured"] as? Bool { model.form.structured = structured }
 		if let seconds = body["inSeconds"] as? Double { model.form.at = Date.now.addingTimeInterval(seconds) }
 		if let profile = body["profile"] as? String { model.form.profile = profile }
 	}

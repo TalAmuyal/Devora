@@ -143,6 +143,9 @@ private struct UserSubscribeForm: View {
 					Toggle("End after its first run that succeeds", isOn: $model.form.once)
 						.accessibilityIdentifier("user-subscribe-once")
 					note("It starts with the absolute path of what it runs, and runs in your home directory while Devora is open. Each line it prints is one message.")
+					Toggle("Structured output", isOn: $model.form.structured)
+						.accessibilityIdentifier("user-subscribe-structured")
+					note("Each line the command prints is one JSON object: {\"key\", \"body\"} and an optional \"title\". Lines with the same key go to the same conversation.")
 				case .timer:
 					DatePicker("At", selection: $model.form.at)
 						.accessibilityIdentifier("user-subscribe-at")
@@ -190,8 +193,12 @@ private struct UserSubscribeForm: View {
 	}
 }
 
-/// In place of the reply bar, in a subscription's conversation while it runs: its status and Remove Subscription….
+/// In place of the reply bar, in a subscription's conversation while it runs (a structured one's own, and each of its
+/// keys'): its status, that it is structured, and Remove Subscription….
 struct UserSubscriptionFooter: View {
+	/// What the footer says of a structured subscription.
+	static let structuredNote = "Structured: one conversation per key"
+
 	let model: UserSubscriptionsModel
 	let subscription: InboxSubscription
 	@State private var now = AgentInboxModel.wallClock()
@@ -202,6 +209,10 @@ struct UserSubscriptionFooter: View {
 		} ?? ""
 		HStack(spacing: 8) {
 			Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+			if subscription.structured {
+				Text(Self.structuredNote).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+					.accessibilityIdentifier("user-subscription-structured")
+			}
 			Spacer()
 			Button("Remove Subscription…") { model.removing = subscription }
 				.accessibilityIdentifier("user-subscription-remove")

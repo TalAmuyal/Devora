@@ -27,6 +27,8 @@ struct UserSubscriptionsTests {
 		model.form.once = true
 		#expect(model.canSubscribe)
 		#expect(model.source == .command(command: "/bin/check --quiet", everySeconds: 600, once: true, structured: false))
+		model.form.structured = true
+		#expect(model.source == .command(command: "/bin/check --quiet", everySeconds: 600, once: true, structured: true))
 		model.form.everySeconds = "ten"
 		#expect(model.source == nil, "not a number of seconds")
 		model.form.kind = .timer

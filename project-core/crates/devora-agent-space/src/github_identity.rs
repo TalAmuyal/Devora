@@ -196,20 +196,28 @@ fn nonempty(secret: &str, named: &str) -> Result<String, String> {
 const USERS_TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
 /// Makes the launch `environment` of an agent with an identity act as the identity only: the user's own tokens go,
-/// and git's credentials for github.com come from the agent's `gh` (`credential_helper`).
+/// and git reaches github.com as the identity (`git_as_identity`).
 pub fn launch_as_identity(environment: &mut BTreeMap<String, String>) {
     for variable in USERS_TOKENS {
         environment.remove(variable);
     }
-    credential_helper(environment);
+    git_as_identity(environment);
 }
 
-/// Points git's credentials for github.com, in the agent's launch `environment`, at the agent's `gh` shim (`debi gh
-/// auth git-credential`, which answers with the identity's token for the repository git names), so that the agent's
-/// own pushes over HTTPS go as its identity too. Given through `GIT_CONFIG_*`, after any the user's environment gives,
-/// so no git config file holds it; the helpers configured before it for github.com are reset. Without the shims (a
-/// launch from outside the bundle) there is nothing to point at, and git is left as it is.
-pub fn credential_helper(environment: &mut BTreeMap<String, String>) {
+/// Makes the agent's git, in its launch `environment`, reach github.com as its identity: over HTTPS, whatever the
+/// remote says, with credentials from the agent's `gh` shim (`debi gh auth git-credential`, which answers with the
+/// identity's token for the repository git names). An SSH remote would otherwise go with the user's own key.
+///
+/// The rewrite covers the two forms GitHub hands out, `git@github.com:` and `ssh://git@github.com/`; others (a port,
+/// another user name, `gist.github.com`) are left alone on purpose. It doesn't override the user's own rules that send
+/// github.com to SSH: git applies one rewrite, the longest match (the first of equal ones, and the user's config comes
+/// first), and a `pushInsteadOf` wins over it for a push. So with such a rule an HTTPS remote still goes over SSH, and
+/// with a `pushInsteadOf` for `git@github.com:` so does an SSH remote's push.
+///
+/// Given through `GIT_CONFIG_*`, after any the user's environment gives, so no git config file holds it; the helpers
+/// configured before it for github.com are reset. Without the shims (a launch from outside the bundle) there is no
+/// helper to point at, and git is left as it is, never sent to HTTPS without one.
+pub fn git_as_identity(environment: &mut BTreeMap<String, String>) {
     let Some(shims) = environment.get(crate::SHIMS).cloned() else {
         return;
     };
@@ -225,6 +233,14 @@ pub fn credential_helper(environment: &mut BTreeMap<String, String>) {
             format!("!'{gh}' auth git-credential"),
         ),
         ("credential.https://github.com.useHttpPath", "true".into()),
+        (
+            "url.https://github.com/.insteadOf",
+            "git@github.com:".into(),
+        ),
+        (
+            "url.https://github.com/.insteadOf",
+            "ssh://git@github.com/".into(),
+        ),
     ];
     let count = given + entries.len();
     for (offset, (key, value)) in entries.into_iter().enumerate() {
@@ -862,13 +878,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_credential_helper_follows_the_users_own_git_config_entries_and_needs_the_shims() {
+    fn git_as_identity_follows_the_users_own_git_config_entries_and_needs_the_shims() {
         let mut environment = BTreeMap::from([("GIT_CONFIG_COUNT".to_owned(), "1".to_owned())]);
-        credential_helper(&mut environment);
-        assert_eq!(environment.len(), 1, "no shims, nothing to point at");
+        git_as_identity(&mut environment);
+        assert_eq!(
+            environment.len(),
+            1,
+            "no shims, no helper: neither it nor the rewrite to HTTPS"
+        );
         environment.insert(crate::SHIMS.into(), "/Apps/It's/agent-shims".into());
-        credential_helper(&mut environment);
-        assert_eq!(environment["GIT_CONFIG_COUNT"], "4");
+        git_as_identity(&mut environment);
+        assert_eq!(environment["GIT_CONFIG_COUNT"], "6");
         assert_eq!(
             environment["GIT_CONFIG_KEY_1"],
             "credential.https://github.com.helper"
@@ -881,6 +901,16 @@ pub(crate) mod tests {
         assert_eq!(
             environment["GIT_CONFIG_KEY_3"],
             "credential.https://github.com.useHttpPath"
+        );
+        assert_eq!(
+            [4, 5].map(|n| (
+                environment[&format!("GIT_CONFIG_KEY_{n}")].as_str(),
+                environment[&format!("GIT_CONFIG_VALUE_{n}")].as_str()
+            )),
+            [
+                ("url.https://github.com/.insteadOf", "git@github.com:"),
+                ("url.https://github.com/.insteadOf", "ssh://git@github.com/")
+            ]
         );
     }
 
