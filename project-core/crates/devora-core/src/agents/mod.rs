@@ -70,8 +70,12 @@ struct Owner {
     done: watch::Sender<bool>,
     /// From launching its runtime until the runtime has stopped.
     live: bool,
-    /// What its latest launch ran, which keys the models it was offered (`ModelOptions::cached`).
-    launched: Option<models::Launch>,
+    /// The models its live CLI's launch was offered, as Claude Code listed them at `Ready`, which its replies are named
+    /// and its model and effort changes checked against. Dropped when a launch starts, so a launch through another
+    /// command never goes by the previous one's list; none while it isn't running, when what its next launch would be
+    /// offered is asked of Claude Code (`ModelOptions::offered`). Not in `ModelOptions`' cache, whose lookups launch the
+    /// CLI with other settings (no memory core hook).
+    offered: Option<devora_agent::models::ModelList>,
     /// Its Claude Code command as its chat shows it (`command`).
     command: Option<devora_state::ChatClaudeCommand>,
     /// The command its live CLI was launched with.
@@ -185,7 +189,7 @@ struct Inner {
     shutdown_problems: Vec<String>,
     /// The launch of the latest open, for reopening an agent from Keep paused.
     launch: Option<LaunchContext>,
-    /// The models each profile's agents are offered, which every agent start fills (`models`).
+    /// The models each profile's agents are offered, as lookups find them (`models`).
     models: Arc<ModelOptions>,
     /// This app process, which an agent launched in another one was restarted
     /// from (its restart notice, `devora_agent_space::AppRun`).
@@ -450,7 +454,7 @@ impl Agents {
                             },
                             done,
                             live: false,
-                            launched: None,
+                            offered: None,
                             command: None,
                             launched_command: None,
                             inbox: None,
@@ -1139,10 +1143,10 @@ impl Agents {
         let (key, running, next_launch) = {
             let inner = lock(&self.inner);
             let (key, owner) = inner.owner_for(tab, Some(generation), Guard::Open)?;
-            let running = match (owner.live, &owner.handle, &owner.launched) {
+            let running = match (owner.live, &owner.handle, &owner.offered) {
                 (false, ..) => None,
-                (true, Some(handle), Some(launched)) if !*owner.pause.borrow() => {
-                    Some((handle.clone(), launched.clone()))
+                (true, Some(handle), Some(offered)) if !*owner.pause.borrow() => {
+                    Some((handle.clone(), offered.clone()))
                 }
                 (true, ..) => {
                     return Err(
@@ -1154,9 +1158,7 @@ impl Agents {
         };
         let models = lock(&self.inner).models.clone();
         let offered = match &running {
-            Some((_, launched)) => models
-                .cached(&key.profile, launched)
-                .ok_or("Devora doesn't know the models this agent is offered.")?,
+            Some((_, offered)) => offered.clone(),
             None => {
                 let context =
                     next_launch.ok_or("Devora doesn't know how to launch this agent yet.")?;
@@ -1221,10 +1223,10 @@ impl Agents {
         let (key, running, next_launch) = {
             let inner = lock(&self.inner);
             let (key, owner) = inner.owner_for(tab, Some(generation), Guard::Open)?;
-            let running = match (owner.live, &owner.handle, &owner.launched) {
+            let running = match (owner.live, &owner.handle, &owner.offered) {
                 (false, ..) => None,
-                (true, Some(handle), Some(launched)) if !*owner.pause.borrow() => {
-                    Some((handle.clone(), launched.clone()))
+                (true, Some(handle), Some(offered)) if !*owner.pause.borrow() => {
+                    Some((handle.clone(), offered.clone()))
                 }
                 (true, ..) => {
                     return Err(
@@ -1236,10 +1238,8 @@ impl Agents {
         };
         let models = lock(&self.inner).models.clone();
         let (offered, model) = match &running {
-            Some((_, launched)) => {
-                let offered = models
-                    .cached(&key.profile, launched)
-                    .ok_or("Devora doesn't know the models this agent is offered.")?;
+            Some((_, offered)) => {
+                let offered = offered.clone();
                 let model = self
                     .state
                     .chat_snapshot()
@@ -1769,9 +1769,8 @@ async fn run_session(
         let owner = inner.owners.get_mut(key).ok_or("agent owner disappeared")?;
         owner.handle = Some(running.handle());
         owner.launched_command = Some(launching);
+        owner.offered = None;
     }
-    // What this launch ran, which keys the models it's offered.
-    let launched = models::Launch::new(running.launch_program(), running.launch_settings());
     // The model the user set the agent to in this run, as the space last said.
     let mut chosen = ChosenModel::default();
     // The effort the user set the agent to in this run, as the space last said.
@@ -1830,23 +1829,24 @@ async fn run_session(
                 let ready = matches!(&event, SpaceEvent::Session(SessionEvent::Ready { .. }));
                 if let SpaceEvent::Session(SessionEvent::Ready { capabilities, .. }) = &event {
                     let mut inner = lock(inner);
-                    inner.models.clone().learned(&key.profile, &launched, devora_agent::models::decode(capabilities));
+                    let offered = devora_agent::models::decode(capabilities);
+                    inner.models.logged(&key.profile, &offered);
                     if let Some(owner) = inner.owners.get_mut(key).filter(|o| o.run_id == generation) {
-                        owner.launched = Some(launched.clone());
+                        owner.offered = Some(offered);
                     }
                 }
                 match event {
                     SpaceEvent::Model(model) => {
                         active = model;
-                        present_model(inner, state, key, generation, &running, &launched, &active, &chosen, chosen_effort.as_ref());
+                        present_model(inner, state, key, generation, &running, &active, &chosen, chosen_effort.as_ref());
                     }
                     SpaceEvent::ChosenEffort(effort) => {
                         chosen_effort = Some(effort);
-                        present_model(inner, state, key, generation, &running, &launched, &active, &chosen, chosen_effort.as_ref());
+                        present_model(inner, state, key, generation, &running, &active, &chosen, chosen_effort.as_ref());
                     }
                     SpaceEvent::ChosenModel(model) => {
                         chosen = model;
-                        present_model(inner, state, key, generation, &running, &launched, &active, &chosen, chosen_effort.as_ref());
+                        present_model(inner, state, key, generation, &running, &active, &chosen, chosen_effort.as_ref());
                     }
                     SpaceEvent::MemoryBudget(budget) => {
                         if let Some((_, known)) = lock(inner).owners.get_mut(key).and_then(|owner| owner.memory.as_mut()) {
@@ -1857,7 +1857,7 @@ async fn run_session(
                 }
                 // The list this launch was just offered names the model, and says whether it's the one set.
                 if ready {
-                    present_model(inner, state, key, generation, &running, &launched, &active, &chosen, chosen_effort.as_ref());
+                    present_model(inner, state, key, generation, &running, &active, &chosen, chosen_effort.as_ref());
                 }
             }
         }
@@ -1873,18 +1873,24 @@ fn present_model(
     key: &Key,
     run_id: u64,
     running: &RunningSpace,
-    launched: &models::Launch,
     active: &ActiveModel,
     chosen: &ChosenModel,
     chosen_effort: Option<&ChosenEffort>,
 ) {
     let list = {
         let inner = lock(inner);
-        inner.launch.as_ref().and_then(|context| {
-            inner
-                .models
-                .cached_described(&key.profile, launched, &context.global_config)
-        })
+        let offered = inner
+            .owners
+            .get(key)
+            .filter(|o| o.run_id == run_id)
+            .and_then(|owner| owner.offered.clone());
+        offered
+            .zip(inner.launch.as_ref())
+            .map(|(offered, context)| {
+                inner
+                    .models
+                    .described(offered, &key.profile, &context.global_config)
+            })
     };
     let model = events::model(active, chosen, running.launch_model(), list.as_ref());
     let effort = events::effort(
@@ -2006,7 +2012,7 @@ mod tests {
             paused: AgentPause::None,
             done: watch::channel(false).0,
             live: true,
-            launched: None,
+            offered: None,
             command: None,
             launched_command: None,
             inbox: None,

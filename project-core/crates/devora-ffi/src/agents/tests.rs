@@ -2009,6 +2009,69 @@ fn an_agent_is_set_only_to_a_model_it_is_offered_and_a_paused_one_launches_with_
     );
 }
 
+// A lookup of the models its profile is offered, which launches the CLI without the agent's own settings, leaves a
+// running agent's models as its own launch was offered them: its replies are named, and it can be set to another. The
+// lookups have a cache of their own, which a running agent's launch doesn't replace, so the next one asks no CLI (counted
+// as the CLI's starts around it, assuming nothing else starts a lookup meanwhile: the launch's own began long before).
+#[test]
+fn a_running_agent_keeps_the_models_it_was_offered_through_a_lookup_for_its_profile() {
+    let f = Fixture::new(false);
+    f.create("Models");
+    let tab = f.open("Models");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let chat = f.wait(&events, |c| {
+        c.phase == ChatPhase::Running && c.model.is_some()
+    });
+    // Under the profile's canonical path, as the registry keys its agents (a temporary directory's isn't, on macOS).
+    let profile = fs::canonicalize(&f.profile.path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let lookup = || {
+        block_on(f.core.agent_model_options(profile.clone(), f.launch())).unwrap();
+    };
+    let lookups = || {
+        fs::read_to_string(f.profile.root.path().join("report.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|entry| entry["kind"] == "start" && !is_agent_start(entry))
+            .count()
+    };
+    lookup();
+
+    block_on(
+        f.core
+            .send_agent_turn(tab, chat.generation, "model:claude-opus-5-5".into()),
+    )
+    .unwrap();
+    let replied = f.wait(&events, |c| {
+        !c.turn_running
+            && c.model
+                .as_ref()
+                .is_some_and(|m| m.latest.as_deref() == Some("claude-opus-5-5"))
+    });
+    assert_eq!(replied.model.unwrap().label.as_deref(), Some("Opus 5.5"));
+
+    block_on(
+        f.core
+            .set_agent_model(tab, chat.generation, "sonnet".into()),
+    )
+    .unwrap();
+    let changed = f.wait(&events, |c| {
+        c.model.as_ref().is_some_and(|m| m.awaiting_change)
+    });
+    assert_eq!(changed.model.unwrap().label.as_deref(), Some("Sonnet 5.5"));
+
+    let asked = lookups();
+    lookup();
+    assert_eq!(
+        lookups(),
+        asked,
+        "the second lookup is served from the cache"
+    );
+}
+
 #[test]
 fn an_agent_still_paused_after_a_restart_can_be_set_to_a_model_its_next_launch_is_offered() {
     let mut f = Fixture::new(true);
