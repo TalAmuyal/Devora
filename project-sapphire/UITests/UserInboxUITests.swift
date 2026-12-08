@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// The user inbox with real clicks and keys: the toolbar button's count as VoiceOver reads it, the tab it opens, a row's
@@ -73,11 +74,55 @@ final class UserInboxUITests: XCTestCase {
 
 		let file = app.links["the logs folder"].firstMatch
 		XCTAssertTrue(file.exists, "A link that isn't on the web is still drawn")
-		file.click()
+		// DIAGNOSTIC (temporary, CI only): what is under each link's point, and whether a click there reaches it.
+		let report = [diagnose(web), diagnose(file),
+			"window \(app.windows.firstMatch.frame), screen \(NSScreen.screens.first?.frame ?? .zero), pointer \(NSEvent.mouseLocation)",
+			"macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"].joined(separator: "\n")
+		print("DIAG-513\n\(report)")
+		let attachment = XCTAttachment(string: report)
+		attachment.name = "diag-513"
+		attachment.lifetime = .keepAlways
+		add(attachment)
+		web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+		waitUntil("DIAG: a click at the web link's point must open it, taking Devora out of the front", timeout: 20) {
+			app.state != .runningForeground
+		}
+		print("DIAG-513 web link opened: Devora left the front")
+		app.activate()
+		waitUntil("DIAG: Devora must come back to the front", timeout: 20) { app.state == .runningForeground }
+		file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
 		// Something the user does after the click, and its effect, so that a link that had opened would have taken the front.
 		app.buttons["user-inbox-mark-unread"].firstMatch.click()
 		waitUntil("Mark as Unread must count the message again", timeout: 10) { button.label == "Inbox, 1 unread" }
 		XCTAssertEqual(app.state, .runningForeground, "A file: link must not open, so Devora stays in front")
+	}
+
+	/// DIAGNOSTIC (temporary): the element's hittability and the accessibility element at its middle.
+	private func diagnose(_ element: XCUIElement) -> String {
+		let frame = element.frame
+		let point = CGPoint(x: frame.midX, y: frame.midY)
+		var line = "\(element.label): hittable \(element.isHittable), frame \(frame), point \(point)"
+		guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.devora.sapphire.dev").first?.processIdentifier
+		else { return line + ", no pid" }
+		var hit: AXUIElement?
+		let result = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), Float(point.x), Float(point.y), &hit)
+		line += ", AX result \(result.rawValue)"
+		var current = hit
+		for depth in 0..<4 {
+			guard let element = current else { break }
+			func attribute(_ name: String) -> String {
+				var value: CFTypeRef?
+				AXUIElementCopyAttributeValue(element, name as CFString, &value)
+				return value.map { "\($0)" } ?? "-"
+			}
+			line += "\n  [\(depth)] role \(attribute(kAXRoleAttribute)), subrole \(attribute(kAXSubroleAttribute)), "
+				+ "description \(attribute(kAXDescriptionAttribute)), title \(attribute(kAXTitleAttribute)), "
+				+ "value \(attribute(kAXValueAttribute).prefix(80)), identifier \(attribute("AXIdentifier"))"
+			var parent: CFTypeRef?
+			AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent)
+			current = parent.map { $0 as! AXUIElement }
+		}
+		return line
 	}
 
 	private func capture(_ element: XCUIElement, _ name: String) {
