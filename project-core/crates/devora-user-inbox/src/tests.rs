@@ -932,6 +932,33 @@ fn a_subscriptions_conversation_is_no_agents() {
 }
 
 #[test]
+fn a_keyed_conversation_without_a_title_keeps_its_key_whole_and_cuts_the_subscriptions_subject() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let id = inbox
+        .add_subscription(
+            &NewSubscription {
+                structured: true,
+                ..subscription(DEVORA, &"s".repeat(SUBJECT_LIMIT))
+            },
+            20,
+        )
+        .unwrap();
+    let subject = |key: &str| {
+        let posted = inbox.post_keyed(id, key, None, "b").unwrap().unwrap();
+        inbox.thread(posted).unwrap()[0].subject.clone()
+    };
+    let short = subject("435");
+    assert_eq!(short.chars().count(), SUBJECT_LIMIT);
+    assert!(short.ends_with("s…: 435"), "{short}");
+    let longest = "k".repeat(SUBJECT_LIMIT);
+    assert_eq!(
+        subject(&longest),
+        longest,
+        "no room for the subscription's subject"
+    );
+}
+
+#[test]
 fn a_structured_subscriptions_keys_each_have_a_conversation_until_the_user_deletes_it() {
     let inbox = UserInbox::in_memory().unwrap();
     let id = inbox

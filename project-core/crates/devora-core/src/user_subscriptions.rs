@@ -17,7 +17,9 @@
 //!   in the subscription's conversation, which its first message starts; one the user deleted is started again.
 //! - **A structured command** (`UserSource::Command::structured`) prints one JSON object per line instead, each posted
 //!   to its key's own conversation, also from "Subscription #N"; a line that isn't one goes to the subscription's own
-//!   conversation, as it came, with a note. `structured.rs` has the format and its rules. Its lines count toward the
+//!   conversation, as it came, with a note. It reads the line as printed (`Report::Printed`), not the short one line
+//!   an agent's notification makes of it; Devora's own lines about its runs (a failure, a stop) are not structured and
+//!   go to its own conversation. `structured.rs` has the format and its rules. Its lines count toward the
 //!   hourly limit one each, as any command's do. Only the user's command subscriptions can be structured.
 //! - **Their end:** a pull request merged or closed, a one-off command that succeeded, or a timer that fired posts its
 //!   last message and leaves the list; one Devora stopped (too many failures, or notifications) stays, saying why, until
@@ -37,7 +39,7 @@ use devora_agent_space::watch::{
 use devora_app::log::{Level, Log};
 use devora_state::{feed, Feed, InboxSummary, Subscription as Events};
 use devora_user_inbox::{NewSubscription, StoredSubscription, UserInbox};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -132,6 +134,7 @@ impl UserSubscriptions {
                     environment: Some(Box::pin(environment)),
                     stopped,
                     unreadable: vec![],
+                    structured: HashSet::new(),
                     feeds: actor_feeds,
                     summary: actor_summary,
                     warn_after: health::warn_after(&std::env::vars().collect()),
@@ -217,6 +220,9 @@ impl Drop for UserSubscriptions {
 /// The user's login shell's environment, once asked.
 type Environment = Pin<Box<dyn Future<Output = BTreeMap<String, String>> + Send>>;
 
+/// What `Actor::stored` reads.
+type Stored = (Vec<Subscription>, Vec<InboxSubscription>, HashSet<i64>);
+
 struct Actor {
     inbox: Arc<UserInbox>,
     /// None until the environment is first needed (the module comment); `reports` comes with it.
@@ -226,6 +232,8 @@ struct Actor {
     stopped: oneshot::Receiver<()>,
     /// The rows this build can't read, as listed, read at the start.
     unreadable: Vec<InboxSubscription>,
+    /// The structured subscriptions, as stored: read at the start, then kept with each subscribe and removal.
+    structured: HashSet<i64>,
     feeds: Arc<Mutex<Vec<Feed<UserSubscriptionsEvent>>>>,
     summary: Arc<Mutex<InboxSummary>>,
     warn_after: u64,
@@ -261,7 +269,8 @@ impl Actor {
 
     async fn run(mut self, mut asks: mpsc::UnboundedReceiver<Ask>) {
         match self.stored() {
-            Ok((subscriptions, unreadable)) => {
+            Ok((subscriptions, unreadable, structured)) => {
+                self.structured = structured;
                 for row in &unreadable {
                     self.failed(&format!(
                         "#{} can't be read by this version of Devora",
@@ -343,6 +352,7 @@ impl Actor {
                     runner.stop_and_wait(id).await;
                 }
                 self.unreadable.retain(|row| row.id != id);
+                self.structured.remove(&id);
                 let removed = self
                     .inbox
                     .remove_subscription(id)
@@ -405,6 +415,9 @@ impl Actor {
             .inbox
             .add_subscription(&new, LIMIT)
             .map_err(|error| error.to_string())?;
+        if structured {
+            self.structured.insert(id);
+        }
         let runner = self.runner.as_mut().expect("made before subscribing");
         runner.start(Subscription {
             id,
@@ -418,19 +431,20 @@ impl Actor {
 
     fn reported(&mut self, report: Report) {
         let done = match report {
-            Report::Event(id, event) if self.is_structured(id) => {
-                match structured::parse(event.line()) {
+            // Devora's own lines about a structured command's runs (`Report::Event`) go to its own conversation.
+            Report::Printed(id, _, printed) if self.structured.contains(&id) => {
+                match structured::parse(&printed) {
                     Ok(keyed) => {
                         self.inbox
                             .post_keyed(id, &keyed.key, keyed.title.as_deref(), &keyed.body)
                     }
                     Err(refused) => self
                         .inbox
-                        .post_from_subscription(id, &refused.note(event.line())),
+                        .post_from_subscription(id, &refused.note(&printed.line)),
                 }
                 .map(|_| ())
             }
-            Report::Event(id, event) => {
+            Report::Event(id, event) | Report::Printed(id, event, _) => {
                 let mut body = event.line().to_owned();
                 if let Some(pointer) = event.pointer() {
                     body.push('\n');
@@ -446,19 +460,13 @@ impl Actor {
                 if let Some(runner) = self.runner.as_mut() {
                     runner.stop(id);
                 }
+                self.structured.remove(&id);
                 self.inbox.remove_subscription(id).map(|_| ())
             }
         };
         if let Err(error) = done {
             self.failed(&error.to_string());
         }
-    }
-
-    /// Whether the subscription `id` is structured, as stored.
-    fn is_structured(&self, id: i64) -> bool {
-        self.inbox
-            .subscriptions()
-            .is_ok_and(|rows| rows.iter().any(|row| row.id == id && row.structured))
     }
 
     fn failed(&self, error: &str) {
@@ -468,12 +476,17 @@ impl Actor {
         );
     }
 
-    /// The stored subscriptions, as the runner takes them, and the rows this build can't read, as listed.
-    fn stored(&self) -> Result<(Vec<Subscription>, Vec<InboxSubscription>), String> {
+    /// The stored subscriptions, as the runner takes them, the rows this build can't read, as listed, and the
+    /// structured ones.
+    fn stored(&self) -> Result<Stored, String> {
         let rows = self
             .inbox
             .subscriptions()
             .map_err(|error| error.to_string())?;
+        let structured = rows
+            .iter()
+            .filter_map(|row| row.structured.then_some(row.id))
+            .collect();
         let (mut readable, mut unreadable) = (vec![], vec![]);
         for row in rows {
             match subscription(&row) {
@@ -481,22 +494,15 @@ impl Actor {
                 Err(_) => unreadable.push(unreadable_row(&row)),
             }
         }
-        Ok((readable, unreadable))
+        Ok((readable, unreadable, structured))
     }
 
     fn read(&self) -> Result<Inbox, String> {
-        let (readable, _) = self.stored()?;
+        let (readable, _, _) = self.stored()?;
         let marks = self.runner.as_ref().map(Runner::marks).unwrap_or_default();
         let mut inbox = health::of(&readable, &marks, self.warn_after);
-        let structured: Vec<i64> = self
-            .inbox
-            .subscriptions()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter_map(|row| row.structured.then_some(row.id))
-            .collect();
         for row in &mut inbox.subscriptions {
-            row.structured = structured.contains(&row.id);
+            row.structured = self.structured.contains(&row.id);
         }
         inbox.subscriptions.extend(self.unreadable.iter().cloned());
         inbox.subscriptions.sort_by_key(|row| row.id);

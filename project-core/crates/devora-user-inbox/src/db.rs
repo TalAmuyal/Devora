@@ -518,12 +518,10 @@ pub(crate) fn post_keyed(
         Some((thread, subject)) => (Some(thread), subject),
         None => (
             None,
-            title
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("{own_subject}: {key}"))
-                .chars()
-                .take(SUBJECT_LIMIT)
-                .collect(),
+            title.map_or_else(
+                || keyed_subject(&own_subject, key),
+                |title| title.chars().take(SUBJECT_LIMIT).collect(),
+            ),
         ),
     };
     let message = NewMessage {
@@ -545,6 +543,20 @@ pub(crate) fn post_keyed(
     }
     tx.commit()?;
     Ok(Some(posted))
+}
+
+/// A keyed conversation's subject without a title: "<the subscription's subject>: <key>", within the limit. The key
+/// tells the conversations apart, so it is kept whole and the subscription's subject is cut, with "…", to make room;
+/// a key too long to leave room for any of it is the subject alone.
+fn keyed_subject(own: &str, key: &str) -> String {
+    let room = SUBJECT_LIMIT.saturating_sub(key.chars().count() + ": ".len());
+    if own.chars().count() <= room {
+        format!("{own}: {key}")
+    } else if room < 2 {
+        key.to_owned()
+    } else {
+        format!("{}…: {key}", own.chars().take(room - 1).collect::<String>())
+    }
 }
 
 /// Posts what the subscription `id` reported into its conversation, or a new one when it has none or the user deleted

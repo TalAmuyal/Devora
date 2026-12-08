@@ -1551,7 +1551,7 @@ async fn pump(
             // What a subscription's task found, or how its runs go (`crate::sources`).
             Some(report) = reports.recv() => { inbox_changed = true; match report {
                 // A subscription the user or the agent removed reports nothing more, whatever its task sent first.
-                Report::Event(id, event) => if space.db.queue_notification_from(id, &event)? {
+                Report::Event(id, event) | Report::Printed(id, event, _) => if space.db.queue_notification_from(id, &event)? {
                     countdown.event(tokio::time::Instant::now());
                 }
                 Report::State(id, state) => space.db.set_subscription_state(id, &state)?,

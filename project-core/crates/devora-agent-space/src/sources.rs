@@ -16,7 +16,9 @@ use crate::github_identity::{self, GitHubIdentity};
 use crate::inbox::Marks;
 use crate::notifications::Notification;
 use crate::submit::{Submission, Submitted};
-use crate::subscriptions::{Run, Source, State, Subscription, Then, BUDGET, BUDGET_WINDOW};
+use crate::subscriptions::{
+    Printed, Run, Source, State, Subscription, Then, BUDGET, BUDGET_WINDOW,
+};
 use devora_agent::session::tools::Call;
 use devora_platform::credentials::Keychain;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -50,13 +52,16 @@ const STOP_WAIT: Duration = Duration::from_secs(2);
 const LOOK: Duration = Duration::from_secs(30);
 
 /// The most of one line Devora reads; the rest of it is skipped.
-const LINE_LIMIT: u64 = 64 * 1024;
+pub const LINE_LIMIT: u64 = 64 * 1024;
 
 /// What a subscription's task tells whoever holds its subscriptions (an agent's actor, or the user's runner).
 #[derive(Debug)]
 pub enum Report {
     /// Something to tell the subscriber, from the subscription `id`; dropped if it was removed meanwhile.
     Event(i64, Notification),
+    /// A line the command of the subscription `id` printed: as an event, and as it came (`Printed`). Devora's own
+    /// lines about the command's runs are `Event`s.
+    Printed(i64, Notification, Printed),
     /// How the subscription's runs go now.
     State(i64, State),
     /// The subscription is over, and leaves the table.
@@ -491,6 +496,9 @@ impl Task {
         {
             *at = now.saturating_add(ms);
         }
+        for printed in next.printed {
+            self.printed(printed);
+        }
         for event in &next.events {
             self.event(event);
         }
@@ -644,6 +652,15 @@ impl Task {
         }
     }
 
+    /// Queues a line the command printed; one with nothing to say is none.
+    fn printed(&mut self, printed: Printed) {
+        if let Ok(event) = Notification::new(&self.subscription.subject, &printed.line, None) {
+            let _ = self
+                .reports
+                .send(Report::Printed(self.subscription.id, event, printed));
+        }
+    }
+
     /// Whether one more event fits the last hour's budget, counting it if so.
     fn within_budget(&mut self) -> bool {
         let now = self.clock.now();
@@ -717,7 +734,8 @@ impl Task {
             if !matches!(read, Ok(1..)) {
                 break;
             }
-            if line.last() != Some(&b'\n') && line.len() as u64 == LINE_LIMIT {
+            let cut = line.last() != Some(&b'\n') && line.len() as u64 == LINE_LIMIT;
+            if cut {
                 // The rest of an overlong line isn't another event.
                 let mut rest = Vec::new();
                 while matches!(
@@ -738,10 +756,11 @@ impl Task {
             if !self.within_budget() {
                 return None;
             }
+            let printed = Printed { line, cut };
             if self.subscription.once {
-                kept.push(line);
+                kept.push(printed);
             } else {
-                self.event(&line);
+                self.printed(printed);
             }
         }
         let status = child.wait().await;
@@ -951,7 +970,7 @@ mod tests {
 
     fn line(report: Report) -> String {
         match report {
-            Report::Event(_, event) => event.line().to_owned(),
+            Report::Event(_, event) | Report::Printed(_, event, _) => event.line().to_owned(),
             other => panic!("not an event: {other:?}"),
         }
     }
@@ -1048,7 +1067,9 @@ mod tests {
         let mut seen = vec![];
         loop {
             match next(&mut reports).await {
-                Report::Event(_, event) => seen.push(event.line().to_owned()),
+                Report::Event(_, event) | Report::Printed(_, event, _) => {
+                    seen.push(event.line().to_owned())
+                }
                 Report::Ended(1) => break,
                 Report::State(..) => {}
                 other => panic!("{other:?}"),

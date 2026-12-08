@@ -6,9 +6,13 @@
 //! - A key is compared exactly, as the JSON gives it: case and spaces count, so `"42"` and `" 42"` are two keys.
 //! - A title is made one line and cut to the inbox's subject limit with "…"; a body over the inbox's limit is cut,
 //!   with a last line saying so. A key over the subject limit is refused, since cutting it could merge two keys.
+//! - A line is read as the command printed it, up to the runner's read limit of one line (`watch::LINE_LIMIT`, room for
+//!   a body at its limit however it is escaped); a longer one is refused as too long, since what is left of it isn't
+//!   JSON.
 //! - A line that isn't one ([`Refused`]) is posted to the subscription's own conversation as it came, with a note
 //!   saying why ([`Refused::note`]), rather than dropped.
 
+use devora_agent_space::watch::{Printed, LINE_LIMIT};
 use devora_user_inbox::{BODY_LIMIT, SUBJECT_LIMIT};
 use serde_json::Value;
 
@@ -25,17 +29,23 @@ pub(super) struct Keyed {
 pub(super) struct Refused(String);
 
 impl Refused {
-    /// The message posted to the subscription's own conversation in the line's place.
+    /// The message posted to the subscription's own conversation in the line's place, cut as a body is.
     pub fn note(&self, line: &str) -> String {
-        format!(
+        cut_body(&format!(
             "Not a structured message ({}); posted as it came.\n\n{line}",
             self.0
-        )
+        ))
     }
 }
 
-pub(super) fn parse(line: &str) -> Result<Keyed, Refused> {
-    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line) else {
+pub(super) fn parse(printed: &Printed) -> Result<Keyed, Refused> {
+    if printed.cut {
+        return Err(Refused(format!(
+            "the line is over {} KB",
+            LINE_LIMIT / 1024
+        )));
+    }
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(&printed.line) else {
         return Err(Refused("not JSON".into()));
     };
     let text = |name: &str| -> Result<Option<&str>, Refused> {
@@ -83,16 +93,23 @@ fn cut_body(body: &str) -> String {
 mod tests {
     use super::*;
 
+    fn whole(line: &str) -> Printed {
+        Printed {
+            line: line.to_owned(),
+            cut: false,
+        }
+    }
+
     fn refused(line: &str) -> String {
-        parse(line).unwrap_err().0
+        parse(&whole(line)).unwrap_err().0
     }
 
     #[test]
     fn a_line_with_a_key_and_a_body_is_keyed_and_its_title_is_optional() {
         assert_eq!(
-            parse(
+            parse(&whole(
                 r#"{"key":"435","title":"Structured\n subscriptions","body":"You were mentioned.","extra":1}"#
-            ),
+            )),
             Ok(Keyed {
                 key: "435".into(),
                 title: Some("Structured subscriptions".into()),
@@ -100,7 +117,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse(r#"{"key":" 435","body":"b","title":""}"#).unwrap(),
+            parse(&whole(r#"{"key":" 435","body":"b","title":""}"#)).unwrap(),
             Keyed {
                 key: " 435".into(),
                 title: None,
@@ -127,10 +144,21 @@ mod tests {
             "k".repeat(SUBJECT_LIMIT + 1)
         );
         assert_eq!(refused(&long), r#""key" is too long"#);
+        let cut = Printed {
+            line: format!(r#"{{"key":"k","body":"{}"#, "b".repeat(100)),
+            cut: true,
+        };
+        assert_eq!(
+            parse(&cut).unwrap_err().0,
+            "the line is over 64 KB",
+            "too long, rather than not JSON"
+        );
         assert_eq!(
             Refused("not JSON".into()).note("plain text"),
             "Not a structured message (not JSON); posted as it came.\n\nplain text"
         );
+        let note = Refused("not JSON".into()).note(&"x".repeat(LINE_LIMIT as usize));
+        assert_eq!(note.chars().count(), BODY_LIMIT, "within the inbox's limit");
     }
 
     #[test]
@@ -141,7 +169,7 @@ mod tests {
             "body": "b".repeat(BODY_LIMIT + 5),
         })
         .to_string();
-        let keyed = parse(&line).unwrap();
+        let keyed = parse(&whole(&line)).unwrap();
         let title = keyed.title.unwrap();
         assert_eq!(title.chars().count(), SUBJECT_LIMIT);
         assert!(title.ends_with('…'));
