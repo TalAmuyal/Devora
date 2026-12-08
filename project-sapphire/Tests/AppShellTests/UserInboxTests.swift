@@ -111,6 +111,11 @@ struct UserInboxRowLabelTests {
 		row.unread = false
 		row.senderKind = .user
 		#expect(UserInboxRow.label(row) == "You, What next?")
+		// A conversation the user started reads "To" its agent whenever the user wrote last, after the agent's answers too.
+		row.recipient = "Echo"
+		#expect(UserInboxRow.label(row) == "To Echo, What next?")
+		row.senderKind = .agent
+		#expect(UserInboxRow.label(row) == "Echo, What next?")
 	}
 
 	@Test func aPreviewDropsTheMarkdownOfAnAgentOrTheUserButNotOfASubscription() {
