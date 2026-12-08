@@ -1235,10 +1235,13 @@ async fn pump(
                 // Read before `persist`, whose result row spends it.
                 let stopped = transcript.stop_expected();
                 persist(space,transcript,&event,events)?;
-                // A compaction boundary, Devora's or the CLI's own: the memory core's budget is counted here.
+                // A compaction boundary, Devora's or the CLI's own: the memory core's budget is counted here. A count
+                // that can't be stored is logged rather than ending the session: the agent works on without it.
                 if matches!(event, SessionEvent::Compacted(_)) {
-                    let budget = crate::memory_core::at_boundary(space, user_messages, log)?;
-                    let _ = events.send(SpaceEvent::MemoryBudget(budget));
+                    match crate::memory_core::at_boundary(space, user_messages, log) {
+                        Ok(budget) => { let _ = events.send(SpaceEvent::MemoryBudget(budget)); }
+                        Err(error) => log.write(Level::Warn, &format!("{}: couldn't count its memory core's budget: {error}", space.identity.name)),
+                    }
                 }
                 if chosen.awaiting_reply && untold.is_none() && is_reply(&event) {
                     chosen.awaiting_reply = false;
