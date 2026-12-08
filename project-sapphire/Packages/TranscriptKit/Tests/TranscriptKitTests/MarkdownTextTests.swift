@@ -26,6 +26,8 @@ struct MarkdownTextTests {
 			"see [the run](https://exa": "see the run",
 			"see ![the chart](https://exa": "see the chart",
 			"see [the r": "see the r",
+			"read items[0]": "read items[0]",
+			"see [the run]": "see [the run]",
 			"**PR ready** for _your rev": "PR ready for your rev",
 			"**bold and *both": "bold and both",
 			"`a_b` and __cut": "a_b and cut",

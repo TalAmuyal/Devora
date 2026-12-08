@@ -26,7 +26,7 @@ public struct MarkdownText: View {
 	/// `source` with what its end leaves open made whole: a link cut in its text or its target becomes its text, and an
 	/// open code span or emphasis is closed.
 	nonisolated static func closingItsTail(_ source: String) -> String {
-		var text = source.replacing(/!?\[([^\[\]]*)\](\([^()]*)?$/) { String($0.output.1) }
+		var text = source.replacing(/!?\[([^\[\]]*)\]\([^()]*$/) { String($0.output.1) }
 		text = text.replacing(/!?\[([^\[\]]*)$/) { String($0.output.1) }
 		// Each open delimiter, innermost last; inside a code span nothing else opens.
 		var open: [String] = []
