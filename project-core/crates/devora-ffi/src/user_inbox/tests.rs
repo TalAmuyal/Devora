@@ -16,6 +16,7 @@ fn post(core: &DevoraCore, subject: &str, kind: MessageKind) -> i64 {
             kind: Some(kind),
             subject: subject.into(),
             body: format!("{subject}, in full."),
+            recipient: None,
         })
         .unwrap()
 }

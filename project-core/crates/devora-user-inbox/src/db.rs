@@ -44,6 +44,10 @@ pub(crate) const MIGRATOR: Migrator = Migrator {
             created_at INTEGER NOT NULL
         );",
         ),
+        // The agent a conversation the user starts is for, on its first message (`NewMessage::recipient`).
+        Step::Sql(
+            "ALTER TABLE messages ADD COLUMN recipient TEXT CHECK (recipient IS NULL OR sender_kind = 'user');",
+        ),
     ],
 };
 
@@ -142,6 +146,20 @@ fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Err
         return Err(Error::Invalid("a message needs a body".into()));
     }
     check_length("body", &message.body, BODY_LIMIT)?;
+    match (&message.recipient, message.sender_kind, message.thread) {
+        (None, _, _) => {}
+        (Some(recipient), SenderKind::User, None) => {
+            if recipient.trim().is_empty() {
+                return Err(Error::Invalid("a recipient is an agent's name".into()));
+            }
+            check_length("recipient", recipient, SENDER_LIMIT)?;
+        }
+        (Some(_), _, _) => {
+            return Err(Error::Invalid(
+                "only the first message of a conversation the user starts has a recipient".into(),
+            ))
+        }
+    }
     match (message.sender_kind, message.kind) {
         (SenderKind::Agent, Some(_))
         | (SenderKind::Subscription, Some(MessageKind::Fyi))
@@ -182,9 +200,9 @@ fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Err
                 message.subject.clone()
             }
         }
-        None if message.sender_kind == SenderKind::User => {
+        None if message.sender_kind == SenderKind::User && message.recipient.is_none() => {
             return Err(Error::Invalid(
-                "the user replies in a conversation; starting one isn't possible yet".into(),
+                "a conversation the user starts is with an agent: it needs a recipient".into(),
             ));
         }
         None if message.subject.trim().is_empty() => {
@@ -193,8 +211,8 @@ fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Err
         None => message.subject.clone(),
     };
     tx.execute(
-        "INSERT INTO messages (profile, thread, sender_kind, sender, kind, subject, body, created_at, read)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO messages (profile, thread, sender_kind, sender, kind, subject, body, created_at, read, recipient)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             message.profile,
             message.thread.unwrap_or(0),
@@ -206,6 +224,7 @@ fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Err
             now_ms,
             // The user has read what they wrote.
             message.sender_kind == SenderKind::User,
+            message.recipient,
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -231,7 +250,7 @@ pub(crate) fn list(conn: &Connection, list: &List) -> Result<Vec<Conversation>, 
                 COALESCE(latest.kind, first.kind), substr(latest.body, 1, {PREVIEW_CHARS}), latest.created_at,
                 (SELECT COUNT(*) FROM messages m WHERE m.thread = latest.thread),
                 EXISTS (SELECT 1 FROM messages m WHERE m.thread = latest.thread AND m.read = 0),
-                latest.archived
+                latest.archived, first.recipient
          FROM messages latest JOIN messages first ON first.id = latest.thread
          WHERE latest.id = (SELECT MAX(id) FROM messages m WHERE m.thread = latest.thread)
            AND (?1 IS NULL OR latest.profile = ?1)
@@ -257,6 +276,7 @@ pub(crate) fn list(conn: &Connection, list: &List) -> Result<Vec<Conversation>, 
                 messages: row.get(9)?,
                 unread: row.get(10)?,
                 archived: row.get(11)?,
+                recipient: row.get(12)?,
             })
         },
     )?;
@@ -276,12 +296,13 @@ fn message(row: &Row) -> rusqlite::Result<Message> {
         created_at_ms: row.get(8)?,
         read: row.get(9)?,
         archived: row.get(10)?,
+        recipient: row.get(11)?,
     })
 }
 
 pub(crate) fn thread(conn: &Connection, thread: i64) -> Result<Vec<Message>, Error> {
     let mut statement = conn.prepare(
-        "SELECT id, profile, thread, sender_kind, sender, kind, subject, body, created_at, read, archived
+        "SELECT id, profile, thread, sender_kind, sender, kind, subject, body, created_at, read, archived, recipient
          FROM messages WHERE thread = ?1 ORDER BY id",
     )?;
     let messages = statement
@@ -485,6 +506,7 @@ pub(crate) fn post_from_subscription(
         kind: Some(MessageKind::Fyi),
         subject,
         body: body.chars().take(BODY_LIMIT).collect(),
+        recipient: None,
     };
     let posted = insert(&tx, &message, now_ms)?;
     if thread.is_none() {

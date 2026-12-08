@@ -34,7 +34,7 @@ pub use compaction::{
     Context, Progress as CompactionProgress, DEFAULT_THRESHOLD as DEFAULT_COMPACT_THRESHOLD,
 };
 pub use inputs::{fields, preview, Field, Source};
-pub use notifications::Notification;
+pub use notifications::{one_line, Notification};
 pub use restart_notice::AppRun;
 pub use running::{
     actor_stopped, ActiveModel, ChosenEffort, ChosenModel, GlobalPauseCheck, RunningSpace,

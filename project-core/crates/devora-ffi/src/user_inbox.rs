@@ -57,6 +57,7 @@ pub struct Conversation {
     pub messages: u32,
     pub unread: bool,
     pub archived: bool,
+    pub recipient: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -73,6 +74,15 @@ pub struct Message {
     pub created_at_ms: i64,
     pub read: bool,
     pub archived: bool,
+    pub recipient: Option<String>,
+}
+
+/// A conversation the user started: its thread, and why its agent wasn't told of it, when the message is stored but
+/// the notification failed (the conversation exists, so the UI opens it and shows this).
+#[derive(uniffi::Record)]
+pub struct UserInboxStarted {
+    pub thread: i64,
+    pub not_told: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -164,6 +174,32 @@ impl DevoraCore {
     /// the agent no longer exists. Returns the reply's id.
     pub async fn user_inbox_reply(&self, thread: i64, body: String) -> Result<i64, CoreError> {
         Ok(self.agents.reply(self.user_inbox()?, thread, body).await?)
+    }
+
+    /// A new conversation the user starts with the agent `agent` of the profile at `profile_path`, its subject optional
+    /// ("[no subject]" when empty): stored, then the agent is told, however it stands. Refused, with nothing stored,
+    /// when there's no such agent.
+    pub async fn user_inbox_start(
+        &self,
+        profile_path: String,
+        agent: String,
+        subject: String,
+        body: String,
+    ) -> Result<UserInboxStarted, CoreError> {
+        let started = self
+            .agents
+            .start(
+                self.user_inbox()?,
+                Path::new(&profile_path),
+                &agent,
+                subject,
+                body,
+            )
+            .await?;
+        Ok(UserInboxStarted {
+            thread: started.thread,
+            not_told: started.not_told,
+        })
     }
 
     /// One page of the user inbox's conversations, newest first.

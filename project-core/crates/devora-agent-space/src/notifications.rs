@@ -135,7 +135,7 @@ impl Notification {
 
 /// `text` as one line of at most `limit` characters: every run of whitespace, control characters and invisible
 /// formatting characters (line and paragraph separators, zero-width and direction marks) becomes one space.
-pub(crate) fn one_line(text: &str, limit: usize) -> String {
+pub fn one_line(text: &str, limit: usize) -> String {
     let separates = |c: char| {
         c.is_whitespace()
             || c.is_control()

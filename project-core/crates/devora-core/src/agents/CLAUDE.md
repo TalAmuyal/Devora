@@ -51,7 +51,8 @@ The facade's `notify_agent` is what the acceptance bridge calls; an agent's own 
 
 ## The user inbox
 
-An agent's `message_user` and `read_message` reach the user inbox through `AgentMessages` (`agents/user_inbox.rs`), which the FFI hands every launch, and the user's reply goes back through `Agents::reply`.
+An agent's `message_user` and `read_message` reach the user inbox through `AgentMessages` (`agents/user_inbox.rs`), which the FFI hands every launch; the user's reply goes back through `Agents::reply`, and a conversation the user starts through `Agents::start`, which stores it even when the agent couldn't be told (`Started::not_told`).
+Which agent a conversation is with is one rule, its first message's (`Message::conversation_agent`: the agent that started it, or the recipient of one the user started), for what an agent may read and answer and for who a reply goes to.
 
 ## GitHub
 
