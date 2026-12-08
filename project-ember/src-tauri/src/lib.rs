@@ -82,6 +82,7 @@ pub fn run() {
                         .map_err(|e| format!("failed to emit event: {e}"))
                 }),
                 on_agent_github: None,
+                on_agent_memory_core: None,
                 on_error: Box::new(move |message| logging::report_error(&error_handle, message)),
             })
             .expect("failed to start the IPC server");

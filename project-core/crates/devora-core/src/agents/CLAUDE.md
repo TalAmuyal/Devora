@@ -56,7 +56,11 @@ Which agent a conversation is with is one rule, its first message's (`Message::c
 
 ## GitHub
 
-Each launch (`run_session`) gives the agent a key of its own and the app's IPC port, which its `debi gh` proves itself with; `agent_github` answers only the live agent whose key it is (`Owner::github_key`, cleared when it stops), with its token, a fresh one after GitHub refused it, or by recording what it posted.
+Each launch (`run_session`) gives the agent a key of its own and the app's IPC port, which its `debi gh` proves itself with; `agent_github` answers only the live agent whose key it is (`Owner::agent_key`, cleared when it stops), with its token, a fresh one after GitHub refused it, or by recording what it posted.
+
+## The memory core
+
+The same key proves an agent's memory core hook (`agent_memory_core`), which the registry answers at every source, reading only: from the space's path and the budget its launch read, kept up to date by each compaction boundary the actor publishes (`Owner::memory`, `SpaceEvent::MemoryBudget`). Claude Code runs the hook before it answers `initialize`, so the actor couldn't answer at a session's start.
 
 ## The model
 

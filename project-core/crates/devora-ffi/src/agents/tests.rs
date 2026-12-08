@@ -3387,3 +3387,82 @@ fn an_agent_asks_the_user_the_user_replies_and_the_agent_reads_the_reply() {
     });
     block_on(f.core.shutdown_agents()).unwrap();
 }
+
+// The memory core's SessionStart hook, through the app's IPC server. Claude Code runs it before it answers `initialize`
+// (the fake does too, with DEVORA_FAKE_SESSION_START_HOOKS), so the registry answers it while the launch still waits,
+// from what the launch read, and the agent starts with its core; at a compaction, from what the actor's boundaries
+// published. The stand-in `debi` asks as the real one
+// does (`debi`'s `agent.rs`, tested on its own).
+#[test]
+fn an_agents_memory_core_hook_is_answered_by_the_app_during_its_launch_and_after_each_compaction() {
+    let f = Fixture::new(false);
+    f.create("Delta");
+    let core = f.profile.path.join("agent-spaces/Delta/memory/README.md");
+    fs::create_dir_all(core.parent().unwrap()).unwrap();
+    fs::write(&core, "# Delta's memory\n- a rule\n").unwrap();
+    install_command(
+        &f,
+        "debi",
+        "#!/usr/bin/env python3\n\
+         import json, os, sys, urllib.request\n\
+         assert sys.argv[1:] == ['agent', 'memory-core'], sys.argv\n\
+         source = json.load(sys.stdin)['source']\n\
+         ask = json.dumps({'key': os.environ['DEVORA_AGENT_KEY'], 'source': source}).encode()\n\
+         url = 'http://127.0.0.1:' + os.environ['DEVORA_IPC_PORT'] + '/agent/memory-core'\n\
+         print(json.load(urllib.request.urlopen(urllib.request.Request(url, data=ask, method='POST')))['text'], end='')\n",
+    );
+    let mut launch = f.launch();
+    launch
+        .environment
+        .insert("DEVORA_FAKE_SESSION_START_HOOKS".into(), "1".into());
+    let tab = block_on(
+        f.core
+            .open_agent_space(f.profile.path_string(), "Delta".into(), launch),
+    )
+    .unwrap();
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    let hooks = || -> Vec<serde_json::Value> {
+        fs::read_to_string(f.profile.root.path().join("report.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|entry| {
+                entry["kind"] == "session-start-hook"
+                    && entry["command"] == "debi agent memory-core"
+            })
+            .collect()
+    };
+    let started = hooks();
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["code"], 0, "{}", started[0]);
+    assert_eq!(
+        started[0]["stdout"],
+        "Your memory core (memory/README.md), which Devora loads at every session start and after every \
+         compaction:\n\n# Delta's memory\n- a rule\n"
+    );
+
+    // Over budget from here: each compaction's hook runs just before its boundary, so it shows the budget the boundary
+    // before it counted, which reaches the registry from the running actor.
+    fs::write(&core, "o".repeat(5000)).unwrap();
+    for compactions in 1..=3 {
+        block_on(
+            f.core
+                .send_agent_turn(tab, chat.generation, "/compact".into()),
+        )
+        .unwrap();
+        f.wait(&events, |c| {
+            c.tab == tab && !c.turn_running && hooks().len() == 1 + compactions
+        });
+    }
+    let compacted = hooks();
+    let warning = "Your memory core is 5000 bytes, over its 4 KB budget";
+    let told = "Devora told your user about this in their inbox (thread ";
+    for (hook, tells) in compacted[1..].iter().zip([false, false, true]) {
+        assert_eq!(hook["source"], "compact");
+        let stdout = hook["stdout"].as_str().unwrap();
+        assert!(stdout.contains(warning), "{stdout}");
+        assert_eq!(stdout.contains(told), tells, "{stdout}");
+    }
+    block_on(f.core.shutdown_agents()).unwrap();
+}

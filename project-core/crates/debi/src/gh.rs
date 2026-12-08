@@ -24,7 +24,10 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-const PORT: &str = "DEVORA_IPC_PORT";
+use crate::app::App;
+
+/// The app's route for an agent's `gh`.
+const ROUTE: &str = "/agent/github";
 
 pub fn run(args: &[OsString]) -> ExitCode {
     let Some(gh) = real_gh() else {
@@ -205,67 +208,28 @@ fn exec(gh: &Path, args: &[OsString], token: Option<&str>) -> ExitCode {
     ExitCode::from(crate::EXIT_CANNOT_RUN)
 }
 
-/// The app, as the agent reaches it.
-struct App {
-    port: u16,
-    key: String,
-}
-
 impl App {
-    fn from_environment() -> Option<Self> {
-        let key = std::env::var(devora_agent_space::AGENT_KEY).ok()?;
-        let port = std::env::var(PORT).ok()?.parse().ok()?;
-        Some(Self { port, key })
-    }
-
     /// The token the agent's `gh` runs with for `repo`, or none when it acts as the user.
     fn token(&self, repo: &str) -> Result<Option<String>, String> {
-        let answer =
-            self.ask(serde_json::json!({"ask": "token", "key": self.key, "repo": repo}))?;
+        let answer = self.ask(
+            ROUTE,
+            serde_json::json!({"ask": "token", "key": self.key, "repo": repo}),
+        )?;
         Ok(answer["token"].as_str().map(str::to_owned))
     }
 
     /// Says GitHub refused the token the agent's `gh` ran with for `repo`, so that the next is minted afresh.
     fn refused(&self, repo: &str) -> Result<(), String> {
-        self.ask(serde_json::json!({"ask": "refused", "key": self.key, "repo": repo}))
-            .map(|_| ())
+        self.ask(
+            ROUTE,
+            serde_json::json!({"ask": "refused", "key": self.key, "repo": repo}),
+        )
+        .map(|_| ())
     }
 
     fn posted(&self, repo: &str, id: Option<u64>, text: Option<&str>) -> Result<(), String> {
-        self.ask(serde_json::json!({"ask": "posted", "key": self.key, "repo": repo, "id": id, "text": text}))
+        self.ask(ROUTE, serde_json::json!({"ask": "posted", "key": self.key, "repo": repo, "id": id, "text": text}))
             .map(|_| ())
-    }
-
-    fn ask(&self, request: serde_json::Value) -> Result<serde_json::Value, String> {
-        let unreachable =
-            |error: std::io::Error| format!("can't reach Devora (port {}): {error}", self.port);
-        let mut stream =
-            std::net::TcpStream::connect(("127.0.0.1", self.port)).map_err(unreachable)?;
-        let body = request.to_string();
-        write!(
-            stream,
-            "POST /agent/github HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        )
-        .map_err(unreachable)?;
-        let mut response = String::new();
-        stream.read_to_string(&mut response).map_err(unreachable)?;
-        let status: u16 = response
-            .get(9..12)
-            .and_then(|status| status.parse().ok())
-            .unwrap_or(0);
-        let answer: serde_json::Value = response
-            .split_once("\r\n\r\n")
-            .and_then(|(_, body)| serde_json::from_str(body).ok())
-            .unwrap_or_default();
-        if status != 200 {
-            return Err(answer["error"].as_str().map_or_else(
-                || format!("Devora answered {status}"),
-                |error| format!("Devora: {error}"),
-            ));
-        }
-        Ok(answer)
     }
 }
 

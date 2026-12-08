@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import time
 
@@ -56,6 +57,18 @@ def unrequested_interrupted_result():
         num_turns=1, origin={"kind":"task-notification"})
     value.pop("user_message_uuids", None)
     emit(value)
+
+# With DEVORA_FAKE_SESSION_START_HOOKS, it runs the inline settings' SessionStart hooks for `source`, and reports what
+# each printed.
+def session_start_hooks(source):
+    if not os.environ.get("DEVORA_FAKE_SESSION_START_HOOKS") or "--settings" not in args:
+        return
+    hook_input = json.dumps({"hook_event_name":"SessionStart","source":source})
+    for group in json.loads(argument("--settings")).get("hooks", {}).get("SessionStart", []):
+        for hook in group.get("hooks", []):
+            ran = subprocess.run(["/bin/sh", "-c", hook["command"]], input=hook_input, capture_output=True, text=True, timeout=30)
+            report({"kind":"session-start-hook","source":source,"command":hook["command"],"code":ran.returncode,
+                "stdout":ran.stdout,"stderr":ran.stderr})
 
 def lifecycle(command, state):
     # Where a prompt is, by the ID it was sent with: queued, started (the agent has it), completed (its turn ended).
@@ -237,6 +250,8 @@ for line in sys.stdin:
             if os.environ.get("DEVORA_FAKE_INIT_ERROR"):
                 emit({"type":"control_response","response":{"subtype":"error","request_id":message["request_id"],"error":"initialize refused"}})
                 continue
+            # As the CLI holds back its initialize reply until the SessionStart hooks have finished.
+            session_start_hooks("resume" if session_flag == "--resume" else "startup")
             response = recorded("control_response")
             response["response"]["request_id"] = message["request_id"]
             # Models the recording doesn't list (another provider's, under its own IDs), from a JSON file of entries.
@@ -496,6 +511,8 @@ for line in sys.stdin:
         elif text == "malformed":
             print("{not JSON}",flush=True)
         elif text == "compact" or text == "/compact" or text.startswith("/compact "):
+            # As the CLI runs them during `/compact`, before its boundary.
+            session_start_hooks("compact")
             emit({"type":"system","subtype":"compact_boundary","session_id":session_id,
                 "compact_metadata":{"trigger":"manual","pre_tokens":20000,"post_tokens":2000}})
             result()

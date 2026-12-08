@@ -245,6 +245,7 @@ impl DevoraCore {
         });
         let weak = Arc::downgrade(&core);
         let agents_core = Arc::downgrade(&core);
+        let memory_core = Arc::downgrade(&core);
         let error_log = Arc::clone(&core.log);
         let server = devora_core::ipc::start(devora_core::ipc::IpcHandlers {
             on_preview_open: Box::new(move |request| {
@@ -276,6 +277,13 @@ impl DevoraCore {
                 Box::pin(async move {
                     let core = core.ok_or("the core has closed")?;
                     core.agents.agent_github(request).await
+                })
+            })),
+            on_agent_memory_core: Some(Box::new(move |request| {
+                let core = memory_core.upgrade();
+                Box::pin(async move {
+                    let core = core.ok_or("the core has closed")?;
+                    core.agents.agent_memory_core(request).await
                 })
             })),
             on_error: Box::new(move |error| error_log.report(error)),

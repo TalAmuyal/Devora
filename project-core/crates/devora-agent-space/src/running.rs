@@ -50,6 +50,9 @@ pub enum SpaceEvent {
     AgentTurnStarted,
     /// The turn the CLI started itself ended. One a turn Devora sent joined becomes that turn, and ends as it does.
     AgentTurnEnded,
+    /// The memory core's budget, as a compaction boundary just counted it (`crate::memory_core`), for the host that
+    /// answers its hook.
+    MemoryBudget(crate::memory_core::Budget),
 }
 
 /// The model of the latest reply in the agent's own conversation (a full ID; none before one is known), and Claude
@@ -1232,6 +1235,14 @@ async fn pump(
                 // Read before `persist`, whose result row spends it.
                 let stopped = transcript.stop_expected();
                 persist(space,transcript,&event,events)?;
+                // A compaction boundary, Devora's or the CLI's own: the memory core's budget is counted here. A count
+                // that can't be stored is logged rather than ending the session: the agent works on without it.
+                if matches!(event, SessionEvent::Compacted(_)) {
+                    match crate::memory_core::at_boundary(space, user_messages, log) {
+                        Ok(budget) => { let _ = events.send(SpaceEvent::MemoryBudget(budget)); }
+                        Err(error) => log.write(Level::Warn, &format!("{}: couldn't count its memory core's budget: {error}", space.identity.name)),
+                    }
+                }
                 if chosen.awaiting_reply && untold.is_none() && is_reply(&event) {
                     chosen.awaiting_reply = false;
                     let _ = events.send(SpaceEvent::ChosenModel(chosen.clone()));

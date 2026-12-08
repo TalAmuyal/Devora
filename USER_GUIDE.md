@@ -191,6 +191,13 @@ An agent reads its profile's threshold when it starts, so a change to the profil
 Compact Now runs the same steps the threshold does: right away on an idle agent, or when the current turn ends.
 A paused agent shows its context, but its threshold and Compact Now wait until it runs.
 
+## Agent memory core (Sapphire)
+
+An agent's memory core is `memory/README.md` in its space: its standing rules and a one-line index of its other memory files.
+Devora loads it into the agent's context at every session start and after every compaction.
+The core has a 4 KB budget, and at most its first 8 KB are loaded.
+An agent whose core is over the budget is told to prune it; when it is still over at the second compaction in a row, Devora tells you once, in your inbox, with the core's path, and your reply reaches the agent.
+
 ## Agent model (Sapphire)
 
 The Model widget beside Context names the model the agent's latest reply came from; an orange glyph marks a reply from a model the agent isn't set to, and hovering it says why.
