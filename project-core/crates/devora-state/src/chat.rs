@@ -28,7 +28,7 @@ pub struct ChatContext {
     pub used_tokens: u64,
     /// Zero until the model's context window is known.
     pub window_tokens: u64,
-    /// Where Devora saves the agent's memory and compacts: the agent's own
+    /// Where Devora sweeps and compacts: the agent's own
     /// threshold, when it has one, else its profile's.
     pub threshold_percent: u8,
     /// The profile's threshold, which the agent follows without one of its own.

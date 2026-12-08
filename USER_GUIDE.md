@@ -184,7 +184,7 @@ debi completion zsh > ~/.zsh/completions/_debi
 ## Agent context and compaction (Sapphire)
 
 The Context widget below an agent's prompt shows how full its context is.
-Near the compaction threshold (`agent.compact-threshold`, 80% by default), Devora asks the agent to save its memory, then compacts the conversation.
+Near the compaction threshold (`agent.compact-threshold`, 80% by default), Devora asks the agent for a short sweep (loose ends, and lessons not yet written where they belong; not a save of its state, which the summary keeps), then compacts the conversation with instructions naming what the summary keeps.
 Click the widget to see the numbers, set a threshold for this agent only, or compact now.
 The slider applies when you release it, and Reset makes the agent follow its profile's threshold again; the widget shows a small mark while an agent has its own, even one equal to the profile's.
 An agent reads its profile's threshold when it starts, so a change to the profile's reaches a running agent at its next start.
@@ -278,7 +278,7 @@ Use the title-bar Pause Devora button or the Pause Devora command in the palette
 An agent finishes its current turn, including permission requests, and then pauses.
 Its tab shows Pausing… until the turn ends, then Paused, and the window shows one Paused hint.
 Permission answers and Stop remain available while the turn finishes.
-The hold also prevents the next save-memory or compaction turn from starting.
+The hold also prevents the next sweep or compaction turn from starting.
 
 Sending during the hold shows a hint to resume Devora and keeps the prompt as a saved draft.
 Resume Devora releases agents held by Global Pause.

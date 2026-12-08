@@ -653,6 +653,21 @@ fn profile_model_aliases_reach_inline_settings_and_explicit_host_values_win() {
     assert_eq!(options.permission_mode, "auto");
 }
 
+// An agent's one memory is its space's `memory/`: Claude Code's auto-memory is off at every launch, by the switch that
+// wins over a user's own settings, whatever the host passed. (The pinned-CLI suite asserts what the switch does.)
+#[test]
+fn every_launch_switches_claude_codes_auto_memory_off() {
+    let fixture = Fixture::new();
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let mut context = fixture.context();
+    context.settings = json!({"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"0"}});
+    let options = space.session_options(&context).unwrap();
+    assert_eq!(
+        options.settings["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"],
+        "1"
+    );
+}
+
 #[test]
 fn a_chosen_model_and_effort_outlive_profile_changes_and_no_effort_leaves_it_to_claude_code() {
     let fixture = Fixture::new();
@@ -1319,7 +1334,7 @@ fn compacting_after_any_turn(fixture: &Fixture) -> LaunchContext {
 }
 
 #[tokio::test]
-async fn over_the_threshold_the_agent_saves_its_memory_then_devora_compacts() {
+async fn over_the_threshold_the_agent_sweeps_then_devora_compacts_with_what_the_summary_keeps() {
     let fixture = Fixture::new();
     let context = compacting_after_any_turn(&fixture);
     let space = fixture.create(fixture.form("Delta")).unwrap();
@@ -1351,7 +1366,7 @@ async fn over_the_threshold_the_agent_saves_its_memory_then_devora_compacts() {
                     KnownMessage::Result(_),
                 ))) => {
                     results += 1;
-                    // The user's turn, the memory save, then `/compact`.
+                    // The user's turn, the sweep, then `/compact`.
                     if results == 3 {
                         break;
                     }
@@ -1374,11 +1389,23 @@ async fn over_the_threshold_the_agent_saves_its_memory_then_devora_compacts() {
         .collect();
     assert_eq!(prompts.len(), 3, "{prompts:?}");
     assert_eq!(prompts[0], "first turn");
-    assert!(prompts[1].contains("save to memory/"), "{}", prompts[1]);
-    assert_eq!(prompts[2], "/compact");
+    assert!(
+        prompts[1].starts_with("Devora: your context is nearly full")
+            && prompts[1].contains("take a short sweep, not a save"),
+        "{}",
+        prompts[1]
+    );
+    assert!(
+        prompts[2].starts_with("/compact Keep what is needed to carry on:"),
+        "{}",
+        prompts[2]
+    );
     // Devora's two steps, then the boundary the CLI reports.
     assert_eq!(announcements.len(), 3, "{announcements:?}");
-    assert!(announcements[0].contains("save its memory"));
+    assert_eq!(
+        announcements[0],
+        "The context is 18% full: Devora asks the agent for a short sweep, then compacts."
+    );
     assert!(announcements[1].contains("Devora compacts"));
 
     assert_eq!(contexts[0].threshold_percent, 10);
@@ -1459,7 +1486,7 @@ async fn the_threshold_decides_on_the_agents_context_when_a_subagents_message_co
     let (_, prompts) = contexts_and_prompts(true, "subagent:last", 2).await;
     assert_eq!(prompts[0], "subagent:last");
     assert!(
-        prompts[1].contains("save to memory/"),
+        prompts[1].contains("take a short sweep"),
         "the compaction starts: {prompts:?}"
     );
 }
@@ -2385,7 +2412,7 @@ async fn an_agents_own_threshold_outlives_a_restart_and_clearing_it_follows_the_
 }
 
 #[tokio::test]
-async fn compact_now_saves_the_memory_then_compacts_under_the_threshold_once_at_a_time() {
+async fn compact_now_sweeps_then_compacts_under_the_threshold_once_at_a_time() {
     let fixture = Fixture::new();
     let context = fixture.context();
     let space = fixture.create(fixture.form("Delta")).unwrap();
@@ -2426,7 +2453,7 @@ async fn compact_now_saves_the_memory_then_compacts_under_the_threshold_once_at_
                     KnownMessage::Result(_),
                 ))) => {
                     results += 1;
-                    // The memory save, then `/compact`.
+                    // The sweep, then `/compact`.
                     if results == 2 {
                         break;
                     }
@@ -2449,11 +2476,11 @@ async fn compact_now_saves_the_memory_then_compacts_under_the_threshold_once_at_
         .collect();
     assert_eq!(prompts.len(), 3, "{prompts:?}");
     assert!(
-        prompts[1].contains("the user asked to compact"),
+        prompts[1].starts_with("Devora: the user asked to compact"),
         "{}",
         prompts[1]
     );
-    assert_eq!(prompts[2], "/compact");
+    assert!(prompts[2].starts_with("/compact Keep"), "{}", prompts[2]);
     assert!(
         announcements[0].starts_with("Compaction requested at"),
         "{announcements:?}"
@@ -2466,19 +2493,19 @@ async fn compact_now_saves_the_memory_then_compacts_under_the_threshold_once_at_
     );
 }
 
-// Once the context is too full for any ordinary turn, the save-memory turn is refused, while `/compact` still works:
-// Devora compacts without the save, and the agent refreshes its memory afterwards. Should `/compact` fail too, the
-// transcript says so. Either way, Claude Code's error comes first, then what Devora does about it.
+// Once the context is too full for any ordinary turn, the sweep is refused, while `/compact` still works: Devora compacts
+// without the sweep, and sends nothing after it. Should `/compact` fail too, the transcript says so. Either way, Claude
+// Code's error comes first, then what Devora does about it.
 #[tokio::test]
-async fn a_save_refused_as_too_long_compacts_without_it_and_a_failed_compact_says_so() {
-    let save = "Devora: the user asked to compact";
+async fn a_sweep_refused_as_too_long_compacts_without_it_and_a_failed_compact_says_so() {
+    let sweep = "Devora: the user asked to compact";
     for compact_fails in [false, true] {
         let fixture = Fixture::new();
         let mut context = fixture.context();
         let too_long = if compact_fails {
-            format!("{save}|/compact")
+            format!("{sweep}|/compact")
         } else {
-            save.to_owned()
+            sweep.to_owned()
         };
         context
             .environment
@@ -2497,7 +2524,7 @@ async fn a_save_refused_as_too_long_compacts_without_it_and_a_failed_compact_say
         // Every row from the compaction on, in transcript order.
         let mut rows = BTreeMap::new();
         let mut progress = None;
-        let turns = if compact_fails { 2 } else { 3 };
+        let turns = 2;
         let mut ended = 0;
         tokio::time::timeout(Duration::from_secs(10), async {
             while let Some(update) = running.next_update().await {
@@ -2570,36 +2597,28 @@ async fn a_save_refused_as_too_long_compacts_without_it_and_a_failed_compact_say
                 row => row,
             })
             .collect();
-        assert!(prompts[1].starts_with(save), "{prompts:?}");
-        assert_eq!(prompts[2], "/compact");
+        assert!(prompts[1].starts_with(sweep), "{prompts:?}");
+        assert!(prompts[2].starts_with("/compact Keep"), "{prompts:?}");
+        assert_eq!(
+            prompts.len(),
+            3,
+            "nothing after the compaction: {prompts:?}"
+        );
         let mut expected = vec![
-            "compaction: Compaction requested at 1% full: Devora asks the agent to save its memory, then compacts.",
+            "compaction: Compaction requested at 1% full: Devora asks the agent for a short sweep, then compacts.",
             "assistant: Prompt is too long",
             "result: Turn ended with an error",
-            "warning: The context is too full for the agent to save its memory first: Devora compacts the conversation now, and asks the agent to refresh its memory afterwards.",
+            "warning: The context is too full for the agent's sweep: Devora compacts the conversation now.",
         ];
         if compact_fails {
-            assert_eq!(
-                prompts.len(),
-                3,
-                "no refresh after a failed compaction: {prompts:?}"
-            );
             expected.extend([
                 "assistant: Prompt is too long",
                 "result: Turn ended with an error",
                 "failure: Devora couldn't compact the conversation. Press Compact Now to try again, or send /compact as a prompt.",
             ]);
         } else {
-            assert_eq!(prompts.len(), 4, "{prompts:?}");
-            assert!(
-                prompts[3].starts_with("Devora: the conversation was just compacted"),
-                "{prompts:?}"
-            );
             expected.extend([
                 "compaction: Conversation compacted",
-                "result: Turn completed",
-                "compaction: The conversation was compacted before the agent could save its memory: the agent is asked to refresh it.",
-                "assistant: (a reply)",
                 "result: Turn completed",
             ]);
         }
@@ -3210,7 +3229,7 @@ async fn a_compaction_asked_for_during_a_turn_the_cli_started_itself_starts_at_i
 const SAVE_MEMORY: &str = "user Devora: your context is nearly full";
 
 // An agent that works from its background tasks is compacted too: a turn the CLI started itself that ends over the
-// threshold starts the save-memory turn, as a turn Devora sent does.
+// threshold starts the sweep turn, as a turn Devora sent does.
 #[tokio::test]
 async fn a_turn_the_cli_started_itself_that_ends_over_the_threshold_starts_the_compaction() {
     let space = OwnTurns::new();
@@ -3226,7 +3245,7 @@ async fn a_turn_the_cli_started_itself_that_ends_over_the_threshold_starts_the_c
 }
 
 // A pause asked for during the agent's own turn wins over the compaction that turn's end would start, as it does after
-// a turn Devora sent: the agent pauses at that end, and no save-memory turn is sent.
+// a turn Devora sent: the agent pauses at that end, and no sweep turn is sent.
 #[tokio::test]
 async fn a_pause_during_the_agents_own_turn_wins_over_the_compaction_its_end_would_start() {
     let space = OwnTurns::new();

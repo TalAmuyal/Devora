@@ -14,7 +14,7 @@ pub mod settings;
 
 pub const DEFAULT_COMPACT_THRESHOLD: u8 = 80;
 
-/// The percentages an agent is compacted at: above 90 there's no room left for the save-memory turn before the context
+/// The percentages an agent is compacted at: above 90 there's no room left for the sweep turn before the context
 /// is full, and 10 is the floor Tal set. Every setter refuses a value outside it.
 pub const COMPACT_THRESHOLD_RANGE: std::ops::RangeInclusive<u8> = 10..=90;
 
@@ -62,7 +62,7 @@ pub enum Scope {
 pub struct AgentConfig {
     pub template_file: Option<PathBuf>,
     /// `compact-threshold`: the share of the context window, in percent, at which
-    /// Devora saves the agent's memory and compacts (ADR-012); `None` for the default.
+    /// Devora sweeps and compacts (ADR-012); `None` for the default.
     pub compact_threshold: Option<u8>,
     /// Template inputs by placeholder, each with the config that set it.
     pub inputs: BTreeMap<String, (String, Scope)>,
