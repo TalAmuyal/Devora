@@ -4,11 +4,15 @@
 # The command runs on the efficiency cores only (taskpolicy -c background), as do the apps the harnesses spawn as its children,
 # which reproduces a CI runner's contention. Every run counts: nothing retries. A run that matched no scenario is an error,
 # since it would pass while testing nothing.
+# Each harness deletes its failure captures (test-results/failures/, under the project this runs in) when a run starts, so
+# after a failed run they're moved to <log-dir>/run-<n>-<start>-failures/, named after this stress run's start as well, so
+# a later stress run, which writes the same run-<n>.log, never mixes with them.
 set -euo pipefail
 name="$1" times="$2" logs="$3"
 shift 3
 [ "$1" = -- ] && shift
 mkdir -p "$logs"
+start=$(date +%Y%m%d-%H%M%S)
 passed=0
 failed=""
 for run in $(seq "$times"); do
@@ -22,7 +26,12 @@ for run in $(seq "$times"); do
 		echo "run $run of $times: passed"
 	else
 		failed="$failed $run"
-		echo "run $run of $times: failed"
+		kept=""
+		if [ -d test-results/failures ]; then
+			kept="$logs/run-$run-$start-failures"
+			mv test-results/failures "$kept"
+		fi
+		echo "run $run of $times: failed${kept:+ (its failure captures: $kept)}"
 	fi
 done
 echo "$passed of $times passed under load (\"$name\")"

@@ -20,7 +20,7 @@ The lock is `/tmp/devora-ui-tests.lock`, which assumes every agent runs as the s
 ### New or changed scenarios run under load first
 
 A PR that adds or changes an e2e scenario or step runs those scenarios 10 times under load first, and its description reports the tally ("10 of 10 passed under load"), or says why it couldn't: flakes are cheapest to catch when they're written.
-`mise run stress-e2e --name <regex>` does it: it rebuilds the bundle if stale, then runs the matching scenarios `--times` times (10 by default) under `taskpolicy -c background`, which confines the harness and the app it spawns to the efficiency cores, as a CI runner's contention does (`../acceptance/stress.sh`).
+`mise run stress-e2e --name <regex>` does it: it rebuilds the bundle if stale, then runs the matching scenarios `--times` times (10 by default) under `taskpolicy -c background`, which confines the harness and the app it spawns to the efficiency cores, as a CI runner's contention does (`../acceptance/stress.sh`). A failed run's captures are moved to `test-results/stress-e2e/run-<n>-<start>-failures/`, since each run deletes the last one's.
 It fails when no scenario matches, and nothing retries. For a changed shared step, run the scenarios that use it, up to its feature file, not the whole suite.
 
 ### App bundle freshness
