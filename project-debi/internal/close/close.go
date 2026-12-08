@@ -80,24 +80,28 @@ func defaultGetBranchConfig(branch, key string) (string, error) {
 func defaultHasRemoteBranch(branch string) bool { return git.HasRemoteBranch(branch) }
 func defaultHasLocalBranch(branch string) bool  { return git.HasLocalBranch(branch) }
 
+// defaultReadLine returns what it read even with an error, so a last line without a newline (before io.EOF) isn't lost.
 func defaultReadLine(r io.Reader) (string, error) {
-	line, err := bufio.NewReader(r).ReadString('\n')
-	if err != nil {
-		return "", err
-	}
-	return line, nil
+	return bufio.NewReader(r).ReadString('\n')
 }
 
 // --- confirm helper ---
 
 // confirm prints message to w and reads one line from stdin via readLine.
 // Returns true iff the trimmed-lowercased response is "y" or "yes". Any
-// other response (including Enter / empty) returns false. Stdin read errors
-// are wrapped and propagated.
+// other response (including Enter / empty) returns false. End-of-file ends the
+// response: with nothing before it (no terminal to answer, as in an agent's
+// shell), it is a "no" that says how to close without the prompt. Other stdin
+// read errors are wrapped and propagated.
 func confirm(w io.Writer, message string) (bool, error) {
 	fmt.Fprint(w, message)
 	line, err := readLine(os.Stdin)
-	if err != nil {
+	if errors.Is(err, io.EOF) && strings.TrimSpace(line) == "" {
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "%s No input to answer it; -y (--force) closes without asking\n", style.Info.Render("→"))
+		return false, nil
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
 		return false, fmt.Errorf("read response: %w", err)
 	}
 	r := strings.TrimSpace(strings.ToLower(line))
