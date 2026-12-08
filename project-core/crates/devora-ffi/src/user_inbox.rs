@@ -176,8 +176,9 @@ impl DevoraCore {
         Ok(self.agents.reply(self.user_inbox()?, thread, body).await?)
     }
 
-    /// A new conversation the user starts with the agent `agent` of the profile at `profile_path`: stored, then the
-    /// agent is told, however it stands. Refused, with nothing stored, when there's no such agent.
+    /// A new conversation the user starts with the agent `agent` of the profile at `profile_path`, its subject optional
+    /// ("[no subject]" when empty): stored, then the agent is told, however it stands. Refused, with nothing stored,
+    /// when there's no such agent.
     pub async fn user_inbox_start(
         &self,
         profile_path: String,

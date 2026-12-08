@@ -2933,6 +2933,19 @@ fn the_user_starts_a_conversation_with_an_agent_which_reads_and_answers_it() {
         "the user replies as in any conversation"
     );
 
+    // A subject left empty is "[no subject]".
+    let untitled = block_on(f.core.user_inbox_start(
+        f.profile.path_string(),
+        "Vitus".into(),
+        " \n ".into(),
+        "One more thing.".into(),
+    ))
+    .unwrap();
+    assert_eq!(
+        f.core.user_inbox_thread(untitled.thread).unwrap()[0].subject,
+        "[no subject]"
+    );
+
     let echo = f.open("Echo");
     for (tool, arguments) in [
         ("read_message", json!({"thread": thread})),

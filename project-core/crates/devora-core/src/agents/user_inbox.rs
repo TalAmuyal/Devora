@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 /// The notification's subject, which a batch groups the user's replies under.
 const REPLIES: &str = "Your user's inbox";
+/// The subject of a conversation the user starts without one.
+pub const NO_SUBJECT: &str = "[no subject]";
 
 /// The user inbox as an agent's launch reaches it, or the reason it couldn't be opened, which every call answers.
 pub struct AgentMessages {
@@ -135,8 +137,8 @@ impl Agents {
         Ok(id)
     }
 
-    /// A new conversation the user starts with the agent `name` of `profile` (a profile's path): stored, with the
-    /// agent as its recipient, then the agent is told, as for a reply. Refused, with nothing stored, when there is no
+    /// A new conversation the user starts with the agent `name` of `profile` (a profile's path), its subject optional:
+    /// stored, with the agent as its recipient, then the agent is told, as for a reply. Refused, with nothing stored, when there is no
     /// such agent; a message stored whose agent couldn't be told is still started, and says why (`Started::not_told`).
     pub async fn start(
         &self,
@@ -154,7 +156,11 @@ impl Agents {
             return Err(format!("There's no agent named {name} in this profile."));
         }
         // One line, as an agent's subject is (`message_user`): it heads the list's row and the agent's notification.
-        let subject = devora_agent_space::one_line(&subject, usize::MAX);
+        // One the user left empty is "[no subject]", what the list's row and the agent read.
+        let subject = match devora_agent_space::one_line(&subject, usize::MAX) {
+            subject if subject.is_empty() => NO_SUBJECT.to_owned(),
+            subject => subject,
+        };
         let thread = inbox
             .post(NewMessage {
                 profile: profile.to_string_lossy().into_owned(),
