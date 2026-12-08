@@ -5189,41 +5189,63 @@ impl devora_agent_space::user_messages::UserMessages for PostedToUser {
     }
 }
 
-// The memory core's hook, as the actor answers it: a session's start only reads; each compaction boundary counts the
-// core's size as it is then (after the sweep), the second in a row over budget tells the user once, by the core's full
-// path, a boundary within budget starts the count again, and the count outlives a relaunch. The space's name has a
-// space and a quote in it, which reach the file and the message as they are.
+/// Compacts through the fake CLI (its `/compact` ends with a `compact_boundary`), and returns the budget the boundary
+/// counted, once the turn has ended.
+async fn boundary(running: &mut RunningSpace) -> devora_agent_space::memory_core::Budget {
+    running.handle().send_turn("/compact".into()).await.unwrap();
+    let mut counted = None;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(update) = running.next_update().await {
+            match update {
+                SpaceEvent::MemoryBudget(budget) => counted = Some(budget),
+                SpaceEvent::TurnEnded => {
+                    return counted.expect("the boundary counted before the turn ended")
+                }
+                SpaceEvent::Session(SessionEvent::Failed(error)) => panic!("{error}"),
+                _ => {}
+            }
+        }
+        panic!("the space's events ended before the boundary");
+    })
+    .await
+    .expect("boundary deadline")
+}
+
+// The memory core's budget, as the actor counts it at each compaction boundary: by the core's size as it is then
+// (after the sweep); the second boundary in a row over budget tells the user once, by the core's full path; a boundary
+// within budget starts the count again; the count outlives a relaunch. The space's name has a space and a quote in it,
+// which reach the file and the message as they are.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_memory_core_is_counted_at_compaction_boundaries_and_the_user_told_once_at_the_second_over_budget(
 ) {
+    use devora_agent_space::memory_core::Budget;
     let fixture = Fixture::new();
     let name = "Delta's notes";
     let space = fixture.create(fixture.form(name)).unwrap();
     let core = space.path().join("memory/README.md");
     std::fs::create_dir_all(core.parent().unwrap()).unwrap();
-    let over = "o".repeat(5000);
-    std::fs::write(&core, &over).unwrap();
+    std::fs::write(&core, "o".repeat(5000)).unwrap();
     let posted = Arc::new(PostedToUser::default());
     let mut context = fixture.context();
     context.user_messages = posted.clone();
     let log = Arc::new(Log::open(&fixture.root.path().join("core.log")).unwrap());
-    let mut running = space
-        .start(&context, log.clone(), &fixture.run)
-        .await
-        .unwrap();
-    let handle = running.handle();
-    let warning = "Your memory core is 5000 bytes, over its 4 KB budget";
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
 
-    let started = handle.memory_core("startup".into()).await.unwrap();
-    assert!(started.contains(warning) && started.ends_with(&over));
-    let first = handle.memory_core("compact".into()).await.unwrap();
-    assert!(first.contains(warning) && !first.contains("Devora told your user"));
+    assert_eq!(
+        boundary(&mut running).await,
+        Budget {
+            over: 1,
+            thread: None
+        }
+    );
     assert!(posted.0.lock().unwrap().is_empty());
-
-    let second = handle.memory_core("compact".into()).await.unwrap();
-    assert!(second.contains(
-        "Devora told your user about this in their inbox (thread 42); a reply there reaches you."
-    ));
+    assert_eq!(
+        boundary(&mut running).await,
+        Budget {
+            over: 2,
+            thread: Some(42)
+        }
+    );
     let told = posted.0.lock().unwrap().clone();
     assert_eq!(told.len(), 1);
     assert_eq!(
@@ -5234,24 +5256,58 @@ async fn the_memory_core_is_counted_at_compaction_boundaries_and_the_user_told_o
         "Delta's notes's memory core ({}) is 5000 bytes",
         core.display()
     )));
-    handle.memory_core("compact".into()).await.unwrap();
+    assert_eq!(
+        boundary(&mut running).await,
+        Budget {
+            over: 3,
+            thread: Some(42)
+        }
+    );
     assert_eq!(posted.0.lock().unwrap().len(), 1, "told once");
 
     // Pruned in the sweep: the boundary finds it within budget, and the count starts again.
     std::fs::write(&core, "- one rule\n").unwrap();
-    let pruned = handle.memory_core("compact".into()).await.unwrap();
-    assert!(pruned.ends_with("- one rule\n") && !pruned.contains("budget"));
-    std::fs::write(&core, &over).unwrap();
-    handle.memory_core("compact".into()).await.unwrap();
+    assert_eq!(boundary(&mut running).await, Budget::default());
+    std::fs::write(&core, "o".repeat(5000)).unwrap();
+    assert_eq!(
+        boundary(&mut running).await,
+        Budget {
+            over: 1,
+            thread: None
+        }
+    );
     running.pause().await.unwrap();
 
     let reopened = Space::open(&fixture.profile, name).unwrap();
     assert_eq!(
         reopened.memory_budget().unwrap(),
-        devora_agent_space::memory_core::Budget {
+        Budget {
             over: 1,
             thread: None
         }
     );
     assert_eq!(posted.0.lock().unwrap().len(), 1);
+}
+
+// The memory core's hook is added only to a launch the app can answer it for: one with the app's IPC port and the
+// agent's key (the registry sets both when the app's IPC server runs); without them every session start would fail it.
+#[test]
+fn the_memory_core_hook_is_added_only_to_a_launch_with_the_apps_port_and_the_agents_key() {
+    let fixture = Fixture::new();
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let hooks = |context: &LaunchContext| {
+        space.session_options(context).unwrap().settings["hooks"]["SessionStart"].clone()
+    };
+    let mut context = fixture.context();
+    assert_eq!(hooks(&context), serde_json::Value::Null);
+    context
+        .environment
+        .insert(devora_agent_space::AGENT_KEY.into(), "key".into());
+    context
+        .environment
+        .insert("DEVORA_IPC_PORT".into(), "4242".into());
+    assert_eq!(
+        hooks(&context),
+        json!([{"hooks": [{"type": "command", "command": "debi agent memory-core"}]}])
+    );
 }

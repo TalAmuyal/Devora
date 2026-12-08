@@ -658,7 +658,12 @@ impl Space {
     pub fn session_options(&self, context: &LaunchContext) -> Result<SessionOptions, String> {
         let (model, effort) = self.launch_model(context)?;
         let mut behavior = launch_settings(context, &self.claude_settings(context)?)?;
-        with_memory_core_hook(&mut behavior)?;
+        // Only a launch the app can answer the hook for: one with the app's IPC port and the agent's key.
+        if context.environment.contains_key(AGENT_KEY)
+            && context.environment.contains_key("DEVORA_IPC_PORT")
+        {
+            with_memory_core_hook(&mut behavior)?;
+        }
         Ok(SessionOptions {
             program: claude_program(self.command(), &self.profile, context)?,
             working_directory: self.path.clone(),

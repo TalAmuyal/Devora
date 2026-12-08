@@ -24,10 +24,26 @@ impl App {
         route: &str,
         request: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
+        self.ask_within(route, request, None)
+    }
+
+    /// As `ask`, failing when the app takes longer than `limit` to connect, or to answer.
+    pub fn ask_within(
+        &self,
+        route: &str,
+        request: serde_json::Value,
+        limit: Option<std::time::Duration>,
+    ) -> Result<serde_json::Value, String> {
         let unreachable =
             |error: std::io::Error| format!("can't reach Devora (port {}): {error}", self.port);
-        let mut stream =
-            std::net::TcpStream::connect(("127.0.0.1", self.port)).map_err(unreachable)?;
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], self.port));
+        let mut stream = match limit {
+            Some(limit) => std::net::TcpStream::connect_timeout(&address, limit),
+            None => std::net::TcpStream::connect(address),
+        }
+        .map_err(unreachable)?;
+        stream.set_read_timeout(limit).map_err(unreachable)?;
+        stream.set_write_timeout(limit).map_err(unreachable)?;
         let body = request.to_string();
         write!(
             stream,
@@ -37,7 +53,18 @@ impl App {
         )
         .map_err(unreachable)?;
         let mut response = String::new();
-        stream.read_to_string(&mut response).map_err(unreachable)?;
+        stream
+            .read_to_string(&mut response)
+            .map_err(|error| match (limit, error.kind()) {
+                (Some(limit), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    format!(
+                        "Devora (port {}) didn't answer within {}s",
+                        self.port,
+                        limit.as_secs()
+                    )
+                }
+                _ => unreachable(error),
+            })?;
         let status: u16 = response
             .get(9..12)
             .and_then(|status| status.parse().ok())

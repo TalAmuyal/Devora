@@ -59,7 +59,7 @@ Each launch (`run_session`) gives the agent a key of its own and the app's IPC p
 
 ## The memory core
 
-The same key proves an agent's memory core hook (`agent_memory_core`). Claude Code runs the hook before it answers `initialize`, so until the actor runs, the registry answers from the space's path and budget its launch read (`Owner::memory`); after that, the actor answers (`devora-agent-space`'s `memory_core`).
+The same key proves an agent's memory core hook (`agent_memory_core`), which the registry answers at every source, reading only: from the space's path and the budget its launch read, kept up to date by each compaction boundary the actor publishes (`Owner::memory`, `SpaceEvent::MemoryBudget`). Claude Code runs the hook before it answers `initialize`, so the actor couldn't answer at a session's start.
 
 ## The model
 

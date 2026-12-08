@@ -65,19 +65,16 @@ impl std::fmt::Debug for AgentGitHub {
     }
 }
 
-/// What an agent's SessionStart hook asks of the app: what to print, which loads its memory core.
+/// What an agent's SessionStart hook asks of the app: what to print, which loads its memory core. The answer is the
+/// same at every source (start, resume, clear, compaction), so the request carries only the agent's key.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct AgentMemoryCore {
     pub key: String,
-    /// The hook's `source`: `startup`, `resume`, `clear` or `compact`.
-    pub source: String,
 }
 
 impl std::fmt::Debug for AgentMemoryCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AgentMemoryCore")
-            .field("source", &self.source)
-            .finish_non_exhaustive()
+        f.debug_struct("AgentMemoryCore").finish_non_exhaustive()
     }
 }
 
@@ -468,7 +465,7 @@ mod tests {
             on_agent_memory_core: Some(Box::new(|request| {
                 Box::pin(async move {
                     match request.key.as_str() {
-                        "k" => Ok(format!("core for {}", request.source)),
+                        "k" => Ok("the core".to_string()),
                         _ => Err("not an agent's key".to_string()),
                     }
                 })
@@ -477,15 +474,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            send(
-                &server,
-                "POST",
-                "/agent/memory-core",
-                r#"{"key":"k","source":"compact"}"#
-            ),
-            (200, r#"{"text":"core for compact"}"#.into())
+            send(&server, "POST", "/agent/memory-core", r#"{"key":"k"}"#),
+            (200, r#"{"text":"the core"}"#.into())
         );
-        let wrong = r#"{"key":"x","source":"startup"}"#;
+        let wrong = r#"{"key":"x"}"#;
         assert_eq!(send(&server, "POST", "/agent/memory-core", wrong).0, 403);
     }
 }

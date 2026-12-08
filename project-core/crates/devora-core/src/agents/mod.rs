@@ -82,8 +82,8 @@ struct Owner {
     /// The key its live CLI's `debi gh` and memory core hook prove themselves with on the app's IPC server
     /// (`DEVORA_AGENT_KEY`), new at each launch.
     agent_key: Option<String>,
-    /// Its space and its memory core's budget as its launch read them, which answer its SessionStart hook until its
-    /// actor runs (`agent_memory_core`).
+    /// Its space, and its memory core's budget as its launch read it and each compaction boundary since publishes it
+    /// (`SpaceEvent::MemoryBudget`), which answer its SessionStart hook (`agent_memory_core`).
     memory: Option<(PathBuf, MemoryBudget)>,
 }
 
@@ -1062,15 +1062,12 @@ impl Agents {
         found.ok_or_else(|| "not a running agent's key".to_owned())
     }
 
-    /// Answers an agent's SessionStart hook (`devora_ipc::AgentMemoryCore`) with what it prints
-    /// (`devora_agent_space::memory_core`). Claude Code holds back its `initialize` reply until the hook has finished,
-    /// so at a session's start the actor isn't running yet, and this answers from what the launch read; once the
-    /// actor runs (a compaction's hook, which counts the budget), the actor answers.
+    /// Answers an agent's SessionStart hook (`devora_ipc::AgentMemoryCore`), at every source, with what it prints
+    /// (`devora_agent_space::memory_core`): it only reads. Claude Code holds back its `initialize` reply until the hook
+    /// has finished, so at a session's start the actor isn't running yet; this answers from `Owner::memory` instead,
+    /// without the actor.
     pub async fn agent_memory_core(&self, request: AgentMemoryCore) -> Result<String, String> {
-        let (_, handle, memory) = self.by_agent_key(&request.key)?;
-        if let Some(handle) = handle {
-            return handle.memory_core(request.source).await;
-        }
+        let (_, _, memory) = self.by_agent_key(&request.key)?;
         let (space, budget) = memory.ok_or("the agent's launch read no memory core")?;
         Ok(memory_core::text(
             memory_core::read(&space).as_deref(),
@@ -1850,6 +1847,11 @@ async fn run_session(
                     SpaceEvent::ChosenModel(model) => {
                         chosen = model;
                         present_model(inner, state, key, generation, &running, &launched, &active, &chosen, chosen_effort.as_ref());
+                    }
+                    SpaceEvent::MemoryBudget(budget) => {
+                        if let Some((_, known)) = lock(inner).owners.get_mut(key).and_then(|owner| owner.memory.as_mut()) {
+                            *known = budget;
+                        }
                     }
                     event => publish(inner, state, key, generation, event),
                 }

@@ -30,10 +30,7 @@ fn app() -> (u16, std::thread::JoinHandle<serde_json::Value>) {
         reader.read_exact(&mut body).unwrap();
         let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let (status, answer) = if route == "/agent/memory-core" && request["key"] == "right" {
-            (
-                200,
-                serde_json::json!({"text": format!("the core, for {}\n", request["source"].as_str().unwrap())}),
-            )
+            (200, serde_json::json!({"text": "the core\n"}))
         } else {
             (
                 403,
@@ -77,7 +74,7 @@ fn hook(port: Option<u16>, key: &str, input: &str) -> Output {
 }
 
 #[test]
-fn the_hook_prints_what_the_app_answers_for_its_source_and_fails_saying_why_when_it_cant() {
+fn the_hook_prints_what_the_app_answers_and_fails_saying_why_when_it_cant() {
     let (port, asked) = app();
     let printed = hook(
         Some(port),
@@ -85,14 +82,8 @@ fn the_hook_prints_what_the_app_answers_for_its_source_and_fails_saying_why_when
         r#"{"hook_event_name":"SessionStart","source":"compact"}"#,
     );
     assert!(printed.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&printed.stdout),
-        "the core, for compact\n"
-    );
-    assert_eq!(
-        asked.join().unwrap(),
-        serde_json::json!({"key": "right", "source": "compact"})
-    );
+    assert_eq!(String::from_utf8_lossy(&printed.stdout), "the core\n");
+    assert_eq!(asked.join().unwrap(), serde_json::json!({"key": "right"}));
 
     let (port, _) = app();
     let refused = hook(Some(port), "wrong", r#"{"source":"startup"}"#);
@@ -103,4 +94,23 @@ fn the_hook_prints_what_the_app_answers_for_its_source_and_fails_saying_why_when
     let outside = hook(None, "", "{}");
     assert!(!outside.status.success());
     assert!(String::from_utf8_lossy(&outside.stderr).contains("not in an agent launched by Devora"));
+}
+
+// Claude Code holds back the session's start until the hook has finished, so an app that takes the connection and
+// never answers fails the hook within its few seconds, saying so, rather than holding the agent.
+#[test]
+fn the_hook_gives_up_on_an_app_that_never_answers() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let held = std::thread::spawn(move || listener.accept().unwrap());
+    let started = std::time::Instant::now();
+    let silent = hook(Some(port), "right", r#"{"source":"startup"}"#);
+    assert!(!silent.status.success());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(String::from_utf8_lossy(&silent.stderr).contains("didn't answer within 5s"));
+    drop(held.join().unwrap());
 }

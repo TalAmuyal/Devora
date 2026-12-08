@@ -5,16 +5,18 @@
 //! whole at most `CAP` bytes, since Claude Code injects a hook's output in full only up to about 9,000 characters and
 //! replaces a longer one with a short preview. A core that doesn't fit is cut at a line, with a last line saying so.
 //!
-//! The budget is counted at compaction boundaries, the moments the agent was just asked to sweep its memory
-//! ([`Budget::at_boundary`]): the number of boundaries in a row that found the core over it. At the second, Devora
-//! tells the user once, in the agent's user inbox conversation, and the warning tells the agent so from then on. A
-//! boundary that finds it within budget starts the count again. A launch only reads it.
+//! The budget is counted at compaction boundaries, the moments the agent was just asked to sweep its memory: the
+//! number of boundaries in a row that found the core over it. At the second, Devora tells the user once, in the
+//! agent's user inbox conversation, and the warning tells the agent so from then on. A boundary that finds it within
+//! budget starts the count again. The actor counts at the boundary event itself (`compact_boundary`, Devora's
+//! compactions and the CLI's own, [`at_boundary`]), so a hook that fails never loses a count or the message.
 //!
-//! Who answers the hook: Claude Code holds back its `initialize` reply until the SessionStart hooks have finished, so at
-//! a session's start the actor's loop isn't running yet, and the host answers from the budget the launch read
-//! (`Space::memory_budget`) and the file as it is then. A compaction's hook (source `compact`) runs during `/compact`,
-//! before its `compact_boundary`, while the actor runs: it is the boundary, and the actor answers it
-//! (`SpaceHandle::memory_core`).
+//! The hook's answer only reads, at every source, and the host answers it (`devora-core`'s `agent_memory_core`): from
+//! the budget the launch read (`Space::memory_budget`), then as each boundary publishes it (`SpaceEvent::MemoryBudget`),
+//! and the file as it is then. Claude Code holds back its `initialize` reply until the SessionStart hooks have
+//! finished, so at a session's start the actor couldn't answer: its loop isn't running yet. A compaction's hook runs
+//! during `/compact`, just before the boundary, so the load at the boundary that tells the user carries the line saying
+//! so only from the next load on.
 
 use std::path::Path;
 
@@ -136,49 +138,42 @@ pub fn read(space: &Path) -> Option<Vec<u8>> {
     std::fs::read(space.join(FILE)).ok()
 }
 
-/// The actor's answer to the hook (`source` is the hook's, `compact` at a compaction boundary): at a boundary, the
-/// budget counted and stored first, and the user told when this is the second boundary over it. A message that can't
-/// be posted is logged, and not tried again until the count starts over.
-pub(crate) fn answer(
+/// Counts a compaction boundary (`Compacted`, Devora's or the CLI's own) against the core as it is now, after the
+/// sweep, stores the budget, and tells the user when this is the second boundary in a row over it. A message that
+/// can't be posted is logged, and not tried again until the count starts over.
+pub(crate) fn at_boundary(
     space: &mut crate::Space,
-    source: &str,
     user_messages: &dyn crate::user_messages::UserMessages,
     log: &devora_app::log::Log,
-) -> Result<String, String> {
-    let core = read(&space.path);
-    let mut budget = space.db.memory_budget()?;
-    if source == "compact" {
-        let name = space.identity.name.clone();
-        let (counted, message) = budget.at_boundary(
-            core.as_ref().map_or(0, Vec::len),
-            &name,
-            &space.path.join(FILE),
-        );
-        budget = counted;
-        if let Some(message) = message {
-            let agent = crate::user_messages::Agent {
-                profile: &space.profile,
-                name: &name,
-            };
-            let outgoing = crate::user_messages::Outgoing {
-                thread: None,
-                question: false,
-                subject: message.subject,
-                body: message.body,
-            };
-            match user_messages.post(&agent, outgoing) {
-                Ok(thread) => budget.thread = Some(thread),
-                Err(error) => log.write(
-                    devora_app::log::Level::Warn,
-                    &format!(
-                        "{name}: couldn't tell the user its memory core is over budget: {error}"
-                    ),
-                ),
-            }
+) -> Result<Budget, String> {
+    let size = read(&space.path).map_or(0, |core| core.len());
+    let name = space.identity.name.clone();
+    let (mut budget, message) =
+        space
+            .db
+            .memory_budget()?
+            .at_boundary(size, &name, &space.path.join(FILE));
+    if let Some(message) = message {
+        let agent = crate::user_messages::Agent {
+            profile: &space.profile,
+            name: &name,
+        };
+        let outgoing = crate::user_messages::Outgoing {
+            thread: None,
+            question: false,
+            subject: message.subject,
+            body: message.body,
+        };
+        match user_messages.post(&agent, outgoing) {
+            Ok(thread) => budget.thread = Some(thread),
+            Err(error) => log.write(
+                devora_app::log::Level::Warn,
+                &format!("{name}: couldn't tell the user its memory core is over budget: {error}"),
+            ),
         }
-        space.db.set_memory_budget(budget)?;
     }
-    Ok(text(core.as_deref(), budget))
+    space.db.set_memory_budget(budget)?;
+    Ok(budget)
 }
 
 #[cfg(test)]

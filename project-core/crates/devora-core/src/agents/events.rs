@@ -62,6 +62,8 @@ pub(super) fn publish(state: &Store, tab: u64, generation: u64, event: SpaceEven
         SpaceEvent::Model(_) | SpaceEvent::ChosenModel(_) | SpaceEvent::ChosenEffort(_) => {}
         // Not the tab's: the registry publishes it by the agent's profile and name (`inbox`), tab or no tab.
         SpaceEvent::Inbox(_) => {}
+        // The registry keeps it to answer the agent's memory core hook (`agent_memory_core`).
+        SpaceEvent::MemoryBudget(_) => {}
         SpaceEvent::TurnStarted => update(
             state,
             tab,

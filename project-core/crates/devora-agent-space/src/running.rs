@@ -50,6 +50,9 @@ pub enum SpaceEvent {
     AgentTurnStarted,
     /// The turn the CLI started itself ended. One a turn Devora sent joined becomes that turn, and ends as it does.
     AgentTurnEnded,
+    /// The memory core's budget, as a compaction boundary just counted it (`crate::memory_core`), for the host that
+    /// answers its hook.
+    MemoryBudget(crate::memory_core::Budget),
 }
 
 /// The model of the latest reply in the agent's own conversation (a full ID; none before one is known), and Claude
@@ -186,8 +189,6 @@ enum Action {
         id: i64,
         message: Option<String>,
     },
-    /// What Devora's SessionStart hook prints (`crate::memory_core`), for the hook's `source`.
-    MemoryCore(String),
     /// The pump's own: a batch of the queued notifications, sent as the turn `id`.
     Batch {
         id: String,
@@ -333,12 +334,6 @@ impl SpaceHandle {
     /// keeps the one it was launched with.
     pub async fn set_command(&self, command: String) -> Result<(), String> {
         self.call(Action::SetCommand(command)).await.map(|_| ())
-    }
-    /// What Devora's SessionStart hook prints for its `source` (`crate::memory_core::answer`): at a compaction
-    /// boundary (`compact`), once the budget is counted.
-    pub async fn memory_core(&self, source: String) -> Result<String, String> {
-        let text = self.call(Action::MemoryCore(source)).await?;
-        Ok(text.as_str().unwrap_or_default().to_owned())
     }
     /// Compacts as reaching the threshold would: now with no turn running, else
     /// when the running turn ends.
@@ -771,7 +766,6 @@ fn begin(
         | Action::SetModel(_)
         | Action::SetEffort(_)
         | Action::Inbox
-        | Action::MemoryCore(_)
         | Action::RemoveSubscription { .. }
         | Action::Notify(_) => return Err("the pump handles this action itself".into()),
         Action::Permission(id, answer) => {
@@ -847,7 +841,6 @@ fn begin(
             | Action::SetModel(_)
             | Action::SetEffort(_)
             | Action::Inbox
-            | Action::MemoryCore(_)
             | Action::RemoveSubscription { .. }
             | Action::Notify(_) => unreachable!("handled by the pump"),
         };
@@ -1242,6 +1235,11 @@ async fn pump(
                 // Read before `persist`, whose result row spends it.
                 let stopped = transcript.stop_expected();
                 persist(space,transcript,&event,events)?;
+                // A compaction boundary, Devora's or the CLI's own: the memory core's budget is counted here.
+                if matches!(event, SessionEvent::Compacted(_)) {
+                    let budget = crate::memory_core::at_boundary(space, user_messages, log)?;
+                    let _ = events.send(SpaceEvent::MemoryBudget(budget));
+                }
                 if chosen.awaiting_reply && untold.is_none() && is_reply(&event) {
                     chosen.awaiting_reply = false;
                     let _ = events.send(SpaceEvent::ChosenModel(chosen.clone()));
@@ -1435,10 +1433,6 @@ async fn pump(
                         tokio::spawn(async move {
                             let _ = reply.send(token.await.map(|token| token.map_or(Value::Null, Value::String)));
                         });
-                    }
-                    Some(Command { action: Action::MemoryCore(source), reply }) => {
-                        let outcome = crate::memory_core::answer(space, &source, user_messages, log).map(Value::String);
-                        let _ = reply.send(outcome);
                     }
                     Some(Command { action: Action::Inbox, reply }) => {
                         let outcome = crate::inbox::read(&space.db, &sources.marks(), warn_after)
