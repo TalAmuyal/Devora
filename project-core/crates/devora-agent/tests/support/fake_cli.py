@@ -11,6 +11,7 @@ import time
 # A prompt by its short name: what the UI tests type, the prompt it stands for.
 SHORTHANDS = {
     "subscribe-nightly": 'devora-tool:subscribe {"subject":"Nightly build","command":"sleep 600","every_seconds":3600}',
+    "tell-user-markdown": 'devora-tool:message_user {"kind": "fyi", "subject": "Build 7 failed", "body": "**Build 7 failed** in `tests/inbox`: see [the run](https://example.invalid/runs/7).\\n\\n- one flaky test\\n- one real failure\\n\\nThe logs are in [the logs folder](file:///tmp)."}',
     "ask-user": 'devora-tool:message_user {"kind":"question","subject":"What next?","body":"#349 is merged. What should I pick up?"}',
 }
 

@@ -23,7 +23,7 @@ final class UserSubscriptionsUITests: XCTestCase {
 		let command = app.textFields["user-subscribe-command"].firstMatch
 		XCTAssertTrue(command.waitForExistence(timeout: 10), "A command subscription must ask for the command")
 		command.click()
-		command.typeText("/bin/echo Build passed")
+		command.typeText("/bin/echo https://ci.invalid/7")
 		capture(app.windows.firstMatch, "the subscribe form")
 		app.buttons["user-subscribe-confirm"].firstMatch.click()
 
@@ -35,7 +35,8 @@ final class UserSubscriptionsUITests: XCTestCase {
 		let conversation = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
 		XCTAssertTrue(conversation.waitForExistence(timeout: 15), "The command's line must arrive as a conversation")
 		conversation.click()
-		XCTAssertTrue(app.staticTexts["Build passed"].firstMatch.waitForExistence(timeout: 10), "The conversation must show the line")
+		// The line as it came, with its web URL a link (`LinkedText`).
+		XCTAssertTrue(app.links["https://ci.invalid/7"].firstMatch.waitForExistence(timeout: 10), "The conversation must show the line, its URL a link")
 		let remove = app.buttons["user-subscription-remove"].firstMatch
 		XCTAssertTrue(remove.waitForExistence(timeout: 10), "A running subscription's conversation must offer its removal")
 		capture(app.windows.firstMatch, "a subscription's conversation")
@@ -46,7 +47,7 @@ final class UserSubscriptionsUITests: XCTestCase {
 		capture(app.windows.firstMatch, "the removal alert")
 		confirm.click()
 		XCTAssertTrue(remove.waitForNonExistence(timeout: 10), "Once removed, the footer goes")
-		XCTAssertTrue(app.staticTexts["Build passed"].firstMatch.exists, "What it sent stays")
+		XCTAssertTrue(app.links["https://ci.invalid/7"].firstMatch.exists, "What it sent stays")
 	}
 
 	private func capture(_ element: XCUIElement, _ name: String) {
