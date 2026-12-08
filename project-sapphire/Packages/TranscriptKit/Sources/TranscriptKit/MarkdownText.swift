@@ -6,6 +6,7 @@ import SwiftUI
 /// (`TranscriptRow.opensLink`), since what an agent writes is untrusted.
 public struct MarkdownText: View {
 	private let document: MarkdownDocument
+	@Environment(\.linkOpening) private var linkOpening: LinkOpening
 
 	public init(_ source: String) {
 		document = MarkdownDocument(source)
@@ -13,7 +14,7 @@ public struct MarkdownText: View {
 
 	public var body: some View {
 		MarkdownView(blocks: document.blocks)
-			.environment(\.openURL, OpenURLAction { TranscriptRow.opensLink($0) ? .systemAction : .discarded })
+			.environment(\.openURL, linkOpening.action)
 	}
 
 	/// What `source` reads as once drawn, on one line: its text without the Markdown (a link reads as its text, a code
@@ -68,6 +69,7 @@ public struct MarkdownText: View {
 /// `https` URLs made links that open on the web, under the transcript's rule; nothing else in it is read.
 public struct LinkedText: View {
 	private let text: AttributedString
+	@Environment(\.linkOpening) private var linkOpening: LinkOpening
 
 	public init(_ source: String) {
 		text = Self.linked(source)
@@ -75,7 +77,7 @@ public struct LinkedText: View {
 
 	public var body: some View {
 		Text(text)
-			.environment(\.openURL, OpenURLAction { TranscriptRow.opensLink($0) ? .systemAction : .discarded })
+			.environment(\.openURL, linkOpening.action)
 	}
 
 	/// `source` with each URL that is written with its `http://` or `https://` scheme as a link; a bare domain stays text.
