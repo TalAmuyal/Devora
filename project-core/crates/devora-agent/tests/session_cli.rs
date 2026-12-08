@@ -1206,7 +1206,6 @@ async fn pinned_cli_reopens_after_a_forced_stop_in_the_first_turn() {
 // A permission barrier exposes an existing transcript without a result, and a
 // held partial stream also exercises the asynchronous transcript-write boundary.
 async fn first_turn_stop_roundtrip(partial_stream: bool) {
-    use std::os::unix::fs::PermissionsExt;
     check_pin().await;
     let fixture = Fixture::new();
     let mut backend = Backend::start(fixture.root.path()).await;
@@ -1219,16 +1218,14 @@ async fn first_turn_stop_roundtrip(partial_stream: bool) {
         .await;
     let pid_file = fixture.root.path().join("cli.pid");
     let wrapper = fixture.root.path().join("owned-cli");
-    std::fs::write(
+    devora_test_programs::write_program(
         &wrapper,
-        format!(
+        &format!(
             "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"\n",
             pid_file.display(),
             pinned_cli().display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let mut options = fixture.options(
         backend.port,
         Instructions::Append("First-turn stop probe".into()),
@@ -1750,7 +1747,6 @@ async fn listing_the_models_starts_none_of_the_users_hooks_mcp_servers_or_plugin
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
 async fn pinned_cli_resumes_through_another_command_only_where_its_saved_session_is() {
-    use std::os::unix::fs::PermissionsExt;
     check_pin().await;
     let fixture = Fixture::new();
     let backend = Backend::start(fixture.root.path()).await;
@@ -1769,8 +1765,7 @@ async fn pinned_cli_resumes_through_another_command_only_where_its_saved_session
 
     let through = |name: &str, script: String| {
         let wrapper = fixture.root.path().join(name);
-        std::fs::write(&wrapper, script).unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        devora_test_programs::write_program(&wrapper, &script);
         let mut resumed = options.clone();
         resumed.program = wrapper;
         resumed.resume = Some(Resume {
@@ -2692,8 +2687,7 @@ async fn pinned_cli_runs_bash_with_the_launchs_path_first_whatever_the_profile_d
         let directory = root.join(directory);
         std::fs::create_dir_all(&directory).unwrap();
         let gh = directory.join("gh");
-        std::fs::write(&gh, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        devora_test_programs::write_program(&gh, "#!/bin/sh\n");
         (directory, gh)
     };
     let (decoys, _) = gh("decoy");
