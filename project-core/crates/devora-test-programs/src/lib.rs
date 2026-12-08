@@ -37,8 +37,6 @@ pub fn write_python_program(path: &Path, source: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
 
     #[test]
     fn a_program_is_written_as_given_and_runs() {
@@ -67,11 +65,14 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&ran.stdout), "ran x\n");
     }
 
-    /// While another thread spawns in a loop, a program written here always runs; one the test process writes itself
-    /// doesn't, on Linux. TEMPORARY PROBE for the CI run that confirms the cause: the half that writes it in-process
-    /// goes before review.
+    /// The race the helper exists for: while another thread forks and execs in a loop, a program it writes still runs.
+    /// Linux only, where writing it in the test process itself is refused now and then with "Text file busy"; macOS runs
+    /// it either way, and spawns too slowly there for the loop to be worth its time.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn written_programs_run_while_another_thread_spawns() {
+    fn a_written_program_runs_while_another_thread_spawns() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
         let directory = tempfile::tempdir().unwrap();
         let spawning = Arc::new(AtomicBool::new(true));
         let spawner = {
@@ -84,41 +85,16 @@ mod tests {
                 }
             })
         };
-        let busy = |write: &dyn Fn(&Path, &str)| {
-            (0..300)
-                .filter(|n| {
-                    let program = directory
-                        .path()
-                        .join(format!("p{n}-{}", write as *const _ as *const () as usize));
-                    write(&program, "#!/bin/sh\nexit 0\n");
-                    match Command::new(&program).status() {
-                        Ok(status) => {
-                            assert!(status.success());
-                            false
-                        }
-                        Err(error) => {
-                            assert_eq!(error.raw_os_error(), Some(26), "{error}");
-                            true
-                        }
-                    }
-                })
-                .count()
-        };
-        let in_process = busy(&|path, contents| {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::write(path, contents).unwrap();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        });
-        let through_a_child = busy(&|path, contents| write_program(path, contents));
-        spawning.store(false, Ordering::Relaxed);
-        spawner.join().unwrap();
-        assert_eq!(through_a_child, 0, "written through a child");
-        if cfg!(target_os = "linux") {
+        for n in 0..300 {
+            let program = directory.path().join(format!("program-{n}"));
+            write_program(&program, "#!/bin/sh\nexit 0\n");
+            let ran = Command::new(&program).status();
             assert!(
-                in_process > 0,
-                "PROBE: written in-process, none of 300 runs was refused, so the cause isn't confirmed"
+                matches!(&ran, Ok(status) if status.success()),
+                "run {n}: {ran:?}"
             );
         }
-        eprintln!("PROBE: Text file busy, in-process {in_process} of 300, through a child {through_a_child} of 300");
+        spawning.store(false, Ordering::Relaxed);
+        spawner.join().unwrap();
     }
 }
