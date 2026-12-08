@@ -105,6 +105,7 @@ extension TranscriptKit.SystemKind {
 		case .restartNotice: self = .restartNotice
 		case .modelChanged: self = .modelChanged
 		case .notifications: self = .notifications
+		case .cliText: self = .cliText
 		}
 	}
 }

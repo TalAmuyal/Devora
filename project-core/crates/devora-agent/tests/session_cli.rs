@@ -1,6 +1,6 @@
 //! Explicit integration coverage invoked by Sapphire's standard test command.
 //! Default cargo test compiles this target but does not require Node or Claude.
-use devora_agent::protocol::{KnownMessage, Message};
+use devora_agent::protocol::{Content, KnownMessage, Message};
 use devora_agent::session::*;
 use devora_app::log::Log;
 use serde_json::{json, Value};
@@ -398,6 +398,9 @@ async fn pinned_cli_sends_the_compact_instructions_with_the_summary_request() {
         )
         .await
         .unwrap();
+    // What the CLI sends as the user's: the transcript folds every such main-thread text as the CLI's own
+    // (`SystemKind::CliText`), since the CLI echoes no prompt it was sent.
+    let mut user_texts = vec![];
     let compacted = tokio::time::timeout(Duration::from_secs(45), async {
         let mut compacted = false;
         while let Some(event) = session.next_event().await {
@@ -405,6 +408,13 @@ async fn pinned_cli_sends_the_compact_instructions_with_the_summary_request() {
                 SessionEvent::Compacted(metadata) => {
                     assert_eq!(metadata.trigger, "manual");
                     compacted = true;
+                }
+                SessionEvent::Message(Message::Known(KnownMessage::User { message, extra }))
+                    if extra.get("parent_tool_use_id").is_none_or(Value::is_null) =>
+                {
+                    if let Content::Text(text) = &message.content {
+                        user_texts.push(text.clone());
+                    }
                 }
                 SessionEvent::Message(Message::Known(KnownMessage::Result(result))) => {
                     assert!(!result.is_error, "{result:?}");
@@ -419,6 +429,15 @@ async fn pinned_cli_sends_the_compact_instructions_with_the_summary_request() {
     .await
     .expect("compaction deadline");
     assert!(compacted, "the /compact turn compacts");
+    assert_eq!(user_texts.len(), 2, "{user_texts:?}");
+    assert!(
+        user_texts[0].starts_with("This session is being continued"),
+        "{user_texts:?}"
+    );
+    assert_eq!(
+        user_texts[1], "<local-command-stdout>Compacted </local-command-stdout>",
+        "not the prompt it was sent: {user_texts:?}"
+    );
     session.pause().await.unwrap();
     let snapshot = backend.command(json!({"action":"snapshot"})).await;
     let summary_requests = &snapshot["requests"].as_array().unwrap()[before..];

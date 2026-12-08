@@ -606,3 +606,97 @@ fn a_stop_asked_for_ends_with_its_session_when_no_result_came() {
         "the next session's error is its own, not the stop asked of the last"
     );
 }
+
+/// The rows that are the user's, and the CLI's own texts.
+fn user_and_cli_rows(t: &Transcript) -> (Vec<String>, Vec<String>) {
+    let mut user = vec![];
+    let mut cli = vec![];
+    for item in t.items() {
+        match &item.content {
+            TranscriptContent::User { text, .. } => user.push(text.clone()),
+            TranscriptContent::System {
+                kind: SystemKind::CliText,
+                text,
+                ..
+            } => cli.push(text.clone()),
+            _ => {}
+        }
+    }
+    (user, cli)
+}
+
+/// Every message the CLI sent in a recording (`claude-2.1.312/<name>`), in order.
+fn replay(t: &mut Transcript, name: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/claude-2.1.312")
+        .join(name);
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let recording: Value = serde_json::from_str(line).unwrap();
+        if recording["dir"] == "in" && recording["msg"]["type"] != "control_response" {
+            message(t, recording["msg"].clone());
+        }
+    }
+}
+
+#[test]
+fn what_the_cli_writes_as_the_user_after_a_compact_is_its_own_text_not_the_users() {
+    let mut t = Transcript::new(vec![], "s".into());
+    replay(&mut t, "runtime.jsonl");
+    let (user, cli) = user_and_cli_rows(&t);
+    assert!(
+        user.is_empty(),
+        "nothing the CLI sent is the user's: {user:?}"
+    );
+    assert_eq!(cli.len(), 2, "{cli:?}");
+    assert!(cli[0].starts_with("This session is being continued from a previous conversation"));
+    assert_eq!(
+        cli[1], "Compacted",
+        "the local command's output, without its wrapper"
+    );
+}
+
+#[test]
+fn the_clis_note_of_an_interrupt_is_its_own_text() {
+    let mut t = Transcript::new(vec![], "s".into());
+    replay(&mut t, "interrupt.jsonl");
+    assert_eq!(
+        user_and_cli_rows(&t),
+        (vec![], vec!["[Request interrupted by user]".to_string()])
+    );
+}
+
+#[test]
+fn only_a_wrapper_around_the_whole_text_is_taken_off() {
+    let mut t = Transcript::new(vec![], "s".into());
+    for text in [
+        "<local-command-stdout>Compacted </local-command-stdout>",
+        "Before <local-command-stdout>x</local-command-stdout>",
+        "<local-command-stdout>a</local-command-stdout> and <local-command-stdout>b</local-command-stdout>",
+    ] {
+        message(
+            &mut t,
+            json!({"type":"user","message":{"role":"user","content":text},"parent_tool_use_id":null}),
+        );
+    }
+    assert_eq!(
+        user_and_cli_rows(&t).1,
+        [
+            "Compacted",
+            "Before <local-command-stdout>x</local-command-stdout>",
+            "<local-command-stdout>a</local-command-stdout> and <local-command-stdout>b</local-command-stdout>",
+        ]
+    );
+}
+
+#[test]
+fn a_subagents_prompt_stays_a_user_row_of_its_thread() {
+    let mut t = Transcript::new(vec![], "s".into());
+    message(
+        &mut t,
+        json!({"type":"user","message":{"role":"user","content":"Find the flake"},"parent_tool_use_id":"toolu_1"}),
+    );
+    assert_eq!(
+        user_and_cli_rows(&t),
+        (vec!["Find the flake".to_string()], vec![])
+    );
+}

@@ -1347,6 +1347,7 @@ async fn over_the_threshold_the_agent_sweeps_then_devora_compacts_with_what_the_
         .unwrap();
     let mut contexts = vec![];
     let mut announcements = vec![];
+    let mut steps = BTreeMap::new();
     let mut results = 0;
     tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(update) = running.next_update().await {
@@ -1356,10 +1357,15 @@ async fn over_the_threshold_the_agent_sweeps_then_devora_compacts_with_what_the_
                     if let TranscriptContent::System {
                         kind: SystemKind::Compaction,
                         text,
-                        ..
+                        detail_json,
                     } = item.content
                     {
-                        announcements.push(text);
+                        // A step's own turn is a row of its own (its detail names the turn), upserted again as it settles.
+                        if detail_json.contains("\"turn\"") {
+                            steps.insert(item.sequence, text);
+                        } else {
+                            announcements.push(text);
+                        }
                     }
                 }
                 SpaceEvent::Session(SessionEvent::Message(Message::Known(
@@ -1402,6 +1408,11 @@ async fn over_the_threshold_the_agent_sweeps_then_devora_compacts_with_what_the_
     );
     // Devora's two steps, then the boundary the CLI reports.
     assert_eq!(announcements.len(), 3, "{announcements:?}");
+    assert_eq!(
+        steps.into_values().collect::<Vec<_>>(),
+        prompts[1..],
+        "each step's turn is Devora's row, not the user's"
+    );
     assert_eq!(
         announcements[0],
         "The context is 18% full: Devora asks the agent for a short sweep, then compacts."
@@ -2434,6 +2445,7 @@ async fn compact_now_sweeps_then_compacts_under_the_threshold_once_at_a_time() {
     );
     let mut progress = vec![];
     let mut announcements = vec![];
+    let mut steps = BTreeMap::new();
     let mut results = 0;
     tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(update) = running.next_update().await {
@@ -2443,10 +2455,15 @@ async fn compact_now_sweeps_then_compacts_under_the_threshold_once_at_a_time() {
                     if let TranscriptContent::System {
                         kind: SystemKind::Compaction,
                         text,
-                        ..
+                        detail_json,
                     } = item.content
                     {
-                        announcements.push(text);
+                        // A step's own turn is a row of its own (its detail names the turn), upserted again as it settles.
+                        if detail_json.contains("\"turn\"") {
+                            steps.insert(item.sequence, text);
+                        } else {
+                            announcements.push(text);
+                        }
                     }
                 }
                 SpaceEvent::Session(SessionEvent::Message(Message::Known(
@@ -2481,6 +2498,7 @@ async fn compact_now_sweeps_then_compacts_under_the_threshold_once_at_a_time() {
         prompts[1]
     );
     assert!(prompts[2].starts_with("/compact Keep"), "{}", prompts[2]);
+    assert_eq!(steps.into_values().collect::<Vec<_>>(), prompts[1..]);
     assert!(
         announcements[0].starts_with("Compaction requested at"),
         "{announcements:?}"
@@ -2535,6 +2553,12 @@ async fn a_sweep_refused_as_too_long_compacts_without_it_and_a_failed_compact_sa
                             TranscriptContent::Assistant { text, .. } => {
                                 format!("assistant: {text}")
                             }
+                            TranscriptContent::User { text, .. } => format!("user: {text}"),
+                            TranscriptContent::System {
+                                kind: SystemKind::CliText,
+                                text,
+                                ..
+                            } => format!("cli: {text}"),
                             TranscriptContent::System {
                                 kind: SystemKind::Compaction,
                                 text,
@@ -2594,6 +2618,13 @@ async fn a_sweep_refused_as_too_long_compacts_without_it_and_a_failed_compact_sa
             .map(|row| match row.as_str() {
                 "assistant: Prompt is too long" => row.as_str(),
                 row if row.starts_with("assistant: ") => "assistant: (a reply)",
+                row if row.starts_with(&format!("compaction: {sweep}")) => {
+                    "compaction: (the sweep)"
+                }
+                row if row.starts_with("compaction: /compact Keep") => "compaction: (/compact)",
+                row if row.starts_with("cli: This session is being continued") => {
+                    "cli: (the summary)"
+                }
                 row => row,
             })
             .collect();
@@ -2604,11 +2635,14 @@ async fn a_sweep_refused_as_too_long_compacts_without_it_and_a_failed_compact_sa
             3,
             "nothing after the compaction: {prompts:?}"
         );
+        // Devora's two steps are its own rows, never the user's, and so is what the CLI writes as the user.
         let mut expected = vec![
             "compaction: Compaction requested at 1% full: Devora asks the agent for a short sweep, then compacts.",
+            "compaction: (the sweep)",
             "assistant: Prompt is too long",
             "result: Turn ended with an error",
             "warning: The context is too full for the agent's sweep: Devora compacts the conversation now.",
+            "compaction: (/compact)",
         ];
         if compact_fails {
             expected.extend([
@@ -2619,6 +2653,8 @@ async fn a_sweep_refused_as_too_long_compacts_without_it_and_a_failed_compact_sa
         } else {
             expected.extend([
                 "compaction: Conversation compacted",
+                "cli: (the summary)",
+                "cli: Compacted",
                 "result: Turn completed",
             ]);
         }

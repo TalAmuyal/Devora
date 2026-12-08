@@ -515,6 +515,12 @@ for line in sys.stdin:
             session_start_hooks("compact")
             emit({"type":"system","subtype":"compact_boundary","session_id":session_id,
                 "compact_metadata":{"trigger":"manual","pre_tokens":20000,"post_tokens":2000}})
+            # Then, as the CLI does (the fixtures' `claude-2.1.312/runtime.jsonl`), the summary and the command's output,
+            # as the user's messages.
+            emit({"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation."},
+                "session_id":session_id,"parent_tool_use_id":None,"isReplay":False,"isSynthetic":True})
+            emit({"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},
+                "session_id":session_id,"parent_tool_use_id":None,"isReplay":True})
             result()
         else:
             emit(recorded("stream_event"))

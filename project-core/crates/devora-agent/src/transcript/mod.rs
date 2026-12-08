@@ -38,6 +38,11 @@ pub enum SystemKind {
     /// "resent", "waiting"}`, the events each `{"subject", "line", "pointer"}` in the order they came, whether some
     /// may repeat an earlier batch, and how many more the batch left in the queue, having reached its limit.
     Notifications,
+    /// Text Claude Code wrote into the conversation as a `user` message of its own (a compaction's summary, a local
+    /// command's output such as "Compacted", "[Request interrupted by user]"): never the user's, since Devora launches
+    /// it without `--replay-user-messages`, so the CLI echoes none of the prompts it was sent. Untrusted, and shown as
+    /// it came, with a `<local-command-stdout>` wrapping the whole text taken off.
+    CliText,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

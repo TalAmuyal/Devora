@@ -149,6 +149,7 @@ Types of changes:
 
 ### Fixed
 
+- Devora Sapphire's agent chat no longer shows a compaction as your messages: the step Devora sends, `/compact`, the summary Claude Code writes and its "Compacted" note are system messages, hidden while system messages are; a conversation's earlier compactions stay as they were shown
 - `debi pr close` with no input to answer its prompt for an open pull request (as in a script or an agent's shell) no longer reports a crash: it takes that as "no", says that `-y` (`--force`) closes without asking, and aborts
 - Quitting Devora Sapphire no longer waits, while every core is busy (a big build), for the idle repository updater to stop; it waits only for an update under way
 - In Devora Sapphire's Agent Hub, moving the cursor past the agents in view scrolls the list to it, as the Workspace Hub does
