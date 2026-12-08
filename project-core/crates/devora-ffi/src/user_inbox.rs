@@ -4,8 +4,8 @@
 use crate::{CoreError, DevoraCore};
 use devora_core::state::Subscription;
 use devora_core::user_inbox::{
-    self, Conversation, Counts, Filter, List, Message, MessageKind, ProfileCount, SenderKind,
-    UserInbox, UserInboxEvent,
+    self, Conversation, Counts, Filter, List, Message, MessageKind, NewMessageDraft, ProfileCount,
+    SenderKind, UserInbox, UserInboxEvent,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -83,6 +83,21 @@ pub struct Message {
 pub struct UserInboxStarted {
     pub thread: i64,
     pub not_told: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+#[uniffi(name = "UserInboxNewMessageDraft")]
+pub struct NewMessageDraft {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+}
+
+/// A reply's draft in a conversation.
+#[derive(uniffi::Record)]
+pub struct UserInboxDraft {
+    pub thread: i64,
+    pub text: String,
 }
 
 #[uniffi::remote(Record)]
@@ -233,6 +248,38 @@ impl DevoraCore {
     /// Deletes a conversation, for good.
     pub fn user_inbox_delete(&self, thread: i64) -> Result<(), CoreError> {
         self.user_inbox()?.delete(thread).map_err(failed)
+    }
+
+    /// Keeps the draft of a reply in the conversation, or removes it when `text` is empty; a draft may be longer than a
+    /// message, since sending is what checks that.
+    pub fn user_inbox_set_draft(&self, thread: i64, text: String) -> Result<(), CoreError> {
+        self.user_inbox()?.set_draft(thread, &text).map_err(failed)
+    }
+
+    /// Removes the conversation's draft if it is still `text`, the reply just sent, so a newer one stays.
+    pub fn user_inbox_clear_draft_if(&self, thread: i64, text: String) -> Result<bool, CoreError> {
+        self.user_inbox()?
+            .clear_draft_if(thread, &text)
+            .map_err(failed)
+    }
+
+    pub fn user_inbox_drafts(&self) -> Result<Vec<UserInboxDraft>, CoreError> {
+        Ok(self
+            .user_inbox()?
+            .drafts()
+            .map_err(failed)?
+            .into_iter()
+            .map(|(thread, text)| UserInboxDraft { thread, text })
+            .collect())
+    }
+
+    /// Keeps the new message being written, as typed, or removes it when it has nothing in it.
+    pub fn user_inbox_set_new_message(&self, draft: NewMessageDraft) -> Result<(), CoreError> {
+        self.user_inbox()?.set_new_message(&draft).map_err(failed)
+    }
+
+    pub fn user_inbox_new_message(&self) -> Result<Option<NewMessageDraft>, CoreError> {
+        self.user_inbox()?.new_message().map_err(failed)
     }
 
     /// Deletes every archived conversation (of `profile`, or of every profile), for good, and returns how many.

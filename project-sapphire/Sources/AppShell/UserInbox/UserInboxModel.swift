@@ -68,6 +68,7 @@ final class UserInboxModel {
 		self.store = store
 		subscriptions = UserSubscriptionsModel(store: store)
 		follow()
+		Task { await store.readUserInboxDrafts() }
 		Task { await reload() }
 		Task { [subscriptions] in await subscriptions.start() }
 	}
@@ -121,7 +122,7 @@ final class UserInboxModel {
 
 	var draft: String {
 		get { selected.flatMap { store.userInboxDrafts[$0] } ?? "" }
-		set { if let selected { store.userInboxDrafts[selected] = newValue } }
+		set { if let selected { store.setUserInboxDraft(thread: selected, text: newValue) } }
 	}
 
 	var canSend: Bool { !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -205,6 +206,7 @@ final class UserInboxModel {
 		// Opening a conversation leaves the new message, which stays as a draft.
 		if thread != nil { composing = false }
 		guard thread != selected else { return }
+		store.flushUserInboxDrafts()
 		selected = thread
 		newFrom = nil
 		replyRefusal = nil
@@ -264,7 +266,7 @@ final class UserInboxModel {
 
 	var newMessage: UserInboxNewMessage {
 		get { store.userInboxNewMessage ?? UserInboxNewMessage() }
-		set { store.userInboxNewMessage = newValue }
+		set { store.setUserInboxNewMessage(newValue) }
 	}
 
 	/// Who the To field names, among every profile's agents, the inbox's profile's first.
@@ -296,12 +298,14 @@ final class UserInboxModel {
 
 	func keepDraft() {
 		confirmingCancel = false
+		store.flushUserInboxDrafts()
 		composing = false
 	}
 
 	func discardDraft() {
 		confirmingCancel = false
-		store.userInboxNewMessage = nil
+		store.setUserInboxNewMessage(nil)
+		store.flushUserInboxDrafts()
 		composing = false
 	}
 
@@ -310,6 +314,8 @@ final class UserInboxModel {
 	func start() async {
 		guard canStart, case .agent(let agent) = recipient else { return }
 		let message = newMessage
+		// What's sent is written first, so a pending write can't bring it back as a draft after the send clears it.
+		store.flushUserInboxDrafts()
 		sending = true
 		startRefusal = nil
 		let result = await store.startUserInboxConversation(
@@ -319,7 +325,10 @@ final class UserInboxModel {
 		case .refused(let reason):
 			startRefusal = reason
 		case .started(let thread, let notTold):
-			if store.userInboxNewMessage == message { store.userInboxNewMessage = nil }
+			if store.userInboxNewMessage == message {
+				store.setUserInboxNewMessage(nil)
+				store.flushUserInboxDrafts()
+			}
 			composing = false
 			// The new conversation is in the inbox, under every profile's or its own.
 			if filter == .archived { filter = .inbox }
@@ -366,23 +375,24 @@ final class UserInboxModel {
 		case .conversation(let thread):
 			guard await store.deleteInUserInbox(thread: thread) else { return }
 			remove(thread)
-			store.userInboxDrafts[thread] = nil
+			store.forgetUserInboxDrafts([thread])
 		case .archived(_, let profile):
 			guard await store.deleteArchivedInUserInbox(profile: profile) != nil else { return }
 			let gone = rows.filter(\.archived).map(\.thread)
 			gone.forEach(remove)
-			gone.forEach { store.userInboxDrafts[$0] = nil }
+			store.forgetUserInboxDrafts(gone)
 		}
 	}
 
 	func send() async {
 		guard canSend, let thread = selected else { return }
 		let text = draft
+		store.flushUserInboxDrafts()
 		sending = true
 		replyRefusal = await store.replyInUserInbox(thread: thread, body: text)
 		sending = false
 		guard replyRefusal == nil else { return }
-		if store.userInboxDrafts[thread] == text { store.userInboxDrafts[thread] = nil }
+		store.sentUserInboxReply(thread: thread, text: text)
 		if thread == selected { await readThread(arriving: false) }
 	}
 

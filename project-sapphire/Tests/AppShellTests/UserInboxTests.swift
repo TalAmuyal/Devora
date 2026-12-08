@@ -162,6 +162,13 @@ struct UserInboxNewConversationTests {
 		#expect(UserInboxRecipient.suggestions(agents, typed: "Ada (Work)", profile: nil).isEmpty)
 	}
 
+	@Test func aKeptNewMessageToAnAgentSinceDeletedIsRefusedAsATypedNameWouldBe() {
+		// Kept across a relaunch, To still reads "Echo", whom no profile has any more.
+		#expect(UserInboxRecipient.resolve("Echo", among: agents, profile: nil)
+			== .refused("No agent is named Echo. Choose one from the list."))
+		#expect(UserInboxRecipient.resolve("Ve", among: agents, profile: nil) == .incomplete, "unless a name starts with it")
+	}
+
 	@Test func aSuggestionCompletesToItsNameOrWithItsProfileWhenTheNameIsShared() {
 		#expect(UserInboxRecipient.completion(agents[0], among: agents) == "Bravo")
 		#expect(UserInboxRecipient.completion(agents[2], among: agents) == "Ada (Work)")

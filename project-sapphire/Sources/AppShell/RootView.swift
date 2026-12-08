@@ -148,7 +148,11 @@ public struct RootView: View {
 	private static let pasteboard: any Pasteboard = TestBridge.isEnabled ? TestBridge.pasteboard : SystemPasteboard()
 
 	private func launch() async {
-		AppTermination.saveDrafts = { [weak store] in store?.flushAgentDrafts() ?? true }
+		AppTermination.saveDrafts = { [weak store] in
+			guard let store else { return true }
+			let inbox = store.flushUserInboxDrafts()
+			return store.flushAgentDrafts() && inbox
+		}
 		AppTermination.pauseAgents = store.agentShutdown()
 		AppTermination.mayQuit = { [weak surfaces] in surfaces?.mayQuit() ?? true }
 		store.runningAgentsChanged = { [weak surfaces] in surfaces?.finishPendingQuit() }
