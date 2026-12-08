@@ -29,7 +29,7 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 	- Agent Spaces are a Sapphire feature; Ember may adopt them later.
 - **The agent's instructions are rendered from a reusable template when the space is created**
 	- The template is not a plain Markdown file: it has placeholders, filled from the launch spec, the profile config and the creation form's values, which can override the other two.
-		It covers the agent's name and role, the user, the space and its repos, memory, an optional knowledge-base repo, version control and the working relationship, plus custom sections from the profile config.
+		It covers the agent's name and role, an intro (who the agent is, its team and its goals), the space and its repos, memory, an optional knowledge-base repo, version control and the working relationship, plus custom sections from the profile config.
 	- The template can be customized per user and per agent.
 		The rendered instructions are stored in the space's database and stay the agent's own: later changes to the profile or the template don't affect existing agents.
 	- The launch spec and the profile's agent defaults are editable in Sapphire's Settings Hub, as `ccc`'s settings are, as well as in the creation form.
@@ -113,5 +113,5 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 - The core gains the Agent Space: creating and deleting it, its database, rendering its instructions, and pausing and resuming its agent.
 	Debi may later get commands for Agent Spaces, as it has for workspaces.
 - Sapphire gains the Agent Hub, the chat panel, inline permission cards and the plain prompt editor; the embedded Neovim editor follows as its own milestone.
-- The profile config gains the template's inputs: the role, details about the user, custom sections, and later the knowledge-base repo, all editable in the Settings Hub.
+- The profile config gains the template's inputs: the role, the intro, custom sections, and later the knowledge-base repo, all editable in the Settings Hub.
 - Pausing on tab close means a long-running turn stops when its tab closes; the transcript records the interruption.

@@ -316,7 +316,7 @@ fn frozen_rendering_merges_inputs_and_survives_template_removal() {
     let template = fixture.profile.join("instructions.md");
     std::fs::write(
         &template,
-        "{{agent.name}}|{{agent.role}}|{{value}}|{{global}}|{{user.details}}",
+        "{{agent.name}}|{{agent.role}}|{{value}}|{{global}}|{{intro}}",
     )
     .unwrap();
     std::fs::write(&fixture.global,json!({"agent":{"role":"global role","inputs":{"value":"global","global":"from global"},"user-details":"global user"}}).to_string()).unwrap();
@@ -944,7 +944,7 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
     let fixture = Fixture::new();
     std::fs::write(
         fixture.profile.join("instructions.md"),
-        "{{agent.name}} {{agent.role}} {{team}} {{focus}} {{user.details}} {{space.path}} {{ticket}} {{focus}}",
+        "{{agent.name}} {{agent.role}} {{team}} {{focus}} {{intro}} {{space.path}} {{ticket}} {{focus}}",
     )
     .unwrap();
     std::fs::write(
@@ -981,7 +981,7 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
                 Some(Default)
             ),
             ("team".into(), some("core"), Some(Profile)),
-            ("user.details".into(), some("Tal"), Some(Global)),
+            ("intro".into(), some("Tal"), Some(Global)),
             ("ticket".into(), some("T-1"), Some(Launch)),
             ("agent.name".into(), None, Some(Derived)),
             ("space.path".into(), None, Some(Derived)),
@@ -1571,7 +1571,7 @@ fn the_built_in_template_needs_only_a_name_and_leaves_no_gaps_for_unset_sections
         "unset optional sections leave no runs of blank lines"
     );
     assert!(
-        instructions.ends_with("confirm with me first.\n"),
+        instructions.ends_with("as a detached HEAD.\n"),
         "{instructions}"
     );
 }

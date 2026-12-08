@@ -1,9 +1,12 @@
 //! Agent creation inputs, resolved per key from global then profile config.
 //! Relative template-file paths are anchored at the config file defining them.
 //!
-//! Inputs are keyed by template placeholder. `role`, `user-details` and
-//! `custom-sections` fill `agent.role`, `user.details` and `custom.sections`, and
+//! Inputs are keyed by template placeholder. `role`, `intro` and
+//! `custom-sections` fill `agent.role`, `intro` and `custom.sections`, and
 //! win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
+//!
+//! The first template's `inputs.role.details` and `user-details` are read, never rewritten: a file without `intro`
+//! has the intro they compose (`intro`), and saving the intro to a file removes them from it.
 use crate::config::{expand_tilde, read_json_file};
 use crate::doc::ConfigDoc;
 use serde_json::{Map, Value};
@@ -47,7 +50,7 @@ pub fn valid_placeholder_key(key: &str) -> bool {
 /// The named keys of the `agent` section and the placeholders they fill.
 const NAMED: [(&str, &str); 3] = [
     ("role", "agent.role"),
-    ("user-details", "user.details"),
+    ("intro", "intro"),
     ("custom-sections", "custom.sections"),
 ];
 
@@ -109,8 +112,12 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
             Some(_) => return Err("agent.inputs must be an object".into()),
         }
         for (name, placeholder) in NAMED {
-            if let Some(value) = section.get(name) {
-                set(&mut config.inputs, placeholder, value, scope)
+            let value = match name {
+                "intro" => intro(section),
+                _ => section.get(name).cloned(),
+            };
+            if let Some(value) = value {
+                set(&mut config.inputs, placeholder, &value, scope)
                     .map_err(|e| format!("agent.{name} {e}"))?;
             }
         }
@@ -138,6 +145,46 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
     Ok(config)
 }
 
+/// What one file sets the intro to: its `intro`, or else what its first-template keys compose, the role's details
+/// and then the user's, a blank line between and an empty one skipped (a JSON `null` when every one it has is one).
+fn intro(section: &Map<String, Value>) -> Option<Value> {
+    if let Some(intro) = section.get("intro") {
+        return Some(intro.clone());
+    }
+    let legacy: Vec<&Value> = [
+        section
+            .get("inputs")
+            .and_then(|inputs| inputs.get("role.details")),
+        section.get("user-details"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if legacy.is_empty() {
+        return None;
+    }
+    if legacy.iter().all(|value| value.is_null()) {
+        return Some(Value::Null);
+    }
+    let parts: Vec<&str> = legacy
+        .iter()
+        .filter_map(|value| value.as_str())
+        .filter(|text| !text.trim().is_empty())
+        .collect();
+    Some(Value::from(parts.join("\n\n")))
+}
+
+/// Removes the first template's intro keys from a file the intro is saved to, so they can't come back behind it.
+fn drop_legacy_intro(section: &mut Map<String, Value>) {
+    section.remove("user-details");
+    if let Some(Value::Object(inputs)) = section.get_mut("inputs") {
+        inputs.remove("role.details");
+        if inputs.is_empty() {
+            section.remove("inputs");
+        }
+    }
+}
+
 /// Saves one template input to a config file, as editing it in the Settings Hub would.
 pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> {
     ConfigDoc::edit(file, |document, _| {
@@ -152,6 +199,9 @@ pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> 
         let value = Value::String(value.into());
         match NAMED.iter().find(|(_, key)| *key == placeholder) {
             Some((name, _)) => {
+                if *name == "intro" {
+                    drop_legacy_intro(section);
+                }
                 section.insert((*name).into(), value);
             }
             None => {
@@ -237,6 +287,71 @@ mod tests {
         assert_eq!(
             config.inputs["agent.role"],
             ("profile role".into(), Scope::Profile)
+        );
+    }
+
+    #[test]
+    fn each_file_sets_the_intro_its_first_template_keys_compose_and_saving_it_removes_them() {
+        let root = tempfile::tempdir().unwrap();
+        let global = root.path().join("global.json");
+        let profile = root.path().join("profile");
+        std::fs::create_dir(&profile).unwrap();
+        let profile_config = profile.join("config.json");
+        let intro = |global_agent: Value, profile_agent: Value| {
+            std::fs::write(&global, json!({ "agent": global_agent }).to_string()).unwrap();
+            std::fs::write(
+                &profile_config,
+                json!({ "agent": profile_agent }).to_string(),
+            )
+            .unwrap();
+            read(&global, &profile)
+                .unwrap()
+                .inputs
+                .get("intro")
+                .cloned()
+        };
+        assert_eq!(
+            intro(
+                json!({"user-details": "Tal"}),
+                json!({"inputs": {"role.details": "Reviews PRs.", "team": "core"}, "user-details": " "})
+            ),
+            Some(("Reviews PRs.".into(), Scope::Profile)),
+            "a file composes from its own keys, an empty one skipped"
+        );
+        assert_eq!(
+            intro(
+                json!({"intro": "Global intro."}),
+                json!({"inputs": {"role.details": "Reviews PRs."}, "user-details": "Tal"})
+            ),
+            Some(("Reviews PRs.\n\nTal".into(), Scope::Profile)),
+            "a profile's first-template keys win over a global intro"
+        );
+        assert_eq!(
+            intro(
+                json!({"user-details": "Tal"}),
+                json!({"intro": "Profile intro.", "user-details": "ignored"})
+            ),
+            Some(("Profile intro.".into(), Scope::Profile)),
+            "a file's intro wins over its own first-template keys"
+        );
+        assert_eq!(
+            intro(
+                json!({"user-details": "Tal"}),
+                json!({"user-details": null})
+            ),
+            None
+        );
+        let legacy = json!({"inputs": {"role.details": "Reviews PRs.", "team": "core"}, "user-details": "Tal"});
+        intro(json!({}), legacy.clone());
+        assert_eq!(
+            read_json_file(&profile_config).unwrap()["agent"],
+            legacy,
+            "reading rewrites nothing"
+        );
+        write(&profile_config, "intro", "New intro.").unwrap();
+        assert_eq!(
+            read_json_file(&profile_config).unwrap()["agent"],
+            json!({"intro": "New intro.", "inputs": {"team": "core"}})
         );
     }
 

@@ -28,6 +28,20 @@ Feature: Agent Hub
     And the agent "Echo" should be idle
     And the agent "Echo" should have a worktree of "api" and a memory directory
 
+  Scenario: The intro written in the New Agent dialog follows the agent's first line
+    Given the Agent Hub is open
+    When the user opens the New Agent dialog
+    And the user names the new agent "Echo"
+    And the user fills the agent field "intro" with "You review the payments team's pull requests."
+    Then the New Agent preview should contain:
+      """
+      You are Echo and you are working with me as a general-purpose assistant.
+
+      You review the payments team's pull requests.
+
+      ## The Workspace
+      """
+
   Scenario: A template field only the form fills is required, and can be saved to the profile
     Given the profile's agent template is "{{agent.name}} works on {{team}}"
     And the Agent Hub is open

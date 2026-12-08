@@ -476,11 +476,16 @@ struct NewAgentDialogView: View {
 					.disabled(model.value(of: agentField).isEmpty || model.saved.contains(agentField.key))
 					.accessibilityIdentifier("new-agent-save-\(agentField.key)")
 			}
+			if agentField.key == "intro" {
+				Text(AgentFieldLabel.introHint)
+					.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+			}
 			TextField(agentField.key, text: Binding(
 				get: { model.value(of: agentField) },
 				set: { model.edits[agentField.key] = $0 }), axis: .vertical)
 				.textFieldStyle(.roundedBorder)
-				.lineLimit(1...4)
+				// The intro is the one field meant for paragraphs.
+				.lineLimit(agentField.key == "intro" ? 6...14 : 1...4)
 				.focused($field, equals: .field(agentField.key))
 				.accessibilityIdentifier("new-agent-field-\(agentField.key)")
 			Text(["{{\(agentField.key)}}", sourceLabel(agentField.source)].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -543,14 +548,15 @@ enum AgentFieldLabel {
 	static let known = [
 		"agent.name": "Name",
 		"agent.role": "Role",
-		"role.details": "Role details",
-		"user.details": "About you",
-		"extra.details": "Extra details",
+		"intro": "Intro",
 		"custom.sections": "Custom sections",
 		"space.path": "Space path",
 		"memory.path": "Memory path",
 		"space.repos": "Repositories",
 	]
+
+	/// What goes in the intro, said under its label wherever it's edited.
+	static let introHint = "Who the agent is, the team it works in, and its goals: a few paragraphs, as you would brief a new teammate."
 
 	static func text(for key: String) -> String {
 		if let known = known[key] { return known }
