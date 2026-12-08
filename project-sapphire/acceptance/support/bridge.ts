@@ -489,6 +489,8 @@ export interface UserSubscriptionsView {
   attention: string | null;
   /** The subscription the open conversation's footer removes, while it runs. */
   footer: number | null;
+  /** What the footer says of a structured subscription, while it shows one. */
+  footerNote: string | null;
   managing: boolean;
   subscribing: boolean;
   rows: { id: number; subject: string; watches: string; status: string; health: string }[];
@@ -504,6 +506,7 @@ export interface SubscribeForm {
   command?: string;
   everySeconds?: number;
   once?: boolean;
+  structured?: boolean;
   inSeconds?: number;
   profile?: string;
 }

@@ -79,3 +79,28 @@ When('the user removes the open conversation\'s subscription', async function (t
   await this.bridge.userInboxAction({ action: 'confirmRemoval' });
   await subscriptions(this, 'the footer gone', view => view.footer === null && view.removing === null);
 });
+
+Given('a script that prints structured lines for {string} titled {string}, for {string} untitled, and a plain line', function (this: SapphireWorld, titled: string, title: string, untitled: string) {
+  const lines = [
+    JSON.stringify({ key: titled, title, body: 'First mention.' }),
+    JSON.stringify({ key: untitled, body: 'Another task.' }),
+    'not a structured line',
+    JSON.stringify({ key: titled, title: 'Ignored', body: 'Second mention.' }),
+  ];
+  fs.writeFileSync(path.join(this.scenarioDir, 'report.sh'), `#!/bin/sh\n${lines.map(line => `echo '${line}'`).join('\n')}\n`, { mode: 0o755 });
+});
+
+When('the user subscribes to the script as {string}, structured', async function (this: SapphireWorld, subject: string) {
+  await subscribe(this, { kind: 'command', subject, command: path.join(this.scenarioDir, 'report.sh'), everySeconds: 3600, structured: true });
+  await done(this);
+});
+
+Then('the open conversation\'s footer says {string}', async function (this: SapphireWorld, note: string) {
+  await subscriptions(this, `the footer saying "${note}"`, view => view.footer !== null && view.footerNote === note);
+});
+
+Then('the open conversation shows {string} from {string}', async function (this: SapphireWorld, body: string, sender: string) {
+  const unescaped = body.replace(/\\n/g, '\n');
+  await subscriptions(this, 'the line from the subscription', (_, tab) =>
+    tab.messages.some(m => m.body === unescaped && m.sender === sender));
+});

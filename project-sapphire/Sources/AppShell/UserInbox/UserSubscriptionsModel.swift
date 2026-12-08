@@ -22,6 +22,8 @@ final class UserSubscriptionsModel {
 		var command = ""
 		var everySeconds = "60"
 		var once = false
+		/// Each line the command prints is a keyed message, to its key's own conversation (the core's `structured.rs`).
+		var structured = false
 		var at = Date.now.addingTimeInterval(3600)
 		/// The profile's path as the inbox keys it.
 		var profile: String?
@@ -113,7 +115,7 @@ final class UserSubscriptionsModel {
 		case .pullRequest: return .pullRequest(pull: form.pullRequest)
 		case .command:
 			guard let seconds = UInt64(form.everySeconds.trimmingCharacters(in: .whitespaces)) else { return nil }
-			return .command(command: form.command, everySeconds: seconds, once: form.once, structured: false)
+			return .command(command: form.command, everySeconds: seconds, once: form.once, structured: form.structured)
 		case .timer: return .timer(atMs: UInt64(max(0, form.at.timeIntervalSince1970 * 1000)))
 		}
 	}
