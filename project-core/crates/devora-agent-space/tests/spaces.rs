@@ -4630,7 +4630,8 @@ async fn a_pull_requests_failed_polls_are_said_once_and_a_relaunch_repeats_nothi
 
 // With a GitHub identity set (a token in a file of the user's alone), the polls run `gh` as the token and leave out
 // what the agent posted through its `gh` (recorded, by ID) from the token's login, with no marker; the user, on another
-// login, is heard. `submit_pr` runs `debi pr submit` in the worktree and subscribes the agent to what it opened.
+// login, is heard. `submit_pr` runs `debi pr submit` in the worktree, subscribes the agent to what it opened, and asks
+// whether the pull request carries what was learned on it.
 #[tokio::test]
 async fn a_pull_request_is_polled_as_the_agents_identity_and_submit_pr_subscribes_to_what_it_opens()
 {
@@ -4693,6 +4694,13 @@ async fn a_pull_request_is_polled_as_the_agents_identity_and_submit_pr_subscribe
     .await;
     assert!(
         submitted.starts_with("Opened https://github.com/o/r/pull/7 (\"Add it\"). Subscribed (#1). Devora polls o/r#7"),
+        "{submitted}"
+    );
+    // What was learned on it can still ride it, and the question says that "nothing" is a complete answer.
+    let (_, asked) = submitted.split_once("\n\n").expect(&submitted);
+    assert!(
+        asked.starts_with("Does this pull request carry the `CLAUDE.md` or code comment updates")
+            && asked.contains("\"nothing\" is a complete answer"),
         "{submitted}"
     );
     assert_eq!(

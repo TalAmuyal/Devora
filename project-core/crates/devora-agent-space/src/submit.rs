@@ -1,6 +1,7 @@
 //! `submit_pr`, a tool Devora serves the agent: it does exactly what `debi pr submit` does (commit, branch, push, open
 //! the pull request), in a worktree of the agent's space, then subscribes the agent to the pull request it opened, as
-//! `subscribe` with its `pull_request` would.
+//! `subscribe` with its `pull_request` would. Its answer asks whether the pull request carries what was learned on it
+//! ([`LESSONS`]).
 //!
 //! `debi` runs with the agent's launch environment, so its `gh` is the agent's (`debi gh`, as the agent's GitHub
 //! identity when the user set one) and so is git's credential helper for github.com. A repository whose remote is SSH
@@ -136,6 +137,22 @@ pub(crate) async fn run(
         title: answer["title"].as_str().unwrap_or_default().to_owned(),
         warnings: said,
     })
+}
+
+/// What the answer to a `submit_pr` that opened a pull request asks: the last moment a lesson about the project can ride
+/// its own pull request. Not eager, as the compaction sweep isn't: a lesson costs every later reader, and most pull
+/// requests need none.
+const LESSONS: &str = "Does this pull request carry the `CLAUDE.md` or code comment updates for what you \
+    learned on it? This is the last moment a lesson about this project can ride its own pull request; add it to this \
+    pull request now, or to your next one. Most pull requests need none, and \"nothing\" is a complete answer: every line \
+    costs each later reader, and a `CLAUDE.md` line is paid for by every agent. Add one only if it would have saved \
+    real time or prevented a real mistake, and is likely to come up again; never write one to have something to report.";
+
+/// The answer to a `submit_pr` that opened a pull request, `said`, with [`LESSONS`]. Not for a notification, whose line
+/// is too short for it.
+pub(crate) fn asking_for_lessons(said: Result<String, String>) -> Result<String, String> {
+    let ask = |said: String| format!("{said}\n\n{LESSONS}");
+    said.map(ask).map_err(ask)
 }
 
 /// Subscribes the agent `agent`, whose database is `db`, to the pull request its `submit_pr` opened, and says so; the
