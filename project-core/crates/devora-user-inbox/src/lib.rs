@@ -3,7 +3,8 @@
 //!
 //! - **A message** belongs to a profile (its canonical path) and to a thread, the conversation it is part of, named by
 //!   the id of the thread's first message. It has a sender (an agent, a subscription, or the user, whose replies are
-//!   kept so a conversation shows both sides) and, unless it's the user's, a kind: a question or an FYI.
+//!   kept so a conversation shows both sides) and, unless it's the user's, a kind: a question, an FYI, or an agent's
+//!   suggestion.
 //! - **The user starts a conversation with an agent** of its profile: its first message is the user's and names the
 //!   agent as its recipient. Only such a message has a recipient, so a conversation's agent is its first message's
 //!   sender or recipient.
@@ -44,11 +45,13 @@ pub enum SenderKind {
     User,
 }
 
-/// What a message asks of the user.
+/// What a message asks of the user: an answer (`Question`), nothing (`Fyi`), or nothing, being what misled an agent
+/// (`Suggestion`, an agent's only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageKind {
     Question,
     Fyi,
+    Suggestion,
 }
 
 /// A message to store: a new conversation's first (no `thread`), or one more in an existing thread.

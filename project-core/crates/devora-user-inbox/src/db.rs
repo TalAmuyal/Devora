@@ -76,6 +76,34 @@ pub(crate) const MIGRATOR: Migrator = Migrator {
             updated_at INTEGER NOT NULL
         );",
         ),
+        // The suggestion kind (`MessageKind::Suggestion`). SQLite can't change a CHECK in place, so the table is made
+        // again as it now is, in one transaction with the rest of the migration. Its AUTOINCREMENT counter is carried
+        // over: a thread is its first message's id, and a deleted conversation's id must never come back, since a
+        // subscription's thread, a key's or a draft may still name it.
+        Step::Sql(
+            "CREATE TABLE messages_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            profile TEXT NOT NULL,
+            thread INTEGER NOT NULL,
+            sender_kind TEXT NOT NULL CHECK (sender_kind IN ('agent', 'subscription', 'user')),
+            sender TEXT NOT NULL,
+            kind TEXT CHECK (kind IN ('question', 'fyi', 'suggestion')),
+            subject TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            read INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0,
+            recipient TEXT CHECK (recipient IS NULL OR sender_kind = 'user')
+        );
+        INSERT INTO messages_new (id, profile, thread, sender_kind, sender, kind, subject, body, created_at, read, archived, recipient)
+            SELECT id, profile, thread, sender_kind, sender, kind, subject, body, created_at, read, archived, recipient FROM messages;
+        DELETE FROM sqlite_sequence WHERE name = 'messages_new';
+        INSERT INTO sqlite_sequence (name, seq) SELECT 'messages_new', seq FROM sqlite_sequence WHERE name = 'messages';
+        DROP TABLE messages;
+        ALTER TABLE messages_new RENAME TO messages;
+        CREATE INDEX messages_list ON messages (archived, profile, created_at);
+        CREATE INDEX messages_thread ON messages (thread);",
+        ),
     ],
 };
 
@@ -129,6 +157,7 @@ fn kind_text(kind: Option<MessageKind>) -> Option<&'static str> {
     kind.map(|kind| match kind {
         MessageKind::Question => "question",
         MessageKind::Fyi => "fyi",
+        MessageKind::Suggestion => "suggestion",
     })
 }
 
@@ -136,6 +165,7 @@ fn kind_of(text: Option<String>) -> Option<MessageKind> {
     match text.as_deref() {
         Some("question") => Some(MessageKind::Question),
         Some("fyi") => Some(MessageKind::Fyi),
+        Some("suggestion") => Some(MessageKind::Suggestion),
         _ => None,
     }
 }
@@ -194,7 +224,7 @@ fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Err
         | (SenderKind::User, None) => {}
         (SenderKind::Agent, None) => {
             return Err(Error::Invalid(
-                "an agent's message is a question or an FYI".into(),
+                "an agent's message is a question, an FYI or a suggestion".into(),
             ))
         }
         (SenderKind::Subscription, _) => {

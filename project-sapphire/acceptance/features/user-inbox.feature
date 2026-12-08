@@ -19,6 +19,19 @@ Feature: User inbox
     When the agent reads the conversation "What next?"
     Then the agent read "Take #329, please."
 
+  Scenario: An agent's suggestion is tagged in the inbox, and the agent reads the user's reply to it
+    When the agent suggests "The stash rule" saying "Say when a tagged stash is fine."
+    Then the inbox button says "Inbox, 1 unread"
+    When the user opens the inbox
+    Then the inbox lists "The stash rule" tagged "Suggestion"
+    And the inbox lists "The stash rule" as unread
+    When the user opens the conversation "The stash rule"
+    And the user replies "Agreed." in the inbox
+    Then the open conversation shows "Say when a tagged stash is fine." from "Echo" and "Agreed." from the user
+    When the user goes back to the chat for "Echo"
+    And the agent reads the conversation "The stash rule"
+    Then the agent read "You suggested"
+
   Scenario: The user reads and answers a question in the inbox, and sees the agent's answer come in
     When the agent messages the user "What next?" asking "#349 is merged. What should I pick up?"
     Then the inbox button says "Inbox, 1 unread"

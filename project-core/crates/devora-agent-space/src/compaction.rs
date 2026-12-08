@@ -323,8 +323,8 @@ the summary carries it.
 2. Optional: anything you learned since the last compaction that isn't written down where it belongs: a rule or correction from \
 your user, or a recipe you would need again, goes in memory/; a lesson about a project goes in its nearest CLAUDE.md or \
 a code comment, in your current or next pull request. Put it there now.
-3. Optional: if something in your instructions, a CLAUDE.md or the code misled you, and your user should know, tell \
-them with message_user as an FYI: what misled you, the wording you suggest, and what it might break.
+3. Optional: if something in your instructions, a CLAUDE.md, or the code misled you, report with message_user as a \
+suggestion.
 
 Don't write the state of your work to memory/: the summary keeps it. Most sweeps produce nothing, and \"nothing\" is a \
 complete answer: every line you write costs each later reader, so record something only if it would have saved real \
