@@ -463,6 +463,38 @@ func TestConfirm_StdinReadError_Propagated(t *testing.T) {
 	}
 }
 
+// With no terminal on stdin (an agent's shell) the prompt reads end-of-file at once: that's a "no" saying how to
+// close anyway, not a crash.
+func TestRun_OpenPR_EndOfFileAbortsWithTheForceHint(t *testing.T) {
+	stubCloseDeps(t)
+	getGHPRForBranch = func(string, ...process.ExecOption) (*gh.PRSummary, error) {
+		return &gh.PRSummary{Number: 7, URL: "https://gh/pr/7", State: "OPEN"}, nil
+	}
+	readLine = func(io.Reader) (string, error) { return "", io.EOF }
+
+	var buf bytes.Buffer
+	err := Run(&buf, Options{})
+	if !errors.Is(err, ErrAborted) {
+		t.Fatalf("expected ErrAborted, got %v", err)
+	}
+	if !strings.Contains(buf.String(), "-y (--force) closes without asking") {
+		t.Fatalf("expected the --force hint, got:\n%s", buf.String())
+	}
+}
+
+func TestConfirm_YesWithoutANewlineBeforeEndOfFile(t *testing.T) {
+	stubCloseDeps(t)
+	readLine = func(io.Reader) (string, error) { return "y", io.EOF }
+	var buf bytes.Buffer
+	got, err := confirm(&buf, "confirm?")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !got {
+		t.Fatalf("expected a final \"y\" without a newline to confirm")
+	}
+}
+
 // --- PR open prompt message content ---
 
 func TestRun_OpenPR_PromptContainsPRInfo(t *testing.T) {
