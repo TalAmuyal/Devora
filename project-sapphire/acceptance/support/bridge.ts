@@ -457,7 +457,7 @@ export interface UserInboxConversation {
   subject: string;
   profile: string;
   unread: boolean;
-  kind: 'question' | 'fyi' | null;
+  kind: 'question' | 'fyi' | 'suggestion' | null;
   messages: { sender: string; fromUser: boolean; body: string }[];
 }
 
@@ -469,7 +469,7 @@ export interface UserInboxView {
   tab: {
     active: boolean;
     filter: 'inbox' | 'all' | 'archived';
-    rows: { thread: number; subject: string; unread: boolean; archived: boolean }[];
+    rows: { thread: number; subject: string; unread: boolean; archived: boolean; tag: 'Question' | 'Suggestion' | null }[];
     selected: number | null;
     messages: { sender: string; fromUser: boolean; body: string; new: boolean }[];
     newDivider: boolean;

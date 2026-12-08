@@ -160,7 +160,7 @@ pub(crate) fn at_boundary(
         };
         let outgoing = crate::user_messages::Outgoing {
             thread: None,
-            question: false,
+            kind: crate::user_messages::Kind::Fyi,
             subject: message.subject,
             body: message.body,
         };

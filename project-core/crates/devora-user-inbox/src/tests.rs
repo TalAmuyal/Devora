@@ -99,7 +99,7 @@ fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 #[test]
@@ -109,14 +109,14 @@ fn a_database_from_a_newer_build_is_refused() {
     drop(UserInbox::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 6)
+        .pragma_update(None, "user_version", 7)
         .unwrap();
 
     let error = UserInbox::open(&path)
         .err()
         .expect("a newer schema can't be read");
 
-    assert!(error.to_string().contains("schema version 6"), "{error}");
+    assert!(error.to_string().contains("schema version 7"), "{error}");
 }
 
 #[test]
@@ -172,13 +172,21 @@ fn a_message_breaking_a_rule_is_refused_and_nothing_is_stored() {
         kind: None,
         ..good.clone()
     }))
-    .contains("question or an FYI"));
+    .contains("an FYI or a suggestion"));
     let subscription = NewMessage {
         sender_kind: SenderKind::Subscription,
         sender: "Nightly build".into(),
         ..good.clone()
     };
     assert!(invalid(inbox.post(subscription.clone())).contains("FYI"));
+    assert!(
+        invalid(inbox.post(NewMessage {
+            kind: Some(MessageKind::Suggestion),
+            ..subscription.clone()
+        }))
+        .contains("FYI"),
+        "only an agent suggests"
+    );
     assert!(inbox
         .post(NewMessage {
             kind: Some(MessageKind::Fyi),
@@ -1182,4 +1190,168 @@ fn an_inbox_from_before_drafts_keeps_its_messages_and_gains_them() {
     assert!(inbox.drafts().unwrap().is_empty());
     inbox.set_draft(1, "Soon").unwrap();
     assert_eq!(inbox.drafts().unwrap(), [(1, "Soon".to_string())]);
+}
+
+#[test]
+fn an_agents_suggestion_is_kept_and_listed_as_one() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Bravo",
+            "The stash rule",
+            MessageKind::Suggestion,
+        ))
+        .unwrap();
+    assert_eq!(
+        inbox.thread(thread).unwrap()[0].kind,
+        Some(MessageKind::Suggestion)
+    );
+    let row = &inbox.list(&page(Filter::Inbox)).unwrap()[0];
+    assert_eq!(row.kind, Some(MessageKind::Suggestion));
+    assert!(row.unread, "a suggestion is a message like any other");
+}
+
+/// A version-5 file, as the build before suggestions left it: messages of every sender, a conversation the user
+/// started, flags, drafts and a new message, and the newest conversation deleted.
+fn version_5_inbox(path: &std::path::Path) -> i64 {
+    let mut conn = Connection::open(path).unwrap();
+    db::MIGRATOR.build(&mut conn, 5).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO messages (id, profile, thread, sender_kind, sender, kind, subject, body, created_at, read, archived, recipient) VALUES
+            (1, '{DEVORA}', 1, 'agent', 'Bravo', 'question', 'Which font?', 'SF Mono?', 1, 1, 1, NULL),
+            (2, '{DEVORA}', 1, 'user', 'You', NULL, 'Which font?', 'SF Mono.', 2, 1, 1, NULL),
+            (3, '{WORK}', 3, 'user', 'You', NULL, 'Hello', 'A question for you.', 3, 1, 0, 'Ada'),
+            (4, '{WORK}', 4, 'subscription', 'Subscription #1', 'fyi', 'Nightly', 'Published.', 4, 0, 0, NULL),
+            (5, '{WORK}', 5, 'agent', 'Ada', 'fyi', 'Deleted', 'Gone.', 5, 0, 0, NULL);
+         DELETE FROM messages WHERE thread = 5;
+         INSERT INTO drafts (thread, text, updated_at) VALUES (1, 'A reply in progress', 6);
+         INSERT INTO new_message (id, recipient, subject, body, updated_at) VALUES (1, 'Ada', 'Plan', 'Draft body', 7);"
+    ))
+    .unwrap();
+    5
+}
+
+#[test]
+fn an_inbox_from_before_suggestions_keeps_every_message_draft_and_id_and_takes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    let deleted = version_5_inbox(&path);
+
+    let inbox = UserInbox::open(&path).unwrap();
+
+    let thread = inbox.thread(1).unwrap();
+    assert_eq!(
+        thread
+            .iter()
+            .map(|m| (m.id, m.kind, m.body.as_str(), m.read, m.archived))
+            .collect::<Vec<_>>(),
+        [
+            (1, Some(MessageKind::Question), "SF Mono?", true, true),
+            (2, None, "SF Mono.", true, true)
+        ]
+    );
+    let started = &inbox.thread(3).unwrap()[0];
+    assert_eq!(started.recipient.as_deref(), Some("Ada"));
+    assert_eq!(inbox.thread(4).unwrap()[0].sender, "Subscription #1");
+    assert_eq!(
+        inbox.drafts().unwrap(),
+        [(1, "A reply in progress".to_string())]
+    );
+    assert_eq!(inbox.new_message().unwrap().unwrap().subject, "Plan");
+
+    // The counter goes on from the deleted conversation's id, which never names another.
+    let suggestion = inbox
+        .post(from_agent(
+            WORK,
+            "Ada",
+            "The stash rule",
+            MessageKind::Suggestion,
+        ))
+        .unwrap();
+    assert!(suggestion > deleted, "{suggestion} reused a deleted id");
+}
+
+#[test]
+fn a_migrated_inbox_has_the_same_messages_table_as_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let migrated = dir.path().join("migrated.db");
+    version_5_inbox(&migrated);
+    drop(UserInbox::open(&migrated).unwrap());
+    let new = dir.path().join("new.db");
+    drop(UserInbox::open(&new).unwrap());
+    let shape = |path: &std::path::Path| {
+        let conn = Connection::open(path).unwrap();
+        let rows = |sql: &str| -> Vec<String> {
+            let mut statement = conn.prepare(sql).unwrap();
+            statement
+                .query_map([], |row| {
+                    Ok((0..row.as_ref().column_count())
+                        .map(|i| format!("{:?}", row.get::<_, rusqlite::types::Value>(i).unwrap()))
+                        .collect::<Vec<_>>()
+                        .join("|"))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        (
+            rows("PRAGMA table_info(messages)"),
+            rows("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'messages' ORDER BY name"),
+        )
+    };
+    let (columns, indexes) = shape(&migrated);
+    let names = |rows: &[String]| -> Vec<String> {
+        rows.iter()
+            .map(|row| row.split('|').skip(1).take(5).collect::<Vec<_>>().join("|"))
+            .collect()
+    };
+    assert_eq!(
+        names(&columns),
+        [
+            r#"Text("id")|Text("INTEGER")|Integer(0)|Null|Integer(1)"#,
+            r#"Text("profile")|Text("TEXT")|Integer(1)|Null|Integer(0)"#,
+            r#"Text("thread")|Text("INTEGER")|Integer(1)|Null|Integer(0)"#,
+            r#"Text("sender_kind")|Text("TEXT")|Integer(1)|Null|Integer(0)"#,
+            r#"Text("sender")|Text("TEXT")|Integer(1)|Null|Integer(0)"#,
+            r#"Text("kind")|Text("TEXT")|Integer(0)|Null|Integer(0)"#,
+            r#"Text("subject")|Text("TEXT")|Integer(1)|Null|Integer(0)"#,
+            r#"Text("body")|Text("TEXT")|Integer(1)|Null|Integer(0)"#,
+            r#"Text("created_at")|Text("INTEGER")|Integer(1)|Null|Integer(0)"#,
+            r#"Text("read")|Text("INTEGER")|Integer(1)|Text("0")|Integer(0)"#,
+            r#"Text("archived")|Text("INTEGER")|Integer(1)|Text("0")|Integer(0)"#,
+            r#"Text("recipient")|Text("TEXT")|Integer(0)|Null|Integer(0)"#,
+        ],
+        "today's columns, in today's order"
+    );
+    assert_eq!(
+        indexes,
+        [
+            r#"Text("messages_list")|Text("CREATE INDEX messages_list ON messages (archived, profile, created_at)")"#,
+            r#"Text("messages_thread")|Text("CREATE INDEX messages_thread ON messages (thread)")"#,
+        ]
+    );
+    // And a new file, which runs the same steps, agrees.
+    assert_eq!(shape(&migrated), shape(&new));
+
+    // The kind's CHECK takes the new kind and still refuses others.
+    let conn = Connection::open(&migrated).unwrap();
+    let insert = |kind: &str| {
+        conn.execute(
+            "INSERT INTO messages (profile, thread, sender_kind, sender, kind, subject, body, created_at)
+             VALUES ('/p', 9, 'agent', 'Ada', ?1, 's', 'b', 9)",
+            [kind],
+        )
+    };
+    assert!(insert("suggestion").is_ok());
+    assert!(insert("decision").is_err());
+
+    // The recipient's CHECK came along: only the user's message names an agent.
+    assert!(conn
+        .execute(
+            "INSERT INTO messages (profile, thread, sender_kind, sender, kind, subject, body, created_at, recipient)
+             VALUES ('/p', 9, 'agent', 'Ada', 'suggestion', 's', 'b', 9, 'Bravo')",
+            [],
+        )
+        .is_err());
 }

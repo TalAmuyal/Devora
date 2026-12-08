@@ -107,6 +107,8 @@ struct UserInboxRowLabelTests {
 			thread: 1, profile: "/p", subject: "What next?", latest: 1, senderKind: .agent, sender: "Echo", kind: .question,
 			preview: "", latestAtMs: 0, messages: 1, unread: true, archived: false, recipient: nil)
 		#expect(UserInboxRow.label(row) == "Echo, Question, What next?, unread")
+		row.kind = .suggestion
+		#expect(UserInboxRow.label(row) == "Echo, Suggestion, What next?, unread")
 		row.kind = .fyi
 		row.unread = false
 		row.senderKind = .user

@@ -37,6 +37,10 @@ When('the agent messages the user {string} asking {string}', async function (thi
   await callTool(this, 'message_user', { kind: 'question', subject, body });
 });
 
+When('the agent suggests {string} saying {string}', async function (this: SapphireWorld, subject: string, body: string) {
+  await callTool(this, 'message_user', { kind: 'suggestion', subject, body });
+});
+
 When('the agent follows up on {string} with {string}', async function (this: SapphireWorld, subject: string, body: string) {
   const { thread } = await conversation(this, subject);
   await callTool(this, 'message_user', { kind: 'fyi', subject, body, thread });
@@ -83,6 +87,10 @@ Then('the inbox lists {string} as {word}', async function (this: SapphireWorld, 
   assert.ok(wanted, `unknown state ${flag}`);
   await inboxTab(this, `"${subject}" listed as ${flag}`, tab => tab.rows.some(row => row.subject === subject
     && Object.entries(wanted).every(([key, value]) => row[key as 'unread' | 'archived'] === value)));
+});
+
+Then('the inbox lists {string} tagged {string}', async function (this: SapphireWorld, subject: string, tag: string) {
+  await inboxTab(this, `"${subject}" tagged ${tag}`, tab => tab.rows.some(row => row.subject === subject && row.tag === tag));
 });
 
 Then('the inbox lists no conversation', async function (this: SapphireWorld) {

@@ -5,7 +5,7 @@
 //! (`Message::conversation_agent`): the agent that started it, or the one the user started it with.
 
 use super::{Agents, Notification};
-use devora_agent_space::user_messages::{Agent, Outgoing, Read, UserMessages};
+use devora_agent_space::user_messages::{Agent, Kind, Outgoing, Read, UserMessages};
 use devora_user_inbox::{MessageKind, NewMessage, SenderKind, UserInbox};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -56,10 +56,10 @@ impl UserMessages for AgentMessages {
                 thread: message.thread,
                 sender_kind: SenderKind::Agent,
                 sender: agent.name.to_owned(),
-                kind: Some(if message.question {
-                    MessageKind::Question
-                } else {
-                    MessageKind::Fyi
+                kind: Some(match message.kind {
+                    Kind::Question => MessageKind::Question,
+                    Kind::Fyi => MessageKind::Fyi,
+                    Kind::Suggestion => MessageKind::Suggestion,
                 }),
                 subject: message.subject,
                 body: message.body,
@@ -74,8 +74,12 @@ impl UserMessages for AgentMessages {
             .owned(agent, thread)?
             .into_iter()
             .map(|message| Read {
-                from_user: message.sender_kind == SenderKind::User,
-                question: message.kind == Some(MessageKind::Question),
+                kind: match (message.sender_kind, message.kind) {
+                    (SenderKind::User, _) | (_, None) => None,
+                    (_, Some(MessageKind::Question)) => Some(Kind::Question),
+                    (_, Some(MessageKind::Fyi)) => Some(Kind::Fyi),
+                    (_, Some(MessageKind::Suggestion)) => Some(Kind::Suggestion),
+                },
                 subject: message.subject,
                 body: message.body,
                 at_ms: message.created_at_ms,
@@ -186,5 +190,55 @@ impl Agents {
                 format!("Your message is in the conversation, but {name} couldn't be told of it: {error}")
             }),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // An agent's suggestion is stored as one, and the agent reads it back as its own, with the user's reply after it.
+    #[test]
+    fn an_agent_reads_its_suggestion_and_the_users_reply() {
+        let inbox = Arc::new(UserInbox::in_memory().unwrap());
+        let messages = AgentMessages::new(Ok(inbox.clone()));
+        let agent = Agent {
+            profile: Path::new("/profiles/work"),
+            name: "Ada",
+        };
+        let thread = messages
+            .post(
+                &agent,
+                Outgoing {
+                    thread: None,
+                    kind: Kind::Suggestion,
+                    subject: "The stash rule".into(),
+                    body: "Say when a tagged stash is fine.".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            inbox.thread(thread).unwrap()[0].kind,
+            Some(MessageKind::Suggestion)
+        );
+        inbox
+            .post(NewMessage {
+                profile: "/profiles/work".into(),
+                thread: Some(thread),
+                sender_kind: SenderKind::User,
+                sender: "You".into(),
+                kind: None,
+                subject: "The stash rule".into(),
+                body: "Agreed.".into(),
+                recipient: None,
+            })
+            .unwrap();
+
+        let read = messages.read(&agent, thread).unwrap();
+
+        assert_eq!(
+            read.iter().map(|m| m.kind).collect::<Vec<_>>(),
+            [Some(Kind::Suggestion), None]
+        );
     }
 }

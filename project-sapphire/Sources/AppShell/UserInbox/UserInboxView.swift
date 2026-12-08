@@ -218,17 +218,31 @@ private struct SenderGlyph: View {
 	}
 }
 
-/// A question's tag; an FYI goes untagged.
-struct UserInboxQuestionTag: View {
+/// A question's or a suggestion's tag; an FYI goes untagged.
+struct UserInboxKindTag: View {
+	let kind: UserInboxMessageKind?
 	var compact = true
+
+	/// What the tag says, which VoiceOver reads too; nil for an FYI or the user's own message.
+	static func title(_ kind: UserInboxMessageKind?) -> String? {
+		switch kind {
+		case .question: "Question"
+		case .suggestion: "Suggestion"
+		case .fyi, nil: nil
+		}
+	}
+
 	var body: some View {
-		Label("Question", systemImage: "questionmark.bubble.fill")
-			.labelStyle(.titleAndIcon)
-			.font(compact ? .caption.weight(.semibold) : .callout.weight(.semibold))
-			.foregroundStyle(.orange)
-			.padding(.horizontal, compact ? 5 : 7).padding(.vertical, compact ? 1 : 3)
-			.background(Color.orange.opacity(0.14), in: .capsule)
-			.fixedSize()
+		if let title = Self.title(kind) {
+			let (symbol, color): (String, Color) = kind == .suggestion ? ("lightbulb.fill", .purple) : ("questionmark.bubble.fill", .orange)
+			Label(title, systemImage: symbol)
+				.labelStyle(.titleAndIcon)
+				.font(compact ? .caption.weight(.semibold) : .callout.weight(.semibold))
+				.foregroundStyle(color)
+				.padding(.horizontal, compact ? 5 : 7).padding(.vertical, compact ? 1 : 3)
+				.background(color.opacity(0.14), in: .capsule)
+				.fixedSize()
+		}
 	}
 }
 
@@ -256,7 +270,7 @@ struct UserInboxRow: View {
 					Text(UserInboxTime.text(row.latestAtMs)).font(.callout).foregroundStyle(.secondary)
 				}
 				HStack(spacing: 6) {
-					if row.kind == .question { UserInboxQuestionTag() }
+					UserInboxKindTag(kind: row.kind)
 					Text(row.subject).fontWeight(row.unread ? .bold : .regular).lineLimit(1)
 				}
 				Text(Self.preview(row)).font(.callout)
@@ -282,9 +296,9 @@ struct UserInboxRow: View {
 		return row.recipient.map { "To \($0)" } ?? "You"
 	}
 
-	/// What VoiceOver reads for a row: who, whether it's a question, the subject, and whether it's unread.
+	/// What VoiceOver reads for a row: who, its tag (a question or a suggestion), the subject, and whether it's unread.
 	static func label(_ row: UserInboxConversation) -> String {
-		[sender(row), row.kind == .question ? "Question" : nil, row.subject, row.unread ? "unread" : nil]
+		[sender(row), UserInboxKindTag.title(row.kind), row.subject, row.unread ? "unread" : nil]
 			.compactMap { $0 }.joined(separator: ", ")
 	}
 }
@@ -362,7 +376,7 @@ private struct UserInboxConversationView: View {
 		if let conversation = model.selectedConversation {
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Text(conversation.subject).font(.title2.bold()).textSelection(.enabled)
-				if conversation.kind == .question { UserInboxQuestionTag(compact: false) }
+				UserInboxKindTag(kind: conversation.kind, compact: false)
 			}
 			HStack(spacing: 6) {
 				if let first = model.messages.first, first.senderKind == .user, let agent = first.recipient {

@@ -23,6 +23,7 @@ pub enum SenderKind {
 pub enum MessageKind {
     Question,
     Fyi,
+    Suggestion,
 }
 
 #[uniffi::remote(Enum)]

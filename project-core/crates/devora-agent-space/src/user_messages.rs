@@ -28,12 +28,20 @@ pub struct Agent<'a> {
     pub name: &'a str,
 }
 
+/// What an agent's message asks of the user: an answer, nothing, or nothing, being what misled the agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Question,
+    Fyi,
+    Suggestion,
+}
+
 /// What an agent sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outgoing {
     /// The conversation it follows up, or none for a new one.
     pub thread: Option<i64>,
-    pub question: bool,
+    pub kind: Kind,
     pub subject: String,
     pub body: String,
 }
@@ -41,8 +49,8 @@ pub struct Outgoing {
 /// One message of a conversation, as the agent reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read {
-    pub from_user: bool,
-    pub question: bool,
+    /// None for the user's own.
+    pub kind: Option<Kind>,
     pub subject: String,
     pub body: String,
     pub at_ms: i64,
@@ -77,7 +85,10 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "Send your user a message, into their inbox in Devora, where they read and answer it whenever they \
                  can. Use it for a decision or a question only your user can answer, or for something they should \
                  know (a result, a blocker, work that's ready for them); not for progress they didn't ask for. \
-                 `kind` is `question` when you wait for an answer, `fyi` otherwise. Keep `subject` short (one line, \
+                 `kind` is `question` when you wait for an answer, `suggestion` for what misled you, `fyi` \
+                 otherwise. Use `suggestion` when something in your instructions, a CLAUDE.md or the code misled you \
+                 and your user should know: what misled you, the wording you suggest, and what it might break. A \
+                 suggestion is optional and needs no answer; send one only when it matters. Keep `subject` short (one line, \
                  at most {SUBJECT_LIMIT} characters); `body` is Markdown, with links, at most {BODY_LIMIT} \
                  characters, and should stand on its own: your user may read it hours later, away from your chat. \
                  Without `thread` it starts a conversation; with the `thread` of one of yours (one you started, or \
@@ -88,7 +99,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["question", "fyi"], "description": "`question` when you wait for an answer, `fyi` otherwise."},
+                    "kind": {"type": "string", "enum": ["question", "fyi", "suggestion"], "description": "`question` when you wait for an answer, `suggestion` for what misled you, `fyi` otherwise."},
                     "subject": {"type": "string", "description": "One short line: what it is about."},
                     "body": {"type": "string", "description": "The message, in Markdown."},
                     "thread": {"type": "integer", "description": "One of your conversations (yours or one your user started with you), to follow it up."},
@@ -113,10 +124,11 @@ pub(crate) fn tools() -> Vec<Tool> {
 
 /// A `message_user` call's arguments, checked.
 pub(crate) fn outgoing(arguments: &Value) -> Result<Outgoing, String> {
-    let question = match arguments["kind"].as_str() {
-        Some("question") => true,
-        Some("fyi") => false,
-        _ => return Err("message_user needs a `kind`: `question` or `fyi`.".into()),
+    let kind = match arguments["kind"].as_str() {
+        Some("question") => Kind::Question,
+        Some("fyi") => Kind::Fyi,
+        Some("suggestion") => Kind::Suggestion,
+        _ => return Err("message_user needs a `kind`: `question`, `fyi` or `suggestion`.".into()),
     };
     let subject = one_line(
         arguments["subject"].as_str().unwrap_or_default(),
@@ -151,7 +163,7 @@ pub(crate) fn outgoing(arguments: &Value) -> Result<Outgoing, String> {
     };
     Ok(Outgoing {
         thread,
-        question,
+        kind,
         subject,
         body: body.to_owned(),
     })
@@ -181,12 +193,13 @@ pub(crate) fn conversation(thread: i64, messages: &[Read]) -> String {
     for (index, message) in messages.iter().enumerate() {
         let at = devora_app::log::local_minute(message.at_ms)
             .unwrap_or_else(|| format!("{} ms", message.at_ms));
-        let who = match (message.from_user, message.question) {
+        let who = match message.kind {
             // The first message is the user's when they started the conversation.
-            (true, _) if index == 0 => "Your user wrote",
-            (true, _) => "Your user replied",
-            (false, true) => "You asked",
-            (false, false) => "You wrote",
+            None if index == 0 => "Your user wrote",
+            None => "Your user replied",
+            Some(Kind::Question) => "You asked",
+            Some(Kind::Suggestion) => "You suggested",
+            Some(Kind::Fyi) => "You wrote",
         };
         text.push_str(&format!("\n\n{who}, {at}:\n{}", message.body));
     }
@@ -204,7 +217,7 @@ mod tests {
             outgoing(&good).unwrap(),
             Outgoing {
                 thread: None,
-                question: true,
+                kind: Kind::Question,
                 subject: "Which font?".into(),
                 body: "**SF Mono**, or *smaller*?".into(),
             },
@@ -233,13 +246,16 @@ mod tests {
             .unwrap_err()
             .contains("`thread`"));
         assert_eq!(with("thread", json!(12)).unwrap().thread, Some(12));
+        assert_eq!(
+            with("kind", json!("suggestion")).unwrap().kind,
+            Kind::Suggestion
+        );
     }
 
     #[test]
     fn a_conversation_reads_as_both_sides_oldest_first() {
-        let read = |from_user, question, body: &str| Read {
-            from_user,
-            question,
+        let read = |kind, body: &str| Read {
+            kind,
             subject: "Which font?".into(),
             body: body.into(),
             at_ms: 1_764_935_000_000,
@@ -248,9 +264,10 @@ mod tests {
         let text = conversation(
             12,
             &[
-                read(false, true, "SF Mono?"),
-                read(true, false, "Yes."),
-                read(false, false, "Done."),
+                read(Some(Kind::Question), "SF Mono?"),
+                read(None, "Yes."),
+                read(Some(Kind::Fyi), "Done."),
+                read(Some(Kind::Suggestion), "Say “SF Mono” in the guide."),
             ],
         );
 
@@ -258,7 +275,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "Conversation 12 with your user: “Which font?”.\n\nYou asked, {at}:\nSF Mono?\n\nYour user replied, {at}:\nYes.\n\nYou wrote, {at}:\nDone."
+                "Conversation 12 with your user: “Which font?”.\n\nYou asked, {at}:\nSF Mono?\n\nYour user replied, {at}:\nYes.\n\nYou wrote, {at}:\nDone.\n\nYou suggested, {at}:\nSay “SF Mono” in the guide."
             )
         );
     }

@@ -1091,7 +1091,7 @@ final class TestBridge {
 				"subject": conversation.subject,
 				"profile": conversation.profile,
 				"unread": conversation.unread,
-				"kind": conversation.kind.map { $0 == .question ? "question" : "fyi" } ?? NSNull(),
+				"kind": conversation.kind.map { "\($0)" } ?? NSNull(),
 				"messages": messages.map { ["sender": $0.sender, "fromUser": $0.senderKind == .user, "body": $0.body] as [String: Any] },
 			])
 		}
@@ -1113,7 +1113,10 @@ final class TestBridge {
 			} ?? false,
 			"filter": "\(model.filter)",
 			"rows": model.rows.map {
-				["thread": $0.thread, "subject": $0.subject, "unread": $0.unread, "archived": $0.archived] as [String: Any]
+				[
+					"thread": $0.thread, "subject": $0.subject, "unread": $0.unread, "archived": $0.archived,
+					"tag": UserInboxKindTag.title($0.kind) ?? NSNull(),
+				] as [String: Any]
 			},
 			"selected": model.selected ?? NSNull(),
 			"messages": model.messages.map {
