@@ -108,6 +108,15 @@ struct UserInboxRowLabelTests {
 		#expect(UserInboxRow.preview(conversation) == "Build 7 failed: see the run")
 		conversation.senderKind = .user
 		#expect(UserInboxRow.preview(conversation) == "Build 7 failed: see the run")
+		// The core's preview is the body's start, cut anywhere.
+		conversation.preview = "Build 7 failed: see [the run](https://exa"
+		#expect(UserInboxRow.preview(conversation) == "Build 7 failed: see the run", "cut inside a link's target")
+		conversation.preview = "Build 7 failed: see [the r"
+		#expect(UserInboxRow.preview(conversation) == "Build 7 failed: see the r", "cut inside a link's text")
+		conversation.preview = "**Build 7 failed** in **tests/inbox "
+		#expect(UserInboxRow.preview(conversation) == "Build 7 failed in tests/inbox", "cut inside bold")
+		conversation.preview = "Build 7 failed in `tests/in"
+		#expect(UserInboxRow.preview(conversation) == "Build 7 failed in tests/in", "cut inside code")
 		conversation.senderKind = .subscription
 		conversation.preview = "* 3 _failed_\n# done"
 		#expect(UserInboxRow.preview(conversation) == "* 3 _failed_ # done", "a program's output, as it came, on one line")

@@ -17,9 +17,50 @@ public struct MarkdownText: View {
 	}
 
 	/// What `source` reads as once drawn, on one line: its text without the Markdown (a link reads as its text, a code
-	/// block as its code), for a one-line preview.
-	public static func plain(_ source: String) -> String {
-		MarkdownDocument(source).plainText
+	/// block as its code), for a one-line preview. `source` may be the start of a longer text, cut anywhere, so a link,
+	/// emphasis or code cut short at its end reads as its text too.
+	nonisolated public static func plain(_ source: String) -> String {
+		MarkdownDocument(closingItsTail(source)).plainText
+	}
+
+	/// `source` with what its end leaves open made whole: a link cut in its text or its target becomes its text, and an
+	/// open code span or emphasis is closed.
+	nonisolated static func closingItsTail(_ source: String) -> String {
+		var text = source.replacing(/!?\[([^\[\]]*)\](\([^()]*)?$/) { String($0.output.1) }
+		text = text.replacing(/!?\[([^\[\]]*)$/) { String($0.output.1) }
+		// Each open delimiter, innermost last; inside a code span nothing else opens.
+		var open: [String] = []
+		var inCode = false
+		var index = text.startIndex
+		while index < text.endIndex {
+			let char = text[index]
+			let next = text.index(after: index)
+			if char == "\\", next < text.endIndex {
+				index = text.index(after: next)
+				continue
+			}
+			if char == "`" {
+				inCode.toggle()
+			} else if !inCode, char == "*" || char == "_" {
+				let double = next < text.endIndex && text[next] == char
+				let delimiter = double ? String(repeating: char, count: 2) : String(char)
+				let before = index > text.startIndex ? text[text.index(before: index)] : " "
+				let after = text.index(index, offsetBy: delimiter.count)
+				let following = after < text.endIndex ? text[after] : " "
+				if open.last == delimiter {
+					open.removeLast()
+				} else if !following.isWhitespace, char == "*" || !(before.isLetter || before.isNumber) {
+					// It can open: followed by text, and an underscore not inside a word.
+					open.append(delimiter)
+				}
+				index = after
+				continue
+			}
+			index = next
+		}
+		guard inCode || !open.isEmpty else { return text }
+		while text.last?.isWhitespace == true { text.removeLast() }
+		return text + (inCode ? "`" : "") + open.reversed().joined()
 	}
 }
 

@@ -21,6 +21,22 @@ struct MarkdownTextTests {
 			== "Ready PR #512 is ready for your review: TalAmuyal/Devora#512. cancel_subscribing quoted mise run test")
 	}
 
+	@Test func aPreviewCutShortReadsAsItsText() {
+		let cases = [
+			"see [the run](https://exa": "see the run",
+			"see ![the chart](https://exa": "see the chart",
+			"see [the r": "see the r",
+			"**PR ready** for _your rev": "PR ready for your rev",
+			"**bold and *both": "bold and both",
+			"`a_b` and __cut": "a_b and cut",
+			"snake_case is fine and `open *code": "snake_case is fine and open *code",
+			"a literal \\*star and 2 * 3 stay": "a literal *star and 2 * 3 stay",
+		]
+		for (cut, plain) in cases {
+			#expect(MarkdownText.plain(cut) == plain, "\(cut)")
+		}
+	}
+
 	@Test func plainTextKeepsItsCharactersAndLinksOnlyItsWebURLs() {
 		let line = "* 3 _failed_ # see https://ci.example.com/runs/7?x=1, file:///etc/passwd, devora://open and example.com"
 		let linked = LinkedText.linked(line)
