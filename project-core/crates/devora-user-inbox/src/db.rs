@@ -4,8 +4,9 @@
 //! unarchives it. So a conversation is archived when its latest message is.
 
 use crate::{
-    Conversation, Counts, Error, Filter, List, Message, MessageKind, NewMessage, ProfileCount,
-    SenderKind, BODY_LIMIT, PAGE_LIMIT, PREVIEW_CHARS, SENDER_LIMIT, SUBJECT_LIMIT,
+    Conversation, Counts, Error, Filter, List, Message, MessageKind, NewMessage, NewMessageDraft,
+    ProfileCount, SenderKind, BODY_LIMIT, DRAFT_LIMIT, PAGE_LIMIT, PREVIEW_CHARS, SENDER_LIMIT,
+    SUBJECT_LIMIT,
 };
 use devora_sqlite::{Migrator, Open, Step};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -57,6 +58,22 @@ pub(crate) const MIGRATOR: Migrator = Migrator {
             key TEXT NOT NULL,
             thread INTEGER NOT NULL,
             PRIMARY KEY (subscription, key)
+        );",
+        ),
+        // What the user is writing (`UserInbox::set_draft`, `set_new_message`): a reply's draft per conversation, and the
+        // one new message, kept across a relaunch.
+        Step::Sql(
+            "CREATE TABLE drafts (
+            thread INTEGER PRIMARY KEY,
+            text TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE new_message (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            recipient TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            body TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
         );",
         ),
     ],
@@ -394,7 +411,13 @@ pub(crate) fn set_archived(
 }
 
 pub(crate) fn delete(conn: &mut Connection, thread: i64) -> Result<(), Error> {
-    on_thread(conn, thread, "DELETE FROM messages WHERE thread = ?1")
+    let tx = conn.transaction()?;
+    if tx.execute("DELETE FROM messages WHERE thread = ?1", [thread])? == 0 {
+        return Err(Error::NoThread(thread));
+    }
+    tx.execute("DELETE FROM drafts WHERE thread = ?1", [thread])?;
+    tx.commit()?;
+    Ok(())
 }
 
 pub(crate) fn delete_archived(conn: &mut Connection, profile: Option<&str>) -> Result<u32, Error> {
@@ -403,6 +426,11 @@ pub(crate) fn delete_archived(conn: &mut Connection, profile: Option<&str>) -> R
         "SELECT COUNT(DISTINCT thread) FROM messages WHERE archived = 1 AND (?1 IS NULL OR profile = ?1)",
         [profile],
         |row| row.get(0),
+    )?;
+    tx.execute(
+        "DELETE FROM drafts WHERE thread IN
+            (SELECT thread FROM messages WHERE archived = 1 AND (?1 IS NULL OR profile = ?1))",
+        [profile],
     )?;
     tx.execute(
         "DELETE FROM messages WHERE archived = 1 AND (?1 IS NULL OR profile = ?1)",
@@ -613,4 +641,94 @@ pub(crate) fn post_from_subscription(
     }
     tx.commit()?;
     Ok(Some(posted))
+}
+
+/// A reply's draft: an empty one is removed. Only a conversation with a reply bar has one, so not a subscription's.
+pub(crate) fn set_draft(
+    conn: &mut Connection,
+    thread: i64,
+    text: &str,
+    now_ms: i64,
+) -> Result<(), Error> {
+    check_length("draft", text, DRAFT_LIMIT)?;
+    let tx = conn.transaction()?;
+    let first: Option<String> = tx
+        .query_row(
+            "SELECT sender_kind FROM messages WHERE thread = ?1 ORDER BY id LIMIT 1",
+            [thread],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match first.as_deref() {
+        None => return Err(Error::NoThread(thread)),
+        Some("subscription") => {
+            return Err(Error::Invalid(format!(
+                "conversation {thread} is a subscription's, which takes no reply"
+            )))
+        }
+        Some(_) => {}
+    }
+    if text.is_empty() {
+        tx.execute("DELETE FROM drafts WHERE thread = ?1", [thread])?;
+    } else {
+        tx.execute(
+            "INSERT INTO drafts (thread, text, updated_at) VALUES (?1, ?2, ?3)
+            ON CONFLICT (thread) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at",
+            params![thread, text, now_ms],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Removes the draft if it is still `text`, and says whether it did.
+pub(crate) fn clear_draft_if(conn: &Connection, thread: i64, text: &str) -> Result<bool, Error> {
+    Ok(conn.execute(
+        "DELETE FROM drafts WHERE thread = ?1 AND text = ?2",
+        params![thread, text],
+    )? > 0)
+}
+
+pub(crate) fn drafts(conn: &Connection) -> Result<Vec<(i64, String)>, Error> {
+    let mut statement = conn.prepare("SELECT thread, text FROM drafts ORDER BY thread")?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The new message: one with nothing in it is removed.
+pub(crate) fn set_new_message(
+    conn: &Connection,
+    draft: &NewMessageDraft,
+    now_ms: i64,
+) -> Result<(), Error> {
+    check_length("recipient", &draft.to, DRAFT_LIMIT)?;
+    check_length("subject", &draft.subject, DRAFT_LIMIT)?;
+    check_length("body", &draft.body, DRAFT_LIMIT)?;
+    if draft.to.is_empty() && draft.subject.is_empty() && draft.body.is_empty() {
+        conn.execute("DELETE FROM new_message", [])?;
+    } else {
+        conn.execute(
+            "INSERT INTO new_message (id, recipient, subject, body, updated_at) VALUES (1, ?1, ?2, ?3, ?4)
+            ON CONFLICT (id) DO UPDATE SET recipient = excluded.recipient, subject = excluded.subject,
+                body = excluded.body, updated_at = excluded.updated_at",
+            params![draft.to, draft.subject, draft.body, now_ms],
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn new_message(conn: &Connection) -> Result<Option<NewMessageDraft>, Error> {
+    Ok(conn
+        .query_row(
+            "SELECT recipient, subject, body FROM new_message WHERE id = 1",
+            [],
+            |row| {
+                Ok(NewMessageDraft {
+                    to: row.get(0)?,
+                    subject: row.get(1)?,
+                    body: row.get(2)?,
+                })
+            },
+        )
+        .optional()?)
 }

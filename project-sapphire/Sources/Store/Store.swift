@@ -109,11 +109,16 @@ public final class Store {
 	/// Bumped by every change to the user's subscriptions or their health, so that an open list reads them again.
 	public internal(set) var userSubscriptionsRevision = 0
 	@ObservationIgnored var userSubscriptionsEvents: Task<Void, Never>?
-	/// The replies being written in the inbox, by conversation, kept while the app runs.
-	public var userInboxDrafts: [Int64: String] = [:]
-	/// The new message being written in the inbox (to an agent, its subject and text), kept while the app runs; nil
+	/// The replies being written in the inbox, by conversation, kept in the inbox's file (`UserInboxDrafts.swift`).
+	public internal(set) var userInboxDrafts: [Int64: String] = [:]
+	/// The new message being written in the inbox (to an agent, its subject and text), kept as the drafts are; nil
 	/// with none.
-	public var userInboxNewMessage: UserInboxNewMessage?
+	public internal(set) var userInboxNewMessage: UserInboxNewMessage?
+	/// What changed in this run and isn't written yet: a quit writes only these, so drafts never read in this run stay.
+	@ObservationIgnored var unsavedUserInboxDrafts: Set<Int64> = []
+	@ObservationIgnored var unsavedUserInboxNewMessage = false
+	@ObservationIgnored var userInboxDraftSave: Task<Void, Never>?
+	@ObservationIgnored var userInboxDraftsRead = false
 
 	/// Asks the window's display link to call `foldPending()` on its next frame; without one, events fold on the main actor's next turn.
 	@ObservationIgnored public var requestFrame: (@MainActor () -> Void)?

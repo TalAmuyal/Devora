@@ -99,7 +99,7 @@ fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
 }
 
 #[test]
@@ -109,14 +109,14 @@ fn a_database_from_a_newer_build_is_refused() {
     drop(UserInbox::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 5)
+        .pragma_update(None, "user_version", 6)
         .unwrap();
 
     let error = UserInbox::open(&path)
         .err()
         .expect("a newer schema can't be read");
 
-    assert!(error.to_string().contains("schema version 5"), "{error}");
+    assert!(error.to_string().contains("schema version 6"), "{error}");
 }
 
 #[test]
@@ -1029,4 +1029,157 @@ fn a_structured_subscriptions_keys_each_have_a_conversation_until_the_user_delet
             .unwrap(),
         0
     );
+}
+
+#[test]
+fn a_replys_draft_is_kept_until_cleared_and_a_newer_one_outlives_the_send_it_came_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    let inbox = UserInbox::open(&path).unwrap();
+    let first = inbox
+        .post(from_agent(DEVORA, "Bravo", "Review", MessageKind::Question))
+        .unwrap();
+    let second = inbox
+        .post(from_agent(WORK, "Ada", "Plan", MessageKind::Fyi))
+        .unwrap();
+    inbox.set_draft(first, "Looks good").unwrap();
+    inbox.set_draft(second, "Later").unwrap();
+    inbox.set_draft(second, "Later, after lunch").unwrap();
+    drop(inbox);
+
+    let inbox = UserInbox::open(&path).unwrap();
+    assert_eq!(
+        inbox.drafts().unwrap(),
+        [
+            (first, "Looks good".to_string()),
+            (second, "Later, after lunch".to_string())
+        ]
+    );
+    assert!(
+        !inbox.clear_draft_if(first, "Looks").unwrap(),
+        "a newer draft stays"
+    );
+    assert!(inbox.clear_draft_if(first, "Looks good").unwrap());
+    inbox.set_draft(second, "").unwrap();
+    assert!(inbox.drafts().unwrap().is_empty(), "an empty draft is none");
+}
+
+#[test]
+fn a_draft_needs_a_conversation_that_takes_a_reply_and_may_be_far_longer_than_a_message() {
+    let inbox = UserInbox::in_memory().unwrap();
+    assert!(matches!(inbox.set_draft(7, "Hi"), Err(Error::NoThread(7))));
+    let nightly = inbox
+        .post(NewMessage {
+            sender_kind: SenderKind::Subscription,
+            sender: "Subscription #1".into(),
+            kind: Some(MessageKind::Fyi),
+            ..from_agent(DEVORA, "x", "Nightly", MessageKind::Fyi)
+        })
+        .unwrap();
+    assert!(matches!(
+        inbox.set_draft(nightly, "Hi"),
+        Err(Error::Invalid(message)) if message.contains("takes no reply")
+    ));
+
+    let thread = inbox
+        .post(from_agent(DEVORA, "Bravo", "Review", MessageKind::Question))
+        .unwrap();
+    let long = "x".repeat(BODY_LIMIT + 1);
+    inbox.set_draft(thread, &long).unwrap();
+    assert_eq!(inbox.drafts().unwrap(), [(thread, long.clone())]);
+    let refused = inbox.post(reply(DEVORA, thread, &long)).map(|_| ());
+    assert!(
+        matches!(refused, Err(Error::Invalid(_))),
+        "sending it is refused"
+    );
+    assert!(matches!(
+        inbox.set_draft(thread, &"x".repeat(DRAFT_LIMIT + 1)),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(inbox.drafts().unwrap(), [(thread, long)], "unchanged");
+}
+
+#[test]
+fn deleting_a_conversation_takes_its_draft_with_it() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let kept = inbox
+        .post(from_agent(DEVORA, "Bravo", "Kept", MessageKind::Fyi))
+        .unwrap();
+    let deleted = inbox
+        .post(from_agent(DEVORA, "Bravo", "Deleted", MessageKind::Fyi))
+        .unwrap();
+    let archived_here = inbox
+        .post(from_agent(DEVORA, "Bravo", "Archived", MessageKind::Fyi))
+        .unwrap();
+    let archived_elsewhere = inbox
+        .post(from_agent(WORK, "Ada", "Archived", MessageKind::Fyi))
+        .unwrap();
+    for thread in [kept, deleted, archived_here, archived_elsewhere] {
+        inbox.set_draft(thread, "Draft").unwrap();
+    }
+    inbox.set_archived(archived_here, true).unwrap();
+    inbox.set_archived(archived_elsewhere, true).unwrap();
+
+    inbox.delete(deleted).unwrap();
+    assert_eq!(inbox.delete_archived(Some(DEVORA)).unwrap(), 1);
+
+    let threads: Vec<i64> = inbox
+        .drafts()
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(threads, [kept, archived_elsewhere]);
+    assert!(matches!(inbox.delete(deleted), Err(Error::NoThread(_))));
+}
+
+#[test]
+fn the_new_message_is_kept_as_typed_until_emptied() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    let inbox = UserInbox::open(&path).unwrap();
+    assert_eq!(inbox.new_message().unwrap(), None);
+    let draft = NewMessageDraft {
+        to: "Nobody (Gone)".into(),
+        subject: "s".repeat(SUBJECT_LIMIT + 1),
+        body: "Draft them.".into(),
+    };
+    inbox.set_new_message(&draft).unwrap();
+    drop(inbox);
+
+    let inbox = UserInbox::open(&path).unwrap();
+    assert_eq!(
+        inbox.new_message().unwrap().as_ref(),
+        Some(&draft),
+        "as typed, past a send's limits too"
+    );
+    inbox.set_new_message(&NewMessageDraft::default()).unwrap();
+    assert_eq!(inbox.new_message().unwrap(), None);
+}
+
+#[test]
+fn an_inbox_from_before_drafts_keeps_its_messages_and_gains_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    let mut conn = Connection::open(&path).unwrap();
+    let tx = conn.transaction().unwrap();
+    devora_sqlite::Migrator {
+        steps: &db::MIGRATOR.steps[..4],
+    }
+    .migrate(&tx, 0)
+    .unwrap();
+    tx.execute(
+        "INSERT INTO messages (profile, thread, sender_kind, sender, kind, subject, body, created_at)
+         VALUES (?1, 1, 'agent', 'Vitus', 'question', 'What next?', 'Anything?', 5)",
+        [DEVORA],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    drop(conn);
+
+    let inbox = UserInbox::open(&path).unwrap();
+    assert_eq!(inbox.thread(1).unwrap()[0].subject, "What next?");
+    assert!(inbox.drafts().unwrap().is_empty());
+    inbox.set_draft(1, "Soon").unwrap();
+    assert_eq!(inbox.drafts().unwrap(), [(1, "Soon".to_string())]);
 }

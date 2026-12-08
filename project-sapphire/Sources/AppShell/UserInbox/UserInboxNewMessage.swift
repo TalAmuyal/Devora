@@ -154,7 +154,7 @@ struct UserInboxNewMessagePane: View {
 			Button("Discard", role: .destructive) { model.discardDraft() }
 			Button("Cancel", role: .cancel) {}
 		} message: {
-			Text("A draft is kept until Devora quits.")
+			Text("Your draft is kept until you send or discard it.")
 		}
 	}
 

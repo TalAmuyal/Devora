@@ -152,6 +152,12 @@ fn an_inbox_that_cant_be_opened_is_reported_left_as_it_is_and_refuses_every_call
         core.user_inbox_set_archived(1, true).err(),
         core.user_inbox_delete(1).err(),
         core.user_inbox_delete_archived(None).err(),
+        core.user_inbox_set_draft(1, "Hi".into()).err(),
+        core.user_inbox_clear_draft_if(1, "Hi".into()).err(),
+        core.user_inbox_drafts().err(),
+        core.user_inbox_set_new_message(NewMessageDraft::default())
+            .err(),
+        core.user_inbox_new_message().err(),
     ];
     for refusal in refusals {
         let reason = refusal.expect("refused").to_string();
@@ -165,4 +171,47 @@ fn an_inbox_that_cant_be_opened_is_reported_left_as_it_is_and_refuses_every_call
         "nothing is kept anywhere, not even in memory"
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "not a database");
+}
+
+#[test]
+fn the_drafts_and_the_new_message_outlive_the_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Some(dir.path().join("state.db").to_string_lossy().into_owned());
+    let core = DevoraCore::new(
+        Some("/nonexistent/config.json".into()),
+        state.clone(),
+        crate::log::test_log(),
+    )
+    .unwrap();
+    let thread = post(&core, "Review", MessageKind::Question);
+    core.user_inbox_set_draft(thread, "Looks good".into())
+        .unwrap();
+    let draft = NewMessageDraft {
+        to: "Echo".into(),
+        subject: "Notes".into(),
+        body: "Draft them.".into(),
+    };
+    core.user_inbox_set_new_message(draft.clone()).unwrap();
+    drop(core);
+
+    let core = DevoraCore::new(
+        Some("/nonexistent/config.json".into()),
+        state,
+        crate::log::test_log(),
+    )
+    .unwrap();
+    let drafts = core.user_inbox_drafts().unwrap();
+    assert_eq!(
+        drafts
+            .iter()
+            .map(|d| (d.thread, d.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(thread, "Looks good")]
+    );
+    assert_eq!(core.user_inbox_new_message().unwrap(), Some(draft));
+    assert!(core
+        .user_inbox_clear_draft_if(thread, "Looks good".into())
+        .unwrap());
+    core.user_inbox_delete(thread).unwrap();
+    assert!(core.user_inbox_drafts().unwrap().is_empty());
 }

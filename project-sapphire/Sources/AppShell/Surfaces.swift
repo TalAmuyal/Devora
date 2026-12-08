@@ -171,7 +171,11 @@ final class Surfaces {
 			stack.clear()
 			tabStacks[id] = nil
 			agentPanels[id] = nil
-			if userInboxTab == id { userInbox = nil; userInboxTab = nil }
+			if userInboxTab == id {
+				store.flushUserInboxDrafts()
+				userInbox = nil
+				userInboxTab = nil
+			}
 		}
 		for tab in tabs where tabStacks[tab.id] == nil {
 			let id = tab.id

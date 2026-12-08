@@ -11,6 +11,8 @@
 //!   any message in it is; reading, archiving and deleting act on the whole thread. Read and archived are two flags,
 //!   so archiving keeps the read state. A new message in an archived thread brings it back to the inbox.
 //! - **Deletion is permanent,** and messages are kept until the user deletes them, a removed profile's included.
+//! - **What the user is writing is kept** across a relaunch: a reply's draft per conversation, which goes with it, and the
+//!   new message, as typed. Their limits are only to bound a row; sending is what checks a message's.
 //! - **Every change is announced** to the subscribers ([`UserInbox::subscribe`]) with the unread counts, whoever made
 //!   it, so a UI re-reads what it shows rather than polling.
 //!
@@ -27,6 +29,9 @@ use std::sync::{Mutex, MutexGuard};
 pub const SUBJECT_LIMIT: usize = 200;
 pub const SENDER_LIMIT: usize = 100;
 pub const BODY_LIMIT: usize = 4096;
+/// The longest draft (a reply's, or the new message's subject or body), in characters: only to bound the row, since a
+/// draft over the limits above is text being cut down, and the send is what refuses it.
+pub const DRAFT_LIMIT: usize = 262_144;
 /// The longest preview a list row carries, in characters.
 pub const PREVIEW_CHARS: usize = 200;
 /// The most rows one page of the list holds.
@@ -178,6 +183,14 @@ pub struct ProfileCount {
     pub unread: u32,
 }
 
+/// The new message the user is writing to an agent, as typed: its To may name no agent, or one since deleted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewMessageDraft {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+}
+
 /// What a subscriber hears: on subscribing, then after every change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UserInboxEvent {
@@ -302,6 +315,32 @@ impl UserInbox {
     /// Deletes every archived conversation (of one profile, or of all), for good, and returns how many.
     pub fn delete_archived(&self, profile: Option<&str>) -> Result<u32, Error> {
         self.change(|conn| db::delete_archived(conn, profile))
+    }
+
+    /// Keeps the draft of a reply in the conversation, or removes it when empty. Drafts aren't announced: no list shows
+    /// them.
+    pub fn set_draft(&self, thread: i64, text: &str) -> Result<(), Error> {
+        db::set_draft(&mut self.lock().conn, thread, text, now_ms())
+    }
+
+    /// Removes the conversation's draft if it is still `text` (the reply just sent), so a newer one stays; says whether
+    /// it did.
+    pub fn clear_draft_if(&self, thread: i64, text: &str) -> Result<bool, Error> {
+        db::clear_draft_if(&self.lock().conn, thread, text)
+    }
+
+    /// Every conversation's draft, by thread.
+    pub fn drafts(&self) -> Result<Vec<(i64, String)>, Error> {
+        db::drafts(&self.lock().conn)
+    }
+
+    /// Keeps the new message being written, or removes it when it has nothing in it.
+    pub fn set_new_message(&self, draft: &NewMessageDraft) -> Result<(), Error> {
+        db::set_new_message(&self.lock().conn, draft, now_ms())
+    }
+
+    pub fn new_message(&self) -> Result<Option<NewMessageDraft>, Error> {
+        db::new_message(&self.lock().conn)
     }
 
     /// Stores a subscription of the user's, unless there are `limit` already, and returns its id.
