@@ -2011,7 +2011,8 @@ fn an_agent_is_set_only_to_a_model_it_is_offered_and_a_paused_one_launches_with_
 
 // A lookup of the models its profile is offered, which launches the CLI without the agent's own settings, leaves a
 // running agent's models as its own launch was offered them: its replies are named, and it can be set to another. The
-// lookups have a cache of their own, which a running agent's launch doesn't replace, so the next one asks no CLI.
+// lookups have a cache of their own, which a running agent's launch doesn't replace, so the next one asks no CLI (counted
+// as the CLI's starts around it, assuming nothing else starts a lookup meanwhile: the launch's own began long before).
 #[test]
 fn a_running_agent_keeps_the_models_it_was_offered_through_a_lookup_for_its_profile() {
     let f = Fixture::new(false);
