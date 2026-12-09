@@ -156,6 +156,11 @@ enum Action {
         id: String,
         notice: RestartNotice,
     },
+    /// A compaction step's turn (`compaction::Step::prompt`): Devora's, so its row is a system message, not the user's.
+    Step {
+        id: String,
+        text: String,
+    },
     Interrupt,
     Permission(String, PermissionAnswer),
     PauseAfterTurn,
@@ -749,6 +754,9 @@ fn begin(
         Action::Batch { id, batch } => {
             transcript.intention(SystemKind::Notifications, batch.row(), batch.detail(id))
         }
+        Action::Step { id, text } => {
+            transcript.intention(SystemKind::Compaction, text.clone(), json!({"turn": id}))
+        }
         Action::Interrupt => transcript.intention(
             SystemKind::Interruption,
             "Interrupt requested".into(),
@@ -811,11 +819,16 @@ fn begin(
     let _ = events.send(SpaceEvent::Transcript(change));
     let turn = matches!(
         command.action,
-        Action::Turn { .. } | Action::RestartNotice { .. } | Action::Batch { .. }
+        Action::Turn { .. }
+            | Action::RestartNotice { .. }
+            | Action::Batch { .. }
+            | Action::Step { .. }
     );
     tokio::spawn(async move {
         let result = match command.action {
-            Action::Turn { id, text } => runtime.send_turn(id, text).await.map(|_| Value::Null),
+            Action::Turn { id, text } | Action::Step { id, text } => {
+                runtime.send_turn(id, text).await.map(|_| Value::Null)
+            }
             Action::RestartNotice { id, notice } => runtime
                 .send_turn(id, notice.prompt())
                 .await
@@ -1718,7 +1731,7 @@ fn send_step(
         space,
         transcript,
         Command {
-            action: Action::Turn {
+            action: Action::Step {
                 id: id.clone(),
                 text: step.prompt(),
             },

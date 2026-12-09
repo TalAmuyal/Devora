@@ -363,6 +363,7 @@ pub enum SystemKind {
     RestartNotice,
     ModelChanged,
     Notifications,
+    CliText,
 }
 #[uniffi::remote(Record)]
 pub struct ToolVerdict {

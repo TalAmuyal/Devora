@@ -128,6 +128,12 @@ Feature: Agent chat panel
     When the user compacts the agent now
     Then the agent transcript contains "Compaction requested"
     And the agent compaction has finished
+    # Devora's steps and what the CLI writes as the user are system messages, never the user's.
+    When the user hides the agent's system messages
+    Then the agent transcript does not contain "Devora: the user asked to compact"
+    And the agent transcript does not contain "/compact"
+    And the agent transcript does not contain "This session is being continued"
+    And the agent transcript does not contain "Compacted"
     When the user resets the agent compaction threshold
     Then the agent context bar has a known window and threshold 80
     When the user requests Pause in the agent chat

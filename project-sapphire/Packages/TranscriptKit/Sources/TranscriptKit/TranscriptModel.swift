@@ -106,6 +106,9 @@ public enum SystemKind: Equatable, Hashable, Sendable {
 	case modelChanged
 	/// A batch of notifications Devora delivered to the agent as one prompt.
 	case notifications
+	/// What Claude Code wrote into the conversation itself as the user (a compaction's summary, "Compacted"): untrusted,
+	/// and never the user's.
+	case cliText
 }
 
 /// A tool call waiting for the user's answer, shown as a card.

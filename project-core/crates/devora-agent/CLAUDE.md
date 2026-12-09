@@ -35,3 +35,7 @@ The transcript keeps each reply's model (`TranscriptContent::Assistant::model`) 
 ## A turn's end
 
 Claude Code ends an interrupted turn with an error result. When Devora asked for the interrupt itself (`Transcript::expect_stop`), the transcript words that result "Turn stopped", not as a failure; any other error result is "Turn ended with an error". A turn whose request is longer than the model's context window ends with an error result too, which `TurnResult::prompt_too_long` tells by its field. Where each prompt Devora sent is (queued, given to the agent, done) arrives as `KnownMessage::CommandLifecycle`, which adds no transcript row.
+
+## Who wrote a user message
+
+Claude Code echoes none of the prompts it's sent (Devora doesn't pass `--replay-user-messages`), so a main-thread `user` text that isn't a tool result is the CLI's own: a compaction's summary, `/compact`'s `<local-command-stdout>Compacted </local-command-stdout>`, "[Request interrupted by user]". The transcript keeps it as a `SystemKind::CliText` row, never the user's (`fold.rs`'s `user_text`), with a `<local-command-stdout>` wrapping its whole text taken off; a subagent's prompt (a `user` text with a parent tool use) stays a user row. The user's prompts are rows Devora writes when it sends them.

@@ -217,6 +217,31 @@ impl Transcript {
         )
     }
 
+    /// A `user` text the CLI sent: on the main thread it is the CLI's own (`SystemKind::CliText`), since it echoes no
+    /// prompt it was sent; a subagent's is the prompt its parent gave it.
+    fn user_text(&mut self, text: &str, parent: Option<String>) -> TranscriptChange {
+        if parent.is_some() {
+            return self.insert(
+                TranscriptContent::User {
+                    text: text.to_owned(),
+                    error: None,
+                    delivery: None,
+                },
+                ItemState::Complete,
+                parent,
+            );
+        }
+        self.insert(
+            TranscriptContent::System {
+                kind: SystemKind::CliText,
+                text: cli_text(text),
+                detail_json: "{}".into(),
+            },
+            ItemState::Complete,
+            None,
+        )
+    }
+
     pub fn submit(&mut self, text: String) -> TranscriptChange {
         self.pending_commands.insert(self.next_sequence);
         self.insert(
@@ -544,15 +569,7 @@ impl Transcript {
             }
         }
         let made = match &turn.content {
-            Content::Text(text) if user => vec![self.insert(
-                TranscriptContent::User {
-                    text: text.clone(),
-                    error: None,
-                    delivery: None,
-                },
-                ItemState::Complete,
-                parent,
-            )],
+            Content::Text(text) if user => vec![self.user_text(text, parent)],
             Content::Text(text) => vec![self.complete_block(
                 0,
                 TranscriptContent::Assistant {
@@ -592,15 +609,7 @@ impl Transcript {
                             }
                         }
                         Extensible::Known(ContentBlock::Text { text, .. }) if user => {
-                            changes.push(self.insert(
-                                TranscriptContent::User {
-                                    text: text.clone(),
-                                    error: None,
-                                    delivery: None,
-                                },
-                                ItemState::Complete,
-                                parent.clone(),
-                            ))
+                            changes.push(self.user_text(text, parent.clone()))
                         }
                         _ => {
                             let content = block_content(block, model.clone());
@@ -865,5 +874,19 @@ fn same_block(left: &TranscriptContent, right: &TranscriptContent) -> bool {
             },
         ) => left == right,
         _ => false,
+    }
+}
+
+/// The CLI's own text as shown: a local command's output without the `<local-command-stdout>` that wraps all of it;
+/// anything else as it came.
+fn cli_text(text: &str) -> String {
+    const OPEN: &str = "<local-command-stdout>";
+    const CLOSE: &str = "</local-command-stdout>";
+    match text
+        .strip_prefix(OPEN)
+        .and_then(|rest| rest.strip_suffix(CLOSE))
+    {
+        Some(inner) if !inner.contains(OPEN) && !inner.contains(CLOSE) => inner.trim().to_owned(),
+        _ => text.to_owned(),
     }
 }

@@ -22,7 +22,7 @@ extension TranscriptItem {
 			case .modelChanged, .notifications, .unfinishedFirstPrompt, .failure, .warning: return .always
 			case .result: return resultDetail?["stopped"] as? Bool == true ? .system : .never
 			case .resume, .compaction, .interruption, .exit, .permissionRequested, .permissionAnswer, .permissionCancelled,
-				.judgement, .restartNotice:
+				.judgement, .restartNotice, .cliText:
 				return .system
 			}
 		}
