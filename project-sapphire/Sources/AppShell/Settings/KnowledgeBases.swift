@@ -101,10 +101,16 @@ final class KnowledgeBasesModel {
 
 	// MARK: The sheet
 
+	/// Opens the sheet on the first repo that isn't a base yet, or on a folder when every repo is one (or there is
+	/// none), so it never opens on a draft the core already refuses.
 	func add() {
+		let taken = Set((bases ?? []).compactMap { listed -> String? in
+			if case .repo(let name) = listed.base.location { name } else { nil }
+		})
+		let repo = repos.first { !taken.contains($0) }
 		editor = Editor(
-			previous: nil, title: "Add Knowledge Base", kind: .repo, repo: repos.first ?? "", folder: "", purpose: "",
-			contribute: defaults.repoContribute, contributeTyped: false)
+			previous: nil, title: "Add Knowledge Base", kind: repo == nil ? .folder : .repo, repo: repo ?? "", folder: "",
+			purpose: "", contribute: repo == nil ? defaults.folderContribute : defaults.repoContribute, contributeTyped: false)
 		recheck()
 	}
 
