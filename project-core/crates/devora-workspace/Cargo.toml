@@ -14,5 +14,6 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+devora-test-programs.workspace = true
 fs2.workspace = true
 tempfile.workspace = true

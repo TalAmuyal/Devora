@@ -74,11 +74,10 @@ impl Agent {
         let root = tempfile::tempdir().unwrap();
         let shims = root.path().join("agent-shims");
         std::fs::create_dir_all(&shims).unwrap();
-        std::fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("agent-shims/gh"),
-            shims.join("gh"),
-        )
-        .unwrap();
+        devora_test_programs::copy_program(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("agent-shims/gh"),
+            &shims.join("gh"),
+        );
         std::fs::create_dir_all(root.path().join("bundled-apps")).unwrap();
         std::os::unix::fs::symlink(
             env!("CARGO_BIN_EXE_debi"),
@@ -87,8 +86,8 @@ impl Agent {
         .unwrap();
         let real = root.path().join("real");
         std::fs::create_dir_all(&real).unwrap();
-        std::fs::write(
-            real.join("gh"),
+        devora_test_programs::write_program(
+            &real.join("gh"),
             "#!/bin/sh\n\
              echo \"args: $*\"\n\
              echo \"token: ${GH_TOKEN:-none}\"\n\
@@ -96,10 +95,7 @@ impl Agent {
              if [ \"$1\" = stdin ]; then echo \"stdin: $(cat)\"; fi\n\
              if [ -n \"$FAKE_401\" ]; then echo 'gh: Bad credentials (HTTP 401)' >&2; fi\n\
              exit ${FAKE_EXIT:-0}\n",
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(real.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         Self { root }
     }
 
