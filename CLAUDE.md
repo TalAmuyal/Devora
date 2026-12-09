@@ -4,10 +4,11 @@ You can read `./USER_GUIDE.md` for high-level understanding of the project.
 
 ## Language
 
-**Devora**: The name of the application we develop. The published product is the Ember build (see below)
-**Devora-Ember** / **Ember**: The Tauri + xterm.js build, which is published as "Devora Ember"
-	- It keeps the "Ember" name internally (the `project-ember/` directory, the `devora-ember` binary, some `ember-*` mise tasks)
-**Devora Sapphire** / **Sapphire**: The native macOS build in progress (SwiftUI + libghostty over the shared Rust core, `project-sapphire/`); published as nightly builds only
+**Devora**: The name of the application we develop. It is published as the Sapphire build (see below)
+**Devora Sapphire** / **Sapphire**: The native macOS build (SwiftUI + libghostty over the shared Rust core, `project-sapphire/`); the one built and published, as nightly and stable releases
+**Devora-Ember** / **Ember**: The Tauri + xterm.js build. Deprecated: not built or published, kept in the codebase until Devora has a native Linux build (no ETA)
+	- It keeps the "Ember" name internally (the `project-ember/` directory, the `devora-ember` binary, some `ember-*` mise tasks), and its local mise tasks and tests still work
+	- CI runs only its frontend unit tests and compiles its Tauri crate
 
 Below are terms that have a specific meaning in the context of Devora:
 - **Workspace**: A directory that houses one or more git worktrees; it is the root directory from which work is being done in Devora (could be active or inactive) and is where Claude Code is invoked. Workspaces that failed initialization appear as Invalid in the Workspace Hub

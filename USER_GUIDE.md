@@ -181,7 +181,7 @@ mkdir -p ~/.zsh/completions
 debi completion zsh > ~/.zsh/completions/_debi
 ```
 
-## Agent context and compaction (Sapphire)
+## Agent context and compaction
 
 The Context widget below an agent's prompt shows how full its context is.
 Near the compaction threshold (`agent.compact-threshold`, 80% by default), Devora asks the agent for a short sweep (loose ends, and lessons not yet written where they belong; not a save of its state, which the summary keeps), then compacts the conversation with instructions naming what the summary keeps.
@@ -191,14 +191,14 @@ An agent reads its profile's threshold when it starts, so a change to the profil
 Compact Now runs the same steps the threshold does: right away on an idle agent, or when the current turn ends.
 A paused agent shows its context, but its threshold and Compact Now wait until it runs.
 
-## Agent memory core (Sapphire)
+## Agent memory core
 
 An agent's memory core is `memory/README.md` in its space: its standing rules and a one-line index of its other memory files.
 Devora loads it into the agent's context at every session start and after every compaction.
 The core has a 4 KB budget, and at most its first 8 KB are loaded.
 An agent whose core is over the budget is told to prune it; when it is still over at the second compaction in a row, Devora tells you once, in your inbox, with the core's path, and your reply reaches the agent.
 
-## Agent model (Sapphire)
+## Agent model
 
 The Model widget beside Context names the model the agent's latest reply came from; an orange glyph marks a reply from a model the agent isn't set to, and hovering it says why.
 Click the widget to change the agent's model: type to search, use ↑ and ↓ to move and Return to pick, or click one; Escape closes it.
@@ -213,7 +213,7 @@ If Claude Code refuses it, the widget and the popover say so; the agent keeps it
 Claude Code can be set up to offer models under other IDs: another provider's models, or Claude's under a provider's own IDs.
 Devora shows such an ID as it is, lists it after Claude's models, and marks every reply as a mismatch when the provider answers under another name.
 Describe the model once and Devora shows it by your name, places it where you say, and matches its replies.
-In Devora Sapphire, the Settings Hub's **Models** card does it, on User Defaults and on each profile: Add, Edit… (or a double click) and Remove, with a sheet for a model's fields. The sheet refuses what Devora couldn't read back, under the field at fault, and its Model ID field suggests the IDs Claude Code lists that aren't described yet. On a profile's page, each row says where it is written; editing a User Defaults entry there makes the profile's own, which replaces it, and removing that one brings the User Defaults entry back. Removing doesn't ask first.
+The Settings Hub's **Models** card does it, on User Defaults and on each profile: Add, Edit… (or a double click) and Remove, with a sheet for a model's fields. The sheet refuses what Devora couldn't read back, under the field at fault, and its Model ID field suggests the IDs Claude Code lists that aren't described yet. On a profile's page, each row says where it is written; editing a User Defaults entry there makes the profile's own, which replaces it, and removing that one brings the User Defaults entry back. Removing doesn't ask first.
 The card writes `claude.models` in `~/.config/devora/config.json`, or in a profile's `config.json`, which can also be edited by hand:
 
 ```json
@@ -235,11 +235,11 @@ A profile's entry replaces the User Defaults' entry with the same `id` whole.
 An edit needs no restart: it shows the next time Devora reads the models (a model field opening, an agent's next reply from another model).
 A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: the Models card shows what is wrong, naming the file and the entry, in place of its list, and the log has it too.
 
-## Copying code from the chat (Sapphire)
+## Copying code from the chat
 
 A code block in the chat shows a copy button at its top-right corner while the pointer is over it; a click copies exactly the block's text, and the button is a checkmark for a moment. With VoiceOver, each code block is an action of its row ("Copy code block 1"). A row's context menu still has Copy, for the whole message as written.
 
-## Agent notifications (Sapphire)
+## Agent notifications
 
 An agent can ask Devora to watch something for it, instead of keeping a background task alive to wait: Devora gives each agent tools for that, to subscribe, to list its subscriptions and to end one, and to submit a pull request and subscribe to it at once (`submit_pr`, which does what `debi pr submit` does in a worktree of its space). What a subscription finds reaches the agent as a notification: Devora collects them and sends them to the agent as one prompt once it is idle, shown in the chat as a collapsed row ("3 notifications") that a click opens.
 
@@ -251,7 +251,7 @@ Subscriptions are the agent's and outlast restarts, but they work only while the
 
 The tray in an agent's widget bar shows what is waiting for it ("2 queued"), or else how many subscriptions it has ("3 subscribed"); it is hidden when there is neither. A click opens its two lists: **Queued**, the notifications waiting for the agent's next batch (a paused agent gets them when it resumes), and **Subscriptions**, each with its number, which a click copies (to quote it to the agent), what it watches, and how it runs. A subscription that fails while the Mac is online, awake and unlocked turns orange after 10 minutes of that, and the tray gets an orange dot; failures while the Mac is offline, asleep or locked, or a pull request that GitHub couldn't be reached for, stay grey, since there's nothing to do but wait. One that Devora stopped is red. **Remove** (the minus button) ends a subscription, and the agent is told in its next batch, with your message if you write one. The Agent Hub shows the same summary beside each agent ("5 subscriptions · 1 queued", and how many need attention).
 
-## An agent's GitHub identity (Sapphire)
+## An agent's GitHub identity
 
 An agent's `gh` is Devora's (`debi gh`, first on the agent's `PATH`), which runs your `gh`. Without an identity it acts as you. With one, which only you set (when creating the agent, or later), everything the agent does on GitHub goes as that identity: its `gh` calls, its pushes over HTTPS, `submit_pr`, and its pull request subscriptions.
 
@@ -266,12 +266,12 @@ What this protects, and no more: the secret, and any token minted from it, never
 
 With an identity, the agent's git reaches github.com over HTTPS as the identity, a repository whose remote is SSH (`git@github.com:` or `ssh://git@github.com/`) included, so a repository the identity can't read or push to fails for that agent, even where your own SSH key could. Its remotes on disk stay as they are, and your own terminals keep your git. If your own git config sends github.com to SSH (`insteadOf`, or `pushInsteadOf` for pushes), your rule still applies where it matches: an HTTPS remote then fetches or pushes over SSH with your key, and so does an SSH remote's push with a `pushInsteadOf` for `git@github.com:`. An identity's git takes effect from the agent's next launch; its `gh` calls and subscriptions, at once.
 
-## Agent permission questions (Sapphire)
+## Agent permission questions
 
 When an agent asks before running something, the question shows as a card in its chat: answer with its buttons, or with ⌘Y (allow), ⌘N (deny) or ⌘⇧Y (always allow).
 For half a second after a card's buttons come on screen they ignore clicks, so that a click meant for something else can't answer a question that just landed under the pointer; click again, or use the keys, which always answer at once.
 
-## Agent effort (Sapphire)
+## Agent effort
 
 The Effort widget beside Model shows the effort level the agent runs at, in Claude Code's words ("high", "xhigh"), or "default" for Claude Code's own default.
 Click it to pick another: the menu lists only the levels the agent's model takes.
@@ -279,7 +279,7 @@ A pick is kept with the agent at once: an idle agent uses it from its next turn,
 If you change to a model that doesn't take the agent's level, the level is kept for when you switch back, and the widget shows in orange the level the model runs instead.
 A model that takes no effort level shows "—".
 
-## Global Pause (Sapphire)
+## Global Pause
 
 Use the title-bar Pause Devora button or the Pause Devora command in the palette to hold background work.
 An agent finishes its current turn, including permission requests, and then pauses.
@@ -296,19 +296,17 @@ The switch remembers your choice if you quit and reopen Devora during Global Pau
 An agent already individually paused shows the switch on and disabled; resume that agent after Devora resumes.
 Stop takes Send's place while a turn runs.
 
-The global hold survives quitting and relaunching Sapphire.
+The global hold survives quitting and relaunching Devora.
 Restored agent tabs show their history while held, and Resume Devora releases those whose Keep paused switch is off.
-Each suffixed Sapphire installation keeps its own hold.
+Each suffixed installation keeps its own hold.
 
 ## Repository Updates
 
-Sapphire and Ember can update clean, detached parent clones in every profile's `repos/` directory shortly after launch and once per hour.
-Periodic updates default on in Sapphire and off in Ember.
+Devora can update clean, detached parent clones in every profile's `repos/` directory shortly after launch and once per hour.
+Periodic updates are on by default.
 User Defaults has a Repository Updates card with an on/off setting and an interval in minutes.
 The Run Repo Updates palette command requests a round even when periodic updates are off.
 Global Pause lets the current repo finish and holds the next one until resume.
-In Ember, use Pause Devora or Resume Devora in the palette, and the tab bar shows Paused while held.
-Ember preserves the hold across relaunch.
 Dirty repos, attached branches, active Git operations and leftover Git lock files are skipped, with the reason in the app log.
 Fetch failures are logged and later repos can still update.
 The next periodic interval starts when the round completes.
@@ -346,7 +344,7 @@ What it does:
 	- It is a command name on your login shell's `PATH`, or a full path (`/…` or `~/…`); the whole value is the program, so it takes no arguments
 	- The wrapper must run Claude Code with the arguments it is given and pass its input and output through, `--version` included
 	- `ccc` uses it from the next terminal you open, `ccc --update` included
-	- In Devora Sapphire, a profile's agents run it too: each agent keeps the command it was created with, so changing the setting applies to agents created afterwards
+	- A profile's agents run it too: each agent keeps the command it was created with, so changing the setting applies to agents created afterwards
 	- To move an existing agent to another command, open the ⋯ menu at the left of its chat's widget bar and choose Claude Code command: the agent uses it from its next launch, and Restart Now makes that now, once its current turn has ended
 	- If the agent's conversation can't be resumed through the new command (some wrappers keep Claude Code's sessions elsewhere), its chat offers to revert to the previous command, or to clear the conversation and start a new one through the new command
 

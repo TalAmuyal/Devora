@@ -14,6 +14,7 @@
       "checks.toml",
       "cut-release.sh",
       "docs/",
+      "install.sh",
       "scripts/hooks/"
     ],
     "names": [
@@ -44,9 +45,8 @@
   "modules": {
     "ember": {
       "jobs": [
-        "test-ember",
-        "test-ember-unit",
-        "e2e-ember"
+        "check-ember",
+        "test-ember-unit"
       ],
       "inputs": [
         "CHANGELOG.md",
@@ -55,7 +55,6 @@
         "acceptance/",
         "base-icon-ember.png",
         "bundler/",
-        "install.sh",
         "project-code-cleanup/",
         "project-core/",
         "project-debi/",

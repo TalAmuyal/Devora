@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# One-line installer for Devora.
+# One-line installer for Devora (the Sapphire app).
 # Downloads the latest release DMG from GitHub, mounts it, copies the .app to /Applications, clears the quarantine attribute (the bundles are not notarized), and installs the zsh completion for `debi`.
 
 set -euo pipefail
@@ -8,13 +8,12 @@ set -euo pipefail
 REPO="TalAmuyal/Devora"
 # Override only for isolated installer tests or an explicitly chosen destination.
 APPLICATIONS_DIR="${DEVORA_APPLICATIONS_DIR:-/Applications}"
-APP="ember"
-APP_NAME=""
-DMG_NAME=""
-DISPLAY_NAME=""
-APP_PATH=""
-LEGACY_ASSET=false
+DISPLAY_NAME="Devora Sapphire"
+APP_NAME="$DISPLAY_NAME.app"
+DMG_NAME="Devora-Sapphire.dmg"
+APP_PATH="$APPLICATIONS_DIR/$APP_NAME"
 STAGING_DIR=""
+EMBER_GONE="Ember is no longer published; Devora is now the Sapphire app."
 
 # Populated by main / mount_dmg
 TEMP_DIR=""
@@ -22,13 +21,12 @@ DMG_MOUNT_POINT=""
 
 usage() {
 	cat <<EOF
-Usage: install.sh [--app ember|sapphire] [--nightly]
+Usage: install.sh [--nightly]
 
-  --nightly   Install the latest nightly build (rolling alias 'nightly-latest').
-              Without this flag, the latest stable release is installed.
-  --app       Choose ember (default) or sapphire (nightly-only).
-  --ember     Deprecated alias for --app ember.
-  --help, -h  Show this help message and exit.
+  --nightly       Install the latest nightly build (rolling alias 'nightly-latest').
+                  Without this flag, the latest stable release is installed.
+  --app sapphire  Accepted for existing scripts; Sapphire is the only app.
+  --help, -h      Show this help message and exit.
 EOF
 }
 
@@ -96,7 +94,7 @@ require_applications_writable() {
 # while it's running, but the user ends up with a half-replaced app.
 require_devora_not_running() {
 	# pgrep returns 1 when nothing matches; only treat 0 as "running".
-	if pgrep -f "$APP_PATH" >/dev/null 2>&1 || { [ "$APP" = ember ] && pgrep -f "$APPLICATIONS_DIR/Devora.app" >/dev/null 2>&1; }; then
+	if pgrep -f "$APP_PATH" >/dev/null 2>&1; then
 		err "$DISPLAY_NAME appears to be running. Quit it and re-run the installer."
 		exit 1
 	fi
@@ -106,7 +104,7 @@ download_dmg() {
 	local channel="$1"
 	local dest="$2"
 
-	local release_url dmg_url
+	local release_url dmg_url status
 	if [ "$channel" = "nightly" ]; then
 		release_url="https://github.com/$REPO/releases/download/nightly-latest"
 	else
@@ -114,17 +112,26 @@ download_dmg() {
 	fi
 	dmg_url="$release_url/$DMG_NAME"
 	log "Downloading $DMG_NAME ($channel)..."
-	if curl -fSL -o "$dest" "$dmg_url"; then
-		return
+	# No -f: curl would print its own error for an HTTP failure, and the status is what tells a missing release from a broken connection.
+	if ! status="$(curl -L --progress-bar -o "$dest" -w '%{http_code}' "$dmg_url")"; then
+		err "Failed to download $DMG_NAME ($channel). Check your connection and try again."
+		exit 1
 	fi
-	# Remove this fallback after the first stable release shipping Devora-Ember.dmg.
-	# Master's installer must also work with the preceding stable release.
-	if [ "$APP" = ember ] && curl -fSL -o "$dest" "$release_url/Devora.dmg"; then
-		LEGACY_ASSET=true
-		return
-	fi
-	err "Failed to download $DMG_NAME ($channel)."
-	exit 1
+	case "$status" in
+		200) ;;
+		404)
+			if [ "$channel" = stable ]; then
+				err "There is no stable Sapphire release yet. Install the nightly build instead: re-run with --nightly."
+			else
+				err "There is no nightly Sapphire release yet."
+			fi
+			exit 1
+			;;
+		*)
+			err "Failed to download $DMG_NAME ($channel): HTTP $status."
+			exit 1
+			;;
+	esac
 }
 
 mount_dmg() {
@@ -137,9 +144,6 @@ mount_dmg() {
 
 install_app() {
 	local src="$DMG_MOUNT_POINT/$APP_NAME"
-	if [ "$LEGACY_ASSET" = true ]; then
-		src="$DMG_MOUNT_POINT/Devora.app"
-	fi
 	if [ ! -d "$src" ]; then
 		err "Expected app inside DMG at $src but it was not found"
 		exit 1
@@ -154,11 +158,6 @@ install_app() {
 		rm -rf "$APP_PATH"
 	fi
 	mv "$STAGING_DIR/$APP_NAME" "$APP_PATH"
-	# Only this exact legacy release path; source installs such as Devora-*.app stay.
-	if [ "$APP" = ember ] && [ -e "$APPLICATIONS_DIR/Devora.app" ]; then
-		log "Removing legacy $APPLICATIONS_DIR/Devora.app..."
-		rm -rf "$APPLICATIONS_DIR/Devora.app"
-	fi
 }
 
 # Mirrors bundler/macos-ember/install-completions.sh: generate the zsh completion
@@ -244,13 +243,16 @@ main() {
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			--app)
-				APP="${2:-}"
-				case "$APP" in ember|sapphire) ;; *) err "--app requires ember or sapphire"; exit 1 ;; esac
+				case "${2:-}" in
+					sapphire) ;;
+					ember) err "$EMBER_GONE"; exit 1 ;;
+					*) err "--app requires sapphire"; exit 1 ;;
+				esac
 				shift 2
 				;;
 			--ember)
-				APP="ember"
-				shift
+				err "$EMBER_GONE"
+				exit 1
 				;;
 			--nightly)
 				channel="nightly"
@@ -269,22 +271,9 @@ main() {
 		esac
 	done
 
-	if [ "$APP" = sapphire ] && [ "$channel" != nightly ]; then
-		err "Sapphire is nightly-only for now; use --app sapphire --nightly."
-		exit 1
-	fi
-	if [ "$APP" = sapphire ]; then
-		DISPLAY_NAME="Devora Sapphire"
-		DMG_NAME="Devora-Sapphire.dmg"
-	else
-		DISPLAY_NAME="Devora Ember"
-		DMG_NAME="Devora-Ember.dmg"
-	fi
-	APP_NAME="$DISPLAY_NAME.app"
-	APP_PATH="$APPLICATIONS_DIR/$APP_NAME"
-	local flags_hint=" -s -- --app $APP"
+	local flags_hint=""
 	if [ "$channel" = nightly ]; then
-		flags_hint="$flags_hint --nightly"
+		flags_hint=" -s -- --nightly"
 	fi
 
 	# Trap before mktemp so a failing mktemp still triggers cleanup; the cleanup function guards against empty TEMP_DIR / DMG_MOUNT_POINT.
