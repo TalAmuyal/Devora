@@ -514,6 +514,7 @@ export interface SubscribeForm {
 export type UserInboxAction =
   | { action: 'open' }
   | { action: 'select'; thread: number | null }
+  | { action: 'markNewFrom'; message: number }
   | { action: 'escape' | 'archive' | 'unarchive' | 'markUnread' | 'delete' | 'deleteArchived' | 'confirm' | 'send' }
   | { action: 'filter'; filter: 'inbox' | 'all' | 'archived' }
   | { action: 'profile'; profile: string | null }

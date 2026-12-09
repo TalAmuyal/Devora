@@ -99,7 +99,7 @@ fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
 }
 
 #[test]
@@ -109,14 +109,14 @@ fn a_database_from_a_newer_build_is_refused() {
     drop(UserInbox::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 7)
+        .pragma_update(None, "user_version", 8)
         .unwrap();
 
     let error = UserInbox::open(&path)
         .err()
         .expect("a newer schema can't be read");
 
-    assert!(error.to_string().contains("schema version 7"), "{error}");
+    assert!(error.to_string().contains("schema version 8"), "{error}");
 }
 
 #[test]
@@ -1354,4 +1354,161 @@ fn a_migrated_inbox_has_the_same_messages_table_as_a_new_one() {
             [],
         )
         .is_err());
+}
+
+/// A conversation of the agent's question, the user's reply, and three answers: its thread and its message ids.
+fn bookmarkable(inbox: &UserInbox) -> (i64, [i64; 5]) {
+    let thread = inbox
+        .post(from_agent(DEVORA, "Bravo", "Plan", MessageKind::Question))
+        .unwrap();
+    let mine = inbox.post(reply(DEVORA, thread, "Go on.")).unwrap();
+    let a = inbox
+        .post(answer(DEVORA, thread, "Bravo", "Part 1"))
+        .unwrap();
+    let b = inbox
+        .post(answer(DEVORA, thread, "Bravo", "Part 2"))
+        .unwrap();
+    let c = inbox
+        .post(answer(DEVORA, thread, "Bravo", "Part 3"))
+        .unwrap();
+    inbox.mark_read(thread).unwrap();
+    (thread, [thread, mine, a, b, c])
+}
+
+fn read_flags(inbox: &UserInbox, thread: i64) -> Vec<bool> {
+    inbox
+        .thread(thread)
+        .unwrap()
+        .iter()
+        .map(|m| m.read)
+        .collect()
+}
+
+#[test]
+fn marking_new_from_a_message_unreads_it_and_what_follows_and_reads_what_came_before() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let (thread, [_, _, a, b, _]) = bookmarkable(&inbox);
+    assert_eq!(inbox.bookmark(thread).unwrap(), None);
+
+    inbox.mark_new_from(thread, b).unwrap();
+    assert_eq!(read_flags(&inbox, thread), [true, true, true, false, false]);
+    assert_eq!(inbox.bookmark(thread).unwrap(), Some(b));
+    assert_eq!(inbox.counts().unwrap().unread, 1);
+
+    // Back to an earlier message, and on to a later one.
+    inbox.mark_new_from(thread, a).unwrap();
+    assert_eq!(
+        read_flags(&inbox, thread),
+        [true, true, false, false, false]
+    );
+    assert_eq!(inbox.bookmark(thread).unwrap(), Some(a));
+    inbox.mark_new_from(thread, b).unwrap();
+    assert_eq!(read_flags(&inbox, thread), [true, true, true, false, false]);
+    assert_eq!(inbox.bookmark(thread).unwrap(), Some(b));
+}
+
+#[test]
+fn a_mark_on_the_users_own_message_starts_at_the_next_one_not_theirs() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let (thread, [_, mine, a, ..]) = bookmarkable(&inbox);
+
+    inbox.mark_new_from(thread, mine).unwrap();
+
+    assert_eq!(
+        read_flags(&inbox, thread),
+        [true, true, false, false, false]
+    );
+    assert_eq!(inbox.bookmark(thread).unwrap(), Some(a));
+}
+
+#[test]
+fn a_bookmark_stays_through_new_messages_and_mark_as_unread_and_goes_when_read() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let (thread, [_, _, _, b, _]) = bookmarkable(&inbox);
+    inbox.mark_new_from(thread, b).unwrap();
+
+    inbox
+        .post(answer(DEVORA, thread, "Bravo", "Part 4"))
+        .unwrap();
+    inbox.post(reply(DEVORA, thread, "Thanks.")).unwrap();
+    assert_eq!(inbox.bookmark(thread).unwrap(), Some(b));
+    inbox.mark_unread(thread).unwrap();
+    assert_eq!(inbox.bookmark(thread).unwrap(), Some(b));
+
+    inbox.mark_read(thread).unwrap();
+    assert_eq!(inbox.bookmark(thread).unwrap(), None);
+    // Unread again by Mark as Unread alone, it isn't bookmarked.
+    inbox.mark_unread(thread).unwrap();
+    assert_eq!(inbox.bookmark(thread).unwrap(), None);
+}
+
+#[test]
+fn a_mark_outside_the_conversation_or_on_only_the_users_messages_is_refused_and_changes_nothing() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let (thread, [first, ..]) = bookmarkable(&inbox);
+    let other = inbox
+        .post(from_agent(DEVORA, "Bravo", "Other", MessageKind::Fyi))
+        .unwrap();
+    let last_mine = inbox.post(reply(DEVORA, thread, "Last word.")).unwrap();
+    inbox.mark_read(other).unwrap();
+
+    for (on, message) in [(thread, other), (thread, last_mine), (other, first)] {
+        assert!(
+            matches!(inbox.mark_new_from(on, message), Err(Error::Invalid(_))),
+            "{on}/{message}"
+        );
+    }
+    assert!(matches!(
+        inbox.mark_new_from(9999, 9999),
+        Err(Error::NoThread(9999))
+    ));
+    assert!(read_flags(&inbox, thread).iter().all(|read| *read));
+    assert_eq!(inbox.bookmark(thread).unwrap(), None);
+    assert!(matches!(inbox.bookmark(9999), Err(Error::NoThread(9999))));
+}
+
+#[test]
+fn deleting_a_conversation_deletes_its_bookmark() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let (deleted, [.., c]) = bookmarkable(&inbox);
+    inbox.mark_new_from(deleted, c).unwrap();
+    let (archived, [.., c2]) = bookmarkable(&inbox);
+    inbox.mark_new_from(archived, c2).unwrap();
+    inbox.set_archived(archived, true).unwrap();
+
+    inbox.delete(deleted).unwrap();
+    inbox.delete_archived(None).unwrap();
+
+    let conn = inbox.lock();
+    let left: i64 = conn
+        .conn
+        .query_row("SELECT COUNT(*) FROM bookmarks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn an_inbox_from_before_bookmarks_keeps_its_read_state_and_takes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("user-inbox.db");
+    let mut conn = Connection::open(&path).unwrap();
+    db::MIGRATOR.build(&mut conn, 6).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO messages (id, profile, thread, sender_kind, sender, kind, subject, body, created_at, read, archived, recipient) VALUES
+            (1, '{DEVORA}', 1, 'agent', 'Bravo', 'suggestion', 'Plan', 'Part 1', 1, 1, 0, NULL),
+            (2, '{DEVORA}', 1, 'agent', 'Bravo', 'fyi', 'Plan', 'Part 2', 2, 0, 0, NULL);"
+    ))
+    .unwrap();
+    drop(conn);
+
+    let inbox = UserInbox::open(&path).unwrap();
+
+    assert_eq!(read_flags(&inbox, 1), [true, false]);
+    assert_eq!(
+        inbox.bookmark(1).unwrap(),
+        None,
+        "an unread conversation isn't a bookmark"
+    );
+    inbox.mark_new_from(1, 1).unwrap();
+    assert_eq!(inbox.bookmark(1).unwrap(), Some(1));
 }

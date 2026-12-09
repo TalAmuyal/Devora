@@ -11,6 +11,9 @@
 //! - **A conversation is what the user acts on:** the list shows one row per thread (its latest message), unread while
 //!   any message in it is; reading, archiving and deleting act on the whole thread. Read and archived are two flags,
 //!   so archiving keeps the read state. A new message in an archived thread brings it back to the inbox.
+//! - **The user can bookmark a conversation** at one of its messages ("New" from there): that message and every later
+//!   one are unread, the earlier ones read, and the bookmark keeps them so when the conversation is opened, until it is
+//!   marked read. Only that it is bookmarked is stored: the read flags say where.
 //! - **Deletion is permanent,** and messages are kept until the user deletes them, a removed profile's included.
 //! - **What the user is writing is kept** across a relaunch: a reply's draft per conversation, which goes with it, and the
 //!   new message, as typed. Their limits are only to bound a row; sending is what checks a message's.
@@ -301,7 +304,20 @@ impl UserInbox {
         self.change(|conn| db::mark_read(conn, thread))
     }
 
-    /// Marks the conversation unread again: its latest message from someone other than the user.
+    /// Bookmarks the conversation at `message`: it and every later message not the user's are unread, every earlier one
+    /// read. Opening the conversation keeps it unread, until [`UserInbox::mark_read`]; a message from another
+    /// conversation, or a mark with only the user's own messages from it on, is refused.
+    pub fn mark_new_from(&self, thread: i64, message: i64) -> Result<(), Error> {
+        self.change(|conn| db::mark_new_from(conn, thread, message))
+    }
+
+    /// Where the conversation's bookmark is: its first unread message not the user's; None without a bookmark.
+    pub fn bookmark(&self, thread: i64) -> Result<Option<i64>, Error> {
+        db::bookmark(&self.lock().conn, thread)
+    }
+
+    /// Marks the conversation unread again: its latest message from someone other than the user. A bookmark stays, since
+    /// everything from it on is unread already.
     pub fn mark_unread(&self, thread: i64) -> Result<(), Error> {
         self.change(|conn| db::mark_unread(conn, thread))
     }

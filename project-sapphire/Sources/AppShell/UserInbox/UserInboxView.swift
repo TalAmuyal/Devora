@@ -330,13 +330,18 @@ private struct UserInboxConversationView: View {
 						Divider()
 						ForEach(model.messages, id: \.id) { message in
 							if message.id == model.newFrom { NewDivider() }
-							UserInboxMessageView(message: message).id(message.id)
+							UserInboxMessageView(
+								message: message,
+								markNew: model.canMarkNew(from: message.id) ? { Task { await model.markNew(from: message.id) } } : nil
+							).id(message.id)
 						}
 					}
 					.padding(20)
 					.frame(maxWidth: .infinity, alignment: .leading)
 				}
-				.onChange(of: model.messages.last?.id) { _, last in if let last { scroll.scrollTo(last, anchor: .bottom) } }
+				.onChange(of: model.scrollRequest) { _, request in
+					if let request { scroll.scrollTo(request.id, anchor: request.top ? .top : .bottom) }
+				}
 			}
 			if let refusal = model.replyRefusal {
 				Text(refusal).font(.callout).foregroundStyle(.red)
@@ -419,6 +424,10 @@ private struct NewDivider: View {
 
 private struct UserInboxMessageView: View {
 	let message: UserInboxMessage
+	/// Mark "New" from Here, nil when there's nothing to mark from this message on (only the user's own messages).
+	let markNew: (() -> Void)?
+	@State private var hovering = false
+
 	var body: some View {
 		let mine = message.senderKind == .user
 		VStack(alignment: .leading, spacing: 6) {
@@ -426,6 +435,22 @@ private struct UserInboxMessageView: View {
 				SenderGlyph(kind: message.senderKind)
 				Text(mine ? "You" : message.sender).fontWeight(.semibold)
 				Spacer()
+				// Only while the pointer is over the message, as macOS shows a row's actions.
+				Menu {
+					Button("Mark \u{201C}New\u{201D} from Here") { markNew?() }
+						.disabled(markNew == nil)
+						.accessibilityIdentifier("user-inbox-mark-new")
+				} label: {
+					Image(systemName: "ellipsis")
+				}
+				.menuStyle(.button)
+				.buttonStyle(.borderless)
+				.menuIndicator(.hidden)
+				.fixedSize()
+				.help("More")
+				.accessibilityLabel("More")
+				.accessibilityIdentifier("user-inbox-message-more-\(message.id)")
+				.opacity(hovering ? 1 : 0)
 				Text(UserInboxTime.full(message.createdAtMs)).font(.callout).foregroundStyle(.secondary)
 			}
 			Group {
@@ -442,6 +467,11 @@ private struct UserInboxMessageView: View {
 		.padding(12)
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.background(mine ? AnyShapeStyle(Color.accentColor.opacity(0.10)) : AnyShapeStyle(.quaternary.opacity(0.35)), in: .rect(cornerRadius: 8))
+		.onHover { hovering = $0 }
+		// SwiftUI leaves the hidden "⋯" out of accessibility, so VoiceOver has the item as the message's own action.
+		.accessibilityActions {
+			if let markNew { Button("Mark \u{201C}New\u{201D} from Here", action: markNew) }
+		}
 	}
 }
 

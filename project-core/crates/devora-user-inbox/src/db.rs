@@ -104,6 +104,9 @@ pub(crate) const MIGRATOR: Migrator = Migrator {
         CREATE INDEX messages_list ON messages (archived, profile, created_at);
         CREATE INDEX messages_thread ON messages (thread);",
         ),
+        // The conversations the user bookmarked (`UserInbox::mark_new_from`): only that they are, since the read flags
+        // say where the mark is.
+        Step::Sql("CREATE TABLE bookmarks (thread INTEGER PRIMARY KEY);"),
     ],
 };
 
@@ -408,11 +411,73 @@ fn on_thread(conn: &mut Connection, thread: i64, sql: &str) -> Result<(), Error>
 }
 
 pub(crate) fn mark_read(conn: &mut Connection, thread: i64) -> Result<(), Error> {
-    on_thread(
-        conn,
-        thread,
-        "UPDATE messages SET read = 1 WHERE thread = ?1",
-    )
+    let tx = conn.transaction()?;
+    if tx.execute("UPDATE messages SET read = 1 WHERE thread = ?1", [thread])? == 0 {
+        return Err(Error::NoThread(thread));
+    }
+    tx.execute("DELETE FROM bookmarks WHERE thread = ?1", [thread])?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn mark_new_from(conn: &mut Connection, thread: i64, message: i64) -> Result<(), Error> {
+    let tx = conn.transaction()?;
+    let in_thread: Option<i64> = tx
+        .query_row(
+            "SELECT thread FROM messages WHERE id = ?1",
+            [message],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match in_thread {
+        None if !thread_exists(&tx, thread)? => return Err(Error::NoThread(thread)),
+        Some(found) if found == thread => {}
+        _ => {
+            return Err(Error::Invalid(format!(
+                "message {message} isn't in conversation {thread}"
+            )))
+        }
+    }
+    let others_from_it: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE thread = ?1 AND id >= ?2 AND sender_kind != 'user')",
+        [thread, message],
+        |row| row.get(0),
+    )?;
+    if !others_from_it {
+        return Err(Error::Invalid(format!(
+            "conversation {thread} has nothing but the user's own messages from message {message} on"
+        )));
+    }
+    tx.execute(
+        "UPDATE messages SET read = (id < ?2 OR sender_kind = 'user') WHERE thread = ?1",
+        [thread, message],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO bookmarks (thread) VALUES (?1)",
+        [thread],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn bookmark(conn: &Connection, thread: i64) -> Result<Option<i64>, Error> {
+    if !thread_exists(conn, thread)? {
+        return Err(Error::NoThread(thread));
+    }
+    Ok(conn.query_row(
+        "SELECT MIN(id) FROM messages
+         WHERE thread = ?1 AND read = 0 AND sender_kind != 'user' AND EXISTS (SELECT 1 FROM bookmarks WHERE thread = ?1)",
+        [thread],
+        |row| row.get(0),
+    )?)
+}
+
+fn thread_exists(conn: &Connection, thread: i64) -> Result<bool, Error> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE thread = ?1)",
+        [thread],
+        |row| row.get(0),
+    )?)
 }
 
 pub(crate) fn mark_unread(conn: &mut Connection, thread: i64) -> Result<(), Error> {
@@ -446,6 +511,7 @@ pub(crate) fn delete(conn: &mut Connection, thread: i64) -> Result<(), Error> {
         return Err(Error::NoThread(thread));
     }
     tx.execute("DELETE FROM drafts WHERE thread = ?1", [thread])?;
+    tx.execute("DELETE FROM bookmarks WHERE thread = ?1", [thread])?;
     tx.commit()?;
     Ok(())
 }
@@ -459,6 +525,11 @@ pub(crate) fn delete_archived(conn: &mut Connection, profile: Option<&str>) -> R
     )?;
     tx.execute(
         "DELETE FROM drafts WHERE thread IN
+            (SELECT thread FROM messages WHERE archived = 1 AND (?1 IS NULL OR profile = ?1))",
+        [profile],
+    )?;
+    tx.execute(
+        "DELETE FROM bookmarks WHERE thread IN
             (SELECT thread FROM messages WHERE archived = 1 AND (?1 IS NULL OR profile = ?1))",
         [profile],
     )?;

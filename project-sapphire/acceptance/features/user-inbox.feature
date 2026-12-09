@@ -56,6 +56,32 @@ Feature: User inbox
     When the user presses Escape in the inbox
     Then no conversation is open in the inbox
 
+  Scenario: The user marks "New" from a message, which the conversation keeps until Escape, across a relaunch too
+    When the agent messages the user "The plan" asking "Part 1"
+    And the agent follows up on "The plan" with "Part 2"
+    And the agent follows up on "The plan" with "Part 3"
+    And the user opens the inbox
+    And the user opens the conversation "The plan"
+    Then the inbox button says "Inbox"
+    When the user marks "New" from "Part 3"
+    Then the open conversation shows "Part 3" and what follows under the New divider
+    And the inbox button says "Inbox, 1 unread"
+    When the user marks "New" from "Part 2"
+    Then the open conversation shows "Part 2" and what follows under the New divider
+    When the user closes the open conversation
+    And the user opens the conversation "The plan"
+    Then the open conversation shows "Part 2" and what follows under the New divider
+    And the inbox button says "Inbox, 1 unread"
+    When Sapphire is quit and relaunched
+    Then the inbox button says "Inbox, 1 unread"
+    When the user opens the inbox
+    And the user opens the conversation "The plan"
+    Then the open conversation shows "Part 2" and what follows under the New divider
+    And the inbox button says "Inbox, 1 unread"
+    When the user presses Escape in the inbox
+    Then the open conversation has no New divider
+    And the inbox button says "Inbox"
+
   Scenario: The user archives a conversation, finds it again, and deletes the archive
     When the agent messages the user "Nightly is out" asking "Is the nightly fine to announce?"
     And the user opens the inbox

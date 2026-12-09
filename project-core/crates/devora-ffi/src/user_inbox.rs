@@ -240,6 +240,18 @@ impl DevoraCore {
         self.user_inbox()?.mark_unread(thread).map_err(failed)
     }
 
+    /// Bookmarks a conversation at one of its messages: it and what follows are unread until it is marked read.
+    pub fn user_inbox_mark_new_from(&self, thread: i64, message: i64) -> Result<(), CoreError> {
+        self.user_inbox()?
+            .mark_new_from(thread, message)
+            .map_err(failed)
+    }
+
+    /// The message a conversation is bookmarked at, if it is.
+    pub fn user_inbox_bookmark(&self, thread: i64) -> Result<Option<i64>, CoreError> {
+        self.user_inbox()?.bookmark(thread).map_err(failed)
+    }
+
     pub fn user_inbox_set_archived(&self, thread: i64, archived: bool) -> Result<(), CoreError> {
         self.user_inbox()?
             .set_archived(thread, archived)

@@ -1164,7 +1164,7 @@ final class TestBridge {
 	/// Does what the user does in the inbox: `reply` answers in a conversation through the core (`thread`, `text`), and
 	/// the rest act through the app: `open` (the toolbar button), and, in the open tab, `select` (`thread`, or null),
 	/// `escape`, `filter` (`inbox`, `all`, `archived`), `profile` (a path, or null), `archive`, `unarchive`,
-	/// `markUnread`, `delete` and `deleteArchived` (each opening its alert), `confirm` (the alert's Delete), `type`
+	/// `markUnread`, `markNewFrom` (`message`, its index in the open conversation, oldest first), `delete` and `deleteArchived` (each opening its alert), `confirm` (the alert's Delete), `type`
 	/// (`text`, into the reply bar) and `send` (its Send); and the user's subscriptions: `manage` (the card's button),
 	/// `startSubscribing`, `subscribeForm` (`fillSubscribeForm`), `subscribe`, `cancelSubscribing`, `removeSubscription`
 	/// (`id`, opening the alert), `confirmRemoval` and `doneManaging`.
@@ -1196,6 +1196,12 @@ final class TestBridge {
 		case "archive": await model.setArchived(true)
 		case "unarchive": await model.setArchived(false)
 		case "markUnread": await model.markRead(false)
+		case "markNewFrom":
+			guard let index = body["message"] as? Int, model.messages.indices.contains(index)
+			else { throw BridgeError(status: 400, "markNewFrom needs a message's index in the conversation") }
+			let message = model.messages[index].id
+			guard model.canMarkNew(from: message) else { throw BridgeError(status: 409, "Mark \u{201C}New\u{201D} from Here is disabled") }
+			await model.markNew(from: message)
 		case "delete": model.confirmDelete()
 		case "deleteArchived": model.confirmDeleteArchived()
 		case "confirm":
