@@ -5399,7 +5399,7 @@ fn the_instructions_list_each_folder_base_and_each_repo_base_the_agent_has_a_wor
         "{with_notes}"
     );
     assert!(with_notes.contains(
-        "in your current or next PR.\n- A lesson for the whole team goes in one of the knowledge bases (below).\n"
+        "in your current or next PR.\n- A lesson for the whole team goes in one of the KBs (below).\n"
     ));
     assert!(
         !with_notes.contains("Gone"),
@@ -5414,5 +5414,5 @@ fn the_instructions_list_each_folder_base_and_each_repo_base_the_agent_has_a_wor
         )),
         "a repo base without its worktree isn't listed: {without_notes}"
     );
-    assert!(without_notes.contains("goes in the knowledge base (below)."));
+    assert!(without_notes.contains("goes in the KB (below)."));
 }

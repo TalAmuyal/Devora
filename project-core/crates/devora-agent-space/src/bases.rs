@@ -111,9 +111,9 @@ pub(crate) fn render(bases: &[KnowledgeBase], repos: &[PathBuf]) -> (String, Str
         ));
     }
     let lesson = if one {
-        "- A lesson for the whole team goes in the knowledge base (below)."
+        "- A lesson for the whole team goes in the KB (below)."
     } else {
-        "- A lesson for the whole team goes in one of the knowledge bases (below)."
+        "- A lesson for the whole team goes in one of the KBs (below)."
     };
     (section.trim_end().to_owned(), lesson.to_owned())
 }
