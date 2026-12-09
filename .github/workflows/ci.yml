@@ -163,6 +163,11 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           experimental: true
+          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
+          # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
+          # were fetched from the network on every run.
+          working_directory: project-sapphire
+          cache_key: '{{default}}-sapphire'
 
       - uses: ./.github/actions/sapphire-core
         with:
@@ -209,6 +214,11 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           experimental: true
+          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
+          # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
+          # were fetched from the network on every run.
+          working_directory: project-sapphire
+          cache_key: '{{default}}-sapphire'
 
       - uses: ./.github/actions/sapphire-unpack
 
@@ -263,6 +273,11 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           experimental: true
+          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
+          # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
+          # were fetched from the network on every run.
+          working_directory: project-sapphire
+          cache_key: '{{default}}-sapphire'
 
       - uses: ./.github/actions/sapphire-unpack
 
@@ -323,6 +338,11 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           experimental: true
+          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
+          # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
+          # were fetched from the network on every run.
+          working_directory: project-sapphire
+          cache_key: '{{default}}-sapphire'
 
       # The changes job selects from the committed lock, and can't derive it (no Swift on Linux); this job runs whenever
       # a change could make it stale (a manifest, scripts/ci/, or a push to master), so it checks it here.
