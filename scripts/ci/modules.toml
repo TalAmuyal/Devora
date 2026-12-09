@@ -25,6 +25,8 @@ paths = [
 	"SECURITY.md",
 	"THIRD_PARTY_LICENSES.md",
 	"cut-release.sh",
+	# Tested by scripts/test-install.sh, which only the Linux jobs run.
+	"install.sh",
 	# Checks only the Linux jobs run; scripts/ci/modules.test.sh fails if a macOS job can reach one of its tasks.
 	"checks.toml",
 ]
@@ -77,7 +79,7 @@ inputs = [
 
 [modules.ember]
 paths = ["project-ember/"]
-jobs = ["test-ember", "test-ember-unit", "e2e-ember"]
+jobs = ["check-ember", "test-ember-unit"]
 bundle = "ember"
 mise = "project-ember/mise.toml"
 crates = ["project-ember/src-tauri/Cargo.toml"]
@@ -88,8 +90,6 @@ inputs = [
 	"themes/",
 	"web-renderer/",
 	"VERSION",
-	# The installer installs Ember's release.
-	"install.sh",
 	"project-code-cleanup/",
 	"project-detached-flow/",
 	"project-team-work/",

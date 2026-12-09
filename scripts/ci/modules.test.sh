@@ -156,6 +156,10 @@ check ember false checks.toml
 check sapphire false checks.toml
 check ember true mise.toml
 
+# The installer is tested only on Linux (scripts/test-install.sh).
+check sapphire false install.sh
+check ember false install.sh
+
 # Today's cases, from the classifiers this replaced.
 check sapphire true web-renderer/src/index.ts
 check sapphire true project-sapphire/Sources/Store/Store.swift

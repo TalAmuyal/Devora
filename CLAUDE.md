@@ -4,10 +4,11 @@ You can read `./USER_GUIDE.md` for high-level understanding of the project.
 
 ## Language
 
-**Devora**: The name of the application we develop. The published product is the Ember build (see below)
-**Devora-Ember** / **Ember**: The Tauri + xterm.js build, which is published as "Devora Ember"
-	- It keeps the "Ember" name internally (the `project-ember/` directory, the `devora-ember` binary, some `ember-*` mise tasks)
-**Devora Sapphire** / **Sapphire**: The native macOS build in progress (SwiftUI + libghostty over the shared Rust core, `project-sapphire/`); published as nightly builds only
+**Devora**: The name of the application we develop; it is published as the Sapphire build (see below).
+**Devora Sapphire** / **Sapphire**: The native macOS build (SwiftUI + libghostty over the shared Rust core, `project-sapphire/`).
+**Devora-Ember** / **Ember**: The Tauri + xterm.js build; deprecated: not built or published, kept in the codebase until Devora has a native Linux build (no ETA).
+	- It keeps the "Ember" name internally (the `project-ember/` directory, the `devora-ember` binary, some `ember-*` mise tasks), and its local mise tasks and tests still work.
+	- CI runs only its frontend unit tests and compiles its Tauri crate.
 
 Below are terms that have a specific meaning in the context of Devora:
 - **Workspace**: A directory that houses one or more git worktrees; it is the root directory from which work is being done in Devora (could be active or inactive) and is where Claude Code is invoked. Workspaces that failed initialization appear as Invalid in the Workspace Hub
@@ -68,7 +69,7 @@ Reference those homes rather than restating them.
 - [ADR-003: Ember Layer System (Stacked Surfaces)](docs/adrs/ADR-003-ember-layer-system.md) — Surfaces routed and focused by stack position, with extent from which stack (one per tab, plus one for the window); shortcuts routed before any surface; paint order from DOM order. Ember's; Sapphire borrows only its key-routing model
 - [ADR-004: Ember Vim-Inspired Navigation](docs/adrs/ADR-004-ember-vim-inspired-navigation.md) — Vim/Neovim as the explicit keyboard-navigation model; reusable primitives (`createVimScroll` for viewport scroll: j/k, Ctrl+D/U, gg/G; `createListCursor` for list selection)
 - [ADR-005: Judgess](docs/adrs/ADR-005-judgess.md) — Rust rewrite of the permission hook: a real shell parser, a four-way verdict collapsed to three on the wire, and a raw → labelled → redacted-cases pipeline
-- [ADR-006: Two Builds Side by Side](docs/adrs/ADR-006-two-builds-side-by-side.md) — Ember stays the general Mac/Linux build (shipped as `Devora Ember.app`); Sapphire is a native macOS-only build (`Devora Sapphire.app`); features land in the core first and Ember opts in
+- [ADR-006: Multiple Builds Side by Side](docs/adrs/ADR-006-two-builds-side-by-side.md) — Sapphire is the native macOS build and the published app; Ember, the previous Mac/Linux build, is frozen and not published, kept as a baseline until native macOS and Linux apps replace it; features land in the shared core first
 - [ADR-007: Shared Rust Core and Debi in Rust](docs/adrs/ADR-007-shared-rust-core.md) — `project-core/` owns every non-UI behavior behind one `DevoraCore` facade (commands in, events out); Debi is ported to Rust by command group, starting with `ccc` as `debi ccc`
 - [ADR-008: Core-Owned App State and Durability](docs/adrs/ADR-008-core-owned-state-and-durability.md) — the core owns tabs, splits, panes, drafts and agents; every mutation is a named command written through to SQLite; conversation history lives in a separate `conversations.db`
 - [ADR-009: Agent Runtime](docs/adrs/ADR-009-agent-runtime.md) — one persistent `claude -p` stream-json process per agent session, driven over the control protocol, with Judgess linked in-process as a `PreToolUse` hook callback, and Devora's own tools served to its agents in-process

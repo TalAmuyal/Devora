@@ -1,10 +1,11 @@
 This repo contains the "Devora" project.
 Devora is a heavily opinionated IDE for the agentic world.
-Its goal is to leverage and compose existing tools to create a powerful and efficient agentic IDE.
+Its goal is to create a powerful and efficient agentic IDE.
 
 ## Supported platform
 
-Only macOS (Apple Silicon) is currently supported: macOS 26 or newer for Devora Ember, macOS 27 or newer for Devora Sapphire. There are plans to add Linux support in the future.
+Only macOS (Apple Silicon) is currently supported.
+There are plans to add Linux support in the future.
 
 ## Prerequisites
 
@@ -47,27 +48,16 @@ Nightly:
 curl -fsSL https://raw.githubusercontent.com/TalAmuyal/Devora/master/install.sh | bash -s -- --nightly
 ```
 
-Both commands download the latest DMG, replace any existing `/Applications/Devora Ember.app`, clear the macOS quarantine attribute (so Gatekeeper won't block first launch), and install the `debi` zsh completion.
-
-Choose Sapphire on the nightly channel:
-
-```
-curl -fsSL https://raw.githubusercontent.com/TalAmuyal/Devora/master/install.sh | bash -s -- --app sapphire --nightly
-```
-
-`--app ember` is the default; Sapphire is nightly-only until its daily-use gate passes.
-Installing Ember removes the legacy `/Applications/Devora.app` after the new app is in place, preserving suffixed source installs.
-During the transition, the installer also accepts the previous stable `Devora.dmg` asset and installs its legacy app under the new directory name.
-Sapphire installs alongside Ember as `/Applications/Devora Sapphire.app`.
+Both commands download the latest DMG, replace any existing `/Applications/Devora Sapphire.app`, clear the macOS quarantine attribute (so Gatekeeper won't block first launch), and install the `debi` zsh completion.
 
 #### Manual install
 
-Download the latest `.dmg` from the [GitHub Releases](https://github.com/TalAmuyal/Devora/releases) page and drag `Devora Ember.app` to `/Applications`.
+Download the latest `.dmg` from the [GitHub Releases](https://github.com/TalAmuyal/Devora/releases) page and drag `Devora Sapphire.app` to `/Applications`.
 
 If Gatekeeper blocks the app on first launch, clear the quarantine attribute manually:
 
 ```
-xattr -dr com.apple.quarantine "/Applications/Devora Ember.app"
+xattr -dr com.apple.quarantine "/Applications/Devora Sapphire.app"
 ```
 
 ### Build from source
@@ -75,23 +65,19 @@ xattr -dr com.apple.quarantine "/Applications/Devora Ember.app"
 With mise installed:
 
 ```
-mise mac-install
+mise run sapphire-install
 ```
 
-This builds `Devora Ember.app` and installs it to `/Applications`.
-
-To build and install the native Sapphire app, run `mise run sapphire-install`.
+This builds `Devora Sapphire.app` and installs it to `/Applications`.
 Use `--path <directory>` to choose the destination, or `--suffix <name>` for a side-by-side install with separate app state.
 Untagged builds include their `-dev.` version in the app name.
-Both installs sign with the "Devora Local Signing" certificate when your login keychain has it, so macOS keeps the apps' permissions across rebuilds and suffixes; without it they are signed ad hoc, and macOS asks again after every build.
-Nightly Sapphire downloads use the installer above.
+The install signs with the "Devora Local Signing" certificate when your login keychain has it, so macOS keeps the app's permissions across rebuilds and suffixes; without it the app is signed ad hoc, and macOS asks again after every build.
 
 ## Components
 
 Devora builds upon the following tools:
 - Claude Code, as the agentic coding tool
-- Ember (Tauri + xterm.js), as the UI framework
-- Sapphire (`./project-sapphire/`), the native macOS build in progress (SwiftUI + libghostty over the shared Rust core)
+- Sapphire (`./project-sapphire/`), the native macOS app (SwiftUI + libghostty over the shared Rust core)
 - Core (`./project-core/`), the shared Rust core that holds Devora's non-UI logic
 - Debi (`./project-debi/`), Devora's CLI for workspace management and utilities
 - Judgess (`./project-judgess/`), a Claude Code plugin for auto-approving/rejecting permission requests aiming to reduce permission fatigue and speed up the development process
