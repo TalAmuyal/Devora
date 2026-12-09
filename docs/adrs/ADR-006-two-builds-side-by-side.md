@@ -13,10 +13,10 @@ One build cannot be both portable and a hyper-optimized native app at the same t
 ## Decision
 
 - **Multiple builds from one monorepo, shipped side by side**
-	- **Devora Ember** (`project-ember/`): previous general Mac/Linux build.
+	- **Devora Ember** (`project-ember/`): the previous general Mac/Linux build.
 		It keeps its name internally, but it is not published.
 		It is kept as a baseline until it is fully replaced by a macOS native app and a Linux native app.
-	- **Devora Sapphire** (`project-sapphire/`): a native macOS-only build (see ADR-010), published *the* app for macOS.
+	- **Devora Sapphire** (`project-sapphire/`): a native macOS-only build (see ADR-010), published as *the* app for macOS.
 - **A shared core enables, with a native UI wrapper**
 	Every new feature is designed in the shared core first (ADR-007, ADR-008).
 	Sapphire implements it first, and Ember (or its replacement) adopts it when that is worth doing.
@@ -31,5 +31,5 @@ One build cannot be both portable and a hyper-optimized native app at the same t
 
 ## Consequences
 
-- The bundler learn a second app name.
+- The bundler learns a second app name.
 - Each app keeps its own state databases (ADR-008), so running both at once is safe.
