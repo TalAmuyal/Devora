@@ -103,5 +103,5 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 
 - The core gains the Agent Space: creating and deleting it, its database, rendering its instructions, and pausing and resuming its agent.
 - Sapphire gains the Agent Hub, the chat panel, inline permission cards and the plain prompt editor; the embedded Neovim editor follows as its own milestone.
-- The profile config gains the template's inputs: the role, the intro, custom sections, and later the knowledge-base repo, all editable in the Settings Hub.
+- The profile config gains the template's inputs.
 - Pausing on tab close means a long-running turn stops when its tab closes; the transcript records the interruption.

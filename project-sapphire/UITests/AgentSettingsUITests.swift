@@ -77,7 +77,9 @@ final class AgentSettingsUITests: XCTestCase {
 			app.textFields["agent-input-template-file"].value as? String == template.path
 		}
 		XCTAssertNil(try agentConfig(profileConfig)["template-file"])
-		app.buttons["agent-save-template-file"].click()
+		let saveTemplate = app.buttons["agent-save-template-file"]
+		app.scrollSettingsDetail(to: saveTemplate)
+		saveTemplate.click()
 		waitUntil("Save writes the chosen template path", timeout: 10) {
 			(try? self.agentConfig(profileConfig)["template-file"] as? String) == template.path
 		}

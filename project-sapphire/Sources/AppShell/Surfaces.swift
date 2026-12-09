@@ -338,7 +338,8 @@ final class Surfaces {
 	private func openNewAgentDialog() {
 		openDialog(NewAgentDialogModel.layerName) { [unowned self, store] in
 			guard let repos = await store.registeredRepos() else { return }
-			let model = NewAgentDialogModel(store: store, repos: repos, clearFocus: { [unowned self] in router.clearFocus() })
+			let bases = if let profile = store.selectedProfilePath { await store.knowledgeBases(profilePath: profile) ?? [] } else { [ListedKnowledgeBase]() }
+			let model = NewAgentDialogModel(store: store, repos: repos, bases: bases, clearFocus: { [unowned self] in router.clearFocus() })
 			let handle = pushModal(
 				model, in: \.newAgent, focus: { model.focus = .name }, dismiss: model.cancel, onCleanup: model.dismissed
 			) {

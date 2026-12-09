@@ -50,6 +50,7 @@ mod creation;
 mod format;
 mod health;
 mod inbox;
+mod knowledge_bases;
 mod log;
 mod model_entries;
 mod profiles;

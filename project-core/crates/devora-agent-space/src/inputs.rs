@@ -31,6 +31,8 @@ pub struct Field {
 pub(crate) struct Inputs {
     pub template: String,
     pub values: BTreeMap<String, (String, Source)>,
+    /// The profile's knowledge bases, which the derived `knowledge.*` values list.
+    pub bases: Vec<crate::bases::KnowledgeBase>,
 }
 
 /// The inputs before the form: the launch spec, then the default role, then the
@@ -65,26 +67,44 @@ pub(crate) fn prefilled(
             .map_err(|e| format!("couldn't read the agent template {}: {e}", file.display()))?,
         None => template::DEFAULT.into(),
     };
-    Ok(Inputs { template, values })
+    Ok(Inputs {
+        template,
+        values,
+        bases: crate::bases::list(profile)?,
+    })
 }
 
-pub(crate) const DERIVED_KEYS: [&str; 5] = [
+pub(crate) const DERIVED_KEYS: [&str; 7] = [
     "agent.name",
     "space.path",
     "memory.path",
     "space.repos",
     "memory.budget",
+    "knowledge.bases",
+    "knowledge.lesson",
 ];
 
-/// What only the space supplies, in [`DERIVED_KEYS`] order: its name, its paths,
-/// its initial repos, and its memory core's budget (`crate::memory_core`).
-pub(crate) fn derived(space: &Path, form: &CreationForm) -> [String; 5] {
+/// What only the space supplies, in [`DERIVED_KEYS`] order: its name, its paths, its initial repos, its memory core's budget (`crate::memory_core`), and the knowledge bases it gets (`crate::bases`).
+pub(crate) fn derived(
+    space: &Path,
+    form: &CreationForm,
+    bases: &[crate::bases::KnowledgeBase],
+) -> [String; 7] {
+    let repos: Vec<_> = form
+        .repos
+        .iter()
+        .filter_map(|repo| devora_config::config::expand_tilde(repo).ok())
+        .filter_map(|repo| std::fs::canonicalize(repo).ok())
+        .collect();
+    let (section, lesson) = crate::bases::render(bases, &repos);
     [
         form.name.clone(),
         space.to_string_lossy().into_owned(),
         space.join("memory").to_string_lossy().into_owned(),
         form.repos.join("\n"),
         crate::memory_core::budget(),
+        section,
+        lesson,
     ]
 }
 
@@ -105,7 +125,10 @@ pub(crate) fn render(
         inputs.insert("agent.role".into(), role.clone());
     }
     // Derived entries describe the validated on-disk identity.
-    for (key, value) in DERIVED_KEYS.into_iter().zip(derived(space, form)) {
+    for (key, value) in DERIVED_KEYS
+        .into_iter()
+        .zip(derived(space, form, &prefilled.bases))
+    {
         inputs.insert(key.into(), value);
     }
     let role = inputs
@@ -153,7 +176,10 @@ pub fn fields(
     let profile = std::fs::canonicalize(profile).map_err(crate::db::storage)?;
     let inputs = prefilled(&profile, global_config, launch_inputs)?;
     let derived = (!form.name.is_empty())
-        .then(|| crate::agent_spaces(&profile).map(|root| derived(&root.join(&form.name), form)))
+        .then(|| {
+            crate::agent_spaces(&profile)
+                .map(|root| derived(&root.join(&form.name), form, &inputs.bases))
+        })
         .transpose()?;
     let mut fields: Vec<Field> = template::placeholders(&inputs.template)?
         .into_iter()

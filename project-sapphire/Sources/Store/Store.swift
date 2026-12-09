@@ -497,6 +497,36 @@ public final class Store {
 		return (try? await call("remove_model_entry") { try core.removeModelEntry(profilePath: profilePath, id: id) }) != nil
 	}
 
+	/// The profile's knowledge bases, each with whether it still resolves; nil when the read failed, with its banner.
+	public func knowledgeBases(profilePath: String) async -> [ListedKnowledgeBase]? {
+		guard let core else { return nil }
+		return try? await call("list_knowledge_bases") { try core.listKnowledgeBases(profilePath: profilePath) }
+	}
+
+	/// What stops `base` from replacing the base at `previous` (or being added), by the core's rules, as it is typed.
+	public func checkKnowledgeBase(profilePath: String, previous: KnowledgeBaseLocation?, base: KnowledgeBase) -> KnowledgeBaseRefusal? {
+		guard let core else { return nil }
+		return (try? core.checkKnowledgeBase(profilePath: profilePath, previous: previous, base: base)) ?? nil
+	}
+
+	/// Adds `base`, replaces the base at `previous` with it, or removes that base (no `base`); answers why it was refused, which the sheet shows, or nil once written.
+	public func writeKnowledgeBase(profilePath: String, previous: KnowledgeBaseLocation?, base: KnowledgeBase?) async -> String? {
+		guard let core else { return "the core isn't running" }
+		return await Task.detached {
+			do {
+				try core.writeKnowledgeBase(profilePath: profilePath, previous: previous, base: base)
+				return nil
+			} catch {
+				return Self.describe(error)
+			}
+		}.value
+	}
+
+	/// How to contribute, as the sheet offers it for each kind of base.
+	public func knowledgeBaseDefaults() -> KnowledgeBaseDefaults? {
+		try? core?.knowledgeBaseDefaults()
+	}
+
 	public func asanaTokenStatus() async -> Bool? {
 		guard let core else { return nil }
 		return try? await call("get_asana_token_status") { try core.getAsanaTokenStatus() }

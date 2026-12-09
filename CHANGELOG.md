@@ -16,10 +16,11 @@ Types of changes:
 
 ### Highlights
 
-- Devora is now named **Devora Ember** (`Devora Ember.app`), alongside **Devora Sapphire**; Ember keeps its bundle identity so existing macOS permissions carry over
+- Devora is now the **Devora Sapphire** app: nightly and stable releases ship it, and Ember is deprecated and no longer built or published
 
 ### Added
 
+- Devora Sapphire has knowledge bases: on a profile's Settings page, the Knowledge Bases card marks a repo of the profile or a folder as a place where your team keeps what every agent should know, with a one-line purpose and how to contribute; a new agent starts with a worktree of each repo base checked, and its instructions list each base it has (a repo base at its worktree, a folder at its path) with those two lines, and say that a lesson worth sharing goes there
 - An agent can send you a suggestion through Devora Sapphire's inbox when something in its instructions, a CLAUDE.md or the code misled it: it is tagged "Suggestion" in the inbox and is otherwise a message like any other, and the compaction sweep asks for one as its optional last step
 - Devora Sapphire has an inbox where your agents message you, a question or an FYI, across every profile: the toolbar button left of Pause shows how many are unread and opens the inbox tab, which lists each conversation with its profile, filters by Inbox, All or Archived and by profile, and shows the whole conversation with a reply bar under it; your reply reaches the agent, which reads it; a message that comes in while you read is marked New until you press Escape; archive, mark as unread and delete (which asks first) act on the whole conversation
 - Devora Sapphire's inbox takes your own subscriptions, as your agents have: a pull request (its comments, reviews, pushes, CI, merge or close, as your own `gh` sees them), a command (each line it prints; it starts with its program's absolute path and runs in your home directory) or a timer, from the card on the inbox's empty pane; each reports into a conversation of its own, whose footer shows how it runs and removes it, and the card says when one needs your attention
@@ -61,7 +62,6 @@ Types of changes:
 - Devora Sapphire's Settings Hub has an Agent card for compaction, template paths, multiline instructions and named template inputs at global and profile scopes, with a preview of saved instructions on each profile
 - Devora Sapphire agent tabs have a streaming chat panel with durable drafts and scroll position, inline permission cards, multi-line input, Stop and pause-after-turn controls
 - Devora Sapphire has an Agent Hub (`Ctrl+S`, which switches to the Workspace Hub inside either hub) for creating, opening and deleting Agent Spaces from a template-driven form, with status shown on each agent tab
-- Nightly releases include a signed Devora Sapphire app in `Devora-Sapphire.dmg`, alongside `Devora-Ember.dmg`; the shared installer selects Sapphire with `--app sapphire --nightly` and defaults to Ember
 - Devora Sapphire can be built and installed from source with bundled tools, plugins, themes and User Guide through `mise run sapphire-install`, including separate suffixed installs
 - Devora Sapphire supports stacked file previews and draggable dividers, with sizes restored after restart and minimum widths preserved in narrow windows
 - Devora Sapphire previews static HTML in isolated panes, with scripts, external resources and navigation blocked
@@ -94,6 +94,8 @@ Types of changes:
 
 ### Changed
 
+- Sapphire is now the Devora that nightly and stable releases ship (`Devora-Sapphire.dmg`)
+- `install.sh` installs Devora Sapphire: the latest stable release, or the nightly with `--nightly`; until a stable release carries Sapphire, the stable install says so and points to `--nightly`; `--app sapphire` is still accepted
 - New agents in Devora Sapphire get the second generation of the default instructions: an Intro of a few paragraphs after the first line (who the agent is, its team and its goals) in place of Role details and About you, a section on Devora's own tools (notifications, messages to you, pull requests), and submitting a pull request with Devora's `submit_pr` tool; the New Agent dialog and the Agent settings card show Intro, with a hint, and an intro you set before as role details and user details is shown as Intro, and replaced in that file when you save it; Extra details is gone
 - Agents in Devora Sapphire no longer load the `detached-flow` plugin (the submit-pr skill and the `submit-pr`, `check-pr` and `close-pr` commands): they submit with Devora's `submit_pr` tool, and `debi pr` stays on their PATH; CCC keeps the plugin
 - A Devora Sapphire agent with a GitHub identity can no longer fetch or push a repository its identity can't read or push to, which worked until now through your SSH key: its git now reaches github.com over HTTPS as the identity, a repository whose remote is SSH (`git@github.com:` or `ssh://git@github.com/`) included; your own git config's rules that send github.com to SSH still apply where they match (see the User Guide)
@@ -141,8 +143,13 @@ Types of changes:
 - Migrated Debi's remaining package specs into code comments and removed `docs/specs/`
 - `debi health` shell completion now offers `--json` and `--profile-path`
 
+### Deprecated
+
+- Devora Ember is deprecated: it is no longer built or published, and its code stays in the repository until Devora has a native Linux build
+
 ### Removed
 
+- `install.sh`'s `--app ember` and `--ember`, which now fail saying Ember is no longer published
 - `mise mac-install --dev` (use `--suffix dev` instead)
 - `uv` is no longer bundled with Devora or required by `debi health`
 - Removed the remnants of Devora OG (Kitty + Glimpse-TTY), including the `debi workspace-ui` command

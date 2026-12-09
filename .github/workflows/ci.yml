@@ -40,49 +40,36 @@ jobs:
           job: test
           results: rust=${{ runner.temp }}/test.log
 
-  test-ember:
+  # Ember's Tauri crate, compiled only so that a change to the shared Rust core that breaks its build is caught.
+  # Nothing in the crate is macOS-specific, so it builds on Linux against Tauri's WebKitGTK.
+  check-ember:
     needs: changes
     if: needs.changes.outputs.ember == 'true'
-    # Ember's jobs share Sapphire's image: GitHub's macos-15 pool often had no runner to give at busy hours.
-    runs-on: xcode-27
-    env:
-      # The image's default Xcode moves with patch releases; build with the one Sapphire does.
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
       - uses: jdx/mise-action@v4
         with:
           experimental: true
-          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key
-          # of their own: with the macOS jobs' one shared key, they were fetched from the network on every run.
-          working_directory: project-ember
-          cache_key: '{{default}}-ember'
+
+      # Tauri's Linux build dependencies (https://v2.tauri.app/start/prerequisites/#linux).
+      - name: Install Tauri's system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Cache Rust build artifacts
         uses: actions/cache@v5
         with:
           path: project-ember/src-tauri/target
-          key: ember-rust-xcode-27-${{ hashFiles('project-ember/src-tauri/Cargo.lock') }}
-          restore-keys: ember-rust-xcode-27-
+          key: ember-rust-${{ runner.os }}-${{ hashFiles('project-ember/src-tauri/Cargo.lock', 'mise.toml') }}
+          restore-keys: ember-rust-${{ runner.os }}-
 
-      # The Rust side only: its tests build in dev mode, which loads the frontend from `devUrl` rather than embedding `dist/`, so they need no npm modules,
-      # and `--no-deps` keeps project-ember's automatic npm sync from installing them. The frontend's tests and type-check run on Linux (test-ember-unit).
-      - name: Rust format and lint
-        run: mise run --no-deps -C project-ember lint-rust
-
-      - name: Rust tests
-        run: |
-          set -o pipefail
-          mise run --no-deps -C project-ember test-rust 2>&1 | tee "$RUNNER_TEMP/rust-tests.log"
-
-      - name: Record test outcomes
-        if: always()
-        continue-on-error: true
-        uses: ./.github/actions/record-test-outcomes
-        with:
-          job: test-ember
-          results: rust=${{ runner.temp }}/rust-tests.log
+      # --all-targets also builds the tests. Not --locked: this crate's lock isn't kept current by changes to the core's crates, and a stale one isn't what this job is for.
+      - name: Check that the crate compiles
+        run: mise exec -- cargo check --all-targets --manifest-path project-ember/src-tauri/Cargo.toml
 
   # Ember's frontend unit tests (Vitest under happy-dom) and type-check: nothing in them is macOS-specific, so they run on Linux.
   test-ember-unit:
@@ -125,86 +112,7 @@ jobs:
           job: test-ember-unit
           results: vitest=project-ember/test-results/test-outcomes/unit.json
 
-  e2e-ember:
-    needs: changes
-    if: needs.changes.outputs.ember == 'true'
-    # Ember's jobs share Sapphire's image: GitHub's macos-15 pool often had no runner to give at busy hours.
-    runs-on: xcode-27
-    env:
-      # The image's default Xcode moves with patch releases; build with the one Sapphire does.
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: jdx/mise-action@v4
-        with:
-          experimental: true
-          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key
-          # of their own: with the macOS jobs' one shared key, they were fetched from the network on every run.
-          working_directory: project-ember
-          cache_key: '{{default}}-ember'
-
-      - name: Cache Rust build artifacts
-        uses: actions/cache@v5
-        with:
-          path: project-ember/src-tauri/target
-          key: ember-rust-xcode-27-${{ hashFiles('project-ember/src-tauri/Cargo.lock') }}
-          restore-keys: ember-rust-xcode-27-
-
-      - name: Cache npm modules
-        id: cache-npm-bdd
-        uses: actions/cache@v5
-        with:
-          path: |
-            project-ember/node_modules
-            web-renderer/node_modules
-          key: ember-npm-xcode-27-${{ hashFiles('project-ember/package-lock.json', 'project-ember/scripts/patch-xterm.ts', 'web-renderer/package-lock.json') }}
-          restore-keys: ember-npm-xcode-27-
-
-      - name: Install npm dependencies
-        if: steps.cache-npm-bdd.outputs.cache-hit != 'true'
-        run: |
-          mise exec -C project-ember -- npm ci --prefix ../web-renderer
-          mise exec -C project-ember -- npm ci
-
-      # The version is pinned in scripts/ci/tools/package.json, see its README.md.
-      - name: Install Claude Code CLI
-        run: |
-          version=$(node -p "require(process.env.GITHUB_WORKSPACE + '/scripts/ci/tools/package.json').dependencies['@anthropic-ai/claude-code']")
-          npm install -g "@anthropic-ai/claude-code@$version"
-          claude --version
-
-      - name: Build Ember
-        run: DEVORA_TEST_MODE=1 mise run build-ember-app
-
-      - name: Run acceptance tests
-        env:
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-        run: mise run -C project-ember test-e2e
-
-      - name: Record test outcomes
-        if: always()
-        continue-on-error: true
-        uses: ./.github/actions/record-test-outcomes
-        with:
-          job: e2e-ember
-          results: |
-            cucumber=project-ember/test-results/test-outcomes/e2e.json
-            acceptance-watchdog=project-ember/test-results/failures/hang.json
-
-      - name: Upload failure captures
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-failure-captures
-          path: |
-            project-ember/test-results/failures/
-            project-ember/test-results/test-outcomes/e2e-progress.txt
-          if-no-files-found: ignore
-          retention-days: 14
-
-  # Decides which macOS jobs a pull request can skip, from the module map (ADR-015, scripts/ci/modules.toml and its lock): Sapphire's when no changed file can affect Sapphire, and Ember's when none can affect Ember; a push to master always runs them.
+  # Decides which jobs a pull request can skip, from the module map (ADR-015, scripts/ci/modules.toml and its lock): Sapphire's (macOS) when no changed file can affect Sapphire, and Ember's (Linux) when none can affect Ember; a push to master always runs them.
   # A job skipped by its condition counts as passing for required checks.
   changes:
     runs-on: ubuntu-latest
@@ -255,8 +163,9 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           experimental: true
-          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key
-          # of their own: with the macOS jobs' one shared key, they were fetched from the network on every run.
+          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
+          # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
+          # were fetched from the network on every run.
           working_directory: project-sapphire
           cache_key: '{{default}}-sapphire'
 
@@ -305,8 +214,9 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           experimental: true
-          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key
-          # of their own: with the macOS jobs' one shared key, they were fetched from the network on every run.
+          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
+          # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
+          # were fetched from the network on every run.
           working_directory: project-sapphire
           cache_key: '{{default}}-sapphire'
 
@@ -363,8 +273,9 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           experimental: true
-          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key
-          # of their own: with the macOS jobs' one shared key, they were fetched from the network on every run.
+          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
+          # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
+          # were fetched from the network on every run.
           working_directory: project-sapphire
           cache_key: '{{default}}-sapphire'
 
@@ -427,8 +338,9 @@ jobs:
       - uses: jdx/mise-action@v4
         with:
           experimental: true
-          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key
-          # of their own: with the macOS jobs' one shared key, they were fetched from the network on every run.
+          # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
+          # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
+          # were fetched from the network on every run.
           working_directory: project-sapphire
           cache_key: '{{default}}-sapphire'
 
@@ -495,7 +407,7 @@ jobs:
   # On a pull request: what the run tested (the merge commit's tree) and each job's result.
   reuse-evidence:
     if: always() && github.event_name == 'pull_request'
-    needs: [test, test-ember, test-ember-unit, e2e-ember, changes, sapphire]
+    needs: [test, check-ember, test-ember-unit, changes, sapphire]
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
