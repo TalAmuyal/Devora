@@ -164,6 +164,8 @@ final class ConfigSettingsModel {
 	var asana: AsanaTokenModel?
 	var agent: AgentSettingsModel?
 	var models: ModelEntriesModel?
+	/// A profile's knowledge bases; User Defaults has none.
+	var bases: KnowledgeBasesModel?
 	/// Nil until the first read.
 	private(set) var settings: ConfigSettings?
 	/// The text settings switched to Set and not committed yet.
@@ -196,6 +198,7 @@ final class ConfigSettingsModel {
 		await claude?.reload()
 		await agent?.reload()
 		await models?.reload()
+		await bases?.reload()
 		if usesAsana { await asana?.reload() }
 	}
 
@@ -332,6 +335,7 @@ extension ConfigSettingsModel {
 		models = ModelEntriesModel(
 			store: store, profilePath: profilePath, writes: writeQueue, offered: { [weak self] in self?.claude?.modelSuggestions },
 			reloadScope: { [weak self] in await self?.reload() })
+		bases = profilePath.flatMap { KnowledgeBasesModel(store: store, profilePath: $0, writes: writeQueue) }
 		agent = AgentSettingsModel(
 			writes: writeQueue,
 			read: { await store.agentSettings(profilePath: profilePath) },

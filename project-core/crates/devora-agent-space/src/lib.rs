@@ -5,6 +5,7 @@
 //! The blocking catalogue lock covers short reservation/removal sections. Listing
 //! is read-only, and each space retains its own ownership lock while creating or open; opening one waits a moment
 //! (`LOCK_WAIT`) for a holder that only writes to it, and fails for one that keeps it.
+pub mod bases;
 mod compaction;
 mod db;
 pub mod github;

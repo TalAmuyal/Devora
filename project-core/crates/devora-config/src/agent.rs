@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod bases;
 pub mod settings;
 
 pub const DEFAULT_COMPACT_THRESHOLD: u8 = 80;
