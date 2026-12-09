@@ -441,6 +441,7 @@ dependencies = [
  "devora-agent",
  "devora-agent-space",
  "devora-config",
+ "devora-test-programs",
  "devora-workspace",
  "libc",
  "serde_json",
@@ -484,6 +485,7 @@ dependencies = [
  "devora-config",
  "devora-platform",
  "devora-sqlite",
+ "devora-test-programs",
  "devora-workspace",
  "fs2",
  "libc",
@@ -542,6 +544,7 @@ version = "0.1.0"
 dependencies = [
  "devora-agent-space",
  "devora-core",
+ "devora-test-programs",
  "futures-lite",
  "rusqlite",
  "serde_json",
@@ -652,6 +655,7 @@ version = "0.1.0"
 dependencies = [
  "devora-config",
  "devora-platform",
+ "devora-test-programs",
  "fs2",
  "libc",
  "serde",

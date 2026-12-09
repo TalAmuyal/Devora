@@ -129,19 +129,7 @@ impl Fixture {
         let bin = self.root.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let program = bin.join("claude");
-        // Python writes the executable, not this process: a child another test thread forks while this process has
-        // it open for writing would inherit the descriptor until its own exec, and exec'ing the file meanwhile fails
-        // on Linux with "Text file busy".
-        let written = Command::new("python3")
-            .args([
-                "-c",
-                "import os, sys\nwith open(sys.argv[1], 'w') as file: file.write('#!' + sys.executable + '\\n' + sys.argv[2])\nos.chmod(sys.argv[1], 0o755)",
-            ])
-            .arg(&program)
-            .arg(source)
-            .status()
-            .unwrap();
-        assert!(written.success());
+        devora_test_programs::write_python_program(&program, source);
         LaunchContext {
             global_config: self.global.clone(),
             plugins: vec![],
@@ -709,11 +697,9 @@ fn a_chosen_model_and_effort_outlive_profile_changes_and_no_effort_leaves_it_to_
 
 /// A Claude Code command of the user's: an executable `script` called `name`, beside the agents' `claude`.
 fn write_command(fixture: &Fixture, name: &str, script: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let file = fixture.root.path().join("bin").join(name);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, script).unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    devora_test_programs::write_program(&file, script);
     file
 }
 
@@ -4504,17 +4490,13 @@ async fn an_agent_holds_a_bounded_number_of_subscriptions() {
 fn fake_gh(dir: &Path, world: &serde_json::Value) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let program = dir.join("gh");
-    // Written by Python, as the fake CLI is (`Fixture::context`).
-    let written = Command::new("python3")
-        .args([
-            "-c",
-            "import os, sys\nwith open(sys.argv[1], 'w') as file: file.write('#!' + sys.executable + '\\n' + sys.argv[2])\nos.chmod(sys.argv[1], 0o755)",
-        ])
-        .arg(&program)
-        .arg(include_str!("support/fake_gh.py").split_once('\n').unwrap().1)
-        .status()
-        .unwrap();
-    assert!(written.success());
+    devora_test_programs::write_python_program(
+        &program,
+        include_str!("support/fake_gh.py")
+            .split_once('\n')
+            .unwrap()
+            .1,
+    );
     set_github(dir, world);
     program
 }
@@ -4739,15 +4721,13 @@ async fn a_pull_request_is_polled_as_the_agents_identity_and_submit_pr_subscribe
     std::fs::create_dir_all(&worktree).unwrap();
     std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
     let debi = github.join("debi");
-    std::fs::write(
+    devora_test_programs::write_program(
         &debi,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$PWD $*\" > '{}'\necho '{{\"number\": 7, \"url\": \"https://github.com/o/r/pull/7\", \"title\": \"Add it\"}}'\n",
             github.join("debi.log").display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&debi, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let mut running = space
         .launch({
             // The user's own tokens, which an agent with an identity mustn't act as.
@@ -4856,16 +4836,14 @@ async fn a_pull_request_opened_after_the_agent_paused_is_subscribed_to_and_told(
     std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
     let debi = github.join("debi");
     let release = github.join("release");
-    std::fs::write(
+    devora_test_programs::write_program(
         &debi,
-        format!(
+        &format!(
             "#!/bin/sh\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\necho '{{\"number\": 8, \"url\": \"https://github.com/o/r/pull/8\", \"title\": \"Late\"}}'\n",
             github.join("started").display(),
             release.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&debi, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let mut running = space
         .launch(polling_github(space.fixture.context(), &github))
         .await;

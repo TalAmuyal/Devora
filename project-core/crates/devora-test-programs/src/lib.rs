@@ -1,12 +1,13 @@
-//! For tests only: writes a program a test then runs, without the test process ever holding it open for writing.
+//! For tests only: writes or copies a program a test then runs, without the test process ever holding it open for
+//! writing.
 //!
 //! A test binary runs its tests on threads of one process, and many of them spawn. A spawn forks the whole process,
 //! and the child holds a copy of every descriptor the parent had open at that instant until its own exec (the
 //! close-on-exec ones included). A program the test process writes itself is open for writing while it does, so a
 //! child another thread forks meanwhile keeps it open, and exec'ing the program fails on Linux with "Text file busy"
-//! (macOS runs it). A child process writes it here instead, with the content as an argument rather than through a
-//! pipe, so the test process holds no descriptor of it at all; no lock is needed, which matters because the spawns
-//! that race with it are often inside the code under test, where no lock of the test's can reach.
+//! (macOS runs it). A child process writes or copies it here instead, with the content as an argument rather than
+//! through a pipe, so the test process holds no descriptor of it at all; no lock is needed, which matters because the
+//! spawns that race with it are often inside the code under test, where no lock of the test's can reach.
 
 use std::path::Path;
 use std::process::Command;
@@ -20,6 +21,23 @@ pub fn write_program(path: &Path, contents: &str) {
         .status()
         .expect("/bin/sh writes the program");
     assert!(written.success(), "couldn't write {}", path.display());
+}
+
+/// Copies the program at `source` (a binary as well as a script) to `destination` as an executable (mode 755),
+/// through a child process.
+pub fn copy_program(source: &Path, destination: &Path) {
+    let copied = Command::new("/bin/sh")
+        .args(["-c", r#"cp "$0" "$1" && chmod 755 "$1""#])
+        .arg(source)
+        .arg(destination)
+        .status()
+        .expect("/bin/sh copies the program");
+    assert!(
+        copied.success(),
+        "couldn't copy {} to {}",
+        source.display(),
+        destination.display()
+    );
 }
 
 /// Writes the Python `source` (without a shebang) to `path` as an executable run by this machine's `python3`, named
@@ -50,6 +68,21 @@ mod tests {
             String::from_utf8_lossy(&ran.stdout),
             "ran with x\n$HOME stays literal\nit's\n"
         );
+    }
+
+    #[test]
+    fn a_program_is_copied_as_it_is_and_runs() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source");
+        std::fs::write(&source, "#!/bin/sh\necho copied\n").unwrap();
+        let copy = directory.path().join("it's a copy");
+        copy_program(&source, &copy);
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            std::fs::read(&source).unwrap()
+        );
+        let ran = Command::new(&copy).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "copied\n");
     }
 
     #[test]

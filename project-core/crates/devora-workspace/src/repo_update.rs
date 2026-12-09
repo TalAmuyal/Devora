@@ -171,7 +171,6 @@ pub fn update(repo: &Path, stop: &AtomicBool) -> Result<Outcome, String> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
     struct Fixture {
@@ -341,16 +340,14 @@ mod tests {
         fifo(&ready);
         fifo(&release);
         let hook = f.repo.join(".git/hooks/post-checkout");
-        fs::write(
+        devora_test_programs::write_program(
             &hook,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf ready > '{}'\nread release < '{}'\n",
                 ready.display(),
                 release.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let stop = Arc::new(AtomicBool::new(false));
         std::thread::scope(|scope| {
             let updater = scope.spawn(|| update(&f.repo, &stop));
@@ -426,16 +423,14 @@ mod tests {
         fifo(&ready);
         fifo(&release);
         let script = f._root.path().join("upload-pack");
-        fs::write(
+        devora_test_programs::write_program(
             &script,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf ready > '{}'\nread release < '{}'\n",
                 ready.display(),
                 release.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         git_output(
             &f.repo,
             &[

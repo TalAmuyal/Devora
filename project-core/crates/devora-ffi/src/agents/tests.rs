@@ -59,19 +59,7 @@ impl Fixture {
             .split_once('\n')
             .unwrap()
             .1;
-        // Python writes the executable, not this process: a child another test thread forks while this process has
-        // it open for writing would inherit the descriptor until its own exec, and exec'ing the file meanwhile fails
-        // on Linux with "Text file busy".
-        let written = std::process::Command::new("python3")
-            .args([
-                "-c",
-                "import os, sys\nwith open(sys.argv[1], 'w') as file: file.write('#!' + sys.executable + '\\n' + sys.argv[2])\nos.chmod(sys.argv[1], 0o755)",
-            ])
-            .arg(&program)
-            .arg(source)
-            .status()
-            .unwrap();
-        assert!(written.success());
+        devora_test_programs::write_python_program(&program, source);
         let log = crate::log::test_log();
         let state = persistent.then(|| {
             profile
@@ -2301,7 +2289,6 @@ fn deleting_an_agent_whose_run_failed_closes_its_tab_and_deletes_it() {
 // chat's Retry) looks its command up afresh, so installing the missing command is enough.
 #[test]
 fn a_missing_command_a_non_claude_one_and_an_early_exit_each_fail_in_the_chat_with_no_banner() {
-    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new(false);
     let events = f.core.subscribe_agent_chats().unwrap();
     f.core
@@ -2315,9 +2302,7 @@ fn a_missing_command_a_non_claude_one_and_an_early_exit_each_fail_in_the_chat_wi
         .unwrap();
     f.create("Echo");
     let install = |script: &str| {
-        let gateway = Path::new(&f.bin).join("claude-gateway");
-        fs::write(&gateway, script).unwrap();
-        fs::set_permissions(&gateway, fs::Permissions::from_mode(0o755)).unwrap();
+        devora_test_programs::write_program(&Path::new(&f.bin).join("claude-gateway"), script);
     };
     let failed_with = |tab: u64, what: &str| {
         f.wait(&events, |c| {
@@ -2360,7 +2345,6 @@ fn a_missing_command_a_non_claude_one_and_an_early_exit_each_fail_in_the_chat_wi
 // once, by the agent's owner: the session's worker only logs it.
 #[test]
 fn a_cli_that_exits_before_it_is_ready_after_its_tab_closed_is_reported_once() {
-    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new(false);
     let events = f.core.subscribe_agent_chats().unwrap();
     f.core
@@ -2376,15 +2360,13 @@ fn a_cli_that_exits_before_it_is_ready_after_its_tab_closed_is_reported_once() {
     // It says when the launch has begun, answers `--version` slowly enough for the tab to close meanwhile, then exits.
     let gateway = Path::new(&f.bin).join("claude-gateway");
     let begun = Path::new(&f.bin).join("launch-begun");
-    fs::write(
+    devora_test_programs::write_program(
         &gateway,
-        format!(
+        &format!(
             "#!/bin/sh\n[ \"$1\" = --version ] && {{ touch '{}'; sleep 1; exec claude --version; }}\necho 'No conversation found' >&2\nexit 1\n",
             begun.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&gateway, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let tab = f.open("Echo");
     f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Opening);
@@ -2584,10 +2566,7 @@ fn a_space_that_cant_store_its_stop_after_its_tab_closed_is_reported_once() {
 
 /// Installs `script` as the command `name`, beside the agents' `claude`.
 fn install_command(f: &Fixture, name: &str, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    let file = Path::new(&f.bin).join(name);
-    fs::write(&file, script).unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    devora_test_programs::write_program(&Path::new(&f.bin).join(name), script);
 }
 
 /// The arguments of the fake CLI's latest session launch.
