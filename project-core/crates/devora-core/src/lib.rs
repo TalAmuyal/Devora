@@ -3,6 +3,7 @@
 //! For now it re-exports the modules extracted from Ember as-is.
 //! The `DevoraCore` object (commands in, events out) replaces these re-exports as the core grows.
 
+pub use devora_agent_space::bases as knowledge_bases;
 pub use devora_app::{bundle, log};
 pub use devora_config::{
     agent as agent_config, appearance, config, models as model_entries, profile,

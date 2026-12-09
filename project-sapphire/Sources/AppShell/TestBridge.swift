@@ -681,6 +681,10 @@ final class TestBridge {
 			try modelEntryAction(body, scope: scope)
 			return
 		}
+		if action == "knowledgeBase" {
+			try knowledgeBaseAction(body, scope: scope)
+			return
+		}
 		if key == "asana-token" {
 			guard scope.usesAsana, let token = scope.asana else { throw BridgeError(status: 404, "the Asana token row isn't shown") }
 			switch action {
@@ -855,6 +859,85 @@ final class TestBridge {
 		}
 	}
 
+	/// A click or typing in the Knowledge Bases card or its sheet (`do`); a folder is chosen by its path, as the picker
+	/// would answer.
+	private func knowledgeBaseAction(_ body: [String: Any], scope: ConfigSettingsModel) throws {
+		guard let bases = scope.bases, let listed = bases.bases else {
+			throw BridgeError(status: 409, "the Knowledge Bases card isn't loaded")
+		}
+		let value = body["value"] as? String ?? ""
+		let step = body["do"] as? String
+		func sheet() throws {
+			if bases.editor == nil { throw BridgeError(status: 409, "the knowledge base's sheet isn't open") }
+		}
+		switch step {
+		case "add":
+			bases.add()
+		case "select", "edit":
+			guard let row = listed.first(where: { KnowledgeBasesModel.name($0.base.location) == value }) else {
+				throw BridgeError(status: 404, "the knowledge base isn't listed")
+			}
+			bases.selectedID = KnowledgeBasesModel.id(row.base.location)
+			if step == "edit" { bases.editSelected() }
+		case "remove":
+			guard bases.selected != nil else { throw BridgeError(status: 409, "Remove is disabled") }
+			bases.removeSelected()
+		case "kind":
+			try sheet()
+			guard let kind = KnowledgeBasesModel.Kind(rawValue: value) else { throw BridgeError(status: 400, "unknown kind") }
+			bases.choose(kind: kind)
+		case "repo":
+			try sheet()
+			guard bases.repos.contains(value) else { throw BridgeError(status: 404, "the repo isn't offered") }
+			bases.choose(repo: value)
+		case "folder":
+			try sheet()
+			bases.choose(folder: value)
+		case "purpose":
+			try sheet()
+			bases.type(purpose: value)
+		case "contribute":
+			try sheet()
+			bases.type(contribute: value)
+		case "save":
+			try sheet()
+			guard bases.canSave else { throw BridgeError(status: 409, "Save is disabled") }
+			bases.save()
+		case "cancel":
+			try sheet()
+			bases.cancel()
+		default:
+			throw BridgeError(status: 400, "unknown knowledge base action \(step ?? "nil")")
+		}
+	}
+
+	/// The Knowledge Bases card as it's drawn: its rows, the selected one, and the open sheet.
+	private func knowledgeBasesState(_ bases: KnowledgeBasesModel) -> [String: Any] {
+		var state: [String: Any] = [
+			"selected": bases.selected.map { KnowledgeBasesModel.name($0.base.location) } ?? NSNull(),
+			"rows": (bases.bases ?? []).map { listed -> [String: Any] in
+				[
+					"base": KnowledgeBasesModel.name(listed.base.location), "purpose": listed.base.purpose,
+					"contribute": listed.base.contribute, "missing": listed.missing.map { $0 as Any } ?? NSNull(),
+				]
+			},
+			"editor": NSNull(),
+		]
+		if let editor = bases.editor {
+			let refusal = { (field: KnowledgeBaseField) -> Any in bases.refusal(field) ?? NSNull() }
+			let refusals: [String: Any] = [
+				"location": refusal(.location), "purpose": refusal(.purpose), "contribute": refusal(.contribute),
+			]
+			let shown: [String: Any] = [
+				"title": editor.title, "kind": editor.kind.rawValue, "repo": editor.repo, "folder": editor.folder,
+				"purpose": editor.purpose, "contribute": editor.contribute, "canSave": bases.canSave,
+				"failure": editor.failure.map { $0 as Any } ?? NSNull(), "refusals": refusals,
+			]
+			state["editor"] = shown
+		}
+		return state
+	}
+
 	/// The Models card as it's drawn: its list or why it can't be read, the selected row, and the open sheet.
 	private func modelEntriesState(_ models: ModelEntriesModel) -> [String: Any] {
 		var state: [String: Any] = ["selected": models.selectedID ?? NSNull(), "canRemove": models.canRemove, "editor": NSNull()]
@@ -944,6 +1027,7 @@ final class TestBridge {
 			return shown
 		}
 		if let models = scope.models { state["models"] = modelEntriesState(models) }
+		if let bases = scope.bases { state["knowledgeBases"] = knowledgeBasesState(bases) }
 		if let agent = scope.agent, let settings = agent.settings {
 			let fields = AgentSettingsField.all.map { field -> [String: Any] in
 				let mode = agent.mode(field.key)
@@ -1265,6 +1349,7 @@ final class TestBridge {
 			"effort": dialog.effort ?? NSNull(),
 			"effortLevels": dialog.effortLevels,
 			"spacePath": dialog.spacePath ?? NSNull(),
+			"bases": dialog.basesLine ?? NSNull(),
 			"preview": dialog.preview.map { preview -> Any in
 				switch preview {
 				case .text(let text): ["text": text]

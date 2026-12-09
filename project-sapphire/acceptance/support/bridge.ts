@@ -206,6 +206,8 @@ export type SettingsAction =
   | { action: 'modelEntry'; do: 'type'; field: ModelEntryFieldName; value: string }
   | { action: 'modelEntry'; do: 'addAnswersAs'; value: string }
   | { action: 'modelEntry'; do: 'removeAnswersAs'; index: number }
+  | { action: 'knowledgeBase'; do: 'add' | 'save' | 'cancel' | 'remove' }
+  | { action: 'knowledgeBase'; do: 'select' | 'edit' | 'kind' | 'repo' | 'folder' | 'purpose' | 'contribute'; value: string }
   | { action: 'selectRow'; label: string }
   | { action: 'setActive' }
   | { action: 'cloneRepo' }
@@ -333,6 +335,8 @@ export interface NewAgentState {
   effort: string | null;
   effortLevels: string[];
   spacePath: string | null;
+  /** Which knowledge bases the instructions list, as said under the repos; null when the profile has none. */
+  bases: string | null;
   /** The rendered instructions, or why creation would fail. */
   preview: { text?: string; error?: string } | null;
 }

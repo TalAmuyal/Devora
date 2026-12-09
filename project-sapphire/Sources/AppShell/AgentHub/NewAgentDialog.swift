@@ -81,10 +81,18 @@ final class NewAgentDialogModel {
 	/// Set once the user moves the effort slider, so a late default doesn't override it.
 	@ObservationIgnored private var effortChosen = false
 
-	init(store: Store, repos: [RepoInfo], clearFocus: @escaping () -> Void) {
+	/// The profile's knowledge bases: a repo base starts checked, and the instructions list each that resolves.
+	@ObservationIgnored let bases: [ListedKnowledgeBase]
+
+	init(store: Store, repos: [RepoInfo], bases: [ListedKnowledgeBase] = [], clearFocus: @escaping () -> Void) {
 		self.store = store
 		pasted = PastedGitHubSecrets(store: store)
-		picker = RepoPicker(mode: .multi, repos: repos)
+		self.bases = bases
+		let baseRepos = Set(bases.compactMap { listed -> String? in
+			guard listed.repoPath != nil, case .repo(let name) = listed.base.location else { return nil }
+			return name
+		})
+		picker = RepoPicker(mode: .multi, repos: repos, selected: Set(repos.filter { baseRepos.contains($0.name) }.map(\.path)))
 		self.clearFocus = clearFocus
 		Task { [weak self, store] in
 			guard let defaults = await store.agentModelDefaults() else { return }
@@ -108,9 +116,28 @@ final class NewAgentDialogModel {
 	}
 
 	var editableFields: [AgentField] { fields.filter { $0.source != .derived } }
-	/// The derived fields worth showing: the name is the Name field itself, and the space's path shows under it.
+	/// The derived fields worth showing: the name is the Name field itself, the space's path shows under it, and the
+	/// knowledge bases are said under the repos (`basesLine`).
 	var derivedFields: [AgentField] {
-		fields.filter { $0.source == .derived && !["agent.name", "space.path"].contains($0.key) }
+		fields.filter {
+			$0.source == .derived && !["agent.name", "space.path", "knowledge.bases", "knowledge.lesson"].contains($0.key)
+		}
+	}
+
+	/// Which of the profile's knowledge bases the instructions list, as the repos are checked now; nil when it has none.
+	var basesLine: String? {
+		guard !bases.isEmpty else { return nil }
+		let checked = Set(picker.repos.filter { picker.selected.contains($0.path) }.map(\.name))
+		let listed = bases.compactMap { listed -> String? in
+			guard listed.missing == nil else { return nil }
+			switch listed.base.location {
+			case .repo(let name): return checked.contains(name) ? "\(name) (checked above)" : nil
+			case .folder(let path): return "\(path) (folder)"
+			}
+		}
+		return listed.isEmpty
+			? "The instructions list no knowledge base: check a repo base above to list it."
+			: "The instructions list these knowledge bases: \(listed.joined(separator: ", "))."
 	}
 
 	/// Where the agent's space will be created, shown under its name.
@@ -369,6 +396,10 @@ struct NewAgentDialogView: View {
 					repos: picker.visible, filter: picker.filter, active: picker.active, mode: picker.mode,
 					isSelected: picker.isSelected, click: { model.picker.click($0) }, activate: { model.picker.activate($0) },
 					identifierPrefix: "new-agent-repo-", height: 140)
+				if let line = model.basesLine {
+					Text(line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+						.accessibilityIdentifier("new-agent-bases")
+				}
 			}
 			.id(NewAgentDialogModel.Focus.filter)
 		}

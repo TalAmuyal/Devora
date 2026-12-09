@@ -5329,3 +5329,90 @@ fn the_memory_core_hook_is_added_only_to_a_launch_with_the_apps_port_and_the_age
         json!([{"hooks": [{"type": "command", "command": "debi agent memory-core"}]}])
     );
 }
+
+#[test]
+fn without_knowledge_bases_the_built_in_template_renders_as_it_did_before_them() {
+    let fixture = Fixture::new();
+    let form = fixture.form("Echo");
+    let now =
+        devora_agent_space::preview(&fixture.profile, &fixture.global, BTreeMap::new(), &form)
+            .unwrap();
+    let before: String = devora_agent_space::template::DEFAULT
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("{{knowledge."))
+        .collect();
+    std::fs::write(fixture.profile.join("before.md"), before).unwrap();
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"prepare-command":"true","agent":{"template-file":"before.md"}}).to_string(),
+    )
+    .unwrap();
+    let then =
+        devora_agent_space::preview(&fixture.profile, &fixture.global, BTreeMap::new(), &form)
+            .unwrap();
+    assert_eq!(now, then);
+}
+
+#[test]
+fn the_instructions_list_each_folder_base_and_each_repo_base_the_agent_has_a_worktree_of() {
+    use devora_agent_space::bases::{Base, Location};
+    let fixture = Fixture::new();
+    let notes = fixture.repo("notes");
+    fixture.repo("api");
+    let handbook = fixture.root.path().join("handbook");
+    std::fs::create_dir(&handbook).unwrap();
+    let handbook = std::fs::canonicalize(handbook).unwrap();
+    for (location, purpose, contribute) in [
+        (Location::Repo("notes".into()), "Shared rules", "Open a PR."),
+        (
+            Location::Folder(handbook.clone()),
+            "The handbook.",
+            "Read only",
+        ),
+        (Location::Folder("/no/such/folder".into()), "Gone", "Gone"),
+        (Location::Repo("gone".into()), "Gone", "Gone"),
+    ] {
+        let base = Base {
+            location,
+            purpose: purpose.into(),
+            contribute: contribute.into(),
+        };
+        devora_agent_space::bases::write(&fixture.profile, None, Some(&base)).unwrap();
+    }
+    let preview = |repos: Vec<String>| {
+        let form = CreationForm {
+            repos,
+            ..fixture.form("Echo")
+        };
+        devora_agent_space::preview(&fixture.profile, &fixture.global, BTreeMap::new(), &form)
+            .unwrap()
+    };
+
+    let with_notes = preview(vec![notes.to_string_lossy().into_owned()]);
+    assert!(
+        with_notes.contains(&format!(
+            "## Knowledge bases\n\nWe keep what every agent should know in these KBs:\n\
+             - `./notes`, a repo.\n\t- Purpose: Shared rules.\n\t- To contribute: Open a PR.\n\
+             - `{}`, a folder.\n\t- Purpose: The handbook.\n\t- To contribute: Read only.\n\n## Our relationship",
+            handbook.display()
+        )),
+        "{with_notes}"
+    );
+    assert!(with_notes.contains(
+        "in your current or next PR.\n- A lesson for the whole team goes in one of the knowledge bases (below).\n"
+    ));
+    assert!(
+        !with_notes.contains("Gone"),
+        "a base that doesn't resolve isn't listed"
+    );
+
+    let without_notes = preview(vec![]);
+    assert!(
+        without_notes.contains(&format!(
+            "## Knowledge base\n\nWe keep what every agent should know in this KB:\n- `{}`, a folder.",
+            handbook.display()
+        )),
+        "a repo base without its worktree isn't listed: {without_notes}"
+    );
+    assert!(without_notes.contains("goes in the knowledge base (below)."));
+}
