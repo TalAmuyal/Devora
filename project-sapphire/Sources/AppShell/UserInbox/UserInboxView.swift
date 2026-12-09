@@ -340,7 +340,9 @@ private struct UserInboxConversationView: View {
 					.frame(maxWidth: .infinity, alignment: .leading)
 				}
 				.onChange(of: model.scrollRequest) { _, request in
-					if let request { scroll.scrollTo(request.id, anchor: request.top ? .top : .bottom) }
+					guard let request else { return }
+					scroll.scrollTo(request.id, anchor: request.top ? .top : .bottom)
+					model.didScroll(request)
 				}
 			}
 			if let refusal = model.replyRefusal {

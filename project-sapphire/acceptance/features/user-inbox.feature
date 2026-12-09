@@ -71,7 +71,11 @@ Feature: User inbox
     When the user closes the open conversation
     And the user opens the conversation "The plan"
     Then the open conversation shows "Part 2" and what follows under the New divider
+    And the open conversation scrolls to the divider above "Part 2"
     And the inbox button says "Inbox, 1 unread"
+    When the user closes the open conversation
+    And the user opens the conversation "The plan"
+    Then the open conversation scrolls to the divider above "Part 2"
     When Sapphire is quit and relaunched
     Then the inbox button says "Inbox, 1 unread"
     When the user opens the inbox

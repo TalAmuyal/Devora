@@ -1123,6 +1123,14 @@ final class TestBridge {
 				["sender": $0.sender, "fromUser": $0.senderKind == .user, "body": $0.body, "new": $0.id >= (model.newFrom ?? .max)] as [String: Any]
 			},
 			"newDivider": model.newFrom != nil,
+			// The last scroll the open conversation's view made: to which message (its index), to its top or bottom, and
+			// how many scrolls it has made.
+			"scrolled": model.scrolled.map { scrolled in
+				[
+					"message": model.messages.firstIndex { $0.id == scrolled.request.id } ?? NSNull(),
+					"top": scrolled.request.top, "count": scrolled.count,
+				] as [String: Any]
+			} ?? NSNull(),
 			"replyTo": model.replyTo ?? NSNull(),
 			"draft": model.draft,
 			"replyRefusal": model.replyRefusal ?? NSNull(),

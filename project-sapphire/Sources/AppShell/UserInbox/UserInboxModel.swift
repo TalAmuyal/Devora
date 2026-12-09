@@ -35,6 +35,13 @@ final class UserInboxModel {
 	private(set) var newFrom: Int64?
 	/// Where the open conversation is to scroll: to the divider when it opens on one, else to its last message.
 	private(set) var scrollRequest: UserInboxScrollRequest?
+	/// The last scroll the conversation's view made, and how many it has made, for the bridge.
+	@ObservationIgnored private(set) var scrolled: (request: UserInboxScrollRequest, count: Int)?
+
+	/// The view scrolled as `request` asked.
+	func didScroll(_ request: UserInboxScrollRequest) {
+		scrolled = (request, (scrolled?.count ?? 0) + 1)
+	}
 	/// Why the last reply was refused (its agent deleted since); cleared by the next send or selection.
 	private(set) var replyRefusal: String?
 	private(set) var sending = false
@@ -181,7 +188,11 @@ final class UserInboxModel {
 		let shown = Dictionary(rows.map { ($0.thread, $0.latest) }, uniquingKeysWith: { first, _ in first })
 		rows = merged.rows
 		if let selected, fresh.contains(where: { $0.thread == selected && shown[selected] != $0.latest }) {
-			await readThread(.arriving)
+			if opening == selected {
+				arrivedWhileOpening = true
+			} else {
+				await readThread(.arriving)
+			}
 		}
 	}
 
@@ -225,9 +236,25 @@ final class UserInboxModel {
 			newFrom = nil
 			return
 		}
-		await readThread(.opening)
-		if newFrom == nil { await markRead(true) }
+		opening = selected
+		arrivedWhileOpening = false
+		let opened = await readThread(.opening)
+		// Another conversation was opened meanwhile: that open goes on.
+		guard opening == selected, self.selected == selected else { return }
+		opening = nil
+		// Only a conversation read in full, its bookmark included, and found without one is marked read: a failed read
+		// mustn't take the bookmark away.
+		if opened, newFrom == nil { await markRead(true) }
+		if arrivedWhileOpening {
+			arrivedWhileOpening = false
+			await readThread(.arriving)
+		}
 	}
+
+	/// The conversation being opened, while its reads are under way; what arrives meanwhile is read after them
+	/// (`arrivedWhileOpening`), since until then nothing counts as shown and every message would read as new.
+	@ObservationIgnored private var opening: Int64?
+	@ObservationIgnored private var arrivedWhileOpening = false
 
 	/// Why the selected conversation is read: it's opening, messages are arriving while it's open, or the user's reply
 	/// was sent.
@@ -235,11 +262,13 @@ final class UserInboxModel {
 
 	/// Reads the selected conversation, opening on its bookmark's divider if it has one; messages arriving while it's
 	/// open go under the divider, which becomes its bookmark, and leave it unread until the user has seen them (Escape).
-	private func readThread(_ reading: Reading) async {
-		guard let thread = selected, let read = await store.userInboxThread(thread), thread == selected else { return }
+	/// False when the conversation or its bookmark couldn't be read (a banner says why), or another was selected meanwhile.
+	@discardableResult
+	private func readThread(_ reading: Reading) async -> Bool {
+		guard let thread = selected, let read = await store.userInboxThread(thread), thread == selected else { return false }
 		let arriving = reading == .arriving
 		if reading == .opening {
-			guard let bookmark = await store.userInboxBookmark(thread), thread == selected else { return }
+			guard let bookmark = await store.userInboxBookmark(thread), thread == selected else { return false }
 			newFrom = bookmark
 		}
 		let shown = Set(messages.map(\.id))
@@ -249,12 +278,19 @@ final class UserInboxModel {
 		}
 		let lastShown = messages.last?.id
 		messages = read
-		guard let last = read.last?.id else { return }
+		guard let last = read.last?.id else { return true }
 		if reading == .opening, let newFrom {
-			scrollRequest = UserInboxScrollRequest(id: newFrom, top: true)
+			requestScroll(to: newFrom, top: true)
 		} else if !arriving || last != lastShown {
-			scrollRequest = UserInboxScrollRequest(id: last, top: false)
+			requestScroll(to: last, top: false)
 		}
+		return true
+	}
+
+	/// Each request is new, even to the same place: the conversation's view is made again each time it opens, and
+	/// scrolls on a change of request.
+	private func requestScroll(to id: Int64, top: Bool) {
+		scrollRequest = UserInboxScrollRequest(id: id, top: top, serial: (scrollRequest?.serial ?? 0) + 1)
 	}
 
 	/// Whether Mark "New" from Here has anything to mark from `message` on: a message not the user's.
@@ -474,4 +510,5 @@ enum UserInboxRows {
 struct UserInboxScrollRequest: Equatable {
 	let id: Int64
 	let top: Bool
+	let serial: Int
 }

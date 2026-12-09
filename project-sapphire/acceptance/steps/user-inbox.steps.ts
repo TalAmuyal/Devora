@@ -151,6 +151,17 @@ Then('the open conversation shows {string} and what follows under the New divide
   });
 });
 
+// Each check wants a scroll the view made since the last one checked: one equal to the last isn't a new scroll.
+Then('the open conversation scrolls to the divider above {string}', async function (this: SapphireWorld, body: string) {
+  const seen = this.inboxScrolls;
+  const tab = await inboxTab(this, `a scroll to the divider above "${body}"`, tab => {
+    const scrolled = tab.scrolled;
+    return scrolled !== null && scrolled.count > seen && scrolled.top
+      && scrolled.message !== null && tab.messages[scrolled.message]?.body === body;
+  });
+  this.inboxScrolls = tab.scrolled!.count;
+});
+
 When('the user closes the open conversation', async function (this: SapphireWorld) {
   await this.bridge.userInboxAction({ action: 'select', thread: null });
   await inboxTab(this, 'nothing selected', tab => tab.selected === null);
