@@ -1,10 +1,11 @@
 This repo contains the "Devora" project.
 Devora is a heavily opinionated IDE for the agentic world.
-Its goal is to leverage and compose existing tools to create a powerful and efficient agentic IDE.
+Its goal is to create a powerful and efficient agentic IDE.
 
 ## Supported platform
 
-Only macOS (Apple Silicon) 27 or newer is currently supported. There are plans to add Linux support in the future.
+Only macOS (Apple Silicon) is currently supported.
+There are plans to add Linux support in the future.
 
 ## Prerequisites
 
