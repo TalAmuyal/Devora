@@ -61,6 +61,25 @@ extension Store {
 		return try? await call("user_inbox_thread") { try core.userInboxThread(thread: thread) }
 	}
 
+	/// The message a conversation is bookmarked at (`markUserInboxNewFrom`), or `.none` without a bookmark; nil, with a
+	/// banner, when the call failed.
+	public func userInboxBookmark(_ thread: Int64) async -> Int64?? {
+		guard let core else { return nil }
+		do {
+			return .some(try await call("user_inbox_bookmark") { try core.userInboxBookmark(thread: thread) })
+		} catch {
+			return nil
+		}
+	}
+
+	/// Bookmarks a conversation at one of its messages: it and what follows stay unread until the conversation is marked
+	/// read; false, with a banner, when it failed.
+	@discardableResult
+	public func markUserInboxNewFrom(thread: Int64, message: Int64) async -> Bool {
+		guard let core else { return false }
+		return (try? await call("user_inbox_mark_new_from") { try core.userInboxMarkNewFrom(thread: thread, message: message) }) != nil
+	}
+
 	/// The user's reply in a conversation, which its agent is told of. Answers why it was refused (an agent deleted
 	/// since), which the reply bar shows in place of a banner, or nil once sent.
 	public func replyInUserInbox(thread: Int64, body: String) async -> String? {

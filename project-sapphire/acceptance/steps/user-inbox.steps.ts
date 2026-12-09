@@ -139,6 +139,34 @@ Then('the open conversation has no New divider', async function (this: SapphireW
   await inboxTab(this, 'no New divider', tab => tab.selected !== null && !tab.newDivider);
 });
 
+When('the user marks {string} from {string}', async function (this: SapphireWorld, _new: string, body: string) {
+  const tab = await inboxTab(this, `"${body}" in the open conversation`, tab => tab.messages.some(m => m.body === body));
+  await this.bridge.userInboxAction({ action: 'markNewFrom', message: tab.messages.findIndex(m => m.body === body) });
+});
+
+Then('the open conversation shows {string} and what follows under the New divider', async function (this: SapphireWorld, body: string) {
+  await inboxTab(this, `the New divider above "${body}"`, tab => {
+    const from = tab.messages.findIndex(m => m.body === body);
+    return tab.newDivider && from >= 0 && tab.messages.every((m, index) => m.new === (index >= from));
+  });
+});
+
+// Each check wants a scroll the view made since the last one checked: one equal to the last isn't a new scroll.
+Then('the open conversation scrolls to the divider above {string}', async function (this: SapphireWorld, body: string) {
+  const seen = this.inboxScrolls;
+  const tab = await inboxTab(this, `a scroll to the divider above "${body}"`, tab => {
+    const scrolled = tab.scrolled;
+    return scrolled !== null && scrolled.count > seen && scrolled.top
+      && scrolled.message !== null && tab.messages[scrolled.message]?.body === body;
+  });
+  this.inboxScrolls = tab.scrolled!.count;
+});
+
+When('the user closes the open conversation', async function (this: SapphireWorld) {
+  await this.bridge.userInboxAction({ action: 'select', thread: null });
+  await inboxTab(this, 'nothing selected', tab => tab.selected === null);
+});
+
 When('the user presses Escape in the inbox', async function (this: SapphireWorld) {
   await this.bridge.press('Escape');
 });

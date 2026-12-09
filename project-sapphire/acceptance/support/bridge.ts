@@ -477,6 +477,8 @@ export interface UserInboxView {
     selected: number | null;
     messages: { sender: string; fromUser: boolean; body: string; new: boolean }[];
     newDivider: boolean;
+    /** The last scroll the open conversation's view made: to which message (its index), its top or bottom, and how many it has made. */
+    scrolled: { message: number | null; top: boolean; count: number } | null;
     replyTo: string | null;
     draft: string;
     replyRefusal: string | null;
@@ -518,6 +520,7 @@ export interface SubscribeForm {
 export type UserInboxAction =
   | { action: 'open' }
   | { action: 'select'; thread: number | null }
+  | { action: 'markNewFrom'; message: number }
   | { action: 'escape' | 'archive' | 'unarchive' | 'markUnread' | 'delete' | 'deleteArchived' | 'confirm' | 'send' }
   | { action: 'filter'; filter: 'inbox' | 'all' | 'archived' }
   | { action: 'profile'; profile: string | null }

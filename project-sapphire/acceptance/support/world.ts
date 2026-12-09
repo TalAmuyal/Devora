@@ -34,6 +34,8 @@ export class SapphireWorld extends World {
   /** The tabs, as the persistence steps compare them, before the app was restarted. */
   tabsBeforeRestart?: RestartedTabs;
   previewFiles: string[] = [];
+  /** How many scrolls the open inbox conversation had made at the last check of one (`scrolled.count`). */
+  inboxScrolls = 0;
   /** The keychain accounts the GitHub identity sheet stored pasted secrets in, in order. */
   pastedAccounts: string[] = [];
   /** Each tab's PTY size, in tab order, as `stty size` reported it. */
