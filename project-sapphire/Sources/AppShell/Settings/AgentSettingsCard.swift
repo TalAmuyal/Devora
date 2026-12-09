@@ -73,8 +73,12 @@ struct AgentSettingsFields: View {
 	@ViewBuilder private func fieldEditor(_ field: AgentSettingsField) -> some View {
 		let text = Binding(get: { model.input(field.key) }, set: { model.edit(field.key, $0) })
 		if field.multiline {
+			if field.key == "intro" {
+				Text(AgentFieldLabel.introHint).font(.caption).foregroundStyle(.secondary)
+					.fixedSize(horizontal: false, vertical: true)
+			}
 			TextEditor(text: text)
-				.font(.body).frame(height: 85).border(.separator)
+				.font(.body).frame(height: field.key == "intro" ? 170 : 85).border(.separator)
 				.focused($focus, equals: field.key)
 				.accessibilityIdentifier("agent-input-\(field.key)")
 		} else {
@@ -106,7 +110,7 @@ struct AgentSettingsFields: View {
 	private var inputs: some View {
 		VStack(alignment: .leading, spacing: 10) {
 			Text("Template inputs").font(.headline)
-			Text("Keys use letters, digits, dots and underscores. Role, user details and custom sections have their own fields.")
+			Text("Keys use letters, digits, dots and underscores. Role, intro and custom sections have their own fields.")
 				.font(.caption).foregroundStyle(.secondary)
 			if model.settings?.inputsCleared == true {
 				Text("This config explicitly clears inherited template inputs.")

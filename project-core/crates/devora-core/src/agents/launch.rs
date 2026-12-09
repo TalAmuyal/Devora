@@ -9,6 +9,9 @@
 //! `debi gh`; `devora_agent_space::SHIMS` names their directory). Each agent's
 //! Claude Code command is looked up on that `PATH` when the agent launches
 //! (`devora_agent_space::claude_program`).
+//!
+//! The `detached-flow` plugin (the submit-pr skill and its commands) is CCC's alone: an agent submits through Devora's
+//! own `submit_pr` tool, so its launch has neither the plugin nor its `bin` on `PATH`.
 use super::{LaunchContext, Plugin};
 use devora_config::config;
 use std::collections::BTreeMap;
@@ -36,6 +39,8 @@ const REMOVED: [&str; 11] = [
 ];
 /// Prefixes of inherited variables a terminal's `ccc` session sets for itself.
 const REMOVED_PREFIXES: [&str; 1] = ["DEVORA_CCC_"];
+/// The bundled plugin an agent is launched without.
+const CCC_ONLY_PLUGIN: &str = "detached-flow";
 
 pub(super) async fn resolve(
     global_config: PathBuf,
@@ -92,10 +97,15 @@ fn context(
                 shims.display().to_string(),
             );
         }
-        path.extend(devora_terminal::bundle_paths(
-            resources,
-            config::get_git_shortcuts_enabled(None),
-        ));
+        let ccc_only = resources
+            .join("cc-plugins")
+            .join(CCC_ONLY_PLUGIN)
+            .join("bin");
+        path.extend(
+            devora_terminal::bundle_paths(resources, config::get_git_shortcuts_enabled(None))
+                .into_iter()
+                .filter(|dir| Path::new(dir) != ccc_only),
+        );
         if let Some(login) = environment.get("PATH") {
             path.push(login.clone());
         }
@@ -103,6 +113,7 @@ fn context(
         plugins = devora_agent::plugin_dirs(Some(&resources.join("cc-plugins")))
             .into_iter()
             .map(PathBuf::from)
+            .filter(|directory| !directory.ends_with(CCC_ONLY_PLUGIN))
             .map(|directory| Plugin {
                 name: directory
                     .file_name()
@@ -172,6 +183,8 @@ mod tests {
         std::fs::create_dir_all(resources.path().join("agent-shims")).unwrap();
         std::fs::create_dir_all(resources.path().join("cc-plugins/judgess")).unwrap();
         std::fs::create_dir_all(resources.path().join("cc-plugins/code-cleanup")).unwrap();
+        std::fs::create_dir_all(resources.path().join("cc-plugins/detached-flow/bin")).unwrap();
+        std::fs::create_dir_all(resources.path().join("cc-plugins/judgess/bin")).unwrap();
         let inherited = BTreeMap::from(
             [
                 ("PATH", "/opt/homebrew/bin:/usr/bin"),
@@ -192,10 +205,12 @@ mod tests {
         assert_eq!(
             context.environment["PATH"],
             format!(
-                "{}:{}:/opt/homebrew/bin:/usr/bin",
+                "{}:{}:{}:/opt/homebrew/bin:/usr/bin",
                 resources.path().join("agent-shims").display(),
-                resources.path().join("bundled-apps").display()
-            )
+                resources.path().join("bundled-apps").display(),
+                resources.path().join("cc-plugins/judgess/bin").display()
+            ),
+            "detached-flow's commands are CCC's only"
         );
         assert_eq!(
             context.environment["DEVORA_AGENT_SHIMS"],
@@ -207,7 +222,8 @@ mod tests {
                 .iter()
                 .map(|p| p.name.as_str())
                 .collect::<Vec<_>>(),
-            ["code-cleanup", "judgess"]
+            ["code-cleanup", "judgess"],
+            "the submit-pr skill is CCC's only"
         );
         assert_eq!(context.settings["env"]["CLAUDE_CODE_ENABLE_TELEMETRY"], "0");
     }

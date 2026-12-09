@@ -22,6 +22,8 @@ The aliases are thin wrappers around the corresponding `debi pr` subcommand and 
 - **Users** get short, memorable commands in their shell.
 - **Claude** gets the same commands, plus usage context from the `submit-pr` skill.
 
+The plugin is for `ccc` sessions: an Agent Space's agent is launched without it, and submits with Devora's own `submit_pr` tool.
+
 Devora's bootstrap automatically prepends each cc-plugin `bin/` directory to `PATH`, so shipping the aliases as part of the plugin is enough to make them available everywhere in a Devora session.
 
 ### Why only a `submit-pr` skill and no `close-pr` / `check-pr` skills?

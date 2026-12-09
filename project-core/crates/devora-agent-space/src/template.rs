@@ -5,12 +5,7 @@ pub const DEFAULT: &str = include_str!("default-template.md");
 
 /// Placeholders of the built-in template that may stay empty; they default to
 /// an empty value, so an unset optional section doesn't block creation.
-pub const OPTIONAL: [&str; 4] = [
-    "role.details",
-    "user.details",
-    "extra.details",
-    "custom.sections",
-];
+pub const OPTIONAL: [&str; 2] = ["intro", "custom.sections"];
 
 /// Literal, single-pass {{key}} replacement. Dotted/underscored identifier keys
 /// are supported. Missing keys, stray delimiters and malformed keys are errors.

@@ -1,8 +1,8 @@
 //! Agent settings at one editable scope, resolved by the creation resolver.
 //! Input names are literal map keys, including dots, rather than config paths.
 use super::{
-    resolve, sections, Scope, COMPACT_THRESHOLD_RANGE, COMPACT_THRESHOLD_REFUSED,
-    DEFAULT_COMPACT_THRESHOLD, NAMED,
+    drop_legacy_intro, intro, resolve, sections, Scope, COMPACT_THRESHOLD_RANGE,
+    COMPACT_THRESHOLD_REFUSED, DEFAULT_COMPACT_THRESHOLD, NAMED,
 };
 use crate::config::write_config_setting_in;
 use crate::doc::ConfigDoc;
@@ -64,11 +64,16 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
         "compact-threshold",
         "template-file",
         "role",
-        "user-details",
+        "intro",
         "custom-sections",
     ] {
+        // The intro a file sets may be the one its first-template keys compose.
+        let stored_in = |section: &Map<String, Value>| match key {
+            "intro" => intro(section),
+            _ => section.get(key).cloned(),
+        };
         let definition = sections.iter().rev().find(|(_, _, section)| {
-            section.contains_key(key) && (key != "template-file" || section[key].is_string())
+            stored_in(section).is_some_and(|value| key != "template-file" || value.is_string())
         });
         let source = definition
             .map(|(_, scope, _)| Source::from(*scope))
@@ -103,7 +108,7 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
         };
         fields.push(Entry {
             key: key.into(),
-            stored: own.and_then(|section| section.get(key)).cloned(),
+            stored: own.and_then(stored_in),
             resolved,
             source,
         });
@@ -188,16 +193,18 @@ pub fn write_setting(
             }
             Some(Value::from(raw))
         }
-        ("role" | "user-details" | "custom-sections", Some(raw)) => Some(Value::from(raw)),
+        ("role" | "intro" | "custom-sections", Some(raw)) => Some(Value::from(raw)),
         (
-            "compact-threshold" | "template-file" | "role" | "user-details" | "custom-sections"
-            | "inputs",
+            "compact-threshold" | "template-file" | "role" | "intro" | "custom-sections" | "inputs",
             None,
         ) => None,
         _ => return Err(format!("unknown agent setting: {key}")),
     };
     ConfigDoc::edit(&scope_file(global, profile), |document, _| {
         let section = agent_section(document)?;
+        if key == "intro" {
+            drop_legacy_intro(section);
+        }
         match value {
             Some(value) => {
                 section.insert(key.into(), value);
@@ -373,7 +380,7 @@ mod tests {
         assert_eq!(entry(&settings.fields, "role").resolved, None);
         assert_eq!(entry(&settings.fields, "role").source, Source::Profile);
         assert_eq!(
-            entry(&settings.fields, "user-details").resolved,
+            entry(&settings.fields, "intro").resolved,
             Some(json!("\n user \n"))
         );
         assert_eq!(
@@ -498,7 +505,7 @@ mod tests {
             "bad key",
             "é",
             "agent.role",
-            "user.details",
+            "intro",
             "custom.sections",
             "team_notes",
         ] {
@@ -544,6 +551,29 @@ mod tests {
             read_json_file(&global).unwrap()["agent"]["inputs"]["team"],
             "global"
         );
+    }
+
+    #[test]
+    fn the_intro_shows_what_first_template_keys_compose_and_any_write_of_it_removes_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let global = tmp.path().join("global.json");
+        let legacy = json!({"agent":{"inputs":{"role.details":"Reviews PRs.","team":"core"},"user-details":"Tal"}});
+        for value in [Some("New intro."), None] {
+            fs::write(&global, legacy.to_string()).unwrap();
+            let intro = entry(&read(&global, None).unwrap().fields, "intro").clone();
+            assert_eq!(intro.stored, Some(json!("Reviews PRs.\n\nTal")));
+            assert_eq!(intro.source, Source::Global);
+            write_setting(&global, None, "intro", value).unwrap();
+            let mut expected = json!({"inputs":{"team":"core"}});
+            if let Some(value) = value {
+                expected["intro"] = json!(value);
+            }
+            assert_eq!(
+                read_json_file(&global).unwrap()["agent"],
+                expected,
+                "{value:?}"
+            );
+        }
     }
 
     #[test]

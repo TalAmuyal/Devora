@@ -1,9 +1,10 @@
 //! Agent creation inputs, resolved per key from global then profile config.
 //! Relative template-file paths are anchored at the config file defining them.
 //!
-//! Inputs are keyed by template placeholder. `role`, `user-details` and
-//! `custom-sections` fill `agent.role`, `user.details` and `custom.sections`, and
-//! win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
+//! Inputs are keyed by template placeholder.
+//! `role`, `intro` and `custom-sections` fill `agent.role`, `intro` and `custom.sections`, and win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
+//!
+//! The first template's `inputs.role.details` and `user-details` are read, never rewritten: a file with neither `intro` nor `inputs.intro` has the intro they compose (`intro`), `user-details` still fills a custom template's `user.details`, and saving the intro to a file removes them, and its `inputs.intro`, from it.
 use crate::config::{expand_tilde, read_json_file};
 use crate::doc::ConfigDoc;
 use serde_json::{Map, Value};
@@ -14,16 +15,16 @@ pub mod settings;
 
 pub const DEFAULT_COMPACT_THRESHOLD: u8 = 80;
 
-/// The percentages an agent is compacted at: above 90 there's no room left for the sweep turn before the context
-/// is full, and 10 is the floor Tal set. Every setter refuses a value outside it.
+/// The percentages an agent is compacted at: above 90 there's no room left for the sweep turn before the context is full, and 10 is a minimal floor.
+/// Every setter refuses a value outside it.
 pub const COMPACT_THRESHOLD_RANGE: std::ops::RangeInclusive<u8> = 10..=90;
 
 /// Why a threshold isn't taken: outside the range, or never a valid percentage.
 pub const COMPACT_THRESHOLD_REFUSED: &str =
     "agent.compact-threshold must be a whole percentage from 10 to 90";
 
-/// What a stored threshold is used as. Thresholds were 1 to 100 before the range: one of those is used as the nearest
-/// percentage in the range, without rewriting what stores it; any other value was never valid, so it's refused.
+/// What a stored threshold is used as.
+/// Thresholds were 1 to 100 before the range: one of those is used as the nearest percentage in the range, without rewriting what stores it; any other value was never valid, so it's refused.
 pub fn limit_compact_threshold(stored: u64) -> Result<u8, &'static str> {
     (1..=100)
         .contains(&stored)
@@ -47,7 +48,7 @@ pub fn valid_placeholder_key(key: &str) -> bool {
 /// The named keys of the `agent` section and the placeholders they fill.
 const NAMED: [(&str, &str); 3] = [
     ("role", "agent.role"),
-    ("user-details", "user.details"),
+    ("intro", "intro"),
     ("custom-sections", "custom.sections"),
 ];
 
@@ -109,10 +110,19 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
             Some(_) => return Err("agent.inputs must be an object".into()),
         }
         for (name, placeholder) in NAMED {
-            if let Some(value) = section.get(name) {
-                set(&mut config.inputs, placeholder, value, scope)
+            let value = match name {
+                "intro" => intro(section),
+                _ => section.get(name).cloned(),
+            };
+            if let Some(value) = value {
+                set(&mut config.inputs, placeholder, &value, scope)
                     .map_err(|e| format!("agent.{name} {e}"))?;
             }
+        }
+        // A custom template from before the intro may still have the placeholder the user's details filled.
+        if let Some(value) = section.get("user-details") {
+            set(&mut config.inputs, "user.details", value, scope)
+                .map_err(|e| format!("agent.user-details {e}"))?;
         }
         match section.get("compact-threshold") {
             None => {}
@@ -138,6 +148,57 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
     Ok(config)
 }
 
+/// The intro the first template's role details and user details make: the role's, then the user's, a blank line between and an empty one skipped.
+/// A config file's (`intro`) and a creation form stored before the intro both use it.
+pub fn compose_intro(role_details: Option<&str>, user_details: Option<&str>) -> String {
+    [role_details, user_details]
+        .into_iter()
+        .flatten()
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// What one file sets the intro to: its `intro`, else its `inputs.intro` (which a custom template could use before the
+/// intro was named), else what its first-template keys compose ([`compose_intro`]), a JSON `null` when every one it
+/// has is one.
+fn intro(section: &Map<String, Value>) -> Option<Value> {
+    let input = section.get("inputs").and_then(|inputs| inputs.get("intro"));
+    if let Some(intro) = section.get("intro").or(input) {
+        return Some(intro.clone());
+    }
+    let role_details = section
+        .get("inputs")
+        .and_then(|inputs| inputs.get("role.details"));
+    let user_details = section.get("user-details");
+    if role_details.is_none() && user_details.is_none() {
+        return None;
+    }
+    if [role_details, user_details]
+        .into_iter()
+        .flatten()
+        .all(Value::is_null)
+    {
+        return Some(Value::Null);
+    }
+    Some(Value::from(compose_intro(
+        role_details.and_then(Value::as_str),
+        user_details.and_then(Value::as_str),
+    )))
+}
+
+/// Removes the first template's intro keys from a file the intro is saved to, so they can't come back behind it.
+fn drop_legacy_intro(section: &mut Map<String, Value>) {
+    section.remove("user-details");
+    if let Some(Value::Object(inputs)) = section.get_mut("inputs") {
+        inputs.remove("role.details");
+        inputs.remove("intro");
+        if inputs.is_empty() {
+            section.remove("inputs");
+        }
+    }
+}
+
 /// Saves one template input to a config file, as editing it in the Settings Hub would.
 pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> {
     ConfigDoc::edit(file, |document, _| {
@@ -152,6 +213,9 @@ pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> 
         let value = Value::String(value.into());
         match NAMED.iter().find(|(_, key)| *key == placeholder) {
             Some((name, _)) => {
+                if *name == "intro" {
+                    drop_legacy_intro(section);
+                }
                 section.insert((*name).into(), value);
             }
             None => {
@@ -237,6 +301,84 @@ mod tests {
         assert_eq!(
             config.inputs["agent.role"],
             ("profile role".into(), Scope::Profile)
+        );
+    }
+
+    #[test]
+    fn each_file_sets_the_intro_its_first_template_keys_compose_and_saving_it_removes_them() {
+        let root = tempfile::tempdir().unwrap();
+        let global = root.path().join("global.json");
+        let profile = root.path().join("profile");
+        std::fs::create_dir(&profile).unwrap();
+        let profile_config = profile.join("config.json");
+        let intro = |global_agent: Value, profile_agent: Value| {
+            std::fs::write(&global, json!({ "agent": global_agent }).to_string()).unwrap();
+            std::fs::write(
+                &profile_config,
+                json!({ "agent": profile_agent }).to_string(),
+            )
+            .unwrap();
+            read(&global, &profile)
+                .unwrap()
+                .inputs
+                .get("intro")
+                .cloned()
+        };
+        assert_eq!(
+            intro(
+                json!({"user-details": "Tal"}),
+                json!({"inputs": {"role.details": "Reviews PRs.", "team": "core"}, "user-details": " "})
+            ),
+            Some(("Reviews PRs.".into(), Scope::Profile)),
+            "a file composes from its own keys, an empty one skipped"
+        );
+        assert_eq!(
+            intro(
+                json!({"intro": "Global intro."}),
+                json!({"inputs": {"role.details": "Reviews PRs."}, "user-details": "Tal"})
+            ),
+            Some(("Reviews PRs.\n\nTal".into(), Scope::Profile)),
+            "a profile's first-template keys win over a global intro"
+        );
+        assert_eq!(
+            intro(
+                json!({"user-details": "Tal"}),
+                json!({"intro": "Profile intro.", "user-details": "ignored"})
+            ),
+            Some(("Profile intro.".into(), Scope::Profile)),
+            "a file's intro wins over its own first-template keys"
+        );
+        assert_eq!(
+            intro(
+                json!({"user-details": "Tal"}),
+                json!({"inputs": {"intro": "Template intro."}, "user-details": "Tal"})
+            ),
+            Some(("Template intro.".into(), Scope::Profile)),
+            "an intro a custom template had as an input isn't composed over"
+        );
+        assert_eq!(
+            intro(
+                json!({"user-details": "Tal"}),
+                json!({"user-details": null})
+            ),
+            None
+        );
+        let legacy = json!({"inputs": {"role.details": "Reviews PRs.", "intro": "Template intro.", "team": "core"}, "user-details": "Tal"});
+        intro(json!({}), legacy.clone());
+        assert_eq!(
+            read(&global, &profile).unwrap().inputs["user.details"],
+            ("Tal".into(), Scope::Profile),
+            "a custom template's user.details is still filled"
+        );
+        assert_eq!(
+            read_json_file(&profile_config).unwrap()["agent"],
+            legacy,
+            "reading rewrites nothing"
+        );
+        write(&profile_config, "intro", "New intro.").unwrap();
+        assert_eq!(
+            read_json_file(&profile_config).unwrap()["agent"],
+            json!({"intro": "New intro.", "inputs": {"team": "core"}})
         );
     }
 

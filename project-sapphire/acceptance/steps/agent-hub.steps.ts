@@ -162,6 +162,10 @@ Then('the New Agent preview should contain {string}', async function (this: Sapp
   await waitForDialog(this, `the preview to contain ${text}`, (dialog) => dialog.preview?.text?.includes(text) === true);
 });
 
+Then('the New Agent preview should contain:', async function (this: SapphireWorld, text: string) {
+  await waitForDialog(this, `the preview to contain ${text}`, (dialog) => dialog.preview?.text?.includes(text) === true);
+});
+
 /** The arguments of the agent's first Claude launch. */
 function firstLaunchArgs(world: SapphireWorld): string[] {
   return agentLaunches(world)[0];
