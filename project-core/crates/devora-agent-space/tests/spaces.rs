@@ -5399,7 +5399,7 @@ fn the_instructions_list_each_folder_base_and_each_repo_base_the_agent_has_a_wor
         "{with_notes}"
     );
     assert!(with_notes.contains(
-        "in your current or next PR.\n- A lesson for the whole team goes in one of the KBs (below).\n"
+        "in your current or next PR.\n- A lesson worth sharing goes in one of the KBs (below).\n"
     ));
     assert!(
         !with_notes.contains("Gone"),

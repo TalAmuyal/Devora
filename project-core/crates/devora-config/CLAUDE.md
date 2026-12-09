@@ -6,7 +6,8 @@
 
 ## Knowledge bases
 
-`agent::bases` reads and writes a profile's knowledge bases (`agent.bases` in the profile's config only), each a repo name or an absolute folder path with a one-line purpose and a one-line way to contribute; its module comment states the rules. Whether a base still resolves, and what the instructions list, is `devora-agent-space`'s `bases`.
+`agent::bases` reads and writes a profile's knowledge bases (`agent.bases` in the profile's config only), each a repo name or an absolute folder path with a one-line purpose and a one-line way to contribute; its module comment states the rules.
+Whether a base still resolves, and what the instructions list, is `devora-agent-space`'s `bases`.
 
 ## The write guard
 

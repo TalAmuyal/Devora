@@ -509,8 +509,7 @@ public final class Store {
 		return (try? core.checkKnowledgeBase(profilePath: profilePath, previous: previous, base: base)) ?? nil
 	}
 
-	/// Adds `base`, replaces the base at `previous` with it, or removes that base (no `base`); answers why it was
-	/// refused, which the sheet shows, or nil once written.
+	/// Adds `base`, replaces the base at `previous` with it, or removes that base (no `base`); answers why it was refused, which the sheet shows, or nil once written.
 	public func writeKnowledgeBase(profilePath: String, previous: KnowledgeBaseLocation?, base: KnowledgeBase?) async -> String? {
 		guard let core else { return "the core isn't running" }
 		return await Task.detached {

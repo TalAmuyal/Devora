@@ -1,9 +1,8 @@
-//! A profile's knowledge bases (`agent.bases` in its own config, never the global one): repos of the profile or
-//! folders where the team keeps what every agent should know, each with a one-line purpose and a one-line way to
-//! contribute, which a new agent's instructions list. Devora prescribes nothing about a base's content.
+//! A profile's knowledge bases (`agent.bases` in its own config, never the global one): repos of the profile or folders where the team keeps what every agent should know, each with a one-line purpose and a one-line way to contribute, which a new agent's instructions list.
+//! Devora prescribes nothing about a base's content.
 //!
-//! A repo base is named by its repo's name, a folder base by its absolute path. Whether either still resolves (the repo
-//! is still the profile's, the folder exists) is the reader's question: a base that doesn't is kept as written.
+//! A repo base is named by its repo's name, a folder base by its absolute path.
+//! Whether either still resolves (the repo is still the profile's, the folder exists) is the reader's question: a base that doesn't is kept as written.
 use crate::config::read_json_file;
 use crate::doc::ConfigDoc;
 use serde_json::{json, Map, Value};
@@ -98,8 +97,7 @@ fn to_json(base: &Base) -> Value {
     Value::Object(entry)
 }
 
-/// Whether `base` may replace `previous` (or be added, with none) among `existing`: each of its lines is one line of
-/// text, a folder is an absolute path, and no other base is at the same place.
+/// Whether `base` may replace `previous` (or be added, with none) among `existing`: each of its lines is one line of text, a folder is an absolute path, and no other base is at the same place.
 pub fn check(existing: &[Base], previous: Option<&Location>, base: &Base) -> Result<(), Refusal> {
     let refuse = |field, message: &str| {
         Err(Refusal {
@@ -136,8 +134,7 @@ pub fn check(existing: &[Base], previous: Option<&Location>, base: &Base) -> Res
     Ok(())
 }
 
-/// Adds `base` (with no `previous`), replaces the base at `previous` with it, or removes the base at `previous` (with
-/// no `base`), as one write of the profile's config.
+/// Adds `base` (with no `previous`), replaces the base at `previous` with it, or removes the base at `previous` (with no `base`), as one write of the profile's config.
 pub fn write(
     profile: &Path,
     previous: Option<&Location>,

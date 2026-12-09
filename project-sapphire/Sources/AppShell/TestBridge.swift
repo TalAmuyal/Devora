@@ -859,8 +859,7 @@ final class TestBridge {
 		}
 	}
 
-	/// A click or typing in the Knowledge Bases card or its sheet (`do`); a folder is chosen by its path, as the picker
-	/// would answer.
+	/// A click or typing in the Knowledge Bases card or its sheet (`do`); a folder is chosen by its path, as the picker would answer.
 	private func knowledgeBaseAction(_ body: [String: Any], scope: ConfigSettingsModel) throws {
 		guard let bases = scope.bases, let listed = bases.bases else {
 			throw BridgeError(status: 409, "the Knowledge Bases card isn't loaded")

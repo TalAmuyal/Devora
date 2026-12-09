@@ -84,9 +84,7 @@ pub(crate) const DERIVED_KEYS: [&str; 7] = [
     "knowledge.lesson",
 ];
 
-/// What only the space supplies, in [`DERIVED_KEYS`] order: its name, its paths,
-/// its initial repos, its memory core's budget (`crate::memory_core`), and the
-/// knowledge bases it gets (`crate::bases`).
+/// What only the space supplies, in [`DERIVED_KEYS`] order: its name, its paths, its initial repos, its memory core's budget (`crate::memory_core`), and the knowledge bases it gets (`crate::bases`).
 pub(crate) fn derived(
     space: &Path,
     form: &CreationForm,

@@ -1,8 +1,7 @@
-//! A profile's knowledge bases as a new agent gets them (`devora_config::agent::bases`): each resolved against the
-//! profile, and the instructions' section that lists them.
+//! A profile's knowledge bases as a new agent gets them (`devora_config::agent::bases`): each resolved against the profile, and the instructions' section that lists them.
 //!
-//! A repo base is listed only when the agent has a worktree of its repo, at that worktree; a folder base at its own
-//! path. A base that no longer resolves (its repo isn't the profile's any more, its folder is gone) isn't listed.
+//! A repo base is listed only when the agent has a worktree of its repo, at that worktree; a folder base at its own path.
+//! A base that no longer resolves (its repo isn't the profile's any more, its folder is gone) isn't listed.
 use devora_config::agent::bases as config;
 use devora_workspace::workspace;
 use std::path::{Path, PathBuf};
@@ -69,8 +68,7 @@ pub fn check(
     Ok(config::check(&config::read(profile)?, previous, base).err())
 }
 
-/// What the instructions list for an agent whose worktrees are of `repos` (canonical paths): each listed base's place,
-/// as the agent reaches it, with its base.
+/// What the instructions list for an agent whose worktrees are of `repos` (canonical paths): each listed base's place, as the agent reaches it, with its base.
 fn listed<'a>(
     bases: &'a [KnowledgeBase],
     repos: &[PathBuf],
@@ -90,8 +88,7 @@ fn listed<'a>(
         .collect()
 }
 
-/// The instructions' section and Memory's line (`{{knowledge.bases}}`, `{{knowledge.lesson}}`), both empty when
-/// nothing is listed.
+/// The instructions' section and Memory's line (`{{knowledge.bases}}`, `{{knowledge.lesson}}`), both empty when nothing is listed.
 pub(crate) fn render(bases: &[KnowledgeBase], repos: &[PathBuf]) -> (String, String) {
     let listed = listed(bases, repos);
     if listed.is_empty() {
@@ -111,9 +108,9 @@ pub(crate) fn render(bases: &[KnowledgeBase], repos: &[PathBuf]) -> (String, Str
         ));
     }
     let lesson = if one {
-        "- A lesson for the whole team goes in the KB (below)."
+        "- A lesson worth sharing goes in the KB (below)."
     } else {
-        "- A lesson for the whole team goes in one of the KBs (below)."
+        "- A lesson worth sharing goes in one of the KBs (below)."
     };
     (section.trim_end().to_owned(), lesson.to_owned())
 }

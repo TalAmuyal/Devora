@@ -3,11 +3,10 @@ import Foundation
 import Observation
 import Store
 
-/// A profile's Knowledge Bases card (`devora-agent-space`'s `bases`): its repos and folders where the team keeps what
-/// every agent should know, each with its purpose and how to contribute, and the sheet that adds or edits one.
+/// A profile's Knowledge Bases card (`devora-agent-space`'s `bases`): its repos and folders where the team keeps what every agent should know, each with its purpose and how to contribute, and the sheet that adds or edits one.
 ///
-/// The core owns the rules: a draft is checked as it changes and saved only when nothing is wrong with it. Writes share
-/// the scope's queue, and the list is read again after each.
+/// The core owns the rules: a draft is checked as it changes and saved only when nothing is wrong with it.
+/// Writes share the scope's queue, and the list is read again after each.
 @MainActor
 @Observable
 final class KnowledgeBasesModel {
@@ -101,8 +100,7 @@ final class KnowledgeBasesModel {
 
 	// MARK: The sheet
 
-	/// Opens the sheet on the first repo that isn't a base yet, or on a folder when every repo is one (or there is
-	/// none), so it never opens on a draft the core already refuses.
+	/// Opens the sheet on the first repo that isn't a base yet, or on a folder when every repo is one (or there is none), so it never opens on a draft the core already refuses.
 	func add() {
 		let taken = Set((bases ?? []).compactMap { listed -> String? in
 			if case .repo(let name) = listed.base.location { name } else { nil }

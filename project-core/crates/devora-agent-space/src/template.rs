@@ -3,14 +3,13 @@ use std::collections::BTreeMap;
 /// The built-in template, used when no `agent.template-file` is configured.
 pub const DEFAULT: &str = include_str!("default-template.md");
 
-/// Placeholders of the built-in template that may stay empty; they default to
-/// an empty value, so an unset optional section doesn't block creation.
+/// Placeholders of the built-in template that may stay empty; they default to an empty value, so an unset optional section doesn't block creation.
 pub const OPTIONAL: [&str; 2] = ["intro", "custom.sections"];
 
-/// Literal, single-pass {{key}} replacement. Dotted/underscored identifier keys
-/// are supported. Missing keys, stray delimiters and malformed keys are errors.
-/// A line of nothing but placeholders that are all empty goes, so an optional item
-/// in a list leaves no gap in it; a line with text of its own stays.
+/// Literal, single-pass {{key}} replacement.
+/// Dotted/underscored identifier keys are supported.
+/// Missing keys, stray delimiters and malformed keys are errors.
+/// A line of nothing but placeholders that are all empty goes, so an optional item in a list leaves no gap in it; a line with text of its own stays.
 pub fn render(template: &str, inputs: &BTreeMap<String, String>) -> Result<String, String> {
     let mut output = String::new();
     for line in template.split_inclusive('\n') {
@@ -41,8 +40,7 @@ pub fn render(template: &str, inputs: &BTreeMap<String, String>) -> Result<Strin
     Ok(output)
 }
 
-/// Collapses the blank lines that empty optional values leave into one, and
-/// ends the text with a single newline.
+/// Collapses the blank lines that empty optional values leave into one, and ends the text with a single newline.
 pub fn tidy(rendered: &str) -> String {
     let mut output = String::new();
     let mut blank = false;
@@ -62,8 +60,7 @@ pub fn tidy(rendered: &str) -> String {
     output
 }
 
-/// The template's placeholders, in order of first appearance, under the same
-/// syntax rules as [`render`].
+/// The template's placeholders, in order of first appearance, under the same syntax rules as [`render`].
 pub fn placeholders(template: &str) -> Result<Vec<String>, String> {
     let mut keys: Vec<String> = vec![];
     walk(template, |piece| {

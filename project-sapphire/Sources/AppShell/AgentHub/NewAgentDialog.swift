@@ -116,8 +116,7 @@ final class NewAgentDialogModel {
 	}
 
 	var editableFields: [AgentField] { fields.filter { $0.source != .derived } }
-	/// The derived fields worth showing: the name is the Name field itself, the space's path shows under it, and the
-	/// knowledge bases are said under the repos (`basesLine`).
+	/// The derived fields worth showing: the name is the Name field itself, the space's path shows under it, and the knowledge bases are said under the repos (`basesLine`).
 	var derivedFields: [AgentField] {
 		fields.filter {
 			$0.source == .derived && !["agent.name", "space.path", "knowledge.bases", "knowledge.lesson"].contains($0.key)

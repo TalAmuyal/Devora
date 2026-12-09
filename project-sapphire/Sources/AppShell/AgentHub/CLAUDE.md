@@ -7,16 +7,12 @@ The Agent Spaces of the selected profile (ADR-012, `Sources/AppShell/AgentHub/`)
 - `AgentHubModel` loads the profiles, then lists the spaces (`Store.listAgentSpaces`); invalid ones (an interrupted creation, an unreadable database) show their error and can only be deleted.
 	Its keys: `j`/`k` and the arrows move, Enter opens, `n` creates, `d` deletes (with a confirmation; the core pauses an open agent at once and closes its tab first, its draft kept), `R` lists again.
 	The list scrolls to its cursor, as the Workspace Hub's does (`CursorScrollView`).
-- The New Agent dialog (`NewAgentDialogModel`) is a modal over the hub: the name, with the space's path under it, the template's fields (listed again as the name and repos change), the initial repos (the profile's repo knowledge bases start checked, and a line under them says which knowledge bases the instructions list: `basesLine`), the model and the effort.
+- The New Agent dialog (`NewAgentDialogModel`) is a modal over the hub.
 	Fields show user-facing labels (`AgentFieldLabel`) with their `{{placeholder}}` and source beneath; `agent.name` and `space.path` aren't listed, as the Name field and the path under it show them.
 	Editing a pre-filled field changes only this agent; its Save button writes the value to its source (`save_agent_field`: the global config for a global value, otherwise the profile).
-	The model is free text, required, starting at `opus` (the latest Opus), with the models Claude Code offers as its suggestions menu once they arrive (`ModelSuggestions`, below); the effort is a stepped slider from "Claude Code default" (no `--effort`) to max, starting at the effort the user set for the profile or in User Defaults (`agent_model_defaults`).
-	Both are stored with the agent and used for every launch.
-	"Include coding instructions" (on by default) appends the instructions to Claude Code's system prompt, keeping its coding instructions; off, they replace it.
-	"GitHub identity" (Set…, once there's a name) opens the GitHub identity sheet for the agent to be created; what it saves goes into the creation form, and the dialog owns the keychain items its sheet stored (`PastedGitHubSecrets`).
-	The Preview beside the form shows the instructions as creation would render them (`agent_creation_preview`), or why it would fail, updated as the form changes.
+	The Preview beside the form shows the instructions as creation would render them.
 	In a short window the form scrolls: a field given the focus (Tab, a click, the dialog's own focus moves) scrolls only as far as it, its label and its note need to be fully in view, the repo filter with its list, which also comes back into view when ↑ or ↓ moves the cursor (`.id` on each block, `scrollTo` with no anchor or animation of ours).
-	Create shows the creation's progress (`Store.startAgentCreation`, an `AgentCreationRun`) in the dialog's place, cancellable; once created, the agent opens in its tab and the hub closes.
+	Create shows the creation's progress in the dialog's place, cancellable; once created, the agent opens in its tab and the hub closes.
 - The GitHub identity sheet (`GitHubIdentitySheet.swift`) is opened by the New Agent dialog and an agent's More menu; its rules are all the core's (`devora-agent-space`'s `github_identity.rs`).
 - Opening an agent (`Store.openAgentSpace`) asks the core for the launch (`resolve_agent_launch`, the user's login shell), then `open_agent_space`, which opens its tab or activates the one it has.
 	A launch resumes the agents of restored tabs in the background (`restore_agent_spaces`), and quitting stops every agent first (`AppTermination.pauseAgents`, from `applicationShouldTerminate`, which first cancels the task creations, add-repos and clones in flight and waits up to ten seconds for them to undo their work), after waiting for those still working (Global Pause).
