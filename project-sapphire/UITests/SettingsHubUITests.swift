@@ -69,6 +69,8 @@ final class SettingsHubUITests: XCTestCase {
 		app.typeKey("p", modifierFlags: .shift)
 		let segments = element("claude-segments-opus-model")
 		XCTAssertTrue(segments.waitForExistence(timeout: 5), app.debugDescription)
+		// The Claude card is below the Knowledge Bases card: brought into view first.
+		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Custom"].click()
 		let input = element("claude-input-opus-model")
 		XCTAssertTrue(input.waitForExistence(timeout: 5))
@@ -115,6 +117,7 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertGreaterThanOrEqual(
 			opened.width, element("claude-settings-card").frame.width, "The Claude card must fit its detail, Effort included")
 
+		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Custom"].click()
 		XCTAssertTrue(element("claude-input-opus-model").waitForExistence(timeout: 5), "Custom reveals the field")
 		XCTAssertEqual(detail.frame, opened, "Opening a Custom field must not move or widen the detail")
