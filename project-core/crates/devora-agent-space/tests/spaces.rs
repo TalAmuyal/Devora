@@ -5012,19 +5012,13 @@ async fn removing_a_pull_request_subscription_mid_poll_kills_its_gh() {
     let github = space.fixture.root.path().join("github");
     std::fs::create_dir_all(&github).unwrap();
     let program = github.join("gh");
-    std::fs::write(
+    devora_test_programs::write_program(
         &program,
-        format!(
+        &format!(
             "#!/bin/sh\necho $$ >> {}\nexec sleep 600\n",
             github.join("pids").display()
         ),
-    )
-    .unwrap();
-    Command::new("chmod")
-        .arg("755")
-        .arg(&program)
-        .status()
-        .unwrap();
+    );
     let mut running = space
         .launch(polling_github(space.fixture.context(), &github))
         .await;
