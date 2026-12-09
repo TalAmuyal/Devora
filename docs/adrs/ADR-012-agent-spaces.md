@@ -1,14 +1,11 @@
 # ADR-012: Agent Spaces
 
-## Status
-
-Accepted.
-It builds on the agent runtime (ADR-009) and the state model (ADR-008).
+This builds on the agent runtime (ADR-009) and the state model (ADR-008).
 
 ## Context
 
 Today a profile has `repos/` and `workspaces/`, and a workspace is a space for one task: the user runs Claude Code in it through `ccc`.
-Sapphire's agentic part instead centres on persistent agents: an agent keeps its identity and conversation as it moves from task to task, and it keeps notes that survive the conversation's context limit.
+Sapphire's agentic part instead centers on persistent agents: an agent keeps its identity and conversation as it moves from task to task, and it keeps notes that survive the conversation's context limit.
 ADR-009 decided how Devora drives Claude (one persistent `claude -p` stream-json process, with Judgess in-process).
 This ADR decides what an agent is in Devora, where it lives, and how the user works with it.
 
@@ -16,30 +13,26 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 
 - **A new entity, the Agent Space: a directory owned by one persistent agent**
 	- It lives at `<profile>/agent-spaces/<name>/`, beside `repos/` and `workspaces/`.
-		It is not a Workspace: it has no task, no Active or Inactive status, and it doesn't appear in the Workspace Hub.
-	- Its agent is created with it and has a name, a role and one Claude session (a conversation).
+		It is a different Workspace: it has no task, no Active or Inactive status, and it doesn't appear in the Workspace Hub.
+	- Its agent is created with it and has a name, a role, and a continues Claude session (a conversation).
 		The agent moves from task to task in the same space and the same conversation.
-	- It starts with worktrees of some of the profile's repos, chosen at creation; the agent adds more as it needs them, following its instructions.
 	- `memory/`, in its root, is the agent's own persistent memory, which it organizes itself.
 		- It has a small core file, kept within a size budget, which holds the agent's own standing rules and an index of the rest.
-			Devora puts the core in front of the agent when a session starts and after every compaction, so reading it doesn't depend on the agent remembering to; the rest of the folder is read on demand.
-		- The folder holds what is the agent's alone and has to outlive the conversation, not the state of the task in hand: the conversation holds that, and a compaction's summary carries it on.
-	- Its own SQLite database, `.agent-space.db` in its root, holds the agent's identity, the creation form's values, the Claude session ID and the agent's conversation history.
-		The history uses ADR-008's events model, but lives with the space instead of in an app-wide `conversations.db`, so it moves, backs up and is deleted with the space.
+			Devora automatically puts the core in front of the agent when a session starts and after every compaction; the rest of the folder is read on demand.
+		- The folder holds what is the agent's alone and has to outlive the conversation, while the conversation holds the state of the task in hand, and a compaction's summary carries it on.
+	- Its own database, `.agent-space.db` in its root, holds the agent's identity, the session-creation values, etc.
+		The history uses ADR-008's events model which lives with the space.
 	- Agent Spaces are a Sapphire feature; Ember may adopt them later.
 - **The agent's instructions are rendered from a reusable template when the space is created**
-	- The template is not a plain Markdown file: it has placeholders, filled from the launch spec, the profile config and the creation form's values, which can override the other two.
-		It covers the agent's name and role, an intro (who the agent is, its team and its goals), the space and its repos, memory, an optional knowledge-base repo, version control and the working relationship, plus custom sections from the profile config.
-	- The template can be customized per user and per agent.
-		The rendered instructions are stored in the space's database and stay the agent's own: later changes to the profile or the template don't affect existing agents.
+	- The template is not a plain Markdown file: it has placeholders, filled from the launch spec, the profile config, and the creation form's values, which can override the other two.
 	- The launch spec and the profile's agent defaults are editable in Sapphire's Settings Hub, as `ccc`'s settings are, as well as in the creation form.
 - **Devora configures Claude itself, without relying on the user's configuration**
-	- Everything a session needs (the instructions, the model, the effort level, the permission mode, the auto-compaction switch, the plugins and the environment) comes from the space's configuration.
+	- Everything a session needs (the instructions, the model, the effort level, the permission mode, the auto-compaction switch, the plugins, etc.) comes from the space's configuration.
 		Devora doesn't rely on the user's shell environment, `~/.claude/settings.json` or `~/.claude/CLAUDE.md`.
 	- Claude's own setting sources still load, so the user may add their own configuration, such as permission rules.
 		For the keys Devora sets, Devora's values take precedence; this is verified against the pinned CLI.
 	- Nothing is written into the space for Claude to read: no output style and no `CLAUDE.md`.
-		The instructions and settings are passed on Claude's command line, for example as `--system-prompt` or `--append-system-prompt` text (depending on whether Claude Code's own coding instructions are kept), `--agents` JSON with `--agent`, and `--settings` JSON, plus `--model` and `--effort`.
+		The instructions and settings are passed on Claude's command line, for example as `--system-prompt` or `--append-system-prompt` text, `--agents` JSON with `--agent`, and `--settings` JSON, plus `--model` and `--effort`.
 		The exact flags are chosen by testing them against the pinned CLI.
 		`--bare` is not an option: it accepts only an API key, so it would break Claude subscriptions.
 	- Claude Code's own auto-memory is switched off in Agent Spaces, so that an agent has one memory, the space's `memory/`.
@@ -94,10 +87,8 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 ## Alternatives considered
 
 - **Agents in ordinary Workspaces.** Rejected: a workspace is per task and is created and removed with the task, while an agent persists across tasks.
-- **Re-rendering the instructions at every launch.** Rejected: an agent keeps the instructions it was created with, and changes to the profile or the template apply to new agents.
-- **An output style, or a `CLAUDE.md` in the space, for the instructions.** Rejected: an output style isn't meant for this, and a file in the space would be read by any Claude Code run there, including `ccc` in its terminal.
+- **A `CLAUDE.md` in the space, for the instructions.** Rejected: a file in the space would be read by any Claude Code run there, including `ccc` in its terminal.
 - **A JSON file for the agent's identity.** Rejected: one SQLite database holds the identity, the settings and the history with transactions, and is crash-safe as ADR-008 requires.
-- **History in the app-wide `conversations.db` (ADR-008).** Rejected for Agent Spaces: the history belongs to the agent, and keeping it in the space keeps the space self-contained.
 - **Stopping the agent for good when its tab closes.** Rejected: closing a tab pauses, so the agent resumes where it left off.
 - **Agents that keep running without a tab.** Deferred to later agent kinds; this one is a tab.
 - **No permission UI, with every remaining question denied automatically.** Rejected: the user answers what Judgess and auto mode leave open.
@@ -111,7 +102,6 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 ## Consequences
 
 - The core gains the Agent Space: creating and deleting it, its database, rendering its instructions, and pausing and resuming its agent.
-	Debi may later get commands for Agent Spaces, as it has for workspaces.
 - Sapphire gains the Agent Hub, the chat panel, inline permission cards and the plain prompt editor; the embedded Neovim editor follows as its own milestone.
 - The profile config gains the template's inputs: the role, the intro, custom sections, and later the knowledge-base repo, all editable in the Settings Hub.
 - Pausing on tab close means a long-running turn stops when its tab closes; the transcript records the interruption.

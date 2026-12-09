@@ -1,13 +1,10 @@
 //! Agent creation inputs, resolved per key from global then profile config.
 //! Relative template-file paths are anchored at the config file defining them.
 //!
-//! Inputs are keyed by template placeholder. `role`, `intro` and
-//! `custom-sections` fill `agent.role`, `intro` and `custom.sections`, and
-//! win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
+//! Inputs are keyed by template placeholder.
+//! `role`, `intro` and `custom-sections` fill `agent.role`, `intro` and `custom.sections`, and win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
 //!
-//! The first template's `inputs.role.details` and `user-details` are read, never rewritten: a file with neither `intro`
-//! nor `inputs.intro` has the intro they compose (`intro`), `user-details` still fills a custom template's
-//! `user.details`, and saving the intro to a file removes them, and its `inputs.intro`, from it.
+//! The first template's `inputs.role.details` and `user-details` are read, never rewritten: a file with neither `intro` nor `inputs.intro` has the intro they compose (`intro`), `user-details` still fills a custom template's `user.details`, and saving the intro to a file removes them, and its `inputs.intro`, from it.
 use crate::config::{expand_tilde, read_json_file};
 use crate::doc::ConfigDoc;
 use serde_json::{Map, Value};
@@ -18,16 +15,16 @@ pub mod settings;
 
 pub const DEFAULT_COMPACT_THRESHOLD: u8 = 80;
 
-/// The percentages an agent is compacted at: above 90 there's no room left for the sweep turn before the context
-/// is full, and 10 is the floor Tal set. Every setter refuses a value outside it.
+/// The percentages an agent is compacted at: above 90 there's no room left for the sweep turn before the context is full, and 10 is a minimal floor.
+/// Every setter refuses a value outside it.
 pub const COMPACT_THRESHOLD_RANGE: std::ops::RangeInclusive<u8> = 10..=90;
 
 /// Why a threshold isn't taken: outside the range, or never a valid percentage.
 pub const COMPACT_THRESHOLD_REFUSED: &str =
     "agent.compact-threshold must be a whole percentage from 10 to 90";
 
-/// What a stored threshold is used as. Thresholds were 1 to 100 before the range: one of those is used as the nearest
-/// percentage in the range, without rewriting what stores it; any other value was never valid, so it's refused.
+/// What a stored threshold is used as.
+/// Thresholds were 1 to 100 before the range: one of those is used as the nearest percentage in the range, without rewriting what stores it; any other value was never valid, so it's refused.
 pub fn limit_compact_threshold(stored: u64) -> Result<u8, &'static str> {
     (1..=100)
         .contains(&stored)
@@ -151,8 +148,8 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
     Ok(config)
 }
 
-/// The intro the first template's role details and user details make: the role's, then the user's, a blank line
-/// between and an empty one skipped. A config file's (`intro`) and a creation form stored before the intro both use it.
+/// The intro the first template's role details and user details make: the role's, then the user's, a blank line between and an empty one skipped.
+/// A config file's (`intro`) and a creation form stored before the intro both use it.
 pub fn compose_intro(role_details: Option<&str>, user_details: Option<&str>) -> String {
     [role_details, user_details]
         .into_iter()

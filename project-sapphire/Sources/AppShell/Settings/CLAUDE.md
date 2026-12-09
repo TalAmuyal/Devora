@@ -1,7 +1,8 @@
 # Settings Hub
 
-Ember's Settings Hub (`Sources/AppShell/Settings/`): the profiles beside the focused row's detail, on a page layer over the Workspace Hub (`Surfaces.openSettingsHub`), so that closing it (`q`, Escape, or what closes it below) reloads the hub.
-The list starts at a set width, room for `MasterList.nameRoomInCharacters` (20) characters of a name, measured from the fonts (the body font's en, plus the row's fixed parts), and the detail takes the rest (`.layoutPriority(1)` in the `HSplitView`), whatever the page and the window's size; a profile's repo count is right-aligned and a long name is cut with "…". The divider drags the list wider, as far as the detail's content can spare: its minimum is its widest control at its natural width (the Claude card's segmented controls, `ClaudeSegments`), so the detail is never cut.
+Devora's Settings Hub (`Sources/AppShell/Settings/`): the profiles beside the focused row's detail, on a page layer over the Workspace Hub (`Surfaces.openSettingsHub`), so that closing it (`q`, Escape, or what closes it below) reloads the hub.
+The list starts at a set width, room for `MasterList.nameRoomInCharacters` characters of a name, and the detail takes the rest.
+The divider drags the list wider, as far as the detail's content can spare: its minimum is its widest control at its natural width, so the detail is never cut.
 
 - `SettingsHubModel` holds one opening: the master list ("User Defaults" pinned first, the store's profiles with the active one's dot and their repo counts, "New Profile…" pinned last), its cursor, and the focused row's detail; it lists the profiles again on opening (`Store.listProfiles`) and focuses the active profile's row, or the New Profile row for "New Profile…".
 	Its keys are Ember's: `j`/`k` and the arrows move, Enter sets the focused profile active, `n` (or Enter on the New Profile row) gives the form's name field the focus on the main actor's next turn, and `d` deletes; a key typed into a card's input or the form's fields is theirs (Escape leaves the field), and `q` and Escape go on to the stack's dismissal.

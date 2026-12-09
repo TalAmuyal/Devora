@@ -1,16 +1,11 @@
 # ADR-008: Core-Owned App State and Durability
 
-## Status
-
-Accepted.
-ADR-012 keeps an Agent Space agent's conversation history in the space's own database instead of `conversations.db`.
-
 ## Context
 
 Sapphire must be durable: after a crash, a kill or a quit, reopening it restores every tab, pane, conversation and unsent prompt as if nothing happened.
 It also adds layout that Ember doesn't have: two levels of tabs, splits, overlays, and a `:` command line with Vim-style keymaps (ADR-004).
 
-If each UI owned its layout state, durability, commands and keymaps would be built twice, and a crash would lose whatever only lived in a view.
+If each UI owned its layout state, durability, commands, and keymaps would be built twice, and a crash would lose whatever only lived in a view.
 
 ## Decision
 
@@ -26,7 +21,7 @@ If each UI owned its layout state, durability, commands and keymaps would be bui
 	Unsent prompts stream from the embedded editor to the core, debounced to about 250 ms.
 - **Each app keeps its own databases.**
 	Ember and Sapphire never share a state database; workspaces and config stay shared through the filesystem, as today.
-- **Conversation history lives in a separate `conversations.db`**
+- **Conversation history lives in a separate DB**
 	- Fixed tables:
 		- `agents`
 		- `agent_sessions`: agent, Claude session id, an optional workspace, who spawned it, start and end
