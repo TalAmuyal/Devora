@@ -546,7 +546,17 @@ export class Bridge {
 
   /** Applies a Claude Code command to the agent, as its card's Apply does; resolves to why the core refused it, or null. */
   async setAgentCommand(command: string): Promise<string | null> {
-    return (await this.request('POST', '/test/agent-chat', { action: 'setCommand', text: command }) as { refused: string | null }).refused;
+    return (await this.setAgentCommandAnswer(command)).refused;
+  }
+
+  /** The command card's Apply, with all it answers: for a command that doesn't offer the agent's `model`, the models it does (`offered`, in the sheet's order) and those that keep the agent's effort. */
+  async setAgentCommandAnswer(command: string): Promise<{ refused: string | null; model?: string; effort?: string | null; offered?: string[]; keepsEffort?: string[] }> {
+    return await this.request('POST', '/test/agent-chat', { action: 'setCommand', text: command }) as { refused: string | null };
+  }
+
+  /** The switch sheet's Switch (or Switch and Restart): the agent to `command` with `model`, one it offers. Answers why the core refused it. */
+  async switchAgentCommand(command: string, model: string): Promise<string | null> {
+    return (await this.request('POST', '/test/agent-chat', { action: 'switchCommand', text: command, model }) as { refused: string | null }).refused;
   }
 
   /** The Widget Bar's Messages only switch, inverted: `show` turns it off. */

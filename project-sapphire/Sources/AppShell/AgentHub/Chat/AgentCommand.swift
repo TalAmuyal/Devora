@@ -1,5 +1,6 @@
 import AppKit
 import CoreBindings
+import Store
 import SwiftUI
 
 /// What an agent's Claude Code command control shows, from the core's `ChatClaudeCommand`: the command the agent is set
@@ -16,21 +17,29 @@ struct AgentCommandPresentation: Equatable {
 	}
 }
 
+/// What the command card asks of the chat: to set the command, and, for one that doesn't offer the agent's model, to
+/// offer the switch to it with a model it does (`AgentCommandSwitchSheet`).
+struct AgentCommandActions {
+	let set: (String) async -> AgentCommandOutcome
+	let offerSwitch: (AgentCommandSwitch) -> Void
+}
+
 /// The card that changes an agent's Claude Code command: the field, the profile's command as a one-click fill, and
-/// Apply. `onApply` returns why the core refused the command (not found, not Claude Code, or not offering the agent's
-/// model), which the card shows under the field; applied, the card is done.
+/// Apply. A refusal (not found, not Claude Code) shows under the field; applied, the card is done. A command that
+/// doesn't offer the agent's model closes the menu for the sheet that switches to it with one it does
+/// (`AgentCommandSwitchSheet`): a menu doesn't lay out again around a view that grows while it's open.
 struct AgentCommandCard: View {
 	let presentation: AgentCommandPresentation
-	let onApply: (String) async -> String?
+	let actions: AgentCommandActions
 	let onDone: () -> Void
 	@State private var draft: String
 	@State private var refused: String?
 	@State private var applying = false
 	@FocusState private var editing: Bool
 
-	init(presentation: AgentCommandPresentation, onApply: @escaping (String) async -> String?, onDone: @escaping () -> Void) {
+	init(presentation: AgentCommandPresentation, actions: AgentCommandActions, onDone: @escaping () -> Void) {
 		self.presentation = presentation
-		self.onApply = onApply
+		self.actions = actions
 		self.onDone = onDone
 		_draft = State(initialValue: presentation.command)
 	}
@@ -75,10 +84,188 @@ struct AgentCommandCard: View {
 		guard canApply else { return }
 		applying = true
 		Task {
-			refused = await onApply(trimmed)
-			applying = false
-			if refused == nil { onDone() }
+			defer { applying = false }
+			switch await actions.set(trimmed) {
+			case .applied: onDone()
+			case .refused(let reason): refused = reason
+			case .modelNotOffered(let models):
+				onDone()
+				actions.offerSwitch(models)
+			}
 		}
+	}
+}
+
+/// The sheet's model: a command that doesn't offer the agent's model, the one picked of those it does, and the switch.
+@MainActor
+@Observable
+final class AgentCommandSwitchModel: Identifiable {
+	let offer: AgentCommandSwitch
+	/// Whether the agent runs now, so the switch restarts it: asked as the sheet draws, since it can start or pause meanwhile.
+	@ObservationIgnored private let running: () -> Bool
+	var picked: String?
+	private(set) var refused: String?
+	private(set) var switching = false
+	/// The switch waits for the agent's running turn to end, which can't be taken back once asked for: the sheet says so,
+	/// and closing it leaves the switch going.
+	private(set) var waitsForTurn = false
+	@ObservationIgnored private var closed = false
+	@ObservationIgnored private let switchWith: (_ command: String, _ model: String) async -> String?
+	/// Where a refusal goes once the sheet is closed: the switch went on without it.
+	@ObservationIgnored private let report: (String) -> Void
+	@ObservationIgnored var dismiss: () -> Void = {}
+
+	init(
+		offer: AgentCommandSwitch, running: @escaping () -> Bool,
+		switchWith: @escaping (_ command: String, _ model: String) async -> String?, report: @escaping (String) -> Void
+	) {
+		self.offer = offer
+		self.running = running
+		self.switchWith = switchWith
+		self.report = report
+	}
+
+	/// Cancel, or Close once a switch waits for the turn.
+	var closeTitle: String { switching ? "Close" : "Cancel" }
+
+	func close() {
+		closed = true
+		dismiss()
+	}
+
+	var rows: [ModelSuggestions.Row] { offer.offered.rows(for: .agentModel) }
+	var canSwitch: Bool { picked != nil && !switching }
+	var switchTitle: String { running() ? "Switch and Restart" : "Switch" }
+
+	/// The arrows' move through the list: the first row or the last when nothing is picked yet.
+	func movePick(by step: Int) {
+		let values = rows.map(\.completion)
+		guard !values.isEmpty else { return }
+		guard let picked, let at = values.firstIndex(of: picked) else {
+			self.picked = step > 0 ? values.first : values.last
+			return
+		}
+		self.picked = values[min(max(at + step, 0), values.count - 1)]
+	}
+
+	/// What the pick does to the agent's effort, when it drops it: said before the switch, not after.
+	var effortNote: String? {
+		guard let picked, offer.dropsEffort(picked), let effort = offer.effort else { return nil }
+		let name = rows.first { $0.completion == picked }?.name ?? picked
+		return "\(name) doesn't take the effort \(effort): it goes back to Claude Code's default."
+	}
+
+	func switchNow() async {
+		guard let picked, canSwitch else { return }
+		switching = true
+		waitsForTurn = running()
+		let refusal = await switchWith(offer.command, picked)
+		switching = false
+		waitsForTurn = false
+		guard let refusal else { return close() }
+		if closed { report(refusal) } else { refused = refusal }
+	}
+}
+
+/// Switching an agent to a command that doesn't offer its model, with one the command does: why the agent's own won't do,
+/// the models it offers in the core's two sections as every model field shows them (scrolling past a dozen or so), one to
+/// pick, what the pick does to the agent's effort, and Switch, or Switch and Restart for a running agent.
+struct AgentCommandSwitchSheet: View {
+	@Bindable var model: AgentCommandSwitchModel
+	@FocusState private var listFocused: Bool
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 12) {
+			Text("Switch with another model").font(.headline)
+			// One line, its middle cut for a long path, with the whole command on hover.
+			Text(model.offer.command)
+				.font(.body.monospaced()).lineLimit(1).truncationMode(.middle)
+				.help(model.offer.command)
+				.accessibilityIdentifier("agent-command-switch-command")
+			Text("This command doesn't offer the agent's model \(model.offer.model). Pick one it offers. The agent then switches to this command and that model together.")
+				.fixedSize(horizontal: false, vertical: true)
+				.accessibilityIdentifier("agent-command-switch-why")
+			ScrollViewReader { scroller in
+				ScrollView {
+					VStack(alignment: .leading, spacing: 2) {
+						ForEach(ModelSuggestionsMenu.sections(model.rows), id: \.0) { section, rows in
+							Text(section.rawValue).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+								.padding(.top, section == .modelIDs ? 8 : 0)
+							ForEach(rows) { row in modelRow(row).id(row.completion) }
+						}
+					}
+					.padding(8)
+					.frame(maxWidth: .infinity, alignment: .leading)
+				}
+				.onChange(of: model.picked) { _, picked in
+					if let picked { scroller.scrollTo(picked) }
+				}
+			}
+			.frame(height: 280)
+			.focusable()
+			.focusEffectDisabled()
+			.focused($listFocused)
+			.onKeyPress(.downArrow) { model.movePick(by: 1); return .handled }
+			.onKeyPress(.upArrow) { model.movePick(by: -1); return .handled }
+			.onAppear { listFocused = true }
+			.accessibilityIdentifier("agent-command-models")
+			.background(.background, in: .rect(cornerRadius: 6))
+			.overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+			if let note = model.effortNote {
+				Label(note, systemImage: "info.circle")
+					.font(.callout).foregroundStyle(.secondary)
+					.fixedSize(horizontal: false, vertical: true)
+					.accessibilityIdentifier("agent-command-effort-note")
+			}
+			if model.waitsForTurn {
+				HStack(alignment: .firstTextBaseline, spacing: 8) {
+					ProgressView().controlSize(.small)
+					Text("Waiting for the agent to finish its turn. It then restarts with this command and model, also if you close this.")
+						.fixedSize(horizontal: false, vertical: true)
+				}
+				.font(.callout).foregroundStyle(.secondary)
+				.accessibilityElement(children: .combine)
+				.accessibilityIdentifier("agent-command-switch-waiting")
+			}
+			if let refused = model.refused {
+				Label(refused, systemImage: "exclamationmark.triangle")
+					.font(.callout).foregroundStyle(.orange)
+					.fixedSize(horizontal: false, vertical: true)
+					.accessibilityIdentifier("agent-command-switch-refused")
+			}
+			HStack {
+				Spacer()
+				Button(model.closeTitle) { model.close() }
+					.keyboardShortcut(.cancelAction)
+					.accessibilityIdentifier("agent-command-switch-cancel")
+				Button(model.switchTitle) { Task { await model.switchNow() } }
+					.keyboardShortcut(.defaultAction)
+					.disabled(!model.canSwitch)
+					.accessibilityIdentifier("agent-command-switch")
+			}
+		}
+		.padding(20)
+		.frame(width: 460)
+	}
+
+	private func modelRow(_ row: ModelSuggestions.Row) -> some View {
+		let picked = model.picked == row.completion
+		return Button { model.picked = row.completion } label: {
+			HStack(spacing: 8) {
+				Image(systemName: picked ? "largecircle.fill.circle" : "circle")
+					.foregroundStyle(picked ? Color.accentColor : .secondary)
+				Text(row.name).lineLimit(1)
+				Spacer(minLength: 12)
+				Text(row.modelID).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+			}
+			.padding(.vertical, 3)
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel(row.name)
+		.accessibilityValue(picked ? "selected" : "")
+		.accessibilityAddTraits(picked ? [.isSelected] : [])
+		.accessibilityIdentifier("agent-command-model-\(row.completion)")
 	}
 }
 
@@ -90,7 +277,7 @@ struct AgentMoreWidget: NSViewRepresentable {
 	static let cardWidth: CGFloat = 320
 
 	let command: AgentCommandPresentation?
-	let onCommand: (String) async -> String?
+	let onCommand: AgentCommandActions
 	/// Who the agent acts as on GitHub, in a line, under the menu's GitHub identity item.
 	let githubIdentity: String
 	let onGitHubIdentity: () -> Void
@@ -124,7 +311,7 @@ struct AgentMoreWidget: NSViewRepresentable {
 			if let presentation = widget.command {
 				let card = NSMenuItem()
 				let host = NSHostingView(
-					rootView: AgentCommandCard(presentation: presentation, onApply: widget.onCommand) { menu.cancelTracking() }
+					rootView: AgentCommandCard(presentation: presentation, actions: widget.onCommand) { menu.cancelTracking() }
 						.padding(12).frame(width: AgentMoreWidget.cardWidth))
 				host.frame.size = host.fittingSize
 				card.view = host

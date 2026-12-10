@@ -21,6 +21,8 @@ final class AgentPanelModel {
 	private(set) var githubIdentity: AgentGitHubIdentity?
 	/// The GitHub identity sheet, while it's open.
 	var identitySheet: GitHubIdentitySheetModel?
+	/// The sheet switching the agent to a command with a model it offers, while it's open.
+	var commandSwitch: AgentCommandSwitchModel?
 	/// The agent's subscriptions and queue, for the inbox widget and its popover.
 	let inbox: AgentInboxModel?
 
@@ -53,6 +55,17 @@ final class AgentPanelModel {
 			self?.identitySheet = nil
 		}
 		identitySheet = sheet
+	}
+
+	/// Opens the sheet that switches the agent to a command that doesn't offer its model, with one the command does.
+	func offerCommandSwitch(_ offer: AgentCommandSwitch) {
+		let chat = chat
+		let sheet = AgentCommandSwitchModel(
+			offer: offer, running: { chat.chat?.phase == .running },
+			switchWith: { await chat.switchCommand($0, model: $1) },
+			report: { chat.store?.showError($0) })
+		sheet.dismiss = { [weak self] in self?.commandSwitch = nil }
+		commandSwitch = sheet
 	}
 
 	/// The sheet is gone, however it went: closed by its buttons, or with its panel torn down.
@@ -155,7 +168,7 @@ struct AgentChatPanel: View {
 			.frame(minHeight: 85, idealHeight: 110, maxHeight: 180).padding(8)
 			AgentWidgetBar(
 				command: AgentCommandPresentation(model.chat.chat?.command),
-				onCommand: { await model.chat.setCommand($0) },
+				onCommand: AgentCommandActions(set: { await model.chat.setCommand($0) }, offerSwitch: model.offerCommandSwitch),
 				context: model.chat.chat?.context,
 				model: model.modelPresentation,
 				modelNames: model.chat.modelSuggestions?.rows(for: .agentModel).map(\.name) ?? [],
@@ -194,6 +207,7 @@ struct AgentChatPanel: View {
 			GitHubIdentitySheet(model: sheet)
 				.onDisappear { model.identitySheetDismissed(sheet) }
 		}
+		.sheet(item: $model.commandSwitch) { AgentCommandSwitchSheet(model: $0) }
 		.task(id: model.chat.chat?.phase) {
 			guard let phase = model.chat.chat?.phase, phase != .opening else { return }
 			await model.chat.prepareHistory()
@@ -205,7 +219,7 @@ struct AgentChatPanel: View {
 /// The row below the prompt, with content-sized widgets and the current turn action on the right.
 struct AgentWidgetBar: View {
 	let command: AgentCommandPresentation?
-	let onCommand: (String) async -> String?
+	let onCommand: AgentCommandActions
 	let context: ChatContext?
 	let model: AgentModelPresentation
 	let modelNames: [String]

@@ -64,6 +64,8 @@ extension XCUIApplication {
 			launchEnvironment[key] = try XCTUnwrap(ProcessInfo.processInfo.environment[key])
 		}
 		launchEnvironment["DEVORA_FAKE_REPORT"] = scratch.appending(path: "fake-report.jsonl").path
+		// The fake lists a gateway's models when run as `claude-gateway` (`SAPPHIRE_GATEWAY_CLAUDE`).
+		launchEnvironment["DEVORA_FAKE_GATEWAY"] = "claude-gateway"
 	}
 
 	/// How long a permission card's buttons ignore clicks after they appear, in seconds (`DEVORA_TEST_PERMISSION_CLICK_DELAY`), in place of the app's half second; set before launching.

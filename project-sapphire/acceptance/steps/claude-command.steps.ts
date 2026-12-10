@@ -114,6 +114,32 @@ Then("the agent chat should say its conversation couldn't be resumed, and offer 
   assert.ok(chat.failure!.includes('No conversation found'), chat.failure!);
 });
 
+/** A gateway: Claude Code, listing no Opus and four models of its own (`fake_cli.py`'s DEVORA_FAKE_GATEWAY, which names the program it runs as). */
+Given('the command {string} is installed, a gateway that offers no Opus', function (this: SapphireWorld, name: string) {
+  install(this, name, `#!/bin/sh\npwd >> '${runsLog(this)}'\nDEVORA_FAKE_GATEWAY="$(basename "$DEVORA_TEST_CLAUDE_PROGRAM")" exec "$DEVORA_TEST_CLAUDE_PROGRAM" "$@"\n`);
+});
+
+Then("setting the agent's Claude Code command to {string} should offer its models instead, without {string}", async function (this: SapphireWorld, name: string, model: string) {
+  const before = (await this.bridge.agentChat()).command;
+  const answer = await this.bridge.setAgentCommandAnswer(commandPath(this, name));
+  assert.equal(answer.refused, null, `refused: ${answer.refused}`);
+  assert.equal(answer.model, model, 'it names the model the command doesn\'t offer');
+  assert.ok(answer.offered?.includes('sonnet') && answer.offered.includes('gateway/local'), `offered: ${answer.offered}`);
+  assert.ok(!answer.offered.includes(model), `offered: ${answer.offered}`);
+  assert.deepEqual((await this.bridge.agentChat()).command, before, 'nothing changed');
+});
+
+When('the user switches the agent to the command {string} with the model {string}', async function (this: SapphireWorld, name: string, model: string) {
+  const refused = await this.bridge.switchAgentCommand(commandPath(this, name), model);
+  assert.equal(refused, null, `the switch was refused: ${refused}`);
+});
+
+// The widget's label is the model the latest reply came from (the fake's replies name one model, whatever it's set to);
+// its tooltip says what the agent is set to.
+Then('the agent should be set to the model {string}', async function (this: SapphireWorld, model: string) {
+  await this.bridge.waitFor(`the agent set to ${model}`, () => this.bridge.agentChat(), (s) => s.modelWidget.tooltip?.includes(`set to ${model} (`) === true);
+});
+
 When("the user reverts the agent's command from its chat", async function (this: SapphireWorld) {
   await this.bridge.chatAction('revertCommand');
 });
