@@ -164,6 +164,19 @@ struct UserInboxNewConversationTests {
 		#expect(UserInboxRecipient.suggestions(agents, typed: "Ada (Work)", profile: nil).isEmpty)
 	}
 
+	@Test func tabInToFillsInTheTopSuggestionUnlessNoneShowsOrTheArrowsMovedThroughThem() {
+		let tab = { (typed: String, profile: String?, arrowed: Bool) in
+			UserInboxRecipient.tabCompletion(agents, typed: typed, profile: profile, arrowed: arrowed)
+		}
+		#expect(tab("v", nil, false) == "Vitus")
+		#expect(tab("v", "/real/Work", false) == "Vera", "the filtered profile's first")
+		#expect(tab("ada", "/real/Devora", false) == "Ada (Devora)", "with its profile, when its name is shared")
+		#expect(tab("v", nil, true) == nil, "a row the arrows highlighted isn't known: Return takes it")
+		#expect(tab("", nil, false) == nil, "no suggestions: Tab moves on")
+		#expect(tab("x", nil, false) == nil)
+		#expect(tab("Bravo", nil, false) == nil, "already chosen")
+	}
+
 	@Test func aKeptNewMessageToAnAgentSinceDeletedIsRefusedAsATypedNameWouldBe() {
 		// Kept across a relaunch, To still reads "Echo", whom no profile has any more.
 		#expect(UserInboxRecipient.resolve("Echo", among: agents, profile: nil)
