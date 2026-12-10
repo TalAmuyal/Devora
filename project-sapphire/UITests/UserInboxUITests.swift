@@ -47,11 +47,12 @@ final class UserInboxUITests: XCTestCase {
 		// The message in the open conversation, not the list's preview of it.
 		let conversation = app.scrollViews["user-inbox-conversation"].firstMatch
 		let question = conversation.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '#349'")).firstMatch
+		let hoverStart = ProcessInfo.processInfo.systemUptime
 		question.hover()
 		let more = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-message-more-'")).firstMatch
 		XCTAssertTrue(
 			more.waitForExistence(timeout: 10),
-			"The pointer over a message must show its \u{22EF}; \(hoverEvidence(app, over: question, in: conversation, trace: inputTrace))")
+			"The pointer over a message must show its \u{22EF}; \(hoverEvidence(app, over: question, in: conversation, trace: inputTrace, since: hoverStart))")
 		more.click()
 		let markNew = app.menuItems["user-inbox-mark-new"].firstMatch
 		XCTAssertTrue(markNew.waitForExistence(timeout: 10), "\u{22EF} must open the message's menu")
@@ -182,18 +183,25 @@ final class UserInboxUITests: XCTestCase {
 		add(screenshot)
 	}
 
-	/// What tells a hover's failure apart: whether Devora was frontmost (hover tracking stops for an inactive app), where
-	/// the pointer is against the message it hovered, the pane that holds the message, and the hovers the messages heard
-	/// (none: the enter never reached them; an enter: the "⋯" was shown but isn't in the accessibility tree).
-	private func hoverEvidence(_ app: XCUIApplication, over element: XCUIElement, in pane: XCUIElement, trace: URL) -> String {
-		let hovers = ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n")
-			.filter { $0.contains("inbox hover:") }.joined(separator: "; ")
+	/// What tells a hover's failure apart: whether Devora was frontmost, where the pointer is against the message it
+	/// hovered, the pane that holds the message, and what the app's trace says since the hover began: the pointer events
+	/// it received (none: the move never reached Devora), which window was key (hover tracking needs it), and the hovers
+	/// the messages heard (an enter with no "⋯": the button isn't in the accessibility tree).
+	private func hoverEvidence(_ app: XCUIApplication, over element: XCUIElement, in pane: XCUIElement, trace: URL, since start: TimeInterval) -> String {
+		let lines = ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n")
+		let since = lines.filter { Double($0.prefix { $0 != " " }).map { $0 >= start } ?? false }
+		let pointer = since.filter { $0.contains(" pointer ") }
+		let keys = lines.filter { $0.contains(" key") && $0.contains(" window ") && !$0.contains(" pointer ") }
+		let hovers = since.filter { $0.contains("inbox hover:") }
 		let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
 		// AppKit's pointer is from the bottom of the main screen, XCUITest's frames from its top.
 		let location = NSEvent.mouseLocation
-		let pointer = CGPoint(x: location.x, y: (NSScreen.screens.first?.frame.height ?? 0) - location.y)
+		let at = CGPoint(x: location.x, y: (NSScreen.screens.first?.frame.height ?? 0) - location.y)
 		let target = element.exists ? element.frame : .null
-		return "frontmost \(frontmost), app state \(app.state.rawValue), pointer \(pointer), "
-			+ "the message's text \(target) (pointer inside: \(target.contains(pointer))), the conversation \(pane.exists ? pane.frame : .null), hovers heard: \(hovers.isEmpty ? "none" : hovers)"
+		return "frontmost \(frontmost), app state \(app.state.rawValue), pointer \(at), "
+			+ "the message's text \(target) (pointer inside: \(target.contains(at))), the conversation \(pane.exists ? pane.frame : .null); "
+			+ "since the hover: \(pointer.count) pointer events (last: \(pointer.last.map(String.init) ?? "none")), "
+			+ "hovers heard: \(hovers.isEmpty ? "none" : hovers.joined(separator: "; ")); "
+			+ "key window changes: \(keys.isEmpty ? "none" : keys.suffix(4).joined(separator: "; ")) (\(lines.count) trace lines)"
 	}
 }
