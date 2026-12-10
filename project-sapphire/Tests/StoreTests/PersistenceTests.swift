@@ -125,6 +125,7 @@ struct PersistenceTests {
 		#expect(try Data(contentsOf: fixture.root.appending(path: kept[0])) == corrupt)
 	}
 
+	/// Opening a state another store holds blocks for the core's busy timeout (1 s, `devora-sqlite`), so no other test should open a held state.
 	@Test func aStateHeldByAnotherStoreIsInUse() throws {
 		let fixture = try Fixture()
 		let statePath = fixture.root.appending(path: "state.db").path

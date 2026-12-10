@@ -22,6 +22,7 @@ struct RowHeights {
 
 	/// `drawn` fingerprints what the row draws beyond its item: its Mermaid diagrams as drawn (none, placeholders, images)
 	/// and its time as shown, so an image arriving, or a day passing, makes the row's height an estimate again.
+	/// Anything else a row draws that can change its height must be part of this key, or the row keeps a stale height.
 	func isExact(_ row: TranscriptEntry, expanded: Bool = false, drawn: Int = 0, width: CGFloat) -> Bool {
 		guard let entry = entries[row.key] else { return false }
 		return entry.width == width && entry.row == row && entry.expanded == expanded && entry.drawn == drawn

@@ -3,7 +3,7 @@ import Layers
 import Store
 import TerminalKit
 
-/// An app-wide shortcut: a chord the router runs before any surface sees it (`Sources/Layers/CLAUDE.md` has the availability table).
+/// An app-wide shortcut: a chord the router runs before any surface sees it; `needsNoWindowSurface` says which are available under an opaque window layer.
 enum AppShortcut: Equatable {
 	private struct Chord {
 		let keyCode: UInt16

@@ -250,7 +250,7 @@ final class NativeTranscriptUITests: XCTestCase {
 	}
 
 	/// The runner, not the transcript, failed the test: the app's window got no display frames, which a wheel's scroll is
-	/// animated over (`Packages/TranscriptKit/CLAUDE.md`). An infrastructure failure, which the PR's owner may re-run.
+	/// animated over (`WheelTrace`). An infrastructure failure, which the PR's owner may re-run.
 	struct RunnerProblem: Error, CustomStringConvertible {
 		let description: String
 	}
