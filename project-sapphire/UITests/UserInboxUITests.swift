@@ -35,8 +35,9 @@ final class UserInboxUITests: XCTestCase {
 		waitUntil("Sending must clear the reply bar", timeout: 10) { (reply.value as? String)?.isEmpty == true }
 		capture(app.windows.firstMatch, "the conversation after the reply")
 
-		// The "⋯" and its Mark “New” from Here aren't driven here: a hover over a message never reached the app on CI's runners,
-		// cause unknown, so the step was removed rather than re-run; the acceptance scenario covers Mark “New” from Here.
+		// The "⋯" and its Mark “New” from Here aren't driven here: on CI's runners the hover often didn't show it (no message
+		// heard a hover), cause unknown, so the step was removed rather than re-run; the acceptance scenario covers Mark
+		// “New” from Here.
 		app.buttons["user-inbox-delete"].firstMatch.click()
 		// The alert's Delete, not the conversation's own Delete button that opened it.
 		let delete = app.buttons.matching(NSPredicate(format: "label == 'Delete' AND identifier != 'user-inbox-delete'")).firstMatch
