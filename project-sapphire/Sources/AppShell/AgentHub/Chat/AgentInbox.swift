@@ -66,7 +66,8 @@ final class AgentInboxModel {
 	}
 
 	/// Removes the subscription the form is for, telling the agent with the message, if any, and closes the popover, whose
-	/// widget then shows the notice queued; the form stays up on a refusal, which has its banner.
+	/// widget then shows the notice queued; the form stays up on a refusal, which has its banner. It closes because the
+	/// form's field going away would leave the popover without the keys.
 	func confirmRemoval() async {
 		guard let subscription = removing else { return }
 		guard await store.removeAgentSubscription(profile: profile, name: name, id: subscription.id, message: message) else {
@@ -152,6 +153,7 @@ struct AgentInboxPopover: View {
 	var body: some View {
 		content(model.wording(at: now))
 			// Worded again each second while it shows; the inbox itself is read only on its changes.
+			// A `.task` loop, not a `TimelineView`: a `TimelineView` here broke Escape in the popover.
 			.task {
 				while !Task.isCancelled {
 					try? await Task.sleep(for: .seconds(1))
