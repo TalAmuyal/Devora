@@ -372,30 +372,42 @@ struct AgentInstructionsLine: View {
 	var now = Date()
 
 	var body: some View {
-		HStack(alignment: .firstTextBaseline, spacing: 8) {
+		// Each fact on a line of its own, since any of them can hold with the others.
+		VStack(alignment: .leading, spacing: 6) {
 			if let failure = instructions.failure {
-				Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
-				Text("Its instructions couldn't be rendered again, so it keeps the ones it has: \(failure)")
-					.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-			} else if !instructions.missing.isEmpty {
-				Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
-				Text(Self.missingText(instructions.missing, now: now))
-					.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-					.accessibilityIdentifier("agent-instructions-missing")
-			} else {
-				Image(systemName: "arrow.triangle.2.circlepath").accessibilityHidden(true)
-				Text("Its instructions changed. The agent was asked to refresh its session at a good stopping point.")
-					.fixedSize(horizontal: false, vertical: true)
+				line("exclamationmark.triangle.fill") {
+					Text("Its instructions couldn't be rendered again, so it keeps the ones it has: \(failure)")
+						.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+				}
 			}
-			Spacer()
+			if !instructions.missing.isEmpty {
+				line("exclamationmark.triangle.fill") {
+					Text(Self.missingText(instructions.missing, now: now))
+						.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+						.accessibilityIdentifier("agent-instructions-missing")
+				}
+			}
 			if instructions.pending {
-				Button("Ask Session Refresh", action: onAsk).disabled(!canAsk)
-					.accessibilityIdentifier("agent-instructions-ask-refresh")
+				line("arrow.triangle.2.circlepath") {
+					Text("Its instructions changed. The agent was asked to refresh its session at a good stopping point.")
+						.fixedSize(horizontal: false, vertical: true)
+					Spacer()
+					Button("Ask Session Refresh", action: onAsk).disabled(!canAsk)
+						.accessibilityIdentifier("agent-instructions-ask-refresh")
+				}
 			}
 		}
 		.padding(.horizontal, 12).padding(.vertical, 8).foregroundStyle(.orange)
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("agent-instructions")
+	}
+
+	private func line(_ symbol: String, @ViewBuilder _ content: () -> some View) -> some View {
+		HStack(alignment: .firstTextBaseline, spacing: 8) {
+			Image(systemName: symbol).accessibilityHidden(true)
+			content()
+		}
+		.frame(maxWidth: .infinity, alignment: .leading)
 	}
 
 	/// Each missing section, with what it renders as: the text it last had, read so long ago, or nothing.

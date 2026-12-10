@@ -57,11 +57,17 @@ final class SectionPickerModel {
 
 	func entry(_ link: PromptSectionLink) -> PromptSection? {
 		let entries = link.scope == .global ? global : profile
-		return entries?.first { $0.name.compare(link.name, options: [.caseInsensitive]) == .orderedSame }
+		let key = store.promptSectionKey(link.name)
+		return entries?.first { $0.key == key }
+	}
+
+	/// Whether `link` is among the sections, by the core's comparison of names (`PromptSection.key`).
+	func isPicked(_ scope: PromptSectionScope, key: String) -> Bool {
+		sections.contains { $0.scope == scope && store.promptSectionKey($0.name) == key }
 	}
 
 	func add(_ link: PromptSectionLink) {
-		guard !sections.contains(link) else { return }
+		guard !isPicked(link.scope, key: store.promptSectionKey(link.name)) else { return }
 		sections.append(link)
 	}
 
@@ -88,7 +94,7 @@ final class SectionPickerModel {
 
 	/// The entries not picked yet, for the Add menu.
 	func addable(_ scope: PromptSectionScope) -> [PromptSection] {
-		(scope == .global ? global : profile)?.filter { !sections.contains(PromptSectionLink(scope: scope, name: $0.name)) } ?? []
+		(scope == .global ? global : profile)?.filter { !isPicked(scope, key: $0.key) } ?? []
 	}
 
 	/// The choice in the form the core stores.

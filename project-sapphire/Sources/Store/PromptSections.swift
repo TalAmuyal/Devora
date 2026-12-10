@@ -18,6 +18,24 @@ extension Store {
 		return try? await call("read_prompt_section") { try core.readPromptSection(profilePath: profilePath, name: name) }
 	}
 
+	/// What linking the file at `path` would show, read by the core's rules (its size, text, a regular file): its
+	/// content, or why it can't be used.
+	public func promptSectionFile(path: String) async -> Result<String, PromptSectionRefusal> {
+		guard let core else { return .failure(PromptSectionRefusal(message: "the core isn't running")) }
+		return await Task.detached {
+			do {
+				return .success(try core.readPromptSectionFile(path: path))
+			} catch {
+				return .failure(PromptSectionRefusal(message: Self.describe(error)))
+			}
+		}.value
+	}
+
+	/// What two names are compared by, the core's way; the name itself when the core isn't running.
+	public func promptSectionKey(_ name: String) -> String {
+		(try? core?.promptSectionKey(name: name)) ?? name
+	}
+
 	/// Why `name` can't name the entry (a new one, or the one named `previous`), by the core's rules; nil when it can.
 	public func checkPromptSectionName(profilePath: String?, name: String, previous: String?) -> String? {
 		guard let core else { return nil }
@@ -51,6 +69,18 @@ extension Store {
 	public func agentSections(profilePath: String, name: String) async -> AgentSections? {
 		guard let core else { return nil }
 		return try? await call("agent_sections") { try core.agentSections(profilePath: profilePath, name: name) }
+	}
+
+	/// The instructions the agent would have with `sections` set, as setting them would make them; the failure as text.
+	public func agentSectionsPreview(profilePath: String, name: String, sections: AgentSections) async -> AgentPreview? {
+		guard let core else { return nil }
+		return await Task.detached {
+			do {
+				return .text(try core.agentSectionsPreview(profilePath: profilePath, name: name, sections: sections))
+			} catch {
+				return .failure(Self.describe(error))
+			}
+		}.value
 	}
 
 	/// Sets an agent's role, intro and sections; false when the core refused, which has its banner.

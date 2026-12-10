@@ -218,6 +218,30 @@ pub fn migrated(name: &str, form: &CreationForm) -> Result<(), String> {
     Ok(())
 }
 
+/// `form` with the role (none: the profile's), own intro (none: no intro of its own) and links the user set; the other
+/// values the agent keeps as its own stay. Refused until the form is migrated ([`migrated`]).
+pub(crate) fn set(
+    name: &str,
+    form: &CreationForm,
+    role: &Option<String>,
+    intro: &Option<String>,
+    links: &Sections,
+) -> Result<CreationForm, String> {
+    migrated(name, form)?;
+    let mut form = form.clone();
+    form.role = role.clone();
+    match intro {
+        Some(intro) => form.inputs.insert("intro".into(), intro.clone()),
+        None => form.inputs.remove("intro"),
+    };
+    form.inputs.remove("custom.sections");
+    form.sections = Sections {
+        version: VERSION,
+        ..links.clone()
+    };
+    Ok(form)
+}
+
 /// A change to an agent's prompt sections, which whoever holds its space applies (`Space::change_sections`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {

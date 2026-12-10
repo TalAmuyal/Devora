@@ -21,6 +21,8 @@ pub struct PromptSectionLink {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PromptSection {
     pub name: String,
+    /// What the name is compared by (`prompt_section_key`).
+    pub key: String,
     /// The file a linked entry points at; none for one Devora stores.
     pub linked_file: Option<String>,
     /// The content's size in bytes, when it can be read.
@@ -132,6 +134,7 @@ impl DevoraCore {
             )?
             .into_iter()
             .map(|listed| PromptSection {
+                key: inventory::key(&listed.entry.name),
                 name: listed.entry.name,
                 linked_file: match listed.entry.kind {
                     inventory::Kind::Stored => None,
@@ -154,6 +157,18 @@ impl DevoraCore {
             &self.section_folder(profile_path.as_deref()),
             &name,
         )?)
+    }
+
+    /// What linking `path` would show: its content, read by the inventory's rules (its size, text, a regular file), or
+    /// why it can't be used.
+    pub fn read_prompt_section_file(&self, path: String) -> Result<String, CoreError> {
+        Ok(inventory::read_file(Path::new(&path))?)
+    }
+
+    /// What an entry's name is compared by, as every comparison of the core makes it: two names with the same key name
+    /// the same entry.
+    pub fn prompt_section_key(&self, name: String) -> Result<String, CoreError> {
+        Ok(inventory::key(&name))
     }
 
     /// Whether `name` can name a new entry of the scope: a refusal to show, or none.
@@ -252,6 +267,27 @@ impl DevoraCore {
             intro: form.inputs.get("intro").cloned(),
             sections: form.sections.list.into_iter().map(Into::into).collect(),
         })
+    }
+
+    /// The instructions the agent would have with `sections` set, as setting them would make them.
+    pub fn agent_sections_preview(
+        &self,
+        profile_path: String,
+        name: String,
+        sections: AgentSections,
+    ) -> Result<String, CoreError> {
+        Ok(self.agents.instructions_preview(
+            Path::new(&profile_path),
+            &self.config_path,
+            &name,
+            sections.role,
+            sections.intro,
+            &devora_core::agents::Sections {
+                intro: sections.intro_entry.map(Into::into),
+                list: sections.sections.into_iter().map(Into::into).collect(),
+                ..devora_core::agents::Sections::new()
+            },
+        )?)
     }
 
     /// Sets an agent's role, intro and sections; a running agent renders its instructions again.

@@ -54,6 +54,20 @@ struct SectionPickerTests {
 		#expect(changes == 6)
 	}
 
+	@Test func aLinkNamedOtherwiseThanItsFileIsItsEntryAsTheCoreComparesNames() async throws {
+		let (store, profile) = try inventories()
+		let picker = SectionPickerModel(store: store, profilePath: profile)
+		await picker.reload()
+		// A link whose name differs from the file's in case, as one written by hand or on another disk may.
+		let link = PromptSectionLink(scope: .global, name: "review")
+		picker.load(intro: .none, sections: [link])
+
+		#expect(picker.entry(link)?.name == "Review")
+		#expect(picker.addable(.global).isEmpty, "the entry it links to isn't offered again")
+		picker.add(PromptSectionLink(scope: .global, name: "Review"))
+		#expect(picker.sections == [link])
+	}
+
 	@Test func theInstructionsLineSaysWhatEachMissingSectionRendersAs() {
 		let now = Date(timeIntervalSince1970: 1_000_000)
 		let text = AgentInstructionsLine.missingText(

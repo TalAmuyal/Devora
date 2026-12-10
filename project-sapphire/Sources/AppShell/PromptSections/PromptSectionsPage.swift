@@ -27,10 +27,13 @@ final class PromptSectionsModel {
 		var name: String
 		/// A linked entry's file; nil for one Devora stores.
 		var linkedFile: String?
+		/// Why the linked file can't be used, as the core reads it.
+		var fileProblem: String?
 		var content: String
 		/// What was read, to tell an edit from none.
 		var saved: String
 		var savedName: String?
+		var savedLinkedFile: String?
 	}
 
 	enum Adding {
@@ -73,6 +76,7 @@ final class PromptSectionsModel {
 	var isDirty: Bool {
 		guard let draft else { return false }
 		return draft.original == nil || draft.content != draft.saved || draft.name != draft.savedName
+			|| draft.linkedFile != draft.savedLinkedFile
 	}
 
 	func load(select name: String?, scope: String?, adding: Adding?) async {
@@ -118,7 +122,7 @@ final class PromptSectionsModel {
 		let content = entry.problem == nil ? await store.promptSectionContent(profilePath: key.profilePath, name: key.name) : nil
 		draft = Draft(
 			profilePath: key.profilePath, original: key.name, name: key.name, linkedFile: entry.linkedFile,
-			content: content ?? "", saved: content ?? "", savedName: key.name)
+			content: content ?? "", saved: content ?? "", savedName: key.name, savedLinkedFile: entry.linkedFile)
 	}
 
 	/// Starts a new entry in `scope` (nil: global): written here, or linked to a file the user picks.
@@ -134,9 +138,8 @@ final class PromptSectionsModel {
 			selected = nil
 			refusal = nil
 			draft = Draft(
-				profilePath: scope, original: nil, name: name, linkedFile: linkedFile,
-				content: linkedFile == nil ? "" : (try? String(contentsOfFile: linkedFile!, encoding: .utf8)) ?? "",
-				saved: "", savedName: nil)
+				profilePath: scope, original: nil, name: name, linkedFile: linkedFile, content: "", saved: "", savedName: nil)
+			if let linkedFile { readLinked(linkedFile) }
 		}
 	}
 
@@ -144,7 +147,22 @@ final class PromptSectionsModel {
 	func chooseFile() {
 		guard draft?.linkedFile != nil, let file = pickFile() else { return }
 		draft?.linkedFile = file
-		draft?.content = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+		draft?.content = ""
+		draft?.fileProblem = nil
+		readLinked(file)
+	}
+
+	/// Shows what linking `file` would, as the core reads it: its rules (a size, text, a regular file) keep a wrong pick
+	/// from filling the editor or blocking the app.
+	private func readLinked(_ file: String) {
+		Task {
+			let read = await store.promptSectionFile(path: file)
+			guard draft?.linkedFile == file else { return }
+			switch read {
+			case .success(let content): draft?.content = content
+			case .failure(let problem): draft?.fileProblem = problem.message
+			}
+		}
 	}
 
 	func openFile() {
@@ -313,8 +331,20 @@ struct PromptSectionsView: View {
 
 	@ViewBuilder private var detail: some View {
 		if let draft = Binding($model.draft) {
-			ScrollView {
-				PromptSectionEditor(model: model, draft: draft).padding(20)
+			VStack(spacing: 0) {
+				ScrollView {
+					PromptSectionEditor(model: model, draft: draft).padding(20)
+				}
+				Divider()
+				// Under the editor, not in it, so it's in view however long the content is.
+				HStack {
+					Spacer()
+					Button(draft.wrappedValue.original == nil ? "Add" : "Save") { model.save() }
+						.buttonStyle(.borderedProminent)
+						.disabled(!model.isDirty || model.nameRefusal != nil)
+						.accessibilityIdentifier("prompt-section-save")
+				}
+				.padding(.horizontal, 20).padding(.vertical, 12)
 			}
 		} else {
 			Text(model.global == nil ? "Loading…" : "Select a section, or add one with +.")
@@ -349,6 +379,9 @@ private struct PromptSectionEditor: View {
 				}
 				Text("A file you keep: Devora reads it, and never writes to it.")
 					.font(.caption).foregroundStyle(.secondary)
+				if let problem = draft.fileProblem {
+					Text(problem).font(.callout).foregroundStyle(.red).accessibilityIdentifier("prompt-section-file-problem")
+				}
 				Text(draft.content)
 					.font(.body.monospaced())
 					.textSelection(.enabled)
@@ -388,13 +421,6 @@ private struct PromptSectionEditor: View {
 			if !model.unreached.isEmpty {
 				Text("These agents couldn't follow the rename, so they show it missing: \(model.unreached.joined(separator: ", ")).")
 					.font(.callout).foregroundStyle(.orange)
-			}
-			HStack {
-				Spacer()
-				Button(draft.original == nil ? "Add" : "Save") { model.save() }
-					.buttonStyle(.borderedProminent)
-					.disabled(!model.isDirty || model.nameRefusal != nil)
-					.accessibilityIdentifier("prompt-section-save")
 			}
 		}
 	}

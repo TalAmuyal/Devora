@@ -240,6 +240,20 @@ impl Agents {
             .await
     }
 
+    /// The instructions an agent would have with its role, own intro and links set as given, without setting them
+    /// (`Space::instructions_preview`).
+    pub fn instructions_preview(
+        &self,
+        profile: &Path,
+        global_config: &Path,
+        name: &str,
+        role: Option<String>,
+        intro: Option<String>,
+        links: &devora_agent_space::sections::Sections,
+    ) -> Result<String, String> {
+        Space::instructions_preview(profile, global_config, name, &role, &intro, links)
+    }
+
     /// The migration to the inventories (the module's rules), for every profile, before any agent launches.
     pub async fn migrate_sections(
         &self,

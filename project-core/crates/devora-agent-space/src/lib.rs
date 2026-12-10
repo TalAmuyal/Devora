@@ -486,6 +486,29 @@ impl Space {
         Ok(form)
     }
 
+    /// The instructions the agent `name` would have with its role, own intro and links set as given (its instructions
+    /// sheet's preview): its stored form with them applied as setting them does (`sections::set`), rendered as its next
+    /// render would, a missing entry as its last text. Read-only, so a running agent's space can be previewed.
+    pub fn instructions_preview(
+        profile: &Path,
+        global_config: &Path,
+        name: &str,
+        role: &Option<String>,
+        intro: &Option<String>,
+        links: &sections::Sections,
+    ) -> Result<String, String> {
+        let profile = fs::canonicalize(profile).map_err(storage)?;
+        let path = checked_path(&agent_spaces(&profile)?, name)?;
+        let db = Db::open(&path.join(DATABASE), true)?;
+        let (_, form, _, _) = db.load()?;
+        let form = sections::set(name, &form, role, intro, links)?;
+        let rendered = sections::render(&form.sections, &profile, global_config, &|scope, key| {
+            sections::kept(&db, scope, key)
+        })?;
+        let prefilled = inputs::prefilled(&profile, global_config, BTreeMap::new())?;
+        inputs::render(prefilled, &rendered.fill(&form), &path).map(|(_, text)| text)
+    }
+
     pub fn list(profile: &Path) -> Result<Vec<Entry>, String> {
         let root = match agent_spaces(profile) {
             Ok(root) => root,
@@ -747,17 +770,7 @@ impl Space {
                 intro,
                 sections,
             } => {
-                sections::migrated(&self.identity.name, &form)?;
-                form.role = role.clone();
-                match intro {
-                    Some(intro) => form.inputs.insert("intro".into(), intro.clone()),
-                    None => form.inputs.remove("intro"),
-                };
-                form.inputs.remove("custom.sections");
-                form.sections = sections::Sections {
-                    version: sections::VERSION,
-                    ..sections.clone()
-                };
+                form = sections::set(&self.identity.name, &form, role, intro, sections)?;
             }
             sections::Change::Migrate {
                 intro,

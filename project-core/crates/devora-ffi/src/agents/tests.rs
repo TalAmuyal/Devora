@@ -4272,6 +4272,62 @@ fn instructions_are_set_only_once_migrated_and_a_dropped_link_forgets_its_text()
 }
 
 #[test]
+fn the_instructions_sheets_preview_is_what_the_agent_is_told_once_saved() {
+    use crate::prompt_sections::{AgentSections, PromptSectionLink, PromptSectionScope};
+    let f = Fixture::new(false);
+    f.sections_from_before();
+    f.create("Keeper");
+    fs::write(
+        f.profile.path.join("instructions.md"),
+        "{{intro}}|{{custom.sections}}|{{space.repos}}|{{note}}",
+    )
+    .unwrap();
+    // Its repos, and an input of its own the sheet doesn't show, which setting its sections leaves alone.
+    rusqlite::Connection::open(
+        f.profile
+            .path
+            .join("agent-spaces/Keeper/.agent-space.db"),
+    )
+    .unwrap()
+    .execute(
+        "UPDATE space SET form=json_set(form, '$.repos', json('[\"~/work/devora\"]'), '$.inputs.note', 'Its own note.')",
+        [],
+    )
+    .unwrap();
+    f.core
+        .save_prompt_section(
+            Some(f.profile.path_string()),
+            "Style".into(),
+            "Be brief.".into(),
+        )
+        .unwrap();
+    let sections = AgentSections {
+        role: None,
+        intro_entry: None,
+        intro: Some("Its intro.".into()),
+        sections: vec![PromptSectionLink {
+            scope: PromptSectionScope::Profile,
+            name: "Style".into(),
+        }],
+    };
+
+    let preview = f
+        .core
+        .agent_sections_preview(f.profile.path_string(), "Keeper".into(), sections.clone())
+        .unwrap();
+    assert_eq!(
+        preview,
+        "Its intro.|Be brief.|~/work/devora|Its own note.\n"
+    );
+    block_on(
+        f.core
+            .set_agent_sections(f.profile.path_string(), "Keeper".into(), sections),
+    )
+    .unwrap();
+    assert_eq!(f.rendered("Keeper"), preview);
+}
+
+#[test]
 fn renaming_an_entry_follows_it_in_a_running_agents_links_and_keeps_its_instructions() {
     let f = Fixture::new(false);
     f.sections_from_before();

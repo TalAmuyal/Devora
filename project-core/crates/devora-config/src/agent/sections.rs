@@ -105,6 +105,11 @@ pub fn read(folder: &Path, name: &str) -> Result<String, String> {
     read_content(&path)
 }
 
+/// A file's content as an entry linked to it would read, before it's linked, by the same rules.
+pub fn read_file(path: &Path) -> Result<String, String> {
+    read_content(path)
+}
+
 /// Writes a stored entry, creating it when there is none by that name.
 pub fn save(folder: &Path, name: &str, content: &str) -> Result<(), String> {
     check_name(name)?;

@@ -52,12 +52,9 @@ final class AgentInstructionsSheetModel: Identifiable {
 	func refreshPreview() {
 		previewTask?.cancel()
 		let sections = current
-		let form = AgentCreationForm(
-			name: name, role: sections.role, repos: [], inputs: sections.intro.map { ["intro": $0] } ?? [:],
-			keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: sections.introEntry,
-			sections: sections.sections)
-		previewTask = Task { [weak self, store, profilePath] in
-			guard let preview = await store.agentCreationPreview(form, profilePath: profilePath), !Task.isCancelled else { return }
+		previewTask = Task { [weak self, store, profilePath, name] in
+			guard let preview = await store.agentSectionsPreview(profilePath: profilePath, name: name, sections: sections),
+				!Task.isCancelled else { return }
 			self?.preview = preview
 		}
 	}
