@@ -23,7 +23,7 @@ use std::time::Duration;
 const LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// The arguments `submit_pr` takes; any other is refused, so that a caller isn't told it submitted as it asked when it
-/// didn't (one that still gives `blocked`, say, which would otherwise be auto-merged without knowing).
+/// didn't.
 const ARGUMENTS: [&str; 4] = ["directory", "message", "description", "draft"];
 
 /// What a `submit_pr` call asks.
