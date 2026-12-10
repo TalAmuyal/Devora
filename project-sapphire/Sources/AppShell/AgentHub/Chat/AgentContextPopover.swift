@@ -2,8 +2,8 @@ import CoreBindings
 import SwiftUI
 
 /// What the Context widget's popover shows and allows, from the chat's context and the agent's state: its compaction
-/// threshold (this agent's own, or its profile's) and Compact Now. Both need a running agent, since its actor owns the
-/// space's database; otherwise they are disabled with the reason.
+/// threshold (this agent's own, or its profile's), Compact Now and Ask Session Refresh. They need a running agent,
+/// since its actor owns the space's database; otherwise they are disabled with the reason.
 struct AgentContextPresentation {
 	/// The slider's range, the threshold's (`CompactThreshold`).
 	static let thresholds = Double(CompactThreshold.range.lowerBound)...Double(CompactThreshold.range.upperBound)
@@ -14,6 +14,8 @@ struct AgentContextPresentation {
 	let pauseRequested: Bool
 	let globallyPaused: Bool
 	let turnRunning: Bool
+	/// A change to the agent's instructions waits for its next session.
+	var instructionsPending = false
 	var locale: Locale = .autoupdatingCurrent
 
 	enum CompactAction: Equatable { case now, afterTurn, none }
@@ -74,6 +76,10 @@ struct AgentContextPresentation {
 		}
 	}
 
+	var refreshHelp: String {
+		unavailableReason ?? "Asks the agent to finish what it's on, then start a new session from a handoff it writes"
+	}
+
 	var compactHelp: String {
 		if let unavailableReason { return unavailableReason }
 		switch context?.compaction {
@@ -92,6 +98,7 @@ struct AgentContextPopover: View {
 	let presentation: AgentContextPresentation
 	let onThreshold: (UInt8?) -> Void
 	let onCompactNow: () -> Void
+	let onAskRefresh: () -> Void
 	/// The slider's position while it's dragged; the threshold changes only once it's released.
 	@State private var dragged: Double?
 
@@ -155,6 +162,19 @@ struct AgentContextPopover: View {
 				.accessibilityIdentifier("agent-compact-now")
 				Text("Asks the agent for a short sweep, then runs /compact: the same steps the threshold starts.")
 					.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+				Button(action: onAskRefresh) {
+					Label("Ask Session Refresh", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity)
+				}
+				.controlSize(.large)
+				.disabled(presentation.unavailableReason != nil)
+				.help(presentation.refreshHelp)
+				.accessibilityIdentifier("agent-ask-refresh")
+				Text("Asks the agent to finish what it's on, then start a new session from a handoff it writes.")
+					.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+				if presentation.instructionsPending {
+					Text("Its instructions changed: a refresh is waiting.").font(.caption).foregroundStyle(.orange)
+						.accessibilityIdentifier("agent-instructions-pending-note")
+				}
 			}
 		}
 		.padding(16)

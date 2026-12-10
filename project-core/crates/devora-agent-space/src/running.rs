@@ -1,4 +1,4 @@
-use crate::compaction::{Compaction, Context, Next, Progress, COMPACTION_FAILED};
+use crate::compaction::{Compaction, Context, Next, Progress, Step, COMPACTION_FAILED};
 use crate::github::Posted;
 use crate::github_identity::GitHubIdentity;
 use crate::notifications::{Batch, Countdown, Notification};
@@ -53,6 +53,13 @@ pub enum SpaceEvent {
     /// The memory core's budget, as a compaction boundary just counted it (`crate::memory_core`), for the host that
     /// answers its hook.
     MemoryBudget(crate::memory_core::Budget),
+    /// Whether a change to the agent's instructions waits for its next session, and why rendering them failed, at
+    /// the start and whenever that changes (`crate::refresh`).
+    Instructions(crate::refresh::InstructionsState),
+    /// The session is ending so that the next launch takes over: a new session the agent asked for
+    /// (`crate::session_refresh`), or a compaction that needs a process launched with the current instructions
+    /// (`crate::refresh`). The host launches the agent again once it has stopped, unless it was paused meanwhile.
+    Relaunching,
 }
 
 /// The model of the latest reply in the agent's own conversation (a full ID; none before one is known), and Claude
@@ -156,6 +163,12 @@ enum Action {
         id: String,
         notice: RestartNotice,
     },
+    /// A refreshed session's first turn (`crate::session_refresh`): the agent's handoff, with Devora's additions.
+    Handoff {
+        id: String,
+        handoff: String,
+        prompt: String,
+    },
     /// A compaction step's turn (`compaction::Step::prompt`): Devora's, so its row is a system message, not the user's.
     Step {
         id: String,
@@ -181,6 +194,8 @@ enum Action {
         stale: bool,
     },
     CompactNow,
+    /// The host wrote what the agent's instructions are rendered from (`crate::refresh`).
+    RefreshInstructions,
     /// The model the agent runs from now on: stored, then told to the CLI between turns.
     SetModel(String),
     /// The effort the agent runs from now on (none is Claude Code's default): stored, then told to the CLI between turns.
@@ -278,6 +293,15 @@ impl SpaceHandle {
     pub async fn notify(&self, event: Notification) -> Result<(), String> {
         self.call(Action::Notify(event)).await.map(|_| ())
     }
+    /// Asks the agent, for its user, to refresh its session at a good stopping point (`crate::session_refresh`).
+    pub async fn ask_session_refresh(&self) -> Result<(), String> {
+        self.notify(Notification::new(
+            crate::session_refresh::USER_ASKS_SUBJECT,
+            crate::session_refresh::USER_ASKS_LINE,
+            None,
+        )?)
+        .await
+    }
     /// The agent's subscriptions and the notifications waiting for it, as the user sees them.
     pub async fn inbox(&self) -> Result<crate::inbox::Inbox, String> {
         serde_json::from_value(self.call(Action::Inbox).await?).map_err(|e| e.to_string())
@@ -340,6 +364,11 @@ impl SpaceHandle {
     pub async fn set_command(&self, command: String) -> Result<(), String> {
         self.call(Action::SetCommand(command)).await.map(|_| ())
     }
+    /// Renders the agent's instructions again, after the host wrote what they are rendered from (`crate::refresh`).
+    pub async fn refresh_instructions(&self) -> Result<(), String> {
+        self.call(Action::RefreshInstructions).await.map(|_| ())
+    }
+
     /// Compacts as reaching the threshold would: now with no turn running, else
     /// when the running turn ends.
     pub async fn compact_now(&self) -> Result<(), String> {
@@ -426,10 +455,12 @@ impl RunningSpace {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn start(
     mut space: Space,
     options: SessionOptions,
     mut compaction: Compaction,
+    mut refresher: crate::refresh::Refresher,
     context: &crate::LaunchContext,
     log: Arc<Log>,
     globally_paused: GlobalPauseCheck,
@@ -506,12 +537,15 @@ pub(crate) async fn start(
             }
             None => false,
         };
+        // A new session's handoff goes first and alone: the session the agent ended had nothing running in the
+        // background, and the new one has had no time to start anything (`crate::session_refresh`).
         let notice = RestartNotice::at_launch(
             stored,
             attempt_saved,
             launched.as_deref() != Some(run.id()),
             space.resume.has_conversation,
-        );
+        )
+        .filter(|_| space.handoff.is_none());
         space.db.record_launch(run.id(), notice.as_ref())?;
         // A batch of notifications sent and never answered: Claude's saved session says whether the agent got it.
         for turn in space.db.sent_batches()? {
@@ -579,6 +613,26 @@ pub(crate) async fn start(
             reply,
         });
     }
+    // A refreshed session starts from its handoff, after the notice.
+    if let Some((handoff, prompt)) = space.handoff.take() {
+        let (reply, _) = oneshot::channel();
+        let _ = commands.send(Command {
+            action: Action::Handoff {
+                id: uuid::Uuid::new_v4().to_string(),
+                handoff,
+                prompt,
+            },
+            reply,
+        });
+    }
+    // A compaction that waited for this launch, so that it applies the agent's current instructions.
+    if space.db.take_compact_on_launch()? {
+        let (reply, _) = oneshot::channel();
+        let _ = commands.send(Command {
+            action: Action::CompactNow,
+            reply,
+        });
+    }
     let handle = SpaceHandle {
         runtime: session.handle(),
         commands,
@@ -602,6 +656,7 @@ pub(crate) async fn start(
             &mut submissions,
             &log,
             user_messages.as_ref(),
+            &mut refresher,
         )
         .await;
         // What a `submit_pr` opened that the pump never read: once the channel is closed, a late one finds no one
@@ -757,6 +812,11 @@ fn begin(
         Action::Step { id, text } => {
             transcript.intention(SystemKind::Compaction, text.clone(), json!({"turn": id}))
         }
+        Action::Handoff { id, handoff, .. } => transcript.intention(
+            SystemKind::SessionRefresh,
+            crate::session_refresh::row(handoff),
+            crate::session_refresh::detail(id, handoff),
+        ),
         Action::Interrupt => transcript.intention(
             SystemKind::Interruption,
             "Interrupt requested".into(),
@@ -771,6 +831,7 @@ fn begin(
         | Action::Posted(_)
         | Action::GitHubToken { .. }
         | Action::CompactNow
+        | Action::RefreshInstructions
         | Action::SetModel(_)
         | Action::SetEffort(_)
         | Action::Inbox
@@ -821,6 +882,7 @@ fn begin(
         command.action,
         Action::Turn { .. }
             | Action::RestartNotice { .. }
+            | Action::Handoff { .. }
             | Action::Batch { .. }
             | Action::Step { .. }
     );
@@ -833,6 +895,9 @@ fn begin(
                 .send_turn(id, notice.prompt())
                 .await
                 .map(|_| Value::Null),
+            Action::Handoff { id, prompt, .. } => {
+                runtime.send_turn(id, prompt).await.map(|_| Value::Null)
+            }
             Action::Batch { id, batch } => runtime
                 .send_turn(id, batch.prompt())
                 .await
@@ -851,6 +916,7 @@ fn begin(
             | Action::Posted(_)
             | Action::GitHubToken { .. }
             | Action::CompactNow
+            | Action::RefreshInstructions
             | Action::SetModel(_)
             | Action::SetEffort(_)
             | Action::Inbox
@@ -1000,6 +1066,7 @@ async fn pump(
     submissions: &mut mpsc::UnboundedReceiver<Submitting>,
     log: &Arc<Log>,
     user_messages: &dyn crate::user_messages::UserMessages,
+    refresher: &mut crate::refresh::Refresher,
 ) -> Result<Option<StopInfo>, String> {
     // A stop's steps are logged, so one that never finishes names the step it's in.
     let stop_log = StopLog {
@@ -1029,6 +1096,12 @@ async fn pump(
     let _ = events.send(SpaceEvent::Model(ActiveModel::of(transcript)));
     // The restart notice's turn, until its result delivers it.
     let mut notice_turn: Option<String> = None;
+    // A refreshed session's first turn, until its result delivers it (`crate::session_refresh`).
+    let mut handoff_turn: Option<String> = None;
+    // The agent called `refresh_session`: its session ends with the running turn.
+    let mut refresh_after_turn = false;
+    // The stop after the running turn is for a relaunch (`SpaceEvent::Relaunching`).
+    let mut relaunching = false;
     // The agent's background work, as the CLI last listed it.
     let mut background: Vec<BackgroundTask> = vec![];
     let mut preparing: Option<Preparing> = None;
@@ -1042,6 +1115,7 @@ async fn pump(
     // When the queued notifications go out, once the agent is idle; none while nothing is queued. What a launch finds
     // queued goes out without a countdown, after the restart notice, whose command is already waiting.
     let mut countdown = Countdown::new(quiet);
+    refresher.start(space, events)?;
     if !space.db.queued_notifications()?.is_empty() {
         countdown.queued(tokio::time::Instant::now());
     }
@@ -1065,6 +1139,9 @@ async fn pump(
         if turn_running.is_none() && !stopping && (pause_after_turn.is_some() || globally_paused())
         {
             stopping = true;
+            if relaunching {
+                let _ = events.send(SpaceEvent::Relaunching);
+            }
             sources.stop_all();
             stop_log.info(&format!(
                 "pausing ({}), with {} background tasks to stop first",
@@ -1266,6 +1343,17 @@ async fn pump(
                         match (call.tool.as_str(), crate::submit::Submission::read(&call.arguments, &space.path)) {
                             // It runs apart, and is answered once it has (`Report::Submitted`).
                             ("submit_pr", Ok(submission)) => sources.submit(request_id.clone(), call, submission),
+                            ("refresh_session", _) => {
+                                let outcome = crate::session_refresh::asked(&call.arguments, &background, stopping)
+                                    .and_then(|handoff| {
+                                        space.db.set_refresh_handoff(Some(&handoff))?;
+                                        refresh_after_turn = true;
+                                        Ok(crate::session_refresh::ANSWERED.to_owned())
+                                    });
+                                let answer = call.answer(outcome);
+                                let (runtime, request_id) = (session.handle(), request_id.clone());
+                                tokio::spawn(async move { let _ = runtime.answer_mcp(request_id, answer).await; });
+                            }
                             (tool, refused) => {
                                 let outcome = match (tool, refused) {
                                     ("submit_pr", Err(refused)) => Err(refused),
@@ -1360,6 +1448,9 @@ async fn pump(
                         }
                     }
                 }
+                if matches!(event, SessionEvent::Compacted(_)) {
+                    refresher.compacted(space, events)?;
+                }
                 let next = compact(compaction,&event,finished.as_ref(),stopped,events);
                 let failed = matches!(next, Some(Next::CompactionFailed));
                 let mut step = match next { Some(Next::Send(step)) => Some(step), _ => None };
@@ -1368,6 +1459,9 @@ async fn pump(
                     if let SessionEvent::Message(Message::Known(KnownMessage::Result(result))) = &event {
                         if let Some(id) = notice_turn.take_if(|id| result.answers(id)) {
                             space.db.notice_delivered(&id)?;
+                        }
+                        if handoff_turn.take_if(|id| result.answers(id)).is_some() {
+                            space.db.set_refresh_handoff(None)?;
                         }
                     }
                 }
@@ -1382,6 +1476,15 @@ async fn pump(
                 if let Some(effort) = untold_effort.take_if(|_| finished.is_some()) {
                     tell_effort(session.handle(), effort, told_effort.clone());
                 }
+                if finished.is_some() && !stopping && refresher.refresh(space, log, events)? {
+                    countdown.event(tokio::time::Instant::now());
+                    inbox_changed = true;
+                }
+                if finished.is_some() && refresh_after_turn {
+                    // The session the agent ended stops as a pause does; the registry launches the new one.
+                    relaunching = true;
+                    pause_after_turn.get_or_insert_with(|| oneshot::channel().0);
+                }
                 if finished.is_some() && (pause_after_turn.is_some() || globally_paused()) {
                     // Every pause reason uses the same boundary before compaction.
                     step = None;
@@ -1392,8 +1495,12 @@ async fn pump(
                     announce(space,transcript,SystemKind::Failure,COMPACTION_FAILED.into(),events)?;
                 }
                 if let Some(step) = step {
-                    turn_running = Some(ActiveTurn::Ours(send_step(space,transcript,compaction,&step,session.handle(),completed.clone(),events)?));
-                    pending += 1;
+                    if matches!(step, Step::Sweep(_)) && refresher.stale(space) {
+                        relaunch_to_compact(space,transcript,compaction,events,&mut pause_after_turn,&mut relaunching)?;
+                    } else {
+                        turn_running = Some(ActiveTurn::Ours(send_step(space,transcript,compaction,&step,session.handle(),completed.clone(),events)?));
+                        pending += 1;
+                    }
                 }
                 if terminal {
                     if let Some(reply) = pause_after_turn.take() {
@@ -1520,6 +1627,16 @@ async fn pump(
                         };
                         let _ = reply.send(outcome);
                     }
+                    Some(Command { action: Action::CompactNow, reply }) if refresher.stale(space) => {
+                        let _ = reply.send(relaunch_to_compact(space,transcript,compaction,events,&mut pause_after_turn,&mut relaunching).map(|()| Value::Null));
+                    }
+                    Some(Command { action: Action::RefreshInstructions, reply }) => {
+                        let refreshed = refresher.refresh(space, log, events);
+                        if refreshed == Ok(true) {
+                            countdown.event(tokio::time::Instant::now());
+                        }
+                        let _ = reply.send(refreshed.map(|_| Value::Null));
+                    }
                     Some(Command { action: Action::CompactNow, reply }) => {
                         match compaction.begin() {
                             Some(step) => {
@@ -1531,11 +1648,21 @@ async fn pump(
                             None => { let _ = reply.send(Err("A compaction is already under way.".into())); }
                         }
                     }
-                    Some(command) if matches!(command.action, Action::Turn { .. } | Action::RestartNotice { .. }) && (globally_paused() || stopping || pause_after_turn.is_some()) => {
-                        let _ = command.reply.send(Err("This agent is pausing. It starts no new turn until it resumes.".into()));
+                    // A `/compact` the user types would bring back the text the process was launched with: Devora's
+                    // compaction takes its place, after a relaunch.
+                    Some(Command { action: Action::Turn { text, .. }, reply }) if is_compact_command(&text) && refresher.stale(space) && turn_running.is_none() && !(globally_paused() || stopping || pause_after_turn.is_some()) => {
+                        let _ = reply.send(relaunch_to_compact(space,transcript,compaction,events,&mut pause_after_turn,&mut relaunching).map(|()| Value::Null));
+                    }
+                    Some(command) if matches!(command.action, Action::Turn { .. } | Action::RestartNotice { .. } | Action::Handoff { .. }) && (globally_paused() || stopping || pause_after_turn.is_some()) => {
+                        let refused = if (relaunching || refresh_after_turn) && !globally_paused() {
+                            crate::session_refresh::STARTING
+                        } else {
+                            "This agent is pausing. It starts no new turn until it resumes."
+                        };
+                        let _ = command.reply.send(Err(refused.into()));
                     }
                     // Its failed send would otherwise end the running turn. One sent during the CLI's own turn joins it.
-                    Some(command) if matches!(command.action, Action::Turn { .. } | Action::RestartNotice { .. }) && ActiveTurn::is_ours(&turn_running) => {
+                    Some(command) if matches!(command.action, Action::Turn { .. } | Action::RestartNotice { .. } | Action::Handoff { .. }) && ActiveTurn::is_ours(&turn_running) => {
                         let _ = command.reply.send(Err("a turn is already running".into()));
                     }
                     Some(command) => {
@@ -1547,9 +1674,13 @@ async fn pump(
                                 turn_running = Some(ActiveTurn::Ours(id.clone()));
                                 notice_turn = Some(id.clone());
                             }
+                            Action::Handoff { id, .. } => {
+                                turn_running = Some(ActiveTurn::Ours(id.clone()));
+                                handoff_turn = Some(id.clone());
+                            }
                             _ => {}
                         }
-                        if matches!(command.action, Action::RestartNotice { .. }) { let _ = events.send(SpaceEvent::TurnStarted); }
+                        if matches!(command.action, Action::RestartNotice { .. } | Action::Handoff { .. }) { let _ = events.send(SpaceEvent::TurnStarted); }
                         let sequence = begin(space,transcript,command,joins,session.handle(),completed.clone(),events)?;
                         match prompt {
                             Some(id) if joins => { waiting.insert(id, sequence); }
@@ -1813,6 +1944,43 @@ impl StopLog {
     }
 }
 
+/// Whether the user typed Claude Code's `/compact`, with or without instructions of its own.
+fn is_compact_command(text: &str) -> bool {
+    text.trim_start()
+        .strip_prefix("/compact")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// What the transcript says when Devora relaunches the agent before compacting it (`crate::refresh`).
+pub const RELAUNCH_TO_COMPACT: &str =
+    "Restarting the agent before compacting, so that the compaction applies its current instructions.";
+
+/// A compaction is due in a process launched with older instructions than the stored ones, which a compaction there
+/// would bring back: the agent stops after the running turn, its next launch runs on the stored text, and the
+/// compaction starts there (`crate::refresh`).
+fn relaunch_to_compact(
+    space: &mut Space,
+    transcript: &mut Transcript,
+    compaction: &mut Compaction,
+    events: &mpsc::UnboundedSender<SpaceEvent>,
+    pause_after_turn: &mut Option<oneshot::Sender<Result<Value, String>>>,
+    relaunching: &mut bool,
+) -> Result<(), String> {
+    space.db.set_compact_on_launch(true)?;
+    *relaunching = true;
+    compaction.reset();
+    let _ = events.send(SpaceEvent::Context(compaction.context()));
+    announce(
+        space,
+        transcript,
+        SystemKind::Compaction,
+        RELAUNCH_TO_COMPACT.into(),
+        events,
+    )?;
+    pause_after_turn.get_or_insert_with(|| oneshot::channel().0);
+    Ok(())
+}
+
 /// Feeds compaction the session's usage, the results ending turns (`ended`, of either kind; `stopped` when Devora
 /// interrupted it) and compaction boundaries, publishing the context as it changes; returns what compaction asks for.
 fn compact(
@@ -1874,4 +2042,22 @@ fn finish(
     }
     let _ = completion.reply.send(completion.result);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_claude_codes_compact_counts_as_one() {
+        for typed in [
+            "/compact",
+            "  /compact",
+            "/compact keep the plan",
+            "/compact\nkeep it",
+        ] {
+            assert!(super::is_compact_command(typed), "{typed:?}");
+        }
+        for typed in ["/compactly", "/compact-notes", "compact", "please /compact"] {
+            assert!(!super::is_compact_command(typed), "{typed:?}");
+        }
+    }
 }

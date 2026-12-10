@@ -207,6 +207,10 @@ final class TestBridge {
 						"resumeFailedFrom": command.resumeFailedFrom ?? NSNull(),
 					] as [String: Any]
 				} ?? NSNull()
+				// The instructions line: whether a change waits for the agent's next session, and why a render failed.
+				observation["instructions"] = panel.chat.chat.map { chat in
+					["pending": chat.instructions.pending, "failure": chat.instructions.failure ?? NSNull()] as [String: Any]
+				} ?? NSNull()
 				return .init(status: 200, body: observation)
 			case ("POST", "/test/agent-chat"):
 				guard let tab = store.app.window.activeTab, let panel = surfaces.agentPanels[tab] else { throw BridgeError(status: 409, "agent chat is not open") }
@@ -227,6 +231,10 @@ final class TestBridge {
 				case "compactNow":
 					guard panel.contextPresentation.compactAction != .none else { throw BridgeError(status: 409, "Compact Now is disabled") }
 					await panel.chat.compactNow()
+				// What the context popover's Ask Session Refresh does, refused while it's disabled.
+				case "askSessionRefresh":
+					guard panel.contextPresentation.unavailableReason == nil else { throw BridgeError(status: 409, "Ask Session Refresh is disabled") }
+					await panel.chat.askSessionRefresh()
 				case "compactThreshold":
 					guard panel.contextPresentation.unavailableReason == nil else { throw BridgeError(status: 409, "the threshold slider is disabled") }
 					await panel.chat.setCompactThreshold((body["value"] as? Int).map(UInt8.init))

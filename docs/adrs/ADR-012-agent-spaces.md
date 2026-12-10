@@ -23,9 +23,14 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 	- Its own database, `.agent-space.db` in its root, holds the agent's identity, the session-creation values, etc.
 		The history uses ADR-008's events model which lives with the space.
 	- Agent Spaces are a Sapphire feature; Ember may adopt them later.
-- **The agent's instructions are rendered from a reusable template when the space is created**
-	- The template is not a plain Markdown file: it has placeholders, filled from the launch spec, the profile config, and the creation form's values, which can override the other two.
+- **The agent's instructions are rendered from a reusable template, at creation and again whenever what they are rendered from changes**
+	- The template is not a plain Markdown file: it has placeholders, filled from the launch spec, the profile config, and the creation form's values: the profile's config overrides the launch spec, and the form overrides both.
+	- The space stores what the agent overrides, not a copy of the template or of the config. So a change to the template, to a value the agent doesn't override, or to the profile's knowledge bases re-renders the instructions of the agents that already exist.
+	- A change reaches an agent when a session starts on it, since Claude Code resends the prompt a conversation started with until it is compacted. Devora tells the agent its instructions changed and asks it to end its session at a good stopping point (`refresh_session`). If it hasn't by the next compaction Devora or the user starts, Devora relaunches the CLI first, so that compaction applies the change; the relaunch ends the agent's background commands and subagents, as a pause does, and the restart notice tells the agent what it lost.
+	- A change applies by itself: no approval, and no threshold by the size of the change.
 	- The launch spec and the profile's agent defaults are editable in Sapphire's Settings Hub, as `ccc`'s settings are, as well as in the creation form.
+- **An agent's space holds its sessions one after another**
+	- `refresh_session` ends one and starts the next from a handoff the agent writes, as clearing the conversation does without one; the earlier transcript stays in the space's database.
 - **Devora configures Claude itself, without relying on the user's configuration**
 	- Everything a session needs (the instructions, the model, the effort level, the permission mode, the auto-compaction switch, the plugins, etc.) comes from the space's configuration.
 		Devora doesn't rely on the user's shell environment, `~/.claude/settings.json` or `~/.claude/CLAUDE.md`.
@@ -95,6 +100,9 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 - **Leaving memory to the agent alone.** Rejected: nothing would prompt the agent before a compaction, and reading its memory back would depend on it remembering to.
 - **A state file the agent writes before each compaction and reads after it.**
 	Rejected: it is a second copy of what the summary carries, it drifts from it, grows into a log, and reading it back spends the context the compaction just freed.
+- **Instructions fixed at creation.** Rejected: a rule that changes for the team would never reach the agents that already exist.
+- **Applying a change at once, by having Claude Code send the prompt afresh on every request.** Rejected: every change would cost each agent a cache write of its whole context.
+- **Telling the agent what changed at once, in a turn with the diff.** Rejected: a rule change isn't urgent enough to be worth it; the agent works by the new text from its next session.
 - **Claude Code's auto-memory as the agent's memory.**
 	Rejected: it lives outside the space, so it wouldn't move, back up or be deleted with it.
 	Its shape is what the core borrows: a small, capped, always-loaded index, with the rest read on demand.

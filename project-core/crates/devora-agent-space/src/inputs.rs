@@ -142,6 +142,51 @@ pub(crate) fn render(
     Ok((role, text))
 }
 
+/// `form` with only the agent's own values (ADR-012): the inputs the template names that differ from `prefilled`, and
+/// the role when it differs from the pre-filled one. Everything else follows the profile, so a re-render puts the
+/// agent's own values over whatever the profile has then.
+pub(crate) fn own(prefilled: &Inputs, mut form: CreationForm) -> Result<CreationForm, String> {
+    let named = template::placeholders(&prefilled.template)?;
+    let differs = |key: &str, value: &str| {
+        prefilled
+            .values
+            .get(key)
+            .is_none_or(|(prefilled, _)| prefilled != value)
+    };
+    form.inputs.retain(|key, value| {
+        named.contains(key) && !DERIVED_KEYS.contains(&key.as_str()) && differs(key, value)
+    });
+    form.role = form.role.filter(|role| differs("agent.role", role));
+    Ok(form)
+}
+
+/// The form of an agent created before it kept only its own values, which kept every value the creation form showed:
+/// its own values as they compare with the profile's now ([`own`]), and the names of the inputs kept as its own. A form
+/// from before the template's `intro` gets the intro its role and user details compose, as a config file does
+/// (`devora_config::agent::compose_intro`).
+pub(crate) fn migrate(
+    prefilled: &Inputs,
+    mut form: CreationForm,
+) -> Result<(CreationForm, Vec<String>), String> {
+    let (role_details, user_details) = (
+        form.inputs.get("role.details"),
+        form.inputs.get("user.details"),
+    );
+    if !form.inputs.contains_key("intro") && (role_details.is_some() || user_details.is_some()) {
+        let intro = agent::compose_intro(
+            role_details.map(String::as_str),
+            user_details.map(String::as_str),
+        );
+        form.inputs.insert("intro".into(), intro);
+    }
+    let form = own(prefilled, form)?;
+    let mut kept: Vec<String> = form.inputs.keys().cloned().collect();
+    if form.role.is_some() && !kept.iter().any(|key| key == "agent.role") {
+        kept.insert(0, "agent.role".into());
+    }
+    Ok((form, kept))
+}
+
 /// The instructions `form` would create, for the creation form's preview; a
 /// form without a name yet previews with a stand-in.
 pub fn preview(

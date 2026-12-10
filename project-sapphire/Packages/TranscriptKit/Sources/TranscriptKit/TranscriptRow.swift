@@ -8,6 +8,8 @@ public struct TranscriptRowModel: Equatable {
 	let item: TranscriptItem
 	let document: MarkdownDocument?
 	let notifications: NotificationsBatch?
+	/// The handoff a refreshed session started from, for its first turn's row (read once from its detail).
+	let handoff: String?
 	let expanded: Bool
 	let diagrams: [String: DiagramOutcome]?
 	let time: TranscriptTime?
@@ -19,6 +21,7 @@ public struct TranscriptRowModel: Equatable {
 		self.item = item
 		self.document = document
 		notifications = NotificationsBatch(item.content)
+		handoff = Self.handoff(of: item.content)
 		self.expanded = expanded
 		self.diagrams = diagrams
 		time = item.createdAt.map { TranscriptTime($0, now: now, calendar: calendar) }
@@ -38,8 +41,14 @@ public struct TranscriptRowModel: Equatable {
 		}
 	}
 
-	/// Thinking and tool rows, and a batch of notifications, show a summary, and their body only when expanded.
-	var collapsible: Bool { kind == .thinking || kind == .tool || notifications != nil }
+	/// Thinking and tool rows, a batch of notifications and a refreshed session's handoff show a summary, and their
+	/// body only when expanded.
+	var collapsible: Bool { kind == .thinking || kind == .tool || notifications != nil || handoff != nil }
+
+	static func handoff(of content: TranscriptContent) -> String? {
+		guard case .system(.sessionRefresh, _, let detailJson) = content else { return nil }
+		return (try? JSONSerialization.jsonObject(with: Data(detailJson.utf8)) as? [String: Any])?["handoff"] as? String
+	}
 
 	/// The Markdown a row renders: a user's prompt, a reply or a thought. None for the rest.
 	static func markdown(of content: TranscriptContent) -> String? {
@@ -82,6 +91,7 @@ public struct TranscriptRowModel: Equatable {
 		case .assistant: parts = ["Agent"]
 		case .thinking: parts = ["Thinking"]
 		case .tool(_, let name, _, let verdict, _): parts = ["Tool \(name)"] + (verdict.map { ["Judgess \($0.kind)"] } ?? [])
+		case .system(.sessionRestarted, _, _): parts = [TranscriptRow.sessionRestarted]
 		case .system, .unknown: parts = [notifications?.title ?? "System"]
 		}
 		// A prompt the agent doesn't have shows where it is in place of its time.
@@ -98,6 +108,8 @@ public struct TranscriptRowModel: Equatable {
 
 	/// The row's hover title: its sequence, and for a reply the model that wrote it.
 	var helpTitle: String {
+		// The divider's details, which it shows only on hover.
+		if case .system(.sessionRestarted, let text, _) = item.content { return text }
 		guard case .assistant(_, let model?) = item.content else { return "#\(item.sequence)" }
 		return "#\(item.sequence) · \(model)"
 	}
@@ -112,6 +124,7 @@ public struct TranscriptRowModel: Equatable {
 		case .thinking(let text, _): expanded ? text : ""
 		// Collapsed, what the batch is about; open, its events.
 		case .system(.notifications, _, _) where notifications != nil: expanded ? notifications!.spoken : notifications!.subjects
+		case .system(_, let text, _) where handoff != nil: expanded ? "\(text)\n\(handoff!)" : text
 		case .tool(_, _, let input, _, let result): expanded ? [prettyJSON(input), result?.text ?? "Awaiting result…"].joined(separator: "\n") : ""
 		default: plainText
 		}
@@ -135,6 +148,8 @@ struct TranscriptRow: View {
 	static let replyTrailing: CGFloat = 48
 	/// How much narrower than its row a reply is, which is the width its diagrams are drawn at.
 	static let replyInset = 2 * margin + replyTrailing
+	/// The label of the divider where the agent's session ended for a new one.
+	static let sessionRestarted = "Session restarted"
 
 	var body: some View {
 		placed
@@ -197,6 +212,14 @@ struct TranscriptRow: View {
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)
 			.padding(.trailing, Self.replyTrailing)
+		case .system(.sessionRestarted, _, _):
+			// The inbox's "New" divider, in green: what's above is no longer in the agent's context.
+			HStack(spacing: 8) {
+				Rectangle().fill(Color.green).frame(height: 1)
+				Text(Self.sessionRestarted).font(.caption.weight(.semibold)).foregroundStyle(Color.green)
+				Rectangle().fill(Color.green).frame(height: 1)
+			}
+			.padding(.vertical, 6)
 		default:
 			VStack(alignment: .leading, spacing: 4) {
 				if let batch = model.notifications {
@@ -296,6 +319,11 @@ struct TranscriptRow: View {
 					}
 					.font(.system(.callout, design: .monospaced))
 				}
+			}
+		case .system(_, let text, _) where model.handoff != nil:
+			VStack(alignment: .leading, spacing: 4) {
+				summary { Text(text).font(.callout) }
+				if model.expanded { Text(model.handoff!).font(.callout).foregroundStyle(theme.text) }
 			}
 		case .system, .unknown:
 			Text(model.plainText).font(.callout).foregroundStyle(model.item.isError ? theme.text : theme.secondary)

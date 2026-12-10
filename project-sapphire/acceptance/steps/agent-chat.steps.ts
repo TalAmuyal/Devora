@@ -355,3 +355,19 @@ When('the Mac goes offline', async function (this: SapphireWorld) {
 When('the Mac is back online', async function (this: SapphireWorld) {
   await this.bridge.setSystemState(true);
 });
+
+// An agent's instructions: the line above the prompt while a change waits for its next session.
+Then('the agent chat shows its instructions changed', async function (this: SapphireWorld) {
+  await this.bridge.waitFor('the instructions change pending', () => this.bridge.agentChat(), (s) => s.instructions?.pending === true);
+});
+Then('the agent chat shows no instructions change', async function (this: SapphireWorld) {
+  await this.bridge.waitFor('no instructions change pending', () => this.bridge.agentChat(), (s) => s.instructions?.pending === false && s.instructions.failure === null);
+});
+When('the user asks the agent to refresh its session', async function (this: SapphireWorld) {
+  await this.bridge.chatAction('askSessionRefresh');
+});
+When('the agent refreshes its session with the handoff {string}', async function (this: SapphireWorld, handoff: string) {
+  await this.bridge.chatAction('draft', `devora-tool:refresh_session ${JSON.stringify({ handoff })}`);
+  await this.bridge.waitFor('the agent ready to send', () => this.bridge.agentChat(), (s) => s.canSend);
+  await this.bridge.chatAction('send');
+});

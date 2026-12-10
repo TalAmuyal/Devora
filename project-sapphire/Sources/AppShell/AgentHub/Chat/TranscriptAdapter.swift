@@ -106,6 +106,8 @@ extension TranscriptKit.SystemKind {
 		case .modelChanged: self = .modelChanged
 		case .notifications: self = .notifications
 		case .cliText: self = .cliText
+		case .sessionRefresh: self = .sessionRefresh
+		case .sessionRestarted: self = .sessionRestarted
 		}
 	}
 }

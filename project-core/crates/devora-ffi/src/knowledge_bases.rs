@@ -141,11 +141,10 @@ impl DevoraCore {
     ) -> Result<(), CoreError> {
         let previous = previous.map(Location::from);
         let base = base.map(Base::from);
-        Ok(bases::write(
-            Path::new(&profile_path),
-            previous.as_ref(),
-            base.as_ref(),
-        )?)
+        bases::write(Path::new(&profile_path), previous.as_ref(), base.as_ref())?;
+        self.agents
+            .instructions_changed(Some(Path::new(&profile_path)));
+        Ok(())
     }
 
     /// How to contribute, as the form offers it for each kind of base.

@@ -3801,3 +3801,101 @@ fn an_agents_memory_core_hook_is_answered_by_the_app_during_its_launch_and_after
     }
     block_on(f.core.shutdown_agents()).unwrap();
 }
+
+#[test]
+fn a_change_to_the_instructions_shows_pending_in_the_chat_and_the_user_can_ask_the_agent_to_refresh(
+) {
+    let f = Fixture::new(true);
+    f.create("Pending");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Pending");
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    assert!(!chat.instructions.pending);
+
+    f.core
+        .save_agent_field(
+            f.profile.path_string(),
+            Scope::Profile,
+            "intro".into(),
+            "You work on the inventory.".into(),
+        )
+        .unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && c.instructions.pending && notifications(c).len() == 1 && !c.turn_running
+    });
+    assert!(notifications(&chat)[0].contains(devora_agent_space::refresh::NOTICE_LINE));
+    assert_eq!(chat.instructions.failure, None);
+
+    block_on(f.core.ask_agent_session_refresh(tab, chat.generation)).unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && notifications(c).len() == 2 && !c.turn_running
+    });
+    assert!(notifications(&chat)[1].contains(devora_agent_space::session_refresh::USER_ASKS_LINE));
+
+    // The agent ends its session: the registry launches it again at once, into the new one, which runs on the
+    // current instructions.
+    block_on(f.core.send_agent_turn(
+        tab,
+        chat.generation,
+        r#"devora-tool:refresh_session {"handoff":"Next: PR 610 waits for CI."}"#.into(),
+    ))
+    .unwrap();
+    let refreshed = f.wait(&events, |c| {
+        c.tab == tab
+            && c.generation > chat.generation
+            && c.phase == ChatPhase::Running
+            && !c.turn_running
+            && !c.instructions.pending
+            && c.items.iter().any(|item| {
+                matches!(
+                    &item.content,
+                    TranscriptContent::System {
+                        kind: SystemKind::SessionRefresh,
+                        ..
+                    }
+                )
+            })
+    });
+
+    f.core
+        .pause_agent_after_turn(tab, refreshed.generation)
+        .unwrap();
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Paused);
+    assert!(block_on(f.core.ask_agent_session_refresh(tab, refreshed.generation)).is_err());
+}
+
+#[test]
+fn a_compaction_on_older_instructions_relaunches_the_agent_and_compacts_there() {
+    let f = Fixture::new(true);
+    f.create("Stale");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Stale");
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    block_on(f.core.send_agent_turn(tab, chat.generation, "hello".into())).unwrap();
+    f.wait(&events, |c| {
+        c.tab == tab && !c.turn_running && has_message(c, "result")
+    });
+    f.core
+        .save_agent_field(
+            f.profile.path_string(),
+            Scope::Profile,
+            "intro".into(),
+            "You work on the inventory.".into(),
+        )
+        .unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && c.instructions.pending && !c.turn_running
+    });
+
+    block_on(f.core.compact_agent_now(tab, chat.generation)).unwrap();
+    let compacted = f.wait(&events, |c| {
+        c.tab == tab
+            && c.generation > chat.generation
+            && c.phase == ChatPhase::Running
+            && !c.turn_running
+            && !c.instructions.pending
+            && c.context.is_some_and(|c| c.compaction == CompactionProgress::Idle)
+            && c.items.iter().any(|item| matches!(&item.content, TranscriptContent::System { kind: SystemKind::Compaction, text, .. } if text.contains("Devora compacts")))
+    });
+    assert!(compacted.items.iter().any(|item| matches!(&item.content, TranscriptContent::System { text, .. } if text == devora_agent_space::RELAUNCH_TO_COMPACT)));
+}

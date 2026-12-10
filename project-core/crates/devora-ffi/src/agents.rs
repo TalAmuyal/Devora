@@ -7,9 +7,10 @@ use devora_core::agents::{
 };
 use devora_core::state::{
     AgentActivity, AgentPause, Chat, ChatClaudeCommand, ChatContext, ChatEffort, ChatEvent,
-    ChatModel, ChatPhase, ChatStep, ChatUpdate, CompactionProgress, Delivery, ItemState, PauseView,
-    PermissionQuestion, RunningAgent, RunningAgents, StepActivity, Subscription, SystemKind,
-    ToolResult, ToolVerdict, TranscriptChange, TranscriptContent, TranscriptItem,
+    ChatInstructions, ChatModel, ChatPhase, ChatStep, ChatUpdate, CompactionProgress, Delivery,
+    ItemState, PauseView, PermissionQuestion, RunningAgent, RunningAgents, StepActivity,
+    Subscription, SystemKind, ToolResult, ToolVerdict, TranscriptChange, TranscriptContent,
+    TranscriptItem,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -400,6 +401,8 @@ pub enum SystemKind {
     ModelChanged,
     Notifications,
     CliText,
+    SessionRefresh,
+    SessionRestarted,
 }
 #[uniffi::remote(Record)]
 pub struct ToolVerdict {
@@ -494,6 +497,12 @@ pub struct Chat {
     pub effort: Option<ChatEffort>,
     pub step: Option<ChatStep>,
     pub command: Option<ChatClaudeCommand>,
+    pub instructions: ChatInstructions,
+}
+#[uniffi::remote(Record)]
+pub struct ChatInstructions {
+    pub pending: bool,
+    pub failure: Option<String>,
 }
 #[uniffi::remote(Record)]
 pub struct ChatClaudeCommand {
@@ -596,6 +605,7 @@ pub enum ChatUpdate {
     Effort { effort: ChatEffort },
     Model { model: ChatModel },
     ClaudeCommand { command: ChatClaudeCommand },
+    Instructions { instructions: ChatInstructions },
     Step { step: Option<ChatStep> },
 }
 #[uniffi::remote(Enum)]
@@ -744,6 +754,10 @@ impl DevoraCore {
             &key,
             &value,
         )?;
+        self.agents.instructions_changed(match scope {
+            Scope::Global => None,
+            Scope::Profile => Some(Path::new(&profile_path)),
+        });
         Ok(())
     }
     pub fn list_agent_spaces(&self, profile_path: String) -> Result<Vec<AgentSpace>, CoreError> {
@@ -1054,6 +1068,14 @@ impl DevoraCore {
     }
     pub async fn compact_agent_now(&self, tab: u64, generation: u64) -> Result<(), CoreError> {
         self.agents.compact_now(tab, generation).await?;
+        Ok(())
+    }
+    pub async fn ask_agent_session_refresh(
+        &self,
+        tab: u64,
+        generation: u64,
+    ) -> Result<(), CoreError> {
+        self.agents.ask_session_refresh(tab, generation).await?;
         Ok(())
     }
     pub async fn answer_agent_permission(

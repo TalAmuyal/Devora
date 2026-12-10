@@ -353,6 +353,36 @@ struct AgentCommandRestartLine: View {
 	}
 }
 
+/// The line above the prompt about the agent's instructions: a change waiting for its next session, with Ask Session
+/// Refresh, or a render that failed, so it keeps the ones it has (the core's `refresh`).
+struct AgentInstructionsLine: View {
+	let instructions: ChatInstructions
+	let canAsk: Bool
+	let onAsk: () -> Void
+
+	var body: some View {
+		HStack(alignment: .firstTextBaseline, spacing: 8) {
+			if let failure = instructions.failure {
+				Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+				Text("Its instructions couldn't be rendered again, so it keeps the ones it has: \(failure)")
+					.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+			} else {
+				Image(systemName: "arrow.triangle.2.circlepath").accessibilityHidden(true)
+				Text("Its instructions changed. The agent was asked to refresh its session at a good stopping point.")
+					.fixedSize(horizontal: false, vertical: true)
+			}
+			Spacer()
+			if instructions.pending {
+				Button("Ask Session Refresh", action: onAsk).disabled(!canAsk)
+					.accessibilityIdentifier("agent-instructions-ask-refresh")
+			}
+		}
+		.padding(.horizontal, 12).padding(.vertical, 8).foregroundStyle(.orange)
+		.accessibilityElement(children: .contain)
+		.accessibilityIdentifier("agent-instructions")
+	}
+}
+
 /// The chat's failure line: what failed, with Retry. When it's a launch that couldn't resume the conversation through a
 /// changed command (`previousCommand`), it also offers to revert to the command that last ran, or to clear the
 /// conversation, which asks first, since it's the one that can't be undone.

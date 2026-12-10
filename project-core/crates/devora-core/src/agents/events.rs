@@ -62,8 +62,22 @@ pub(super) fn publish(state: &Store, tab: u64, generation: u64, event: SpaceEven
         SpaceEvent::Model(_) | SpaceEvent::ChosenModel(_) | SpaceEvent::ChosenEffort(_) => {}
         // Not the tab's: the registry publishes it by the agent's profile and name (`inbox`), tab or no tab.
         SpaceEvent::Inbox(_) => {}
+        // The registry launches the agent again once it has stopped (`run`).
+        SpaceEvent::Relaunching => {}
         // The registry keeps it to answer the agent's memory core hook (`agent_memory_core`).
         SpaceEvent::MemoryBudget(_) => {}
+        // The registry tells the user of a render that failed in their inbox too (`instructions`).
+        SpaceEvent::Instructions(shown) => update(
+            state,
+            tab,
+            generation,
+            ChatUpdate::Instructions {
+                instructions: devora_state::ChatInstructions {
+                    pending: shown.pending,
+                    failure: shown.failure,
+                },
+            },
+        ),
         SpaceEvent::TurnStarted => update(
             state,
             tab,

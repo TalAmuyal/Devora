@@ -24,7 +24,8 @@ pub fn decide(request: &Request) -> Verdict {
         "mcp__devora__list"
         | "mcp__devora__unsubscribe"
         | "mcp__devora__message_user"
-        | "mcp__devora__read_message" => Verdict::Approve,
+        | "mcp__devora__read_message"
+        | "mcp__devora__refresh_session" => Verdict::Approve,
         other => Verdict::unknown(format!("unhandled tool {other}")),
     }
 }
