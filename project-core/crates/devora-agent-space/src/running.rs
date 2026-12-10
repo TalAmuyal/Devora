@@ -58,7 +58,9 @@ pub enum SpaceEvent {
     Instructions(crate::refresh::InstructionsState),
     /// The session is ending so that the next launch takes over: a new session the agent asked for
     /// (`crate::session_refresh`), or a compaction that needs a process launched with the current instructions
-    /// (`crate::refresh`). The host launches the agent again once it has stopped, unless it was paused meanwhile.
+    /// (`crate::refresh`). The host launches the agent again once it has stopped, unless it was paused meanwhile. A stop
+    /// for a relaunch must send it: without it the host relaunches only when a hold is released, so the agent stays
+    /// paused (a session refresh did, which tests that relaunch a space by hand can't show).
     Relaunching,
 }
 
@@ -202,6 +204,8 @@ enum Action {
     SetEffort(Option<String>),
     /// An event for the agent: queued, and its countdown started again.
     Notify(Notification),
+    /// The user asks the agent to refresh its session (`SpaceHandle::ask_session_refresh`).
+    AskSessionRefresh,
     /// The user's view of the agent's subscriptions and queue (`crate::inbox`), as JSON.
     Inbox,
     /// The user removed the subscription `id`, saying `message` to the agent if anything.
@@ -293,14 +297,10 @@ impl SpaceHandle {
     pub async fn notify(&self, event: Notification) -> Result<(), String> {
         self.call(Action::Notify(event)).await.map(|_| ())
     }
-    /// Asks the agent, for its user, to refresh its session at a good stopping point (`crate::session_refresh`).
+    /// Asks the agent, for its user, to refresh its session at a good stopping point (`crate::session_refresh`): once,
+    /// while an ask is still waiting for the agent's next batch.
     pub async fn ask_session_refresh(&self) -> Result<(), String> {
-        self.notify(Notification::new(
-            crate::session_refresh::USER_ASKS_SUBJECT,
-            crate::session_refresh::USER_ASKS_LINE,
-            None,
-        )?)
-        .await
+        self.call(Action::AskSessionRefresh).await.map(|_| ())
     }
     /// The agent's subscriptions and the notifications waiting for it, as the user sees them.
     pub async fn inbox(&self) -> Result<crate::inbox::Inbox, String> {
@@ -812,10 +812,14 @@ fn begin(
         Action::Step { id, text } => {
             transcript.intention(SystemKind::Compaction, text.clone(), json!({"turn": id}))
         }
-        Action::Handoff { id, handoff, .. } => transcript.intention(
+        Action::Handoff {
+            id,
+            handoff,
+            prompt,
+        } => transcript.intention(
             SystemKind::SessionRefresh,
             crate::session_refresh::row(handoff),
-            crate::session_refresh::detail(id, handoff),
+            crate::session_refresh::detail(id, prompt),
         ),
         Action::Interrupt => transcript.intention(
             SystemKind::Interruption,
@@ -836,7 +840,8 @@ fn begin(
         | Action::SetEffort(_)
         | Action::Inbox
         | Action::RemoveSubscription { .. }
-        | Action::Notify(_) => return Err("the pump handles this action itself".into()),
+        | Action::Notify(_)
+        | Action::AskSessionRefresh => return Err("the pump handles this action itself".into()),
         Action::Permission(id, answer) => {
             let (text, decision) = match answer {
                 PermissionAnswer::Allow => ("Permission allow requested", json!({"kind":"allow"})),
@@ -921,7 +926,8 @@ fn begin(
             | Action::SetEffort(_)
             | Action::Inbox
             | Action::RemoveSubscription { .. }
-            | Action::Notify(_) => unreachable!("handled by the pump"),
+            | Action::Notify(_)
+            | Action::AskSessionRefresh => unreachable!("handled by the pump"),
         };
         let _ = completions.send(Completion {
             sequence,
@@ -1608,6 +1614,16 @@ async fn pump(
                             Value::Null
                         });
                         let _ = reply.send(outcome);
+                    }
+                    Some(Command { action: Action::AskSessionRefresh, reply }) => {
+                        let asked = crate::session_refresh::users_ask().and_then(|ask| {
+                            if !space.db.is_queued(crate::session_refresh::USER_ASKS_SUBJECT, crate::session_refresh::USER_ASKS_LINE)? {
+                                space.db.queue_notification(&ask)?;
+                                countdown.event(tokio::time::Instant::now());
+                            }
+                            Ok(Value::Null)
+                        });
+                        let _ = reply.send(asked);
                     }
                     Some(Command { action: Action::Notify(event), reply }) => {
                         let _ = reply.send(space.db.queue_notification(&event).map(|()| {

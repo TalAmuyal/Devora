@@ -8,8 +8,9 @@ public struct TranscriptRowModel: Equatable {
 	let item: TranscriptItem
 	let document: MarkdownDocument?
 	let notifications: NotificationsBatch?
-	/// The handoff a refreshed session started from, for its first turn's row (read once from its detail).
-	let handoff: String?
+	/// What a refreshed session started from (its first turn's whole prompt: the handoff and what Devora added), for
+	/// that turn's row (read once from its detail).
+	let startedFrom: String?
 	let expanded: Bool
 	let diagrams: [String: DiagramOutcome]?
 	let time: TranscriptTime?
@@ -21,7 +22,7 @@ public struct TranscriptRowModel: Equatable {
 		self.item = item
 		self.document = document
 		notifications = NotificationsBatch(item.content)
-		handoff = Self.handoff(of: item.content)
+		startedFrom = Self.startedFrom(item.content)
 		self.expanded = expanded
 		self.diagrams = diagrams
 		time = item.createdAt.map { TranscriptTime($0, now: now, calendar: calendar) }
@@ -41,13 +42,13 @@ public struct TranscriptRowModel: Equatable {
 		}
 	}
 
-	/// Thinking and tool rows, a batch of notifications and a refreshed session's handoff show a summary, and their
-	/// body only when expanded.
-	var collapsible: Bool { kind == .thinking || kind == .tool || notifications != nil || handoff != nil }
+	/// Thinking and tool rows, a batch of notifications and a refreshed session's first turn show a summary, and
+	/// their body only when expanded.
+	var collapsible: Bool { kind == .thinking || kind == .tool || notifications != nil || startedFrom != nil }
 
-	static func handoff(of content: TranscriptContent) -> String? {
+	static func startedFrom(_ content: TranscriptContent) -> String? {
 		guard case .system(.sessionRefresh, _, let detailJson) = content else { return nil }
-		return (try? JSONSerialization.jsonObject(with: Data(detailJson.utf8)) as? [String: Any])?["handoff"] as? String
+		return (try? JSONSerialization.jsonObject(with: Data(detailJson.utf8)) as? [String: Any])?["prompt"] as? String
 	}
 
 	/// The Markdown a row renders: a user's prompt, a reply or a thought. None for the rest.
@@ -124,7 +125,7 @@ public struct TranscriptRowModel: Equatable {
 		case .thinking(let text, _): expanded ? text : ""
 		// Collapsed, what the batch is about; open, its events.
 		case .system(.notifications, _, _) where notifications != nil: expanded ? notifications!.spoken : notifications!.subjects
-		case .system(_, let text, _) where handoff != nil: expanded ? "\(text)\n\(handoff!)" : text
+		case .system(_, let text, _) where startedFrom != nil: expanded ? "\(text)\n\(startedFrom!)" : text
 		case .tool(_, _, let input, _, let result): expanded ? [prettyJSON(input), result?.text ?? "Awaiting result…"].joined(separator: "\n") : ""
 		default: plainText
 		}
@@ -320,10 +321,10 @@ struct TranscriptRow: View {
 					.font(.system(.callout, design: .monospaced))
 				}
 			}
-		case .system(_, let text, _) where model.handoff != nil:
+		case .system(_, let text, _) where model.startedFrom != nil:
 			VStack(alignment: .leading, spacing: 4) {
 				summary { Text(text).font(.callout) }
-				if model.expanded { Text(model.handoff!).font(.callout).foregroundStyle(theme.text) }
+				if model.expanded { Text(model.startedFrom!).font(.callout).foregroundStyle(theme.text) }
 			}
 		case .system, .unknown:
 			Text(model.plainText).font(.callout).foregroundStyle(model.item.isError ? theme.text : theme.secondary)

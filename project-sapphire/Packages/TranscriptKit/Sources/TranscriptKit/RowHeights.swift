@@ -84,10 +84,10 @@ struct RowHeights {
 				guard expanded else { return 32 }
 				text = body
 				chrome = 44
-			// A refreshed session's first turn is its one line until the reader opens it to the handoff.
+			// A refreshed session's first turn is its one line until the reader opens it to what the session started from.
 			case .system(.sessionRefresh, let body, let detailJson):
 				guard expanded else { return 32 }
-				text = body + "\n" + (TranscriptRowModel.handoff(of: item.content) ?? detailJson)
+				text = body + "\n" + (TranscriptRowModel.startedFrom(item.content) ?? detailJson)
 				chrome = 44
 			// The divider where the session restarted.
 			case .system(.sessionRestarted, _, _): return 32

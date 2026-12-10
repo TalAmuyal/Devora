@@ -3,7 +3,6 @@
 ## Pausing agents, and the Global Pause
 
 Agents use the existing actor pause-after-turn boundary for individual and global pauses (`global_pause.rs` owns the hold's rules).
-A space that stops its agent for the next launch to take over says so (`SpaceEvent::Relaunching`), since `run` otherwise launches again only when a hold is released: a session refresh left the agent paused until it did, which tests that relaunch a space by hand can't show.
 Each owner keeps one state for why it is paused (`AgentPause`), which the chat gets as one `ChatUpdate::Pause`; `pause_view` derives what the pause widget reads from it and the chat's phase.
 Its stop signal (`Owner.pause`, closing a tab, shutting down) is separate.
 Pause and Keep paused are one durable fact, "this agent stays paused until the user resumes it": `agent_views.paused` (`Command::SetAgentPaused`), beside the agent's draft and scroll state, and the only part of the pause that is stored.

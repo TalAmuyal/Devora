@@ -24,8 +24,8 @@ struct SessionRefreshRowTests {
 		#expect(!cut.collapsible)
 	}
 
-	@Test func theFirstTurnOpensToTheHandoff() throws {
-		let detail = try JSONSerialization.data(withJSONObject: ["turn": "t", "handoff": "PR 612 waits for CI.\nNext: inventory."])
+	@Test func theFirstTurnOpensToWhatTheSessionStartedFrom() throws {
+		let detail = try JSONSerialization.data(withJSONObject: ["turn": "t", "prompt": "PR 612 waits for CI.\nNext: inventory."])
 		let first = item(
 			10,
 			.system(
@@ -33,7 +33,7 @@ struct SessionRefreshRowTests {
 				detailJson: String(data: detail, encoding: .utf8)!))
 		let closed = model(first)
 		#expect(closed.collapsible)
-		#expect(closed.handoff == "PR 612 waits for CI.\nNext: inventory.")
+		#expect(closed.startedFrom == "PR 612 waits for CI.\nNext: inventory.")
 		#expect(closed.accessibilityLabel == "System, collapsed")
 		#expect(closed.accessibilityValue == "Started the new session from the agent's handoff (0.0 KB)")
 		let open = model(first, expanded: true)
@@ -41,7 +41,7 @@ struct SessionRefreshRowTests {
 		#expect(open.accessibilityValue.hasSuffix("PR 612 waits for CI.\nNext: inventory."))
 		#expect(RowHeights.guess(.item(first), expanded: true, width: 600) > RowHeights.guess(.item(first), width: 600))
 
-		// A row of that kind without a handoff in its detail is a plain row.
+		// A row of that kind without a prompt in its detail is a plain row.
 		#expect(!model(item(11, .system(kind: .sessionRefresh, text: "Started", detailJson: "{}"))).collapsible)
 	}
 }

@@ -318,6 +318,17 @@ impl Db {
     }
 
     /// Withdraws the queued notifications that say `line` under `subject` and haven't gone out in a batch yet.
+    /// Whether a notification with `subject` and `line` waits for the agent's next batch.
+    pub fn is_queued(&self, subject: &str, line: &str) -> Result<bool, String> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM notifications WHERE subject=?1 AND line=?2 AND batch IS NULL)",
+                params![subject, line],
+                |row| row.get(0),
+            )
+            .map_err(storage)
+    }
+
     pub fn withdraw_queued(&mut self, subject: &str, line: &str) -> Result<usize, String> {
         self.conn
             .execute(

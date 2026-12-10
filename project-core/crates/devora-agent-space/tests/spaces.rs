@@ -6064,6 +6064,75 @@ async fn a_change_taken_back_before_the_notice_went_out_withdraws_it() {
 }
 
 #[tokio::test]
+async fn the_users_ask_to_refresh_is_queued_once_and_withdrawn_when_the_session_refreshes() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let context = fixture.context();
+    let mut running = space
+        .start(&context, log.clone(), &fixture.run)
+        .await
+        .unwrap();
+    running.handle().ask_session_refresh().await.unwrap();
+    running.handle().ask_session_refresh().await.unwrap();
+    let asks = |inbox: &devora_agent_space::inbox::Inbox| {
+        inbox
+            .queued
+            .iter()
+            .filter(|queued| queued.line == devora_agent_space::session_refresh::USER_ASKS_LINE)
+            .count()
+    };
+    assert_eq!(
+        asks(&running.handle().inbox().await.unwrap()),
+        1,
+        "a second press asks nothing more"
+    );
+
+    // The agent refreshes by itself before the ask goes out: the new session isn't asked to refresh again.
+    running
+        .handle()
+        .send_turn(r#"devora-tool:refresh_session {"handoff":"PR 612 waits for CI."}"#.into())
+        .await
+        .unwrap();
+    updates_until(&mut running, |_| false).await;
+    drop(running);
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
+    updates_until(&mut running, |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+    // Neither sent to the new session (a launch sends what it finds queued at once) nor still waiting.
+    let report: Vec<serde_json::Value> =
+        std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+    let new_session = report
+        .iter()
+        .rposition(|entry| entry["kind"] == "start")
+        .unwrap();
+    assert!(
+        !report[new_session..]
+            .iter()
+            .any(|entry| entry["kind"] == "user"
+                && entry["message"]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(devora_agent_space::session_refresh::USER_ASKS_LINE)),
+        "the new session isn't asked to refresh"
+    );
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert!(space
+        .queued_notifications()
+        .unwrap()
+        .iter()
+        .all(|queued| queued.line() != devora_agent_space::session_refresh::USER_ASKS_LINE));
+}
+
+#[tokio::test]
 async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_on_the_current_text()
 {
     let fixture = Fixture::new();
@@ -6174,6 +6243,22 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
                 && text.starts_with("Started the new session from the agent's handoff")),
         "{rows:?}"
     );
+    // The row keeps what the new session started from, for the user to see.
+    let started_from = updates
+        .iter()
+        .find_map(|update| match update {
+            SpaceEvent::Transcript(TranscriptChange::Upsert { item }) => match &item.content {
+                TranscriptContent::System {
+                    kind: SystemKind::SessionRefresh,
+                    detail_json,
+                    ..
+                } => serde_json::from_str::<serde_json::Value>(detail_json).ok(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(started_from["prompt"].as_str().unwrap(), first);
     let space = Space::open(&fixture.profile, "Delta").unwrap();
     assert!(
         !space.instructions_pending().unwrap(),

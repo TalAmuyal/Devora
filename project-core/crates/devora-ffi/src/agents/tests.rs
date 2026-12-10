@@ -3899,3 +3899,51 @@ fn a_compaction_on_older_instructions_relaunches_the_agent_and_compacts_there() 
     });
     assert!(compacted.items.iter().any(|item| matches!(&item.content, TranscriptContent::System { text, .. } if text == devora_agent_space::RELAUNCH_TO_COMPACT)));
 }
+
+#[test]
+fn the_users_pause_wins_over_a_session_refresh_and_their_resume_starts_the_new_session() {
+    let mut f = Fixture::new(true);
+    f.create("Refreshing");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Refreshing");
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    let launches = f.launches();
+
+    // The user pauses during the turn in which the agent ends its session for a new one.
+    block_on(f.core.send_agent_turn(
+        tab,
+        chat.generation,
+        r#"devora-tool:refresh_session {"handoff":"Next: PR 610 waits for CI."}"#.into(),
+    ))
+    .unwrap();
+    f.core.pause_agent_after_turn(tab, chat.generation).unwrap();
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Paused);
+    // Every owner's loop has ended here, its relaunch decided.
+    block_on(f.core.shutdown_agents()).unwrap();
+    events.close().unwrap();
+    assert_eq!(f.launches(), launches, "the pause wins: no relaunch");
+
+    // It stays paused across a restart, and the user's resume starts the new session from the stored handoff.
+    f.relaunch();
+    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Paused);
+    assert_eq!(f.launches(), launches);
+    assert_eq!(f.open("Refreshing"), tab);
+    f.wait(&events, |c| {
+        c.tab == tab
+            && c.phase == ChatPhase::Running
+            && !c.turn_running
+            && c.items.iter().any(|item| {
+                matches!(
+                    &item.content,
+                    TranscriptContent::System {
+                        kind: SystemKind::SessionRefresh,
+                        ..
+                    }
+                )
+            })
+    });
+    assert_eq!(f.launches(), launches + 1);
+    block_on(f.core.shutdown_agents()).unwrap();
+}

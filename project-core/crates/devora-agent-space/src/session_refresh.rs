@@ -14,7 +14,8 @@
 //! - **The first turn:** the handoff, with what Devora knows mechanically (the agent's subscriptions, which cover the
 //!   pull requests it watches, and the user's last few messages word for word, each with its time and cut at
 //!   [`USER_MESSAGE_LIMIT`]), as a system row showing the handoff. The memory core comes from its hook, as at any
-//!   start. It is the new session's first turn: no restart notice goes before it (nothing ran in the background, by
+//!   start. Its row keeps the whole prompt, for the user to see what the new session started from. It is the new
+//!   session's first turn: no restart notice goes before it (nothing ran in the background, by
 //!   the refusal, and a new conversation owes none). A crash before its result leaves the handoff stored, so the next
 //!   launch sends it again.
 //! - **Meanwhile:** a prompt the user sends while the session ends is refused, saying the agent is starting a new
@@ -106,6 +107,10 @@ pub const USER_ASKS_SUBJECT: &str = "Your user";
 pub const USER_ASKS_LINE: &str =
     "Your user asks you to refresh your session: use refresh_session soon, at a good stopping point.";
 
+pub(crate) fn users_ask() -> Result<crate::notifications::Notification, String> {
+    crate::notifications::Notification::new(USER_ASKS_SUBJECT, USER_ASKS_LINE, None)
+}
+
 /// What the call answers once the handoff is stored.
 pub(crate) const ANSWERED: &str =
     "Devora ends this session once this turn ends, and starts your next one from your handoff. Finish your reply briefly, and don't start anything new.";
@@ -118,8 +123,9 @@ pub(crate) fn row(handoff: &str) -> String {
     )
 }
 
-pub(crate) fn detail(id: &str, handoff: &str) -> Value {
-    json!({"turn": id, "handoff": handoff})
+/// The row's detail: the turn, and its whole prompt, which the chat shows when the row is opened.
+pub(crate) fn detail(id: &str, prompt: &str) -> Value {
+    json!({"turn": id, "prompt": prompt})
 }
 
 impl Space {
@@ -134,6 +140,8 @@ impl Space {
                 self.start_new_conversation(SystemKind::SessionRestarted, SESSION_RESTARTED)?;
             }
             self.db.set_refresh_cut()?;
+            // An ask still waiting would have the new session refresh again.
+            self.db.withdraw_queued(USER_ASKS_SUBJECT, USER_ASKS_LINE)?;
         }
         let prompt = prompt(
             &handoff,

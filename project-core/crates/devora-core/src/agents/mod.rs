@@ -1596,7 +1596,10 @@ async fn run(
                 owner.done.send_replace(true);
                 return;
             }
-            phase(&state, owner, ChatPhase::Paused);
+            // A relaunch goes straight to its launch, with no Paused between.
+            if !relaunching {
+                phase(&state, owner, ChatPhase::Paused);
+            }
         }
         if !relaunching
             && !global_pause::wait_for_release(&inner, &state, &key, generation, &mut pause).await
@@ -1616,7 +1619,14 @@ async fn run(
                 && !*o.pause.borrow()
         });
         if !eligible || inner.closing {
-            if let Some(owner) = inner.owners.get(&key).filter(|o| o.run_id == generation) {
+            if let Some(owner) = inner
+                .owners
+                .get_mut(&key)
+                .filter(|o| o.run_id == generation)
+            {
+                if relaunching {
+                    phase(&state, owner, ChatPhase::Paused);
+                }
                 owner.done.send_replace(true);
             }
             inner.changed.notify_one();
