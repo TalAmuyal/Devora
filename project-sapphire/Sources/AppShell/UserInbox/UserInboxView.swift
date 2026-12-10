@@ -470,10 +470,7 @@ private struct UserInboxMessageView: View {
 		.padding(12)
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.background(mine ? AnyShapeStyle(Color.accentColor.opacity(0.10)) : AnyShapeStyle(.quaternary.opacity(0.35)), in: .rect(cornerRadius: 8))
-		// Every move over the message shows it, not only the one that enters it, so a lost enter can't leave it hidden.
-		.onContinuousHover { phase in
-			if case .active = phase { hovering = true } else { hovering = false }
-		}
+		.onHover { hovering = $0 }
 		// SwiftUI leaves the hidden "⋯" out of accessibility, so VoiceOver has the item as the message's own action.
 		.accessibilityActions {
 			if let markNew { Button("Mark \u{201C}New\u{201D} from Here", action: markNew) }
