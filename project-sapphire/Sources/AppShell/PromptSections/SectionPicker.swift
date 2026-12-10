@@ -16,6 +16,8 @@ final class SectionPickerModel {
 	}
 
 	let profilePath: String
+	/// Which picker a dragged section came from, so a drop counts only in the picker it was dragged in.
+	let id = UUID()
 	var intro: Intro = .none {
 		didSet { if intro != oldValue { changed() } }
 	}
@@ -151,8 +153,8 @@ struct SectionPickerView: View {
 	/// Where a dragged section would land: before the section at this index, or last at `sections.count`.
 	@State private var dropTarget: Int?
 
-	/// A dragged section's payload: its index, under a prefix that no other drag carries.
-	private static let dragPrefix = "devora-prompt-section:"
+	/// A dragged section's payload: its index, under a prefix naming this picker, which no other drag carries.
+	private var dragPrefix: String { "devora-prompt-section:\(model.id.uuidString):" }
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 10) {
@@ -287,7 +289,7 @@ struct SectionPickerView: View {
 		.padding(.horizontal, 8).padding(.vertical, 5)
 		.contentShape(.rect)
 		.overlay(alignment: .top) { dropLine(index) }
-		.draggable(Self.dragPrefix + String(index)) {
+		.draggable(dragPrefix + String(index)) {
 			Text(link.name).padding(6).background(.background, in: .rect(cornerRadius: 4))
 		}
 		.dropDestination(for: String.self) { items, _ in drop(items, at: index) } isTargeted: { target(index, $0) }
@@ -305,8 +307,8 @@ struct SectionPickerView: View {
 
 	private func drop(_ items: [String], at target: Int) -> Bool {
 		dropTarget = nil
-		guard let payload = items.first, payload.hasPrefix(Self.dragPrefix),
-			let from = Int(payload.dropFirst(Self.dragPrefix.count)) else { return false }
+		guard let payload = items.first, payload.hasPrefix(dragPrefix),
+			let from = Int(payload.dropFirst(dragPrefix.count)) else { return false }
 		model.move(from: from, to: target)
 		return true
 	}
