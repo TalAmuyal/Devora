@@ -203,6 +203,7 @@ It lists the global sections and the active profile's, with their sizes and the 
 Renaming a section renames it in every agent that uses it.
 
 Pick an agent's intro (a section, or text written for that agent alone) and its sections, in order, in the New Agent dialog, or later with **Instructions…** in the ⋯ menu of its widget bar.
+Reorder the sections by dragging them, or with their up and down buttons.
 An edit to a section, a change of an agent's sections, and an edit to a linked file reach the agents that use it as any change to their instructions does: the agent is asked to refresh its session.
 A section that can't be read (removed, its file missing, too large or not text) leaves the agent with the text it last had, and its chat says so above the prompt.
 

@@ -39,9 +39,16 @@ struct SectionPickerTests {
 		#expect(picker.sections == [guidelines, review])
 		picker.move(at: 0, by: -1)
 		#expect(picker.sections == [guidelines, review], "the first can't move up")
+		// A drop lands before the section it's on, or last past the end; onto itself or just after, it stays.
+		picker.move(from: 0, to: 2)
+		#expect(picker.sections == [review, guidelines])
+		picker.move(from: 1, to: 0)
+		#expect(picker.sections == [guidelines, review])
+		picker.move(from: 0, to: 1)
+		#expect(picker.sections == [guidelines, review])
 		picker.remove(at: 0)
 		#expect(picker.sections == [review])
-		#expect(changes == 4)
+		#expect(changes == 6)
 
 		picker.intro = .own("You review.")
 		#expect(picker.pickedSize == UInt64("## Review\n\nRead it whole.\n".utf8.count + "You review.".utf8.count))
@@ -51,7 +58,7 @@ struct SectionPickerTests {
 
 		// What's stored loads without announcing a change.
 		picker.load(intro: .none, sections: [])
-		#expect(changes == 6)
+		#expect(changes == 8)
 	}
 
 	@Test func aLinkNamedOtherwiseThanItsFileIsItsEntryAsTheCoreComparesNames() async throws {

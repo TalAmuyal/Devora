@@ -82,6 +82,14 @@ final class SectionPickerModel {
 		sections.swapAt(index, target)
 	}
 
+	/// Moves the section at `from` to `to`, where the user dropped it: before the section there, or last past the end.
+	func move(from: Int, to: Int) {
+		guard sections.indices.contains(from), (0...sections.count).contains(to), to != from, to != from + 1 else { return }
+		var moved = sections
+		moved.insert(moved.remove(at: from), at: to > from ? to - 1 : to)
+		sections = moved
+	}
+
 	/// What the intro and the sections add up to, as they read now.
 	var pickedSize: UInt64 {
 		let introSize: UInt64 = switch intro {
@@ -140,6 +148,11 @@ struct SectionPickerView: View {
 	let rendered: String?
 	/// Opens the Prompt Sections page; nil where it can't open (over a sheet).
 	let manage: (() -> Void)?
+	/// Where a dragged section would land: before the section at this index, or last at `sections.count`.
+	@State private var dropTarget: Int?
+
+	/// A dragged section's payload: its index, under a prefix that no other drag carries.
+	private static let dragPrefix = "devora-prompt-section:"
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 10) {
@@ -240,6 +253,10 @@ struct SectionPickerView: View {
 				Spacer()
 			}
 			.padding(.horizontal, 8).padding(.vertical, 6)
+			.overlay(alignment: .top) { dropLine(model.sections.count) }
+			.dropDestination(for: String.self) { items, _ in drop(items, at: model.sections.count) } isTargeted: {
+				target(model.sections.count, $0)
+			}
 		}
 		.background(.background, in: .rect(cornerRadius: 6))
 		.overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
@@ -250,6 +267,8 @@ struct SectionPickerView: View {
 		let last = model.sections.count - 1
 		return VStack(alignment: .leading, spacing: 2) {
 			HStack(spacing: 6) {
+				Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).help("Drag to reorder")
+					.accessibilityHidden(true)
 				VStack(alignment: .leading, spacing: 0) {
 					Text(link.name)
 					Text(scopeLabel(link, entry)).font(.caption2).foregroundStyle(.secondary)
@@ -266,6 +285,12 @@ struct SectionPickerView: View {
 			problem(link)
 		}
 		.padding(.horizontal, 8).padding(.vertical, 5)
+		.contentShape(.rect)
+		.overlay(alignment: .top) { dropLine(index) }
+		.draggable(Self.dragPrefix + String(index)) {
+			Text(link.name).padding(6).background(.background, in: .rect(cornerRadius: 4))
+		}
+		.dropDestination(for: String.self) { items, _ in drop(items, at: index) } isTargeted: { target(index, $0) }
 		.contextMenu {
 			Button("Move Up") { model.move(at: index, by: -1) }.disabled(index == 0)
 			Button("Move Down") { model.move(at: index, by: 1) }.disabled(index == last)
@@ -276,6 +301,28 @@ struct SectionPickerView: View {
 		.accessibilityAction(named: "Move Up") { model.move(at: index, by: -1) }
 		.accessibilityAction(named: "Move Down") { model.move(at: index, by: 1) }
 		.accessibilityAction(named: "Remove") { model.remove(at: index) }
+	}
+
+	private func drop(_ items: [String], at target: Int) -> Bool {
+		dropTarget = nil
+		guard let payload = items.first, payload.hasPrefix(Self.dragPrefix),
+			let from = Int(payload.dropFirst(Self.dragPrefix.count)) else { return false }
+		model.move(from: from, to: target)
+		return true
+	}
+
+	private func target(_ index: Int, _ targeted: Bool) {
+		if targeted {
+			dropTarget = index
+		} else if dropTarget == index {
+			dropTarget = nil
+		}
+	}
+
+	@ViewBuilder private func dropLine(_ index: Int) -> some View {
+		if dropTarget == index {
+			Rectangle().fill(Color.accentColor).frame(height: 2)
+		}
 	}
 
 	@ViewBuilder private func problem(_ link: PromptSectionLink) -> some View {
