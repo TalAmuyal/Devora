@@ -31,8 +31,6 @@ type Options struct {
 	// TaskURL, when set, overrides the task ID stored at branch.<current-branch>.task-id.
 	// Requires a configured task-tracker.
 	TaskURL string
-	// SkipTracker bypasses the tracker entirely (no task completion).
-	SkipTracker bool
 	// Force skips the "PR is still open" confirmation prompt.
 	Force bool
 	// Verbose shows live git/gh subprocess output + all progress lines.
@@ -140,7 +138,7 @@ func Run(w io.Writer, opts Options) error {
 		return ErrDetached
 	}
 
-	tracker, err := resolveTracker(opts)
+	tracker, err := newTracker()
 	if err != nil {
 		return err
 	}
@@ -173,15 +171,6 @@ func Run(w io.Writer, opts Options) error {
 	// Final marker is always printed, regardless of mode — this is the script-parseable success signal.
 	fmt.Fprintf(w, "%s Closed\n", style.Success.Render("\u2713"))
 	return nil
-}
-
-// resolveTracker returns nil when SkipTracker is set; otherwise it builds the tracker from config.
-// A nil tracker with a nil error means "no tracker is configured" — callers check for that.
-func resolveTracker(opts Options) (tasktracker.Tracker, error) {
-	if opts.SkipTracker {
-		return nil, nil
-	}
-	return newTracker()
 }
 
 // resolveTaskID picks the task ID from --task-url or the branch's git config, prints a warning when a tracker is configured but no ID is found, and returns ErrNoTrackerForURL when --task-url is used without a tracker.

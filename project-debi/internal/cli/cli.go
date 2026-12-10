@@ -192,9 +192,8 @@ Stages the whole working tree, wherever in it this runs. With nothing to
 commit, it submits the commits already on HEAD that origin's default branch
 (origin/HEAD) doesn't have, and fails if there are none.
 
-Auto-merge default comes from config (pr.auto-merge, profile-overridable,
-defaults to on when unset). Use --blocked to disable or --auto-merge to
-force-enable for this PR only.
+Auto-merge comes from config (pr.auto-merge, profile-overridable, defaults to
+on when unset); a draft PR isn't auto-merged.
 
 The PR title is the message prefixed verbatim by pr.title-prefix
 (profile-overridable, no prefix when unset).
@@ -202,11 +201,8 @@ The PR title is the message prefixed verbatim by pr.title-prefix
 Flags:
   -m, --message <msg>    Commit message, task title, and PR title (required)
   -d, --description <s>  PR body description
-      --draft            Create draft PR
-  -b, --blocked          Skip auto-merge for this PR (overrides config)
-      --auto-merge       Enable auto-merge for this PR (overrides config)
+      --draft            Create draft PR (not auto-merged)
   -o, --open-browser     Open PR in browser after creation
-      --skip-tracker     Skip tracker task creation even if configured
       --no-assignee      Don't assign the PR to its author (a GitHub App can't assign itself)
       --json             Output result as JSON
   -v, --verbose          Show live git/gh subprocess output
@@ -221,7 +217,6 @@ branch.
 
 Flags:
   -t, --task-url <url>   Tracker task URL (overrides branch's stored ID)
-      --skip-tracker     Skip marking tracker task as complete
   -y, --force            Skip confirmation prompt for open PRs
   -v, --verbose          Show live git/gh subprocess output
   -q, --quiet            Print only "Closed" on success
@@ -242,8 +237,8 @@ func parseValue(args []string, i int, flagToken, flagName string) (string, int, 
 }
 
 // parseSubmitFlags walks args and returns a populated submit.Options.
-// Returns *UsageError for invalid usage (unknown flag, missing -m, both
-// --verbose and --quiet, or both --blocked and --auto-merge).
+// Returns *UsageError for invalid usage (unknown flag, missing -m, or both
+// --verbose and --quiet).
 func parseSubmitFlags(args []string) (submit.Options, bool, error) {
 	var opts submit.Options
 	for i := 0; i < len(args); i++ {
@@ -253,14 +248,8 @@ func parseSubmitFlags(args []string) (submit.Options, bool, error) {
 			return opts, true, nil
 		case arg == "--draft":
 			opts.Draft = true
-		case arg == "-b" || arg == "--blocked":
-			opts.Blocked = true
-		case arg == "--auto-merge":
-			opts.ForceAutoMerge = true
 		case arg == "-o" || arg == "--open-browser":
 			opts.OpenBrowser = true
-		case arg == "--skip-tracker":
-			opts.SkipTracker = true
 		case arg == "--no-assignee":
 			opts.NoAssignee = true
 		case arg == "--json":
@@ -293,9 +282,6 @@ func parseSubmitFlags(args []string) (submit.Options, bool, error) {
 	if opts.Verbose && opts.Quiet {
 		return opts, false, &UsageError{Message: "cannot use both --verbose and --quiet"}
 	}
-	if opts.Blocked && opts.ForceAutoMerge {
-		return opts, false, &UsageError{Message: "cannot use both --blocked and --auto-merge"}
-	}
 	return opts, false, nil
 }
 
@@ -309,8 +295,6 @@ func parseCloseFlags(args []string) (closecmd.Options, bool, error) {
 		switch {
 		case arg == "-h" || arg == "--help":
 			return opts, true, nil
-		case arg == "--skip-tracker":
-			opts.SkipTracker = true
 		case arg == "-y" || arg == "--force":
 			opts.Force = true
 		case arg == "-v" || arg == "--verbose":

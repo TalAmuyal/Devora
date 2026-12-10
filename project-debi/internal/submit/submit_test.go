@@ -428,30 +428,6 @@ func TestRun_WithTracker_NoDescription_BodyIsPrefixOnly(t *testing.T) {
 	}
 }
 
-func TestRun_SkipTracker_IgnoresConfiguredTracker(t *testing.T) {
-	s := stubSubmitDeps(t)
-	tracker := &fakeTracker{}
-	s.newTrackerReturn = tracker
-
-	var buf bytes.Buffer
-	err := Run(&buf, Options{Message: "Fix", SkipTracker: true})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if tracker.whoAmICalls != 0 {
-		t.Fatalf("expected WhoAmI not called, got %d", tracker.whoAmICalls)
-	}
-	if len(tracker.createTaskCalls) != 0 {
-		t.Fatalf("expected CreateTask not called, got %d", len(tracker.createTaskCalls))
-	}
-	if len(s.setBranchConfigs) != 0 {
-		t.Fatalf("expected 0 branch-config writes, got %d", len(s.setBranchConfigs))
-	}
-	if s.newTrackerCalls != 0 {
-		t.Fatalf("expected newTracker not called when SkipTracker, got %d", s.newTrackerCalls)
-	}
-}
-
 func TestRun_NewTrackerError_Propagates(t *testing.T) {
 	s := stubSubmitDeps(t)
 	s.newTrackerErr = errors.New("missing workspace-id")
@@ -494,11 +470,12 @@ func TestRun_NoAssignee_ForwardedToCreatePR(t *testing.T) {
 	}
 }
 
-func TestRun_Blocked_SkipsAutoMerge(t *testing.T) {
+// GitHub doesn't auto-merge a draft, so submit doesn't ask, whatever the configuration says (here, unset: on).
+func TestRun_Draft_SkipsAutoMerge(t *testing.T) {
 	s := stubSubmitDeps(t)
 
 	var buf bytes.Buffer
-	err := Run(&buf, Options{Message: "Fix", Blocked: true})
+	err := Run(&buf, Options{Message: "Fix", Draft: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -507,7 +484,7 @@ func TestRun_Blocked_SkipsAutoMerge(t *testing.T) {
 	}
 }
 
-func TestRun_NotBlocked_EnablesAutoMerge(t *testing.T) {
+func TestRun_NotDraft_EnablesAutoMerge(t *testing.T) {
 	s := stubSubmitDeps(t)
 
 	var buf bytes.Buffer
@@ -523,7 +500,7 @@ func TestRun_NotBlocked_EnablesAutoMerge(t *testing.T) {
 	}
 }
 
-func TestRun_ConfigOff_NeitherFlag_SkipsAutoMerge(t *testing.T) {
+func TestRun_ConfigOff_SkipsAutoMerge(t *testing.T) {
 	s := stubSubmitDeps(t)
 	off := false
 	s.autoMergeDefaultOverride = &off
@@ -538,37 +515,7 @@ func TestRun_ConfigOff_NeitherFlag_SkipsAutoMerge(t *testing.T) {
 	}
 }
 
-func TestRun_ConfigOff_ForceAutoMerge_Enables(t *testing.T) {
-	s := stubSubmitDeps(t)
-	off := false
-	s.autoMergeDefaultOverride = &off
-
-	var buf bytes.Buffer
-	err := Run(&buf, Options{Message: "Fix", ForceAutoMerge: true})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(s.autoMergeCalls) != 1 {
-		t.Fatalf("expected 1 auto-merge call with ForceAutoMerge overriding config, got %d", len(s.autoMergeCalls))
-	}
-}
-
-func TestRun_ConfigOn_Blocked_Skips(t *testing.T) {
-	s := stubSubmitDeps(t)
-	on := true
-	s.autoMergeDefaultOverride = &on
-
-	var buf bytes.Buffer
-	err := Run(&buf, Options{Message: "Fix", Blocked: true})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(s.autoMergeCalls) != 0 {
-		t.Fatalf("expected 0 auto-merge calls when Blocked overrides config-on, got %d", len(s.autoMergeCalls))
-	}
-}
-
-func TestRun_ConfigOn_NeitherFlag_Enables(t *testing.T) {
+func TestRun_ConfigOn_Enables(t *testing.T) {
 	s := stubSubmitDeps(t)
 	on := true
 	s.autoMergeDefaultOverride = &on
@@ -580,19 +527,6 @@ func TestRun_ConfigOn_NeitherFlag_Enables(t *testing.T) {
 	}
 	if len(s.autoMergeCalls) != 1 {
 		t.Fatalf("expected 1 auto-merge call when config on, got %d", len(s.autoMergeCalls))
-	}
-}
-
-func TestRun_ConfigUnset_ForceAutoMerge_Enables(t *testing.T) {
-	s := stubSubmitDeps(t)
-
-	var buf bytes.Buffer
-	err := Run(&buf, Options{Message: "Fix", ForceAutoMerge: true})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(s.autoMergeCalls) != 1 {
-		t.Fatalf("expected 1 auto-merge call with ForceAutoMerge on unset config, got %d", len(s.autoMergeCalls))
 	}
 }
 
@@ -640,34 +574,6 @@ func TestRun_RepoConfigOn_WinsOverProfileOff(t *testing.T) {
 	}
 	if len(s.autoMergeCalls) != 1 {
 		t.Fatalf("expected 1 auto-merge call (repo on beats profile off), got %d", len(s.autoMergeCalls))
-	}
-}
-
-func TestRun_RepoConfigOff_Blocked_Skips(t *testing.T) {
-	s := stubSubmitDeps(t)
-	repoOff := false
-	s.repoAutoMerge = &repoOff
-
-	var buf bytes.Buffer
-	if err := Run(&buf, Options{Message: "Fix", Blocked: true}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(s.autoMergeCalls) != 0 {
-		t.Fatalf("expected 0 auto-merge calls, got %d", len(s.autoMergeCalls))
-	}
-}
-
-func TestRun_RepoConfigOff_ForceAutoMerge_Enables(t *testing.T) {
-	s := stubSubmitDeps(t)
-	repoOff := false
-	s.repoAutoMerge = &repoOff
-
-	var buf bytes.Buffer
-	if err := Run(&buf, Options{Message: "Fix", ForceAutoMerge: true}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(s.autoMergeCalls) != 1 {
-		t.Fatalf("expected 1 auto-merge call (--auto-merge beats repo off), got %d", len(s.autoMergeCalls))
 	}
 }
 

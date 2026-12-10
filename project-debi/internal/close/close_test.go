@@ -188,23 +188,6 @@ func TestRun_MissingTaskID_PrintsWarning_NoCompleteTaskCall(t *testing.T) {
 	}
 }
 
-// --- SkipTracker ---
-
-func TestRun_SkipTracker_BypassesTracker(t *testing.T) {
-	stubCloseDeps(t)
-	tracker := &fakeTracker{}
-	newTracker = func() (tasktracker.Tracker, error) { return tracker, nil }
-	getBranchConfig = func(string, string) (string, error) { return "xyz", nil }
-
-	var buf bytes.Buffer
-	if err := Run(&buf, Options{SkipTracker: true, Force: true}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(tracker.completeTaskCalls) != 0 {
-		t.Fatalf("expected no CompleteTask calls when SkipTracker, got %v", tracker.completeTaskCalls)
-	}
-}
-
 // --- Open PR + force ---
 
 func TestRun_OpenPRWithForce_NoPromptProceeds(t *testing.T) {
