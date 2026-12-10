@@ -4,7 +4,8 @@
  *
  * A modal owns Escape and Enter here — `onKey` runs before the central editable guard, so a single press cancels/confirms regardless of what holds focus.
  * `q` is intentionally left to the guard: it types inside a focused input and dismisses only when a non-editable element (e.g. a button) holds focus.
- * See `../layers/CLAUDE.md` ("Modals and pages treat Escape oppositely") for why pages take the opposite approach.
+ * A modal must consume Escape itself because its dialogs focus a plain `<input>` with no element-level Escape handler, so the central "editable focused, pass through" guard would make Escape a dead key.
+ * A page does the opposite: it passes Escape through so a focused search field blurs on the first press and the page dismisses on the second (see `blurOnEscape` in `../focus`).
  */
 
 import { modalLayer } from '../layers/presets';
