@@ -344,6 +344,7 @@ private struct UserInboxConversationView: View {
 					scroll.scrollTo(request.id, anchor: request.top ? .top : .bottom)
 					model.didScroll(request)
 				}
+				.accessibilityIdentifier("user-inbox-conversation")
 			}
 			if let refusal = model.replyRefusal {
 				Text(refusal).font(.callout).foregroundStyle(.red)

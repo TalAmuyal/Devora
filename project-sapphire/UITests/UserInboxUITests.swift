@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// The user inbox with real clicks and keys: the toolbar button's count as VoiceOver reads it, the tab it opens, a row's
@@ -38,11 +39,14 @@ final class UserInboxUITests: XCTestCase {
 
 		// The "⋯" shows only while the pointer is over a message; its Mark “New” from Here marks the conversation unread
 		// again, from the agent's message on.
-		// From the conversation's title onto the message, so the pointer crosses into it, wherever the reply left it.
-		app.staticTexts.matching(NSPredicate(format: "value == 'What next?'")).firstMatch.hover()
-		app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '#349'")).firstMatch.hover()
+		// The message in the open conversation, not the list's preview of it.
+		let conversation = app.scrollViews["user-inbox-conversation"].firstMatch
+		let question = conversation.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '#349'")).firstMatch
+		question.hover()
 		let more = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-message-more-'")).firstMatch
-		XCTAssertTrue(more.waitForExistence(timeout: 10), "The pointer over a message must show its \u{22EF}")
+		XCTAssertTrue(
+			more.waitForExistence(timeout: 10),
+			"The pointer over a message must show its \u{22EF}; \(hoverEvidence(app, over: question, in: conversation))")
 		more.click()
 		let markNew = app.menuItems["user-inbox-mark-new"].firstMatch
 		XCTAssertTrue(markNew.waitForExistence(timeout: 10), "\u{22EF} must open the message's menu")
@@ -171,5 +175,17 @@ final class UserInboxUITests: XCTestCase {
 		screenshot.name = name
 		screenshot.lifetime = .keepAlways
 		add(screenshot)
+	}
+
+	/// What tells a hover's failure apart: whether Devora was frontmost (hover tracking stops for an inactive app), where
+	/// the pointer is against the message it hovered, and the pane that holds the message.
+	private func hoverEvidence(_ app: XCUIApplication, over element: XCUIElement, in pane: XCUIElement) -> String {
+		let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
+		// AppKit's pointer is from the bottom of the main screen, XCUITest's frames from its top.
+		let location = NSEvent.mouseLocation
+		let pointer = CGPoint(x: location.x, y: (NSScreen.screens.first?.frame.height ?? 0) - location.y)
+		let target = element.exists ? element.frame : .null
+		return "frontmost \(frontmost), app state \(app.state.rawValue), pointer \(pointer), "
+			+ "the message's text \(target) (pointer inside: \(target.contains(pointer))), the conversation \(pane.exists ? pane.frame : .null)"
 	}
 }
