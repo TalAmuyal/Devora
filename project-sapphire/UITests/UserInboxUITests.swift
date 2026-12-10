@@ -9,7 +9,12 @@ final class UserInboxUITests: XCTestCase {
 	@MainActor
 	func testTheUserReadsRepliesToAndDeletesAnAgentsQuestion() throws {
 		continueAfterFailure = false
-		let (app, editor, _) = try launchWithANewAgent(self, scratchName: "sapphire-user-inbox")
+		// The hover's evidence (`hoverEvidence`): whether the message heard the pointer at all; beside the scratch
+		// directories, in the runner's temporary directory, which the app writes to.
+		let inputTrace = FileManager.default.temporaryDirectory.appending(path: "inbox-input-trace-\(UUID().uuidString).log")
+		addTeardownBlock { try? FileManager.default.removeItem(at: inputTrace) }
+		let (app, editor, _) = try launchWithANewAgent(
+			self, scratchName: "sapphire-user-inbox", environment: ["DEVORA_INPUT_TRACE": inputTrace.path])
 		let send = app.buttons["Send"]
 		editor.click()
 		// The fake CLI calls Devora's `message_user` tool with a question (`fake_cli.py`'s `SHORTHANDS`).
@@ -46,7 +51,7 @@ final class UserInboxUITests: XCTestCase {
 		let more = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-message-more-'")).firstMatch
 		XCTAssertTrue(
 			more.waitForExistence(timeout: 10),
-			"The pointer over a message must show its \u{22EF}; \(hoverEvidence(app, over: question, in: conversation))")
+			"The pointer over a message must show its \u{22EF}; \(hoverEvidence(app, over: question, in: conversation, trace: inputTrace))")
 		more.click()
 		let markNew = app.menuItems["user-inbox-mark-new"].firstMatch
 		XCTAssertTrue(markNew.waitForExistence(timeout: 10), "\u{22EF} must open the message's menu")
@@ -178,14 +183,17 @@ final class UserInboxUITests: XCTestCase {
 	}
 
 	/// What tells a hover's failure apart: whether Devora was frontmost (hover tracking stops for an inactive app), where
-	/// the pointer is against the message it hovered, and the pane that holds the message.
-	private func hoverEvidence(_ app: XCUIApplication, over element: XCUIElement, in pane: XCUIElement) -> String {
+	/// the pointer is against the message it hovered, the pane that holds the message, and the hovers the messages heard
+	/// (none: the enter never reached them; an enter: the "⋯" was shown but isn't in the accessibility tree).
+	private func hoverEvidence(_ app: XCUIApplication, over element: XCUIElement, in pane: XCUIElement, trace: URL) -> String {
+		let hovers = ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n")
+			.filter { $0.contains("inbox hover:") }.joined(separator: "; ")
 		let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
 		// AppKit's pointer is from the bottom of the main screen, XCUITest's frames from its top.
 		let location = NSEvent.mouseLocation
 		let pointer = CGPoint(x: location.x, y: (NSScreen.screens.first?.frame.height ?? 0) - location.y)
 		let target = element.exists ? element.frame : .null
 		return "frontmost \(frontmost), app state \(app.state.rawValue), pointer \(pointer), "
-			+ "the message's text \(target) (pointer inside: \(target.contains(pointer))), the conversation \(pane.exists ? pane.frame : .null)"
+			+ "the message's text \(target) (pointer inside: \(target.contains(pointer))), the conversation \(pane.exists ? pane.frame : .null), hovers heard: \(hovers.isEmpty ? "none" : hovers)"
 	}
 }
