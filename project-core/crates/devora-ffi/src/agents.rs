@@ -2,7 +2,8 @@
 //! loop. Subscriptions are observations and never own the running process.
 use crate::{CoreError, DevoraCore};
 use devora_core::agents::{
-    self, CreationForm, Field, LaunchContext, ModelChoice, PermissionAnswer, Scope, Source,
+    self, CommandRefusal, CreationForm, Field, LaunchContext, ModelChoice, PermissionAnswer, Scope,
+    Source,
 };
 use devora_core::state::{
     AgentActivity, AgentPause, Chat, ChatClaudeCommand, ChatContext, ChatEffort, ChatEvent,
@@ -215,6 +216,41 @@ pub fn compact_threshold_range() -> Result<PercentRange, CoreError> {
         min: *range.start(),
         max: *range.end(),
     })
+}
+
+/// What a change of an agent's command did.
+#[derive(Debug, uniffi::Enum)]
+pub enum AgentCommandChange {
+    /// Stored, for the agent's next launch.
+    Applied,
+    /// Not applied: the command doesn't offer the agent's model `model`. `offered` is what it does offer, and
+    /// `keeps_effort` the values among them that take the agent's `effort` (none: Claude Code's default); a switch to
+    /// any other leaves the effort to Claude Code's default.
+    ModelNotOffered {
+        model: String,
+        effort: Option<String>,
+        offered: AgentModelList,
+        keeps_effort: Vec<String>,
+    },
+}
+
+/// A model list as every model field shows it (`ModelList::sections`).
+fn model_list(list: &devora_core::agents::ModelList) -> AgentModelList {
+    let sections = list.sections();
+    let rows = |rows: Vec<devora_core::agents::ModelRow>| {
+        rows.into_iter()
+            .map(|row| ModelRow {
+                value: row.value,
+                label: row.label,
+                model_id: row.model_id,
+            })
+            .collect()
+    };
+    AgentModelList {
+        cli_version: list.cli_version.clone(),
+        aliases: rows(sections.aliases),
+        model_ids: rows(sections.model_ids),
+    }
 }
 
 fn sections(
@@ -906,21 +942,7 @@ impl DevoraCore {
             .agents
             .model_options(Path::new(&profile_path), context)
             .await?;
-        let sections = list.sections();
-        let rows = |rows: Vec<devora_core::agents::ModelRow>| {
-            rows.into_iter()
-                .map(|row| ModelRow {
-                    value: row.value,
-                    label: row.label,
-                    model_id: row.model_id,
-                })
-                .collect()
-        };
-        Ok(AgentModelList {
-            cli_version: list.cli_version,
-            aliases: rows(sections.aliases),
-            model_ids: rows(sections.model_ids),
-        })
+        Ok(model_list(&list))
     }
     pub async fn interrupt_agent(&self, tab: u64, generation: u64) -> Result<(), CoreError> {
         self.agents.interrupt(tab, generation).await?;
@@ -939,15 +961,57 @@ impl DevoraCore {
         Ok(())
     }
     /// Sets the Claude Code command the agent runs from its next launch on; refused, saying why, for a command that
-    /// isn't found, isn't Claude Code, or doesn't offer the agent's model. A running agent keeps its CLI until it's
-    /// restarted (`restart_agent`).
+    /// isn't found or isn't Claude Code. One that doesn't offer the agent's model isn't applied, and answers with the
+    /// models it does (`switch_agent_command`). A running agent keeps its CLI until it's restarted (`restart_agent`).
     pub async fn set_agent_command(
         &self,
         tab: u64,
         generation: u64,
         command: String,
+    ) -> Result<AgentCommandChange, CoreError> {
+        match self.agents.set_command(tab, generation, command).await {
+            Ok(()) => Ok(AgentCommandChange::Applied),
+            Err(CommandRefusal::Refused(message)) => Err(message.into()),
+            Err(CommandRefusal::ModelNotOffered {
+                model,
+                effort,
+                offered,
+            }) => {
+                let list = model_list(&offered);
+                let keeps_effort = effort.as_ref().map_or_else(Vec::new, |effort| {
+                    list.aliases
+                        .iter()
+                        .chain(&list.model_ids)
+                        .filter(|row| {
+                            offered
+                                .effort_levels(&row.value)
+                                .is_some_and(|levels| levels.contains(effort))
+                        })
+                        .map(|row| row.value.clone())
+                        .collect()
+                });
+                Ok(AgentCommandChange::ModelNotOffered {
+                    model,
+                    effort,
+                    offered: list,
+                    keeps_effort,
+                })
+            }
+        }
+    }
+    /// Switches the agent to `command` with `model`, one the command offers, where `set_agent_command` answered that it
+    /// doesn't offer the agent's model: both in one write, with the agent's effort when the model takes it. A running
+    /// agent ends its turn first and launches again with both.
+    pub async fn switch_agent_command(
+        &self,
+        tab: u64,
+        generation: u64,
+        command: String,
+        model: String,
     ) -> Result<(), CoreError> {
-        self.agents.set_command(tab, generation, command).await?;
+        self.agents
+            .switch_command(tab, generation, command, model)
+            .await?;
         Ok(())
     }
     /// Restarts the agent, once its running turn has ended, so that it runs the command it's set to.

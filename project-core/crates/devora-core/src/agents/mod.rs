@@ -12,7 +12,8 @@ mod user_inbox;
 pub use devora_agent_space::user_messages::UserMessages;
 pub use user_inbox::{AgentMessages, Started};
 
-pub use devora_agent::models::{same_model, ModelRow, ModelSections};
+pub use command::CommandRefusal;
+pub use devora_agent::models::{same_model, ModelList, ModelRow, ModelSections};
 use devora_agent::session::SessionEvent;
 pub use devora_agent::session::{PermissionAnswer, Plugin};
 pub use devora_agent_space::github_identity::{GitHubIdentity, Secret, PASTED_SERVICE};

@@ -231,9 +231,23 @@ final class TestBridge {
 					guard panel.contextPresentation.unavailableReason == nil else { throw BridgeError(status: 409, "the threshold slider is disabled") }
 					await panel.chat.setCompactThreshold((body["value"] as? Int).map(UInt8.init))
 				case "retry": await panel.chat.retry()
-				// What the command card's Apply does: the answer says why the core refused it, as the card shows it.
+				// What the command card's Apply does: the answer says why the core refused it, as the card shows it, or, for a
+				// command that doesn't offer the agent's model, the models it does (`offered`, their values in the card's order)
+				// and those that keep the agent's effort.
 				case "setCommand":
-					let refused = await panel.chat.setCommand(body["text"] as? String ?? "")
+					switch await panel.chat.setCommand(body["text"] as? String ?? "") {
+					case .applied: return .init(status: 200, body: ["refused": NSNull()])
+					case .refused(let reason): return .init(status: 200, body: ["refused": reason])
+					case .modelNotOffered(let models):
+						return .init(status: 200, body: [
+							"refused": NSNull(), "model": models.model, "effort": models.effort ?? NSNull(),
+							"offered": models.offered.rows(for: .agentModel).map(\.completion),
+							"keepsEffort": models.keepsEffort.sorted(),
+						])
+					}
+				// The card's Switch (or Switch and Restart) after such an answer: `text` the command, `model` the one picked.
+				case "switchCommand":
+					let refused = await panel.chat.switchCommand(body["text"] as? String ?? "", model: body["model"] as? String ?? "")
 					return .init(status: 200, body: ["refused": refused ?? NSNull()])
 				// The More menu's GitHub identity…, which opens the sheet.
 				case "githubIdentity": panel.editGitHubIdentity()

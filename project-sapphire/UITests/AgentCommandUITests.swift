@@ -57,4 +57,70 @@ final class AgentCommandUITests: XCTestCase {
 		waitUntil("Restart Now must launch the agent again", timeout: 20) { launches() > before }
 		waitUntil("The restart line goes once the agent runs the command", timeout: 20) { !restart.exists }
 	}
+
+	/// A command that doesn't offer the agent's model (the fake as `claude-gateway`, without Opus) closes the menu for a
+	/// sheet listing the models it does; picking one and Switch and Restart, on a running agent, launches it again
+	/// through the command with that model.
+	@MainActor
+	func testACommandWithoutTheAgentsModelOffersItsModelsAndSwitchesWithOne() throws {
+		continueAfterFailure = false
+		let (app, editor, scratch) = try launchWithANewAgent(self, scratchName: "sapphire-command-switch")
+		let gateway = try XCTUnwrap(ProcessInfo.processInfo.environment["SAPPHIRE_GATEWAY_CLAUDE"])
+		let report = scratch.appending(path: "fake-report.jsonl")
+		let starts = {
+			((try? String(contentsOf: report, encoding: .utf8)) ?? "").split(separator: "\n")
+				.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+				.filter { $0["kind"] as? String == "start" && ($0["args"] as? [String])?.contains("--model") == true }
+				.map { $0["args"] as? [String] ?? [] }
+		}
+
+		let send = app.buttons["Send"]
+		editor.click()
+		editor.typeText("first")
+		waitUntil("The agent must be running before its command is changed", timeout: 20) { send.isEnabled }
+
+		let more = app.descendants(matching: .any)["agent-more"]
+		XCTAssertTrue(more.waitForExistence(timeout: 10), "The widget bar starts with the more widget")
+		more.click()
+		let entry = app.menuItems["Claude Code command"]
+		XCTAssertTrue(entry.waitForExistence(timeout: 10), "Clicking the widget must open its menu")
+		entry.click()
+		let field = app.textFields["agent-command-field"]
+		XCTAssertTrue(field.waitForExistence(timeout: 10), "The sub-menu holds the card")
+		field.typeKey("a", modifierFlags: .command)
+		field.typeText("\(gateway)\r")
+
+		// The menu closes for the sheet, which lists the models the command offers.
+		let sheet = app.sheets.firstMatch
+		XCTAssertTrue(sheet.waitForExistence(timeout: 20), "A command without the agent's model opens the switch sheet")
+		XCTAssertTrue(field.waitForNonExistence(timeout: 5), "The menu closes for it")
+		let sonnet = sheet.descendants(matching: .any)["agent-command-model-sonnet"].firstMatch
+		XCTAssertTrue(sonnet.waitForExistence(timeout: 10), "The sheet lists the models the command offers")
+		let switchButton = sheet.buttons["agent-command-switch"].firstMatch
+		XCTAssertEqual(switchButton.label, "Switch and Restart", "A running agent restarts to switch")
+		XCTAssertFalse(switchButton.isEnabled, "Nothing is picked at first")
+		XCTAssertFalse(sheet.descendants(matching: .any)["agent-command-model-opus"].exists, "The command doesn't offer Opus")
+		capture(sheet, "the models a command without the agent's offers")
+
+		sheet.typeKey(.downArrow, modifierFlags: [])
+		waitUntil("The down arrow picks the first model", timeout: 10) { switchButton.isEnabled }
+
+		let before = starts().count
+		sonnet.click()
+		waitUntil("A click picks the model", timeout: 10) { sonnet.value as? String == "selected" }
+		capture(sheet, "a model picked")
+		sheet.typeKey(.return, modifierFlags: [])
+		XCTAssertTrue(sheet.waitForNonExistence(timeout: 15), "Switching closes the sheet")
+		waitUntil("Switch and Restart must launch the agent again", timeout: 30) { starts().count > before }
+		let args = try XCTUnwrap(starts().last)
+		let model = args.firstIndex(of: "--model").map { args[$0 + 1] }
+		XCTAssertEqual(model, "sonnet", "The agent launches with the model picked: \(args)")
+	}
+
+	private func capture(_ element: XCUIElement, _ name: String) {
+		let screenshot = XCTAttachment(screenshot: element.screenshot())
+		screenshot.name = name
+		screenshot.lifetime = .keepAlways
+		add(screenshot)
+	}
 }

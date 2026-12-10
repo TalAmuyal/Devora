@@ -112,6 +112,11 @@ const MEMORY_SCHEMA: &str = "
 ALTER TABLE space ADD COLUMN memory_over INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE space ADD COLUMN memory_thread INTEGER;
 ";
+// Version 12: the model and effort the agent had before a switch of command moved it off them (`Space::switch_command`),
+// as JSON (`null`: it had none stored, and followed its profile), which going back restores; null when there's none.
+const PREVIOUS_MODEL_SCHEMA: &str = "
+ALTER TABLE space ADD COLUMN previous_model TEXT;
+";
 /// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
 const MIGRATOR: Migrator = Migrator {
     steps: &[
@@ -126,6 +131,7 @@ const MIGRATOR: Migrator = Migrator {
         Step::Sql(SUBSCRIPTIONS_SCHEMA),
         Step::Sql(GITHUB_SCHEMA),
         Step::Sql(MEMORY_SCHEMA),
+        Step::Sql(PREVIOUS_MODEL_SCHEMA),
     ],
 };
 
@@ -479,12 +485,66 @@ impl Db {
             .map_err(storage)
     }
 
-    /// Records that a launch through `command` got ready.
+    /// Records that a launch through `command` got ready: there's no switch left to go back from.
     pub fn record_launched_command(&mut self, command: &str) -> Result<(), String> {
         self.conn
-            .execute("UPDATE space SET launched_command=?1 WHERE id=0", [command])
+            .execute(
+                "UPDATE space SET launched_command=?1, previous_model=NULL WHERE id=0",
+                [command],
+            )
             .map_err(storage)?;
         Ok(())
+    }
+
+    /// The model and effort the agent had before a switch of command moved it off them (`Some(None)`: none stored);
+    /// none without such a switch since the last ready launch.
+    pub fn previous_model(&self) -> Result<Option<Option<crate::ModelChoice>>, String> {
+        let previous: Option<String> = self
+            .conn
+            .query_row("SELECT previous_model FROM space WHERE id=0", [], |row| {
+                row.get(0)
+            })
+            .map_err(storage)?;
+        previous
+            .map(|json| serde_json::from_str(&json).map_err(storage))
+            .transpose()
+    }
+
+    /// Stores the command and the model and effort the agent runs from its next launch on, in one write, keeping
+    /// `before` as what going back restores, unless an earlier switch since the last ready launch already keeps one.
+    pub fn switch_command(
+        &mut self,
+        command: &str,
+        choice: &crate::ModelChoice,
+        before: &Option<crate::ModelChoice>,
+    ) -> Result<(), String> {
+        let before = serde_json::to_string(before).map_err(storage)?;
+        self.write_form(
+            |form| {
+                form.command = Some(command.to_owned());
+                form.model = Some(choice.clone());
+            },
+            Some("previous_model=COALESCE(previous_model, ?2)"),
+            Some(before),
+        )
+    }
+
+    /// Goes back to `command`, with `model` when a switch had moved the agent off it, in one write.
+    pub fn go_back(
+        &mut self,
+        command: &str,
+        model: Option<&Option<crate::ModelChoice>>,
+    ) -> Result<(), String> {
+        self.write_form(
+            |form| {
+                form.command = Some(command.to_owned());
+                if let Some(model) = model {
+                    form.model = model.clone();
+                }
+            },
+            Some("previous_model=NULL"),
+            None,
+        )
     }
 
     /// Stores the model and effort the agent runs from its next launch on.
@@ -498,18 +558,32 @@ impl Db {
     }
 
     fn update_form(&mut self, change: impl FnOnce(&mut CreationForm)) -> Result<(), String> {
+        self.write_form(change, None, None)
+    }
+
+    /// Changes the stored form, setting `also` (SQL over the parameter `?2`, which is `value`) in the same statement.
+    fn write_form(
+        &mut self,
+        change: impl FnOnce(&mut CreationForm),
+        also: Option<&str>,
+        value: Option<String>,
+    ) -> Result<(), String> {
         let form: String = self
             .conn
             .query_row("SELECT form FROM space WHERE id=0", [], |row| row.get(0))
             .map_err(storage)?;
         let mut form: CreationForm = serde_json::from_str(&form).map_err(storage)?;
         change(&mut form);
-        self.conn
-            .execute(
-                "UPDATE space SET form=?1 WHERE id=0",
-                [serde_json::to_string(&form).map_err(storage)?],
-            )
-            .map_err(storage)?;
+        let form = serde_json::to_string(&form).map_err(storage)?;
+        let sql = match also {
+            Some(also) => format!("UPDATE space SET form=?1, {also} WHERE id=0"),
+            None => "UPDATE space SET form=?1 WHERE id=0".to_owned(),
+        };
+        match value {
+            Some(value) => self.conn.execute(&sql, rusqlite::params![form, value]),
+            None => self.conn.execute(&sql, [form]),
+        }
+        .map_err(storage)?;
         Ok(())
     }
 
@@ -1157,7 +1231,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -1221,7 +1295,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
+                "ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
                  DROP TABLE notifications; PRAGMA user_version = 7;",
             )
             .unwrap();
@@ -1549,6 +1623,11 @@ mod schema_tests {
                 .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(events, u32::from(version >= 2), "from version {version}");
+            assert_eq!(
+                db.previous_model().unwrap(),
+                None,
+                "from version {version}: no switch to go back from"
+            );
         }
     }
 

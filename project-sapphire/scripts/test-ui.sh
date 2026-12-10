@@ -32,6 +32,12 @@ printf 'You are {{agent.name}}.' >"$agent_template"
 export TEST_RUNNER_SAPPHIRE_AGENT_TEMPLATE="$agent_template"
 export TEST_RUNNER_DEVORA_TEST_CLAUDE_PROGRAM="$PWD/../project-core/crates/devora-agent/tests/support/fake_cli.py"
 export TEST_RUNNER_DEVORA_FAKE_FIXTURES="$PWD/../project-core/crates/devora-agent/tests/fixtures/claude-2.1.312"
+# A second Claude Code command, the fake under another name, which lists a gateway's models in place of Opus
+# (`fake_cli.py`'s DEVORA_FAKE_GATEWAY): the command card's switch with a model needs a command without the agent's.
+gateway="$PWD/build/ui-test-fixtures/bin/claude-gateway"
+mkdir -p "$(dirname "$gateway")"
+ln -sf "$PWD/../project-core/crates/devora-agent/tests/support/fake_cli.py" "$gateway"
+export TEST_RUNNER_SAPPHIRE_GATEWAY_CLAUDE="$gateway"
 export TEST_RUNNER_SAPPHIRE_TEST_DEBI="$PWD/build/test-tools/debi"
 # The sandboxed runner receives the shared, sanitized fixture through its environment.
 TEST_RUNNER_DEVORA_HEALTH_FIXTURE_JSON="$(cat ../acceptance/fixtures/health-report.json)"

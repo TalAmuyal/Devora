@@ -258,6 +258,13 @@ for line in sys.stdin:
             extra_models = pathlib.Path(os.environ.get("DEVORA_FAKE_MODELS", "/nonexistent"))
             if extra_models.exists():
                 response["response"]["response"]["models"] += json.loads(extra_models.read_text())
+            # Run under the name DEVORA_FAKE_GATEWAY names (a link to this script), it lists what a gateway would: no Opus
+            # (neither `opus` nor `default`, which resolves to it), and four models of its own.
+            if os.path.basename(sys.argv[0]) == os.environ.get("DEVORA_FAKE_GATEWAY"):
+                models = response["response"]["response"]["models"]
+                models[:] = [model for model in models if model["value"] not in ("opus", "default")] + [
+                    {"value": id, "resolvedModel": id, "displayName": id}
+                    for id in ("gateway/sonnet-fast", "gateway/sonnet-long", "gateway/haiku-cheap", "gateway/local")]
             emit(response)
             # As the CLI does with a server its host declares (`sdkMcpServers`): it greets it and asks for its tools.
             for server in request.get("sdkMcpServers", []):

@@ -1073,7 +1073,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 11);
+    assert_eq!(version(), 12);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1111,7 +1111,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 11);
+    assert_eq!(version(), 12);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert_eq!(reopened.instructions(), "Frozen legacy instructions");
 }
@@ -2005,7 +2005,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -2018,7 +2018,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        11
+        12
     );
 }
 
@@ -3109,6 +3109,79 @@ async fn a_changed_command_is_measured_against_the_last_launch_that_got_ready() 
         space.changed_command().unwrap().as_deref(),
         Some("claude-gateway")
     );
+}
+
+// A switch of command with a model stores both at once, and going back restores the command that last ran with the
+// model the agent had before the switch, even after a second switch; a launch that got ready leaves nothing to restore.
+#[tokio::test]
+async fn going_back_from_a_switch_with_a_model_restores_the_model_it_had() {
+    let fixture = Fixture::new();
+    let context = fixture.context();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    fixture.create(fixture.form("Delta")).unwrap();
+    let open = || Space::open(&fixture.profile, "Delta").unwrap();
+    launch_and_settle(&fixture, &context, &log, &fixture.run).await;
+    let before = open().form().model.clone();
+    let choice = |model: &str| ModelChoice {
+        model: model.into(),
+        effort: None,
+    };
+
+    let mut space = open();
+    space
+        .switch_command("claude-gateway", choice("acme-1"))
+        .unwrap();
+    space
+        .switch_command("claude-other", choice("acme-2"))
+        .unwrap();
+    drop(space);
+    let reopened = open();
+    assert_eq!(
+        reopened.command(),
+        "claude-other",
+        "stored, not only in memory"
+    );
+    assert_eq!(reopened.form().model, Some(choice("acme-2")));
+    drop(reopened);
+
+    let mut space = open();
+    space.use_previous_command().unwrap();
+    drop(space);
+    let back = open();
+    assert_eq!(back.command(), "claude");
+    assert_eq!(
+        back.form().model,
+        before,
+        "the model from before the first switch"
+    );
+    drop(back);
+
+    // A plain change of command goes back to the command alone.
+    let mut space = open();
+    space.set_model("sonnet").unwrap();
+    space.set_command("claude-other").unwrap();
+    space.use_previous_command().unwrap();
+    assert_eq!(
+        space.form().model.as_ref().map(|m| m.model.as_str()),
+        Some("sonnet")
+    );
+    // A launch through the new command that got ready leaves no model to go back to: a later plain change goes back to
+    // that command alone.
+    write_command(
+        &fixture,
+        "claude-gateway",
+        "#!/bin/sh\nexec claude \"$@\"\n",
+    );
+    space
+        .switch_command("claude-gateway", choice("haiku"))
+        .unwrap();
+    drop(space);
+    launch_and_settle(&fixture, &context, &log, &fixture.run).await;
+    let mut space = open();
+    space.set_command("claude").unwrap();
+    space.use_previous_command().unwrap();
+    assert_eq!(space.command(), "claude-gateway");
+    assert_eq!(space.form().model, Some(choice("haiku")));
 }
 
 // Clearing the conversation gives the agent a new one at its next launch, while Devora's record of the old one stays.

@@ -59,6 +59,21 @@ Feature: The Claude Code command
     And the agent should run the command "claude" with no restart pending
     And no error banners should be visible
 
+  Scenario: A command that doesn't offer the agent's model offers its own, and switching with one restarts the agent
+    Given an agent "Echo" was created
+    And the command "claude-gateway" is installed, a gateway that offers no Opus
+    When the user opens the chat for "Echo"
+    And the user sends the agent prompt "Hello"
+    Then the agent "Echo" should be idle
+    And setting the agent's Claude Code command to "claude-gateway" should offer its models instead, without "opus"
+    And the agent "Echo" should run claude itself
+    When the user switches the agent to the command "claude-gateway" with the model "sonnet"
+    Then the agent should run the command "claude-gateway" with no restart pending
+    And the agent "Echo" should run through the command
+    And the agent should be set to the model "sonnet"
+    And the agent transcript contains "Hello"
+    And no error banners should be visible
+
   Scenario: A conversation that can't be resumed through a changed command can be reverted or cleared
     Given an agent "Echo" was created
     And the command "claude-elsewhere" is installed, under which Claude Code finds no saved conversation

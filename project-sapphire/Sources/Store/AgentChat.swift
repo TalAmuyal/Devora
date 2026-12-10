@@ -322,13 +322,30 @@ public final class AgentChat {
 		do { try await core.setAgentModel(tab: tab, generation: generation, model: model) } catch { fail(error) }
 	}
 
-	/// Sets the Claude Code command the agent runs from its next launch on (the core's `set_agent_command`). Returns
-	/// why the core refused it (not found, not Claude Code, or not offering the agent's model), for the field that
-	/// asked to show: a refusal there is no error of the chat's.
-	public func setCommand(_ command: String) async -> String? {
+	/// Sets the Claude Code command the agent runs from its next launch on (the core's `set_agent_command`). Answers
+	/// whether it was applied, why the core refused it (not found, not Claude Code), or, when the command doesn't offer
+	/// the agent's model, the models it does, to switch with (`switchCommand`), for the card that asked to show: a
+	/// refusal there is no error of the chat's.
+	public func setCommand(_ command: String) async -> AgentCommandOutcome {
+		guard let generation = chat?.generation else { return .refused("This agent isn't open.") }
+		do {
+			switch try await core.setAgentCommand(tab: tab, generation: generation, command: command) {
+			case .applied:
+				return .applied
+			case .modelNotOffered(let model, let effort, let offered, let keepsEffort):
+				return .modelNotOffered(AgentCommandSwitch(
+					command: command, model: model, effort: effort, offered: ModelSuggestions(offered),
+					keepsEffort: Set(keepsEffort)))
+			}
+		} catch { return .refused(Store.describe(error)) }
+	}
+
+	/// Switches the agent to `command` with `model`, one the command offers (the core's `switch_agent_command`): a
+	/// running agent ends its turn and launches again with both. Returns why the core refused it, for the card.
+	public func switchCommand(_ command: String, model: String) async -> String? {
 		guard let generation = chat?.generation else { return "This agent isn't open." }
 		do {
-			try await core.setAgentCommand(tab: tab, generation: generation, command: command)
+			try await core.switchAgentCommand(tab: tab, generation: generation, command: command, model: model)
 			return nil
 		} catch { return Store.describe(error) }
 	}
@@ -436,4 +453,34 @@ extension Store {
 			return nil
 		}
 	}
+}
+
+/// What a change of an agent's Claude Code command did (`AgentChat.setCommand`).
+public enum AgentCommandOutcome: Equatable, Sendable {
+	case applied
+	/// Why it was refused: not found, not Claude Code, or the agent can't take a change now.
+	case refused(String)
+	/// The command doesn't offer the agent's model: what it offers instead, to switch to with it.
+	case modelNotOffered(AgentCommandSwitch)
+}
+
+/// A command that doesn't offer the agent's `model`, with the models it does (`offered`), and which of them take the
+/// agent's `effort` (`keepsEffort`, by value): a switch to any other leaves the effort to Claude Code's default.
+public struct AgentCommandSwitch: Equatable, Sendable {
+	public let command: String
+	public let model: String
+	public let effort: String?
+	public let offered: ModelSuggestions
+	public let keepsEffort: Set<String>
+
+	public init(command: String, model: String, effort: String?, offered: ModelSuggestions, keepsEffort: Set<String>) {
+		self.command = command
+		self.model = model
+		self.effort = effort
+		self.offered = offered
+		self.keepsEffort = keepsEffort
+	}
+
+	/// Whether switching to `value` drops the agent's effort, which that model doesn't take.
+	public func dropsEffort(_ value: String) -> Bool { effort != nil && !keepsEffort.contains(value) }
 }

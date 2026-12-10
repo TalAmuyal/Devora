@@ -53,6 +53,7 @@ Every step of a stop is an Info line in the app's log, so a stop that never fini
 ## Changing the agent's Claude Code command
 
 `Space::set_command` stores another command for the next launch, and `Space::changed_command` is what a failed launch through it goes back to.
+`Space::switch_command` stores a command with a model it offers, in one write of the form, keeping the agent's model and effort from before (`previous_model`) until a launch through the new command gets ready; `Space::use_previous_command` goes back to both.
 `Space::clear_conversation` is the way out that keeps the new command: a new session, no restart notice owed, and the old conversation left in the transcript under a warning row.
 
 ## Changing the agent's model and effort

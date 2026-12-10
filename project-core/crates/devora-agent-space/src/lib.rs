@@ -711,6 +711,37 @@ impl Space {
         Ok(())
     }
 
+    /// Switches the agent to `command` with `choice` (a model `command` offers, where the agent's own isn't), both from
+    /// its next launch on and in one write, so no launch sees one without the other. What it had before stays as what
+    /// [`Space::use_previous_command`] restores, until a launch through the new command gets ready.
+    pub fn switch_command(&mut self, command: &str, choice: ModelChoice) -> Result<(), String> {
+        let command = command.trim();
+        if command.is_empty() {
+            return Err("the agent's Claude Code command must not be empty".into());
+        }
+        config::check_claude_command(command)?;
+        self.db.switch_command(command, &choice, &self.form.model)?;
+        self.form.command = Some(command.to_owned());
+        self.form.model = Some(choice);
+        Ok(())
+    }
+
+    /// After a launch that couldn't resume the conversation through a changed command: goes back to the command of the
+    /// last launch that got ready ([`Space::changed_command`]), with the model and effort a switch had moved the agent
+    /// off, which that command offers, in one write.
+    pub fn use_previous_command(&mut self) -> Result<(), String> {
+        let previous = self
+            .changed_command()?
+            .ok_or("This agent has no earlier command to go back to.")?;
+        let model = self.db.previous_model()?;
+        self.db.go_back(&previous, model.as_ref())?;
+        self.form.command = Some(previous);
+        if let Some(model) = model {
+            self.form.model = model;
+        }
+        Ok(())
+    }
+
     /// The agent's GitHub identity; none: it acts as the user.
     pub fn github_identity(&self) -> Result<Option<GitHubIdentity>, String> {
         self.db.github_identity()
