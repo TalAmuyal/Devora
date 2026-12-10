@@ -1034,6 +1034,12 @@ async fn an_intention_write_failure_prevents_transport_and_uncommitted_publicati
 }
 
 fn legacy_space(fixture: &Fixture, name: &str) -> (PathBuf, String) {
+    legacy_space_with(fixture, &fixture.form(name))
+}
+
+/// A space as the first schema stored it, with `form` as its creation form.
+fn legacy_space_with(fixture: &Fixture, form: &CreationForm) -> (PathBuf, String) {
+    let name = form.name.as_str();
     let path = fixture.profile.join("agent-spaces").join(name);
     std::fs::create_dir_all(path.join("memory")).unwrap();
     let database = path.join(".agent-space.db");
@@ -1045,11 +1051,7 @@ fn legacy_space(fixture: &Fixture, name: &str) -> (PathBuf, String) {
     connection
         .execute(
             "INSERT INTO space VALUES(0,?1,'Legacy role',?2,'Frozen legacy instructions',?3,0,1)",
-            rusqlite::params![
-                name,
-                serde_json::to_string(&fixture.form(name)).unwrap(),
-                id
-            ],
+            rusqlite::params![name, serde_json::to_string(form).unwrap(), id],
         )
         .unwrap();
     (database, id)
@@ -1073,7 +1075,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 12);
+    assert_eq!(version(), 13);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1111,9 +1113,13 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 12);
+    assert_eq!(version(), 13);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
-    assert_eq!(reopened.instructions(), "Frozen legacy instructions");
+    assert!(
+        reopened.instructions().starts_with("Hi,\n\nYou are Legacy"),
+        "its launch rendered them again: {}",
+        reopened.instructions()
+    );
 }
 
 #[test]
@@ -2005,7 +2011,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -2018,7 +2024,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        12
+        13
     );
 }
 
@@ -4384,7 +4390,8 @@ async fn an_agent_is_served_devoras_tools_and_a_subagents_call_is_refused() {
             "list",
             "unsubscribe",
             "message_user",
-            "read_message"
+            "read_message",
+            "refresh_session"
         ])
     );
 
@@ -5488,4 +5495,835 @@ fn the_instructions_list_each_folder_base_and_each_repo_base_the_agent_has_a_wor
         "a repo base without its worktree isn't listed: {without_notes}"
     );
     assert!(without_notes.contains("goes in the KB (below)."));
+}
+
+/// A profile whose template shows the role and three inputs, with `config` as its agent section.
+fn with_template(fixture: &Fixture, agent: serde_json::Value) {
+    std::fs::write(
+        fixture.profile.join("instructions.md"),
+        "{{agent.role}}|{{value}}|{{other}}|{{intro}}",
+    )
+    .unwrap();
+    let mut agent = agent;
+    agent["template-file"] = json!("instructions.md");
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"prepare-command": "true", "agent": agent}).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_agent_follows_its_profile_except_for_the_values_it_was_created_with_its_own() {
+    let fixture = Fixture::new();
+    let log = Log::open(&fixture.root.path().join("log")).unwrap();
+    with_template(
+        &fixture,
+        json!({"role": "profile role", "inputs": {"value": "profile", "other": "profile other"}}),
+    );
+    // As the creation form sends them: every value it showed, one changed and one cleared.
+    let mut form = fixture.form("Delta");
+    form.inputs = BTreeMap::from([
+        ("agent.role".into(), "profile role".into()),
+        ("value".into(), "mine".into()),
+        ("other".into(), String::new()),
+    ]);
+    let mut space = fixture.create(form).unwrap();
+    assert_eq!(space.instructions(), "profile role|mine||\n");
+
+    with_template(
+        &fixture,
+        json!({"role": "new role", "intro": "New intro.", "inputs": {"value": "changed", "other": "changed other"}}),
+    );
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log).unwrap(),
+        ("new role".into(), "new role|mine||New intro.\n".into()),
+        "the typed and the cleared values stay; the shown ones follow the profile"
+    );
+}
+
+#[test]
+fn a_launch_input_is_the_agents_own_only_where_the_profile_has_no_value_of_its_own() {
+    let fixture = Fixture::new();
+    let log = Log::open(&fixture.root.path().join("log")).unwrap();
+    with_template(&fixture, json!({"inputs": {"value": "profile"}}));
+    let launched = BTreeMap::from([
+        ("value".into(), "launch value".into()),
+        ("other".into(), "launch other".into()),
+    ]);
+    let mut space =
+        match fixture.create_with(fixture.form("Delta"), launched, &CreationHandle::new()) {
+            Ending::Done(space) => space,
+            _ => panic!("creation failed"),
+        };
+    assert_eq!(
+        space.instructions(),
+        "a general-purpose assistant|profile|launch other|\n",
+        "the profile's config overrides the launch spec"
+    );
+
+    with_template(
+        &fixture,
+        json!({"inputs": {"value": "changed", "other": "profile other"}}),
+    );
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log).unwrap().1,
+        "a general-purpose assistant|changed|launch other|\n",
+        "what the launch spec alone supplied stays the agent's own"
+    );
+}
+
+#[test]
+fn a_form_from_before_keeps_as_its_own_only_what_differs_from_its_profile_now() {
+    let fixture = Fixture::new();
+    let log_path = fixture.root.path().join("log");
+    let log = Log::open(&log_path).unwrap();
+    with_template(
+        &fixture,
+        json!({"role": "profile role", "inputs": {"value": "profile", "other": "edited since"}}),
+    );
+    let mut form = fixture.form("Delta");
+    form.inputs = BTreeMap::from([
+        ("agent.role".into(), "profile role".into()),
+        ("value".into(), "profile".into()),
+        ("other".into(), "as created".into()),
+        ("role.details".into(), "Reviews PRs.".into()),
+        ("user.details".into(), "The user.".into()),
+        ("extra.details".into(), "Dropped.".into()),
+    ]);
+    let (database, _) = legacy_space_with(&fixture, &form);
+    let mut space = Space::open(&fixture.profile, "Delta").unwrap();
+    // `other` was edited in the profile after the agent was created, which the form from before can't tell from a
+    // value the user typed: it stays the agent's own. This is the migration's known cost, not a choice.
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log).unwrap().1,
+        "profile role|profile|as created|Reviews PRs.\n\nThe user.\n",
+        "the first template's details compose the intro"
+    );
+    let original: String = rusqlite::Connection::open(&database)
+        .unwrap()
+        .query_row("SELECT original_form FROM space", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<CreationForm>(&original)
+            .unwrap()
+            .inputs,
+        form.inputs,
+        "the form from before is kept, since the migration guesses"
+    );
+    let logged = std::fs::read_to_string(&log_path).unwrap();
+    assert!(
+        logged.contains(
+            "Delta: its creation form now keeps only its own values; kept as its own: intro, other"
+        ),
+        "{logged}"
+    );
+
+    with_template(
+        &fixture,
+        json!({"role": "later role", "inputs": {"value": "later", "other": "later"}}),
+    );
+    drop(space);
+    let mut space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log).unwrap().1,
+        "later role|later|as created|Reviews PRs.\n\nThe user.\n",
+        "the values that matched the profile follow it from then on"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log_path)
+            .unwrap()
+            .matches("kept as its own")
+            .count(),
+        1,
+        "a form is migrated once"
+    );
+}
+
+#[test]
+fn an_edited_knowledge_base_reaches_the_agents_that_list_it() {
+    use devora_agent_space::bases::{Base, Location};
+    let fixture = Fixture::new();
+    let log = Log::open(&fixture.root.path().join("log")).unwrap();
+    let handbook = fixture.root.path().join("handbook");
+    std::fs::create_dir(&handbook).unwrap();
+    let handbook = std::fs::canonicalize(handbook).unwrap();
+    let base = |purpose: &str| Base {
+        location: Location::Folder(handbook.clone()),
+        purpose: purpose.into(),
+        contribute: "Read only.".into(),
+    };
+    devora_agent_space::bases::write(&fixture.profile, None, Some(&base("The handbook."))).unwrap();
+    let mut space = fixture.create(fixture.form("Echo")).unwrap();
+    assert!(space.instructions().contains("Purpose: The handbook."));
+
+    devora_agent_space::bases::write(
+        &fixture.profile,
+        Some(&Location::Folder(handbook.clone())),
+        Some(&base("The team's handbook.")),
+    )
+    .unwrap();
+    let (_, now) = space.current_instructions(&fixture.global, &log).unwrap();
+    assert!(now.contains("Purpose: The team's handbook."), "{now}");
+}
+
+/// The text a launch of the fake CLI was given with `--append-system-prompt`, for each launch so far.
+fn launched_prompts(fixture: &Fixture) -> Vec<String> {
+    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|entry| entry["kind"] == "start")
+        .filter_map(|entry| {
+            let args: Vec<String> = serde_json::from_value(entry["args"].clone()).unwrap();
+            let at = args
+                .iter()
+                .position(|arg| arg == "--append-system-prompt")?;
+            Some(args[at + 1].clone())
+        })
+        .collect()
+}
+
+/// The updates of `running` until `done` says so, or ten seconds.
+async fn updates_until(
+    running: &mut RunningSpace,
+    mut done: impl FnMut(&SpaceEvent) -> bool,
+) -> Vec<SpaceEvent> {
+    let mut updates = vec![];
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(update) = running.next_update().await {
+            if let SpaceEvent::Session(SessionEvent::Failed(error)) = &update {
+                panic!("{error}");
+            }
+            let stop = done(&update);
+            updates.push(update);
+            if stop {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out; updates so far: {}", updates.len()));
+    updates
+}
+
+fn instructions_shown(
+    updates: &[SpaceEvent],
+) -> Vec<devora_agent_space::refresh::InstructionsState> {
+    updates
+        .iter()
+        .filter_map(|update| match update {
+            SpaceEvent::Instructions(state) => Some(state.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_launch_runs_on_the_profiles_instructions_as_they_are_then() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    with_template(
+        &fixture,
+        json!({"inputs": {"value": "before", "other": "o"}}),
+    );
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    with_template(
+        &fixture,
+        json!({"inputs": {"value": "after", "other": "o"}}),
+    );
+
+    let mut running = space
+        .start(&fixture.context(), log, &fixture.run)
+        .await
+        .unwrap();
+    let updates = updates_until(&mut running, |update| {
+        matches!(update, SpaceEvent::Instructions(_))
+    })
+    .await;
+    running.pause().await.unwrap();
+
+    assert_eq!(
+        launched_prompts(&fixture),
+        ["a general-purpose assistant|after|o|\n"]
+    );
+    assert_eq!(
+        instructions_shown(&updates),
+        [devora_agent_space::refresh::InstructionsState::default()],
+        "a new conversation starts on them, so nothing is pending"
+    );
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert!(space.queued_notifications().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn changes_while_the_agent_runs_ask_it_once_to_refresh_its_session() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    with_template(
+        &fixture,
+        json!({"inputs": {"value": "first", "other": "o"}}),
+    );
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    // The notice waits in the queue for the test to see.
+    let context = counting_down(fixture.context(), 60_000);
+    let mut running = space
+        .start(&context, log.clone(), &fixture.run)
+        .await
+        .unwrap();
+    let turn_ended = |update: &SpaceEvent| matches!(update, SpaceEvent::TurnEnded);
+
+    let mut updates = vec![];
+    for value in ["second", "third"] {
+        with_template(&fixture, json!({"inputs": {"value": value, "other": "o"}}));
+        running
+            .handle()
+            .send_turn(format!("after {value}"))
+            .await
+            .unwrap();
+        updates.extend(updates_until(&mut running, turn_ended).await);
+    }
+    // A render that fails leaves the agent on what it has, and says why.
+    std::fs::write(
+        fixture.profile.join("instructions.md"),
+        "{{value}}|{{nobody.fills}}",
+    )
+    .unwrap();
+    running
+        .handle()
+        .send_turn("after a broken template".into())
+        .await
+        .unwrap();
+    updates.extend(
+        updates_until(&mut running, |update| {
+            matches!(update, SpaceEvent::Instructions(_))
+        })
+        .await,
+    );
+    running.pause().await.unwrap();
+
+    let shown = instructions_shown(&updates);
+    assert_eq!(
+        shown.first().map(|state| state.pending),
+        Some(false),
+        "{shown:?}"
+    );
+    assert!(shown[1].pending && shown[1].failure.is_none(), "{shown:?}");
+    let failed = shown.last().unwrap();
+    assert!(failed.pending, "{shown:?}");
+    assert!(
+        failed
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("nobody.fills")),
+        "{shown:?}"
+    );
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert_eq!(
+        space.instructions(),
+        "a general-purpose assistant|third|o|\n",
+        "the last text that rendered"
+    );
+    assert!(space.instructions_pending().unwrap());
+    let queued = space.queued_notifications().unwrap();
+    assert_eq!(queued.len(), 1, "two changes, one notice: {queued:?}");
+    assert_eq!(queued[0].line(), devora_agent_space::refresh::NOTICE_LINE);
+    assert_eq!(launched_prompts(&fixture).len(), 1);
+}
+
+#[tokio::test]
+async fn devora_restarts_an_agent_on_older_instructions_before_it_compacts_it() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    let agent =
+        |value: &str| json!({"compact-threshold": 10, "inputs": {"value": value, "other": "o"}});
+    with_template(&fixture, agent("old"));
+    let mut context = fixture.context();
+    context
+        .environment
+        .insert("DEVORA_FAKE_CONTEXT_WINDOW".into(), "100000".into());
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let mut running = space
+        .start(&context, log.clone(), &fixture.run)
+        .await
+        .unwrap();
+    // A conversation to resume, on the old text.
+    running
+        .handle()
+        .send_turn("first turn".into())
+        .await
+        .unwrap();
+    // Its turn, then the compaction it brings, on the text it was launched with: the sweep, then `/compact`.
+    let mut updates = vec![];
+    for _ in 0..3 {
+        updates.extend(
+            updates_until(&mut running, |update| {
+                matches!(update, SpaceEvent::TurnEnded)
+            })
+            .await,
+        );
+    }
+    with_template(&fixture, agent("new"));
+    running
+        .handle()
+        .send_turn("second turn".into())
+        .await
+        .unwrap();
+    // Over the threshold again, on a process launched with the old text: it stops instead of compacting.
+    updates.extend(updates_until(&mut running, |_| false).await);
+    drop(running);
+
+    let announced = updates.iter().any(|update| matches!(update,
+        SpaceEvent::Transcript(TranscriptChange::Upsert { item })
+            if matches!(&item.content, TranscriptContent::System { text, .. } if text == devora_agent_space::RELAUNCH_TO_COMPACT)));
+    assert!(announced, "the transcript says why the agent restarts");
+
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
+    let updates = updates_until(
+        &mut running,
+        |update| matches!(update, SpaceEvent::Instructions(state) if !state.pending),
+    )
+    .await;
+    running.pause().await.unwrap();
+    assert!(updates
+        .iter()
+        .any(|update| matches!(update, SpaceEvent::Instructions(state) if !state.pending)));
+    let launched = launched_prompts(&fixture);
+    assert_eq!(
+        launched.last().unwrap(),
+        "a general-purpose assistant|new|o|\n",
+        "{launched:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_compact_the_user_types_on_older_instructions_restarts_the_agent_first() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    with_template(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let mut running = space
+        .start(&fixture.context(), log, &fixture.run)
+        .await
+        .unwrap();
+    with_template(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
+    running.handle().send_turn("a turn".into()).await.unwrap();
+    updates_until(&mut running, |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+
+    running
+        .handle()
+        .send_turn("/compact keep it short".into())
+        .await
+        .unwrap();
+    let updates = updates_until(&mut running, |_| false).await;
+    assert!(updates.iter().any(|update| matches!(update,
+        SpaceEvent::Transcript(TranscriptChange::Upsert { item })
+            if matches!(&item.content, TranscriptContent::System { text, .. } if text == devora_agent_space::RELAUNCH_TO_COMPACT))));
+    let report = std::fs::read_to_string(fixture.root.path().join("report.jsonl")).unwrap();
+    assert!(
+        !report.contains("/compact keep it short"),
+        "the process on the old text never gets it"
+    );
+}
+
+fn relaunch_announced(updates: &[SpaceEvent]) -> bool {
+    updates.iter().any(|update| matches!(update,
+        SpaceEvent::Transcript(TranscriptChange::Upsert { item })
+            if matches!(&item.content, TranscriptContent::System { text, .. } if text == devora_agent_space::RELAUNCH_TO_COMPACT)))
+}
+
+#[tokio::test]
+async fn compact_now_on_older_instructions_restarts_the_agent_first() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    with_template(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let mut running = space
+        .start(&fixture.context(), log, &fixture.run)
+        .await
+        .unwrap();
+    with_template(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
+    running.handle().send_turn("a turn".into()).await.unwrap();
+    updates_until(&mut running, |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+
+    running.handle().compact_now().await.unwrap();
+    // The user's prompt meanwhile is refused for what is happening: no one paused the agent.
+    assert_eq!(
+        running
+            .handle()
+            .send_turn("meanwhile".into())
+            .await
+            .unwrap_err(),
+        "This agent is starting a new session. Send your message again in a moment."
+    );
+    let updates = updates_until(&mut running, |_| false).await;
+    assert!(relaunch_announced(&updates));
+    assert!(
+        updates
+            .iter()
+            .any(|update| matches!(update, SpaceEvent::Relaunching)),
+        "the host is told to launch it again"
+    );
+    let report = std::fs::read_to_string(fixture.root.path().join("report.jsonl")).unwrap();
+    assert!(
+        !report.contains("/compact"),
+        "the process on the old text compacts nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_pause_the_user_asked_for_wins_over_the_restart_and_the_resume_runs_on_the_new_text() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    let agent =
+        |value: &str| json!({"compact-threshold": 10, "inputs": {"value": value, "other": "o"}});
+    with_template(&fixture, agent("old"));
+    let mut context = fixture.context();
+    context
+        .environment
+        .insert("DEVORA_FAKE_CONTEXT_WINDOW".into(), "100000".into());
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let mut running = space
+        .start(&context, log.clone(), &fixture.run)
+        .await
+        .unwrap();
+    with_template(&fixture, agent("new"));
+    running.handle().send_turn("a turn".into()).await.unwrap();
+    let paused = running.handle().pause_after_turn();
+    let updates = updates_until(&mut running, |_| false).await;
+    paused.await.unwrap();
+    assert!(
+        !relaunch_announced(&updates),
+        "the pause comes first, with no compaction"
+    );
+    let report = std::fs::read_to_string(fixture.root.path().join("report.jsonl")).unwrap();
+    assert!(!report.contains("/compact"));
+
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert!(space.instructions_pending().unwrap());
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
+    running
+        .handle()
+        .send_turn("after the resume".into())
+        .await
+        .unwrap();
+    let updates = updates_until(
+        &mut running,
+        |update| matches!(update, SpaceEvent::Instructions(state) if !state.pending),
+    )
+    .await;
+    running.pause().await.unwrap();
+    assert!(
+        !relaunch_announced(&updates),
+        "its process runs on the new text, so it compacts there"
+    );
+    assert_eq!(
+        launched_prompts(&fixture).last().unwrap(),
+        "a general-purpose assistant|new|o|\n"
+    );
+}
+
+#[tokio::test]
+async fn a_change_taken_back_before_the_notice_went_out_withdraws_it() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    with_template(
+        &fixture,
+        json!({"inputs": {"value": "first", "other": "o"}}),
+    );
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let context = counting_down(fixture.context(), 60_000);
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
+    let shown = |update: &SpaceEvent| matches!(update, SpaceEvent::Instructions(_));
+    let mut updates = updates_until(&mut running, shown).await;
+    for value in ["edited", "first"] {
+        with_template(&fixture, json!({"inputs": {"value": value, "other": "o"}}));
+        running
+            .handle()
+            .send_turn(format!("after {value}"))
+            .await
+            .unwrap();
+        updates.extend(updates_until(&mut running, shown).await);
+    }
+    running.pause().await.unwrap();
+
+    let pending: Vec<bool> = instructions_shown(&updates)
+        .iter()
+        .map(|state| state.pending)
+        .collect();
+    assert_eq!(pending, [false, true, false]);
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert!(space.queued_notifications().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_users_ask_to_refresh_is_queued_once_and_withdrawn_when_the_session_refreshes() {
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let context = fixture.context();
+    let mut running = space
+        .start(&context, log.clone(), &fixture.run)
+        .await
+        .unwrap();
+    running.handle().ask_session_refresh().await.unwrap();
+    running.handle().ask_session_refresh().await.unwrap();
+    let asks = |inbox: &devora_agent_space::inbox::Inbox| {
+        inbox
+            .queued
+            .iter()
+            .filter(|queued| queued.line == devora_agent_space::session_refresh::USER_ASKS_LINE)
+            .count()
+    };
+    assert_eq!(
+        asks(&running.handle().inbox().await.unwrap()),
+        1,
+        "a second press asks nothing more"
+    );
+
+    // The agent refreshes by itself before the ask goes out: the new session isn't asked to refresh again.
+    running
+        .handle()
+        .send_turn(r#"devora-tool:refresh_session {"handoff":"PR 612 waits for CI."}"#.into())
+        .await
+        .unwrap();
+    updates_until(&mut running, |_| false).await;
+    drop(running);
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
+    updates_until(&mut running, |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+    // Neither sent to the new session (a launch sends what it finds queued at once) nor still waiting.
+    let report: Vec<serde_json::Value> =
+        std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+    let new_session = report
+        .iter()
+        .rposition(|entry| entry["kind"] == "start")
+        .unwrap();
+    assert!(
+        !report[new_session..]
+            .iter()
+            .any(|entry| entry["kind"] == "user"
+                && entry["message"]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(devora_agent_space::session_refresh::USER_ASKS_LINE)),
+        "the new session isn't asked to refresh"
+    );
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert!(space
+        .queued_notifications()
+        .unwrap()
+        .iter()
+        .all(|queued| queued.line() != devora_agent_space::session_refresh::USER_ASKS_LINE));
+}
+
+#[tokio::test]
+async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_on_the_current_text()
+{
+    let fixture = Fixture::new();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    with_template(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let context = fixture.context();
+    let mut running = space
+        .start(&context, log.clone(), &fixture.run)
+        .await
+        .unwrap();
+    running
+        .handle()
+        .send_turn("Review PR 610, please.".into())
+        .await
+        .unwrap();
+    updates_until(&mut running, |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    with_template(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
+    running
+        .handle()
+        .send_turn(r#"devora-tool:refresh_session {"handoff":"PR 612 waits for CI."}"#.into())
+        .await
+        .unwrap();
+    // The session ends with the turn that called it.
+    updates_until(&mut running, |_| false).await;
+    drop(running);
+
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    let mut running = space.start(&context, log, &fixture.run).await.unwrap();
+    let updates = updates_until(&mut running, |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+
+    let report: Vec<serde_json::Value> =
+        std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+    let answered = report
+        .iter()
+        .find(|entry| entry["kind"] == "tool_answered")
+        .unwrap();
+    assert_eq!(answered["is_error"], false, "{answered}");
+    let starts: Vec<&serde_json::Value> = report
+        .iter()
+        .filter(|entry| entry["kind"] == "start")
+        .collect();
+    assert_eq!(starts.len(), 2);
+    let resumed = |start: &serde_json::Value| {
+        start["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "--resume")
+    };
+    assert!(
+        !resumed(starts[1]),
+        "a new conversation, not the old one resumed"
+    );
+    assert_eq!(
+        launched_prompts(&fixture).last().unwrap(),
+        "a general-purpose assistant|new|o|\n"
+    );
+    let first = report
+        .iter()
+        .rfind(|entry| entry["kind"] == "user")
+        .unwrap()["message"]["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        first.contains("Your handoff:\n\nPR 612 waits for CI."),
+        "{first}"
+    );
+    assert!(first.contains("> Review PR 610, please."), "{first}");
+
+    let rows: Vec<(SystemKind, String)> = updates
+        .iter()
+        .filter_map(|update| match update {
+            SpaceEvent::Restored(items) => Some(items.clone()),
+            SpaceEvent::Transcript(TranscriptChange::Upsert { item }) => {
+                Some(vec![(**item).clone()])
+            }
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|item| match item.content {
+            TranscriptContent::System { kind, text, .. } => Some((kind, text)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        rows.contains(&(
+            SystemKind::SessionRestarted,
+            devora_agent_space::session_refresh::SESSION_RESTARTED.into()
+        )),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|(kind, text)| *kind == SystemKind::SessionRefresh
+                && text.starts_with("Started the new session from the agent's handoff")),
+        "{rows:?}"
+    );
+    // The row keeps what the new session started from, for the user to see.
+    let started_from = updates
+        .iter()
+        .find_map(|update| match update {
+            SpaceEvent::Transcript(TranscriptChange::Upsert { item }) => match &item.content {
+                TranscriptContent::System {
+                    kind: SystemKind::SessionRefresh,
+                    detail_json,
+                    ..
+                } => serde_json::from_str::<serde_json::Value>(detail_json).ok(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(started_from["prompt"].as_str().unwrap(), first);
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    assert!(
+        !space.instructions_pending().unwrap(),
+        "the new session runs on the current text"
+    );
+    assert!(
+        space.queued_notifications().unwrap().is_empty(),
+        "the notice is withdrawn"
+    );
+
+    // The app restarts, and the launch after it finds the handoff stored again, its cut made: as after a crash between
+    // the new session's first turn and its result. It sends the handoff again into that session, first and alone.
+    let database = space.path().join(".agent-space.db");
+    drop(space);
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE space SET refresh_handoff='PR 612 waits for CI.', refresh_cut=1 WHERE id=0",
+            [],
+        )
+        .unwrap();
+    let space = Space::open(&fixture.profile, "Delta").unwrap();
+    let mut running = space
+        .start(
+            &context,
+            Arc::new(Log::open(&fixture.root.path().join("log")).unwrap()),
+            &AppRun::new(),
+        )
+        .await
+        .unwrap();
+    let updates = updates_until(&mut running, |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+    let report: Vec<serde_json::Value> =
+        std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+    let start = report
+        .iter()
+        .rfind(|entry| entry["kind"] == "start")
+        .unwrap();
+    assert!(resumed(start), "the session the cut started, resumed");
+    let sent: Vec<&str> = report
+        .iter()
+        .skip_while(|entry| !std::ptr::eq(*entry, start))
+        .filter(|entry| entry["kind"] == "user")
+        .map(|entry| entry["message"]["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        sent.len(),
+        1,
+        "the handoff alone, no restart notice: {sent:?}"
+    );
+    assert!(sent[0].contains("Your handoff:\n\nPR 612 waits for CI."));
+    let cuts = updates
+        .iter()
+        .filter_map(|update| match update {
+            SpaceEvent::Transcript(TranscriptChange::Upsert { item }) => Some(item),
+            _ => None,
+        })
+        .filter(|item| matches!(&item.content, TranscriptContent::System { text, .. } if text == devora_agent_space::session_refresh::SESSION_RESTARTED))
+        .count();
+    assert_eq!(cuts, 0, "no second cut");
 }

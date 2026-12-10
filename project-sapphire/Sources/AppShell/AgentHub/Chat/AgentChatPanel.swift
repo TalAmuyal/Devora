@@ -100,7 +100,8 @@ final class AgentPanelModel {
 	var contextPresentation: AgentContextPresentation {
 		AgentContextPresentation(
 			context: chat.chat?.context, phase: chat.chat?.phase, pauseRequested: chat.pauseState?.pauseRequested == true,
-			globallyPaused: chat.globallyPaused, turnRunning: chat.chat?.turnRunning == true)
+			globallyPaused: chat.globallyPaused, turnRunning: chat.chat?.turnRunning == true,
+			instructionsPending: chat.chat?.instructions.pending == true)
 	}
 
 	/// Focuses the editor, refreshing the settings first, so a change to `agent.enter-sends` (resolved against the
@@ -158,6 +159,10 @@ struct AgentChatPanel: View {
 					onClear: { Task { await model.chat.clearConversation() } })
 			} else if let command = model.chat.chat?.command, command.runs != nil, model.chat.chat?.phase == .running {
 				AgentCommandRestartLine(command: command.setTo) { Task { await model.chat.restart() } }
+			} else if let instructions = model.chat.chat?.instructions, instructions.pending || instructions.failure != nil {
+				AgentInstructionsLine(
+					instructions: instructions, canAsk: model.contextPresentation.unavailableReason == nil
+				) { Task { await model.chat.askSessionRefresh() } }
 			}
 			Divider()
 			MessageComposer(
@@ -189,6 +194,7 @@ struct AgentChatPanel: View {
 				onKeepPaused: { keep in Task { await model.chat.setKeepPaused(keep) } },
 				onThreshold: { percent in Task { await model.chat.setCompactThreshold(percent) } },
 				onCompactNow: { Task { await model.chat.compactNow() } },
+				onAskRefresh: { Task { await model.chat.askSessionRefresh() } },
 				githubIdentity: GitHubIdentitySummary.text(model.githubIdentity),
 				onGitHubIdentity: { model.editGitHubIdentity() },
 				inbox: model.inbox,
@@ -244,6 +250,7 @@ struct AgentWidgetBar: View {
 	let onKeepPaused: (Bool) -> Void
 	let onThreshold: (UInt8?) -> Void
 	let onCompactNow: () -> Void
+	let onAskRefresh: () -> Void
 	/// Who the agent acts as on GitHub, in a line, for the More menu.
 	let githubIdentity: String
 	let onGitHubIdentity: () -> Void
@@ -268,7 +275,7 @@ struct AgentWidgetBar: View {
 				command: command, onCommand: onCommand, githubIdentity: githubIdentity, onGitHubIdentity: onGitHubIdentity
 			).fixedSize()
 			AgentContextWidget(context: context)
-				.popover(compaction, onThreshold: onThreshold, onCompactNow: onCompactNow)
+				.popover(compaction, onThreshold: onThreshold, onCompactNow: onCompactNow, onAskRefresh: onAskRefresh)
 			AgentModelWidget(presentation: model, names: modelNames)
 				.popover(modelPicker, onOpen: onModelOpen, onPick: onModel)
 			AgentEffortWidget(presentation: effort, onPick: onEffort)
@@ -410,9 +417,11 @@ extension AgentContextWidget {
 	/// Opens the context popover on a click, as a plain button around the widget.
 	func popover(
 		_ presentation: AgentContextPresentation, onThreshold: @escaping (UInt8?) -> Void,
-		onCompactNow: @escaping () -> Void
+		onCompactNow: @escaping () -> Void, onAskRefresh: @escaping () -> Void
 	) -> some View {
-		ContextButton(widget: self, presentation: presentation, onThreshold: onThreshold, onCompactNow: onCompactNow)
+		ContextButton(
+			widget: self, presentation: presentation, onThreshold: onThreshold, onCompactNow: onCompactNow,
+			onAskRefresh: onAskRefresh)
 	}
 }
 
@@ -454,6 +463,7 @@ private struct ContextButton: View {
 	let presentation: AgentContextPresentation
 	let onThreshold: (UInt8?) -> Void
 	let onCompactNow: () -> Void
+	let onAskRefresh: () -> Void
 	@State private var shown = false
 
 	var body: some View {
@@ -461,7 +471,8 @@ private struct ContextButton: View {
 			.buttonStyle(.plain)
 			.popover(isPresented: $shown, arrowEdge: .top) {
 				AgentContextPopover(
-					widget: widget, presentation: presentation, onThreshold: onThreshold, onCompactNow: onCompactNow)
+					widget: widget, presentation: presentation, onThreshold: onThreshold, onCompactNow: onCompactNow,
+					onAskRefresh: onAskRefresh)
 			}
 	}
 }

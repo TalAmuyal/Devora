@@ -38,6 +38,15 @@ pub struct ChatContext {
     pub compaction: CompactionProgress,
 }
 
+/// Whether the agent's instructions changed since its conversation started, and why the last render of them failed, if
+/// it did (`devora-agent-space`'s `refresh`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatInstructions {
+    /// A change waits for the agent's next session.
+    pub pending: bool,
+    pub failure: Option<String>,
+}
+
 /// The model an agent's replies come from, for its model widget.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatModel {
@@ -178,6 +187,7 @@ pub struct Chat {
     pub effort: Option<ChatEffort>,
     pub step: Option<ChatStep>,
     pub command: Option<ChatClaudeCommand>,
+    pub instructions: ChatInstructions,
 }
 
 /// The agent's Claude Code command, for its settings menu and for what follows a change of it.
@@ -347,6 +357,9 @@ pub enum ChatUpdate {
     ClaudeCommand {
         command: ChatClaudeCommand,
     },
+    Instructions {
+        instructions: ChatInstructions,
+    },
     /// The chat's step changed; the reducer publishes it after the update that changed it.
     Step {
         step: Option<ChatStep>,
@@ -452,6 +465,7 @@ pub(crate) fn apply(
                 effort: None,
                 step: None,
                 command: None,
+                instructions: ChatInstructions::default(),
             };
             chats.retain(|c| c.tab != tab);
             chats.push(chat.clone());
@@ -564,6 +578,9 @@ pub(crate) fn apply(
                 ChatUpdate::Model { model } => chat.model = Some(model.clone()),
                 ChatUpdate::Effort { effort } => chat.effort = Some(effort.clone()),
                 ChatUpdate::ClaudeCommand { command } => chat.command = Some(command.clone()),
+                ChatUpdate::Instructions { instructions } => {
+                    chat.instructions = instructions.clone()
+                }
                 ChatUpdate::Step { step } => chat.step = step.clone(),
             }
             let mut events = vec![ChatEvent::Updated {

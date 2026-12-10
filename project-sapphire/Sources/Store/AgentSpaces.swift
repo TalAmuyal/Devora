@@ -268,7 +268,7 @@ extension Store {
 								chat.phase = .failed
 								chat.turn = false; chat.agentTurn = false
 								chat.questions = []
-							case .restore, .transcript, .usage, .context, .model, .effort, .claudeCommand, .step: continue
+							case .restore, .transcript, .usage, .context, .model, .effort, .claudeCommand, .instructions, .step: continue
 							}
 							chats[tab] = chat
 						}

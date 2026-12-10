@@ -614,6 +614,104 @@ async fn pinned_cli_gives_the_model_a_session_start_hooks_output_of_the_cap_in_f
     backend.stop().await;
 }
 
+// Agent Spaces render an agent's instructions again when what they come from changes (`devora-agent-space`'s
+// `refresh`), and rely on how the pinned CLI sends the system prompt: a process sends the one it was launched with,
+// also after a compaction in it; a resume sends the one its conversation has, not the one it was launched with; and
+// the first request after a compaction in a process launched with new instructions sends those.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_applies_new_instructions_only_at_a_compaction_in_a_process_launched_with_them()
+{
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    backend.command(json!({"action":"configure"})).await;
+    let mut options = fixture.options(
+        backend.port,
+        Instructions::Append("DEVORA_REFRESH_PROBE_A".into()),
+    );
+    let sent = |snapshot: Value| {
+        let system = serde_json::to_string(
+            &snapshot["requests"].as_array().unwrap().last().unwrap()["body"]["system"],
+        )
+        .unwrap();
+        (
+            system.contains("DEVORA_REFRESH_PROBE_A"),
+            system.contains("DEVORA_REFRESH_PROBE_B"),
+        )
+    };
+    async fn compact(session: &mut Session) {
+        session
+            .handle()
+            .send_turn(turn_id(), "/compact".into())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(45), async {
+            while let Some(event) = session.next_event().await {
+                match event {
+                    SessionEvent::Message(Message::Known(KnownMessage::Result(result))) => {
+                        assert!(!result.is_error, "{result:?}");
+                        return;
+                    }
+                    SessionEvent::Failed(error) => panic!("{error}"),
+                    _ => {}
+                }
+            }
+            panic!("CLI ended before the compaction's result");
+        })
+        .await
+        .expect("compaction deadline");
+    }
+    async fn turn(session: &mut Session, text: &str) {
+        session
+            .handle()
+            .send_turn(turn_id(), text.into())
+            .await
+            .unwrap();
+        result(session).await;
+    }
+
+    let mut session = Session::start(options.clone(), fixture.log())
+        .await
+        .unwrap();
+    turn(&mut session, "Reply briefly.").await;
+    assert_eq!(
+        sent(backend.command(json!({"action":"snapshot"})).await),
+        (true, false)
+    );
+    // The instructions change while the process runs: a compaction in it keeps the text it was launched with.
+    compact(&mut session).await;
+    turn(&mut session, "Reply briefly again.").await;
+    assert_eq!(
+        sent(backend.command(json!({"action":"snapshot"})).await),
+        (true, false),
+        "a compaction in a process launched with A"
+    );
+
+    let paused = session.pause().await.unwrap();
+    options.resume = Some(Resume {
+        session_id: paused.session_id.clone(),
+        has_conversation: paused.has_conversation,
+    });
+    options.instructions = Instructions::Append("DEVORA_REFRESH_PROBE_B".into());
+    let mut resumed = Session::start(options, fixture.log()).await.unwrap();
+    turn(&mut resumed, "Reply briefly once more.").await;
+    assert_eq!(
+        sent(backend.command(json!({"action":"snapshot"})).await),
+        (true, false),
+        "a resume launched with B sends what its conversation has"
+    );
+    compact(&mut resumed).await;
+    turn(&mut resumed, "And once more.").await;
+    assert_eq!(
+        sent(backend.command(json!({"action":"snapshot"})).await),
+        (false, true),
+        "a compaction in a process launched with B applies it"
+    );
+    resumed.pause().await.unwrap();
+    backend.stop().await;
+}
+
 // Counterfactual wire driver for the compaction switch. The product runtime
 // always disables CLI auto-compaction, so this peer intentionally enables it.
 async fn automatic_compaction_control(options: &SessionOptions, root: &std::path::Path) {

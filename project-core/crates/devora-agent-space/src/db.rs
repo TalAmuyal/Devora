@@ -117,6 +117,20 @@ ALTER TABLE space ADD COLUMN memory_thread INTEGER;
 const PREVIOUS_MODEL_SCHEMA: &str = "
 ALTER TABLE space ADD COLUMN previous_model TEXT;
 ";
+// Version 13: the instructions render again (`crate::refresh`). Whether the creation form keeps only the agent's own
+// values (`inputs::own`); a form from before keeps every value the creation form showed until the space's first
+// render migrates it (`Space::current_instructions`), which keeps the form it replaced in `original_form`, since the
+// migration guesses what was the agent's own. And the instructions the agent's conversation runs on, which differ
+// from `instructions` while a change waits for its next session.
+const OWN_INPUTS_SCHEMA: &str = "
+ALTER TABLE space ADD COLUMN own_inputs INTEGER NOT NULL DEFAULT 0 CHECK(own_inputs IN (0,1));
+ALTER TABLE space ADD COLUMN original_form TEXT;
+ALTER TABLE space ADD COLUMN session_instructions TEXT;
+UPDATE space SET session_instructions=instructions;
+ALTER TABLE space ADD COLUMN compact_on_launch INTEGER NOT NULL DEFAULT 0 CHECK(compact_on_launch IN (0,1));
+ALTER TABLE space ADD COLUMN refresh_handoff TEXT;
+ALTER TABLE space ADD COLUMN refresh_cut INTEGER NOT NULL DEFAULT 0 CHECK(refresh_cut IN (0,1));
+";
 /// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
 const MIGRATOR: Migrator = Migrator {
     steps: &[
@@ -132,6 +146,7 @@ const MIGRATOR: Migrator = Migrator {
         Step::Sql(GITHUB_SCHEMA),
         Step::Sql(MEMORY_SCHEMA),
         Step::Sql(PREVIOUS_MODEL_SCHEMA),
+        Step::Sql(OWN_INPUTS_SCHEMA),
     ],
 };
 
@@ -187,7 +202,7 @@ impl Db {
         let tx = db.conn.transaction().map_err(storage)?;
         MIGRATOR.migrate(&tx, 0).map_err(storage)?;
         tx.execute(
-            "INSERT INTO space(id,name,role,form,instructions,session_id,has_conversation,ready) VALUES (0,?1,?2,?3,?4,?5,0,0)",
+            "INSERT INTO space(id,name,role,form,instructions,session_id,has_conversation,ready,own_inputs,session_instructions) VALUES (0,?1,?2,?3,?4,?5,0,0,1,?4)",
             params![
                 identity.name,
                 identity.role,
@@ -256,6 +271,156 @@ impl Db {
             return Err("agent space identity is invalid".into());
         }
         Ok((identity, form, instructions, resume))
+    }
+
+    /// Whether the stored form keeps only the agent's own values (`OWN_INPUTS_SCHEMA`).
+    pub fn own_inputs(&self) -> Result<bool, String> {
+        self.conn
+            .query_row("SELECT own_inputs FROM space WHERE id=0", [], |row| {
+                row.get(0)
+            })
+            .map_err(storage)
+    }
+
+    /// Stores a form that keeps only the agent's own values, with the one it replaces.
+    pub fn set_own_form(
+        &mut self,
+        form: &CreationForm,
+        original: &CreationForm,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE space SET form=?1, own_inputs=1, original_form=?2 WHERE id=0",
+                params![
+                    serde_json::to_string(form).map_err(storage)?,
+                    serde_json::to_string(original).map_err(storage)?
+                ],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Stores the instructions the agent launches with from now on, and the role they give it; with `session`, the
+    /// text its conversation runs on too, in the same write.
+    pub fn set_instructions(
+        &mut self,
+        role: &str,
+        instructions: &str,
+        session: Option<&str>,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE space SET role=?1, instructions=?2, session_instructions=COALESCE(?3, session_instructions) WHERE id=0",
+                params![role, instructions, session],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Withdraws the queued notifications that say `line` under `subject` and haven't gone out in a batch yet.
+    /// Whether a notification with `subject` and `line` waits for the agent's next batch.
+    pub fn is_queued(&self, subject: &str, line: &str) -> Result<bool, String> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM notifications WHERE subject=?1 AND line=?2 AND batch IS NULL)",
+                params![subject, line],
+                |row| row.get(0),
+            )
+            .map_err(storage)
+    }
+
+    pub fn withdraw_queued(&mut self, subject: &str, line: &str) -> Result<usize, String> {
+        self.conn
+            .execute(
+                "DELETE FROM notifications WHERE subject=?1 AND line=?2 AND batch IS NULL",
+                params![subject, line],
+            )
+            .map_err(storage)
+    }
+
+    /// The instructions the agent's conversation runs on (`crate::refresh`).
+    pub fn session_instructions(&self) -> Result<String, String> {
+        self.conn
+            .query_row(
+                "SELECT session_instructions FROM space WHERE id=0",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(storage)
+    }
+
+    /// The handoff the agent's next session starts from, until its first turn is sent (`crate::session_refresh`).
+    pub fn refresh_handoff(&self) -> Result<Option<String>, String> {
+        self.conn
+            .query_row("SELECT refresh_handoff FROM space WHERE id=0", [], |row| {
+                row.get(0)
+            })
+            .map_err(storage)
+    }
+
+    /// Stores the handoff of a new session the agent asked for, or clears it once its turn was answered; either way
+    /// the new session's cut is still to be made.
+    pub fn set_refresh_handoff(&mut self, handoff: Option<&str>) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE space SET refresh_handoff=?1, refresh_cut=0 WHERE id=0",
+                [handoff],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Whether the stored handoff's new session was already started, so that a launch after a crash sends it there.
+    pub fn refresh_cut(&self) -> Result<bool, String> {
+        self.conn
+            .query_row("SELECT refresh_cut FROM space WHERE id=0", [], |row| {
+                row.get(0)
+            })
+            .map_err(storage)
+    }
+
+    pub fn set_refresh_cut(&mut self) -> Result<(), String> {
+        self.conn
+            .execute("UPDATE space SET refresh_cut=1 WHERE id=0", [])
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Whether the next launch starts with a compaction (`running::relaunch_to_compact`).
+    pub fn set_compact_on_launch(&mut self, compact: bool) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE space SET compact_on_launch=?1 WHERE id=0",
+                [compact],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Whether this launch starts with a compaction, which it then owes no more.
+    pub fn take_compact_on_launch(&mut self) -> Result<bool, String> {
+        let compact: bool = self
+            .conn
+            .query_row(
+                "SELECT compact_on_launch FROM space WHERE id=0",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(storage)?;
+        if compact {
+            self.set_compact_on_launch(false)?;
+        }
+        Ok(compact)
+    }
+
+    pub fn set_session_instructions(&mut self, instructions: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE space SET session_instructions=?1 WHERE id=0",
+                [instructions],
+            )
+            .map_err(storage)?;
+        Ok(())
     }
 
     pub fn finish_creation(&mut self) -> Result<(), String> {
@@ -1177,6 +1342,39 @@ mod tests {
         assert_eq!(form.command.as_deref(), Some("claude-gateway"));
     }
 
+    #[test]
+    fn a_version_12_space_upgrades_to_running_on_its_instructions_with_its_previous_model_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("space.db");
+        let db = created(&path);
+        db.conn
+            .execute_batch(
+                "UPDATE space SET previous_model='null'; \
+                 ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; \
+                 ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; \
+                 ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; \
+                 PRAGMA user_version = 12;",
+            )
+            .unwrap();
+        drop(db);
+
+        let db = Db::open(&path, false).unwrap();
+        assert_eq!(
+            db.conn
+                .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
+                .unwrap(),
+            VERSION
+        );
+        assert_eq!(VERSION, 13);
+        // Its conversation runs on the instructions it has, so nothing is pending, and its form is from before.
+        assert_eq!(db.session_instructions().unwrap(), "instructions");
+        assert!(!db.own_inputs().unwrap());
+        assert_eq!(db.refresh_handoff().unwrap(), None);
+        assert!(!db.refresh_cut().unwrap());
+        // Version 12's column is untouched.
+        assert_eq!(db.previous_model().unwrap(), Some(None));
+    }
+
     fn created(path: &Path) -> Db {
         let mut db = Db::create(
             path,
@@ -1231,7 +1429,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -1295,7 +1493,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
+                "ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
                  DROP TABLE notifications; PRAGMA user_version = 7;",
             )
             .unwrap();

@@ -105,12 +105,15 @@ impl DevoraCore {
         key: String,
         value: Option<String>,
     ) -> Result<(), CoreError> {
-        Ok(settings::write_setting(
+        settings::write_setting(
             &self.config_path,
             profile_path.as_deref().map(Path::new),
             &key,
             value.as_deref(),
-        )?)
+        )?;
+        self.agents
+            .instructions_changed(profile_path.as_deref().map(Path::new));
+        Ok(())
     }
 
     /// A changed key renames one stored entry in one atomic file write.
@@ -121,13 +124,16 @@ impl DevoraCore {
         key: String,
         value: Option<String>,
     ) -> Result<(), CoreError> {
-        Ok(settings::write_input(
+        settings::write_input(
             &self.config_path,
             profile_path.as_deref().map(Path::new),
             previous_key.as_deref(),
             &key,
             value.as_deref(),
-        )?)
+        )?;
+        self.agents
+            .instructions_changed(profile_path.as_deref().map(Path::new));
+        Ok(())
     }
 }
 

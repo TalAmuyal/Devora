@@ -143,6 +143,7 @@ public final class AgentChat {
 			case .model(let model): value.model = model
 			case .effort(let effort): value.effort = effort
 			case .claudeCommand(let command): value.command = command
+			case .instructions(let instructions): value.instructions = instructions
 			case .step(let step): value.step = step
 			}
 			chat = value
@@ -384,6 +385,12 @@ public final class AgentChat {
 	public func compactNow() async {
 		guard let generation = chat?.generation else { return }
 		do { try await core.compactAgentNow(tab: tab, generation: generation) } catch { fail(error) }
+	}
+
+	/// Asks the agent to refresh its session at a good stopping point; it gets that once it's idle.
+	public func askSessionRefresh() async {
+		guard let generation = chat?.generation else { return }
+		do { try await core.askAgentSessionRefresh(tab: tab, generation: generation) } catch { fail(error) }
 	}
 
 	/// During a global hold, whether this agent stays paused when Devora resumes; unticking it on an agent paused before the hold makes it resume with the others.

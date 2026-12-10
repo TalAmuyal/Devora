@@ -43,6 +43,11 @@ pub enum SystemKind {
     /// it without `--replay-user-messages`, so the CLI echoes none of the prompts it was sent. Untrusted, and shown as
     /// it came, with a `<local-command-stdout>` wrapping the whole text taken off.
     CliText,
+    /// The first turn of a session the agent started with `refresh_session`; its detail keeps the turn's whole prompt.
+    SessionRefresh,
+    /// Where the agent's session ended for a new one it started with `refresh_session`: what's above is no longer in
+    /// its context. Its text says so, for the row's details.
+    SessionRestarted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

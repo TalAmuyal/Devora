@@ -4,6 +4,7 @@
 mod command;
 mod events;
 mod global_pause;
+mod instructions;
 mod launch;
 mod models;
 mod operations;
@@ -197,6 +198,8 @@ struct Inner {
     run: AppRun,
     /// The app's IPC server's port, which agents' `debi gh` reaches it on (`agent_github`).
     ipc_port: Option<u16>,
+    /// Why each profile's agents' instructions couldn't be rendered, as the user was last told (`instructions`).
+    instruction_failures: BTreeMap<PathBuf, String>,
 }
 
 /// What a setter needs of the agent it acts on, besides being on its tab, of the generation the caller saw, while the
@@ -324,6 +327,7 @@ impl Agents {
             launch: None,
             run: AppRun::new(),
             ipc_port: None,
+            instruction_failures: BTreeMap::new(),
         }));
         let (stop, stopped) = oneshot::channel();
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
@@ -1447,6 +1451,13 @@ impl Agents {
             .await
     }
 
+    /// Asks the agent to refresh its session at a good stopping point; it gets that once it's idle.
+    pub async fn ask_session_refresh(&self, tab: u64, generation: u64) -> Result<(), String> {
+        let handle = self.handle(tab, generation)?;
+        self.on_runtime(async move { handle.ask_session_refresh().await })
+            .await
+    }
+
     pub async fn answer_permission(
         &self,
         tab: u64,
@@ -1541,6 +1552,8 @@ async fn run(
             context.clone(),
         )
         .await;
+        // The space asked for a new launch, which a pause since (the user's, or a hold's) leaves for its own end.
+        let relaunching;
         {
             let mut inner = lock(&inner);
             let inner = &mut *inner;
@@ -1557,6 +1570,7 @@ async fn run(
             owner.agent_key = None;
             owner.memory = None;
             inner.changed.notify_one();
+            relaunching = outcome == Ok(true) && !matches!(owner.paused, AgentPause::Held { .. });
             if let Err(error) = outcome {
                 // The agent's chat says it, beside Retry, so it gets no error banner too; with no tab to say it, it
                 // is reported.
@@ -1582,9 +1596,14 @@ async fn run(
                 owner.done.send_replace(true);
                 return;
             }
-            phase(&state, owner, ChatPhase::Paused);
+            // A relaunch goes straight to its launch, with no Paused between.
+            if !relaunching {
+                phase(&state, owner, ChatPhase::Paused);
+            }
         }
-        if !global_pause::wait_for_release(&inner, &state, &key, generation, &mut pause).await {
+        if !relaunching
+            && !global_pause::wait_for_release(&inner, &state, &key, generation, &mut pause).await
+        {
             let inner = lock(&inner);
             if let Some(owner) = inner.owners.get(&key).filter(|o| o.run_id == generation) {
                 owner.done.send_replace(true);
@@ -1600,7 +1619,14 @@ async fn run(
                 && !*o.pause.borrow()
         });
         if !eligible || inner.closing {
-            if let Some(owner) = inner.owners.get(&key).filter(|o| o.run_id == generation) {
+            if let Some(owner) = inner
+                .owners
+                .get_mut(&key)
+                .filter(|o| o.run_id == generation)
+            {
+                if relaunching {
+                    phase(&state, owner, ChatPhase::Paused);
+                }
                 owner.done.send_replace(true);
             }
             inner.changed.notify_one();
@@ -1628,7 +1654,7 @@ async fn run_session(
     generation: u64,
     pause: &mut watch::Receiver<bool>,
     context: LaunchContext,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let path = key.profile.clone();
     let name = key.name.clone();
     let (space, history) = tokio::task::spawn_blocking(move || {
@@ -1693,7 +1719,7 @@ async fn run_session(
         }
     }
     if *pause.borrow() {
-        return Ok(());
+        return Ok(false);
     }
     // Paused until the user resumes it: shown Paused, never launched.
     if lock(inner).owners.get(key).is_some_and(|owner| {
@@ -1706,7 +1732,7 @@ async fn run_session(
                 }
         )
     }) {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(owner) = lock(inner).owners.get_mut(key) {
         owner.live = true;
@@ -1781,6 +1807,8 @@ async fn run_session(
         latest: None,
         fallback: None,
     };
+    // The space ends its session for the next launch to take over (`SpaceEvent::Relaunching`).
+    let mut relaunch = false;
     loop {
         if *pause.borrow() {
             log.write(
@@ -1797,7 +1825,7 @@ async fn run_session(
                 &format!("{}: its space's events ended", key.name),
             );
             note_forced_stop(inner, key, &result?);
-            return Ok(());
+            return Ok(false);
         }
         tokio::select! {
             biased;
@@ -1820,7 +1848,7 @@ async fn run_session(
                     log.write(Level::Info, &format!("{}: its space's events ended", key.name));
                     let _ = running.pause().await;
                     log.write(Level::Info, &format!("{}: its space paused", key.name));
-                    return Ok(());
+                    return Ok(relaunch);
                 };
                 let failed = match &event { SpaceEvent::Session(SessionEvent::Failed(message)) => Some(message.clone()), _ => None };
                 if let Some(error) = failed {
@@ -1849,6 +1877,11 @@ async fn run_session(
                         chosen = model;
                         present_model(inner, state, key, generation, &running, &active, &chosen, chosen_effort.as_ref());
                     }
+                    SpaceEvent::Instructions(shown) => {
+                        instructions::rendered(inner, log, key, context.user_messages.as_ref(), shown.failure.as_deref());
+                        publish(inner, state, key, generation, SpaceEvent::Instructions(shown));
+                    }
+                    SpaceEvent::Relaunching => relaunch = true,
                     SpaceEvent::MemoryBudget(budget) => {
                         if let Some((_, known)) = lock(inner).owners.get_mut(key).and_then(|owner| owner.memory.as_mut()) {
                             *known = budget;

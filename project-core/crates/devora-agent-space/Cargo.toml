@@ -1,6 +1,6 @@
 [package]
 name = "devora-agent-space"
-description = "Persistent Agent Spaces, creation-time instructions and space-bound sessions."
+description = "Persistent Agent Spaces, their instructions and space-bound sessions."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

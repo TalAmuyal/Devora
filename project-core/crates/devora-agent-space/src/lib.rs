@@ -1,4 +1,5 @@
-//! Agent Space directories and immutable creation-time instructions (ADR-012).
+//! Agent Space directories and their instructions, rendered at creation and again when what they're rendered from
+//! changes (ADR-012, `refresh`).
 //! Each open space holds a plain OS lock until its session has stopped. Incomplete
 //! creations remain visible as invalid entries after a process crash. Ordinary
 //! failures synchronously deregister worktrees and clean up the reserved path.
@@ -15,8 +16,10 @@ use github_identity::GitHubIdentity;
 mod inputs;
 pub mod memory_core;
 mod notifications;
+pub mod refresh;
 mod restart_notice;
 mod running;
+pub mod session_refresh;
 mod sources;
 pub use sources::{check_github_identity, AGENT_KEY, SHIMS};
 /// What runs subscriptions, for a subscriber other than an agent: the user's (`devora-core`'s `UserSubscriptions`), with the
@@ -40,7 +43,7 @@ pub use notifications::{one_line, Notification};
 pub use restart_notice::AppRun;
 pub use running::{
     actor_stopped, ActiveModel, ChosenEffort, ChosenModel, GlobalPauseCheck, RunningSpace,
-    SpaceEvent, SpaceHandle,
+    SpaceEvent, SpaceHandle, RELAUNCH_TO_COMPACT,
 };
 
 use db::{storage, Db};
@@ -73,6 +76,8 @@ pub struct CreationForm {
     pub name: String,
     pub role: Option<String>,
     pub repos: Vec<String>,
+    /// The template's inputs. Creation stores only the agent's own values, the ones that differ from its profile's
+    /// (`inputs::own`), so every other input follows the profile when the instructions render again.
     pub inputs: BTreeMap<String, String>,
     /// Whether the instructions are appended to Claude Code's own system prompt,
     /// keeping its coding instructions, rather than replacing it.
@@ -177,6 +182,8 @@ pub struct Space {
     form: CreationForm,
     instructions: String,
     resume: Resume,
+    /// The handoff a launch found and the first turn it makes of it (`session_refresh`), for the actor to send.
+    handoff: Option<(String, String)>,
 }
 
 /// The transcript's row where a conversation was cleared (`Space::clear_conversation`).
@@ -355,11 +362,17 @@ impl Space {
                     return Err(format!("duplicate or reserved repo name: {name}"));
                 }
             }
-            let (role, instructions) = inputs::render(
-                inputs::prefilled(&profile, global_config, launch_inputs)?,
-                &form,
-                &path,
-            )?;
+            // A launch input the profile's config doesn't override is the agent's own, as a typed one is, since a
+            // re-render reads the profile alone.
+            let launched = inputs::prefilled(&profile, global_config, launch_inputs)?;
+            for (key, (value, source)) in launched.values {
+                if source == inputs::Source::Launch {
+                    form.inputs.entry(key).or_insert(value);
+                }
+            }
+            let prefilled = inputs::prefilled(&profile, global_config, BTreeMap::new())?;
+            let form = inputs::own(&prefilled, form)?;
+            let (role, instructions) = inputs::render(prefilled, &form, &path)?;
             let identity = Identity {
                 name: form.name.clone(),
                 role,
@@ -403,6 +416,7 @@ impl Space {
                 form,
                 instructions,
                 resume,
+                handoff: None,
             })
         })
     }
@@ -430,6 +444,7 @@ impl Space {
             form,
             instructions,
             resume,
+            handoff: None,
         })
     }
 
@@ -612,6 +627,36 @@ impl Space {
         &self.instructions
     }
 
+    /// The agent's role and instructions as they render now (ADR-012): the profile's current template, config inputs
+    /// and knowledge bases, under the agent's own values. A space whose form is from before it kept only its own values
+    /// is migrated first (`inputs::migrate`), and the log names the inputs it kept as its own, since nothing shows them
+    /// yet and a later change to them in the profile won't reach the agent.
+    pub fn current_instructions(
+        &mut self,
+        global_config: &Path,
+        log: &Log,
+    ) -> Result<(String, String), String> {
+        let prefilled = inputs::prefilled(&self.profile, global_config, BTreeMap::new())?;
+        if !self.db.own_inputs()? {
+            let (form, kept) = inputs::migrate(&prefilled, self.form.clone())?;
+            self.db.set_own_form(&form, &self.form)?;
+            self.form = form;
+            log.write(
+                devora_app::log::Level::Info,
+                &format!(
+                    "{}: its creation form now keeps only its own values; kept as its own: {}",
+                    self.identity.name,
+                    if kept.is_empty() {
+                        "none".into()
+                    } else {
+                        kept.join(", ")
+                    }
+                ),
+            );
+        }
+        inputs::render(prefilled, &self.form, &self.path)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -686,7 +731,12 @@ impl Space {
                 environment
             },
             resume: Some(self.resume.clone()),
-            tools: [subscriptions::tools(), user_messages::tools()].concat(),
+            tools: [
+                subscriptions::tools(),
+                user_messages::tools(),
+                vec![session_refresh::tool()],
+            ]
+            .concat(),
         })
     }
 
@@ -761,6 +811,18 @@ impl Space {
     /// its sessions elsewhere): the next launch starts a new one. Devora's own record of the old one stays in the
     /// transcript, under a row saying the agent no longer has it; the agent's `memory/` is untouched.
     pub fn clear_conversation(&mut self) -> Result<(), String> {
+        self.start_new_conversation(
+            devora_agent::transcript::SystemKind::Warning,
+            CONVERSATION_CLEARED,
+        )
+    }
+
+    /// Gives the conversation up for a new one, the old one left in the transcript under a `kind` row saying `text`.
+    pub(crate) fn start_new_conversation(
+        &mut self,
+        kind: devora_agent::transcript::SystemKind,
+        text: &str,
+    ) -> Result<(), String> {
         let fresh = Resume {
             session_id: uuid::Uuid::new_v4().to_string(),
             has_conversation: false,
@@ -768,8 +830,8 @@ impl Space {
         let mut transcript = self.db.fold(&self.resume.session_id)?;
         let mut changes = transcript.interrupt(false);
         changes.push(transcript.system(
-            devora_agent::transcript::SystemKind::Warning,
-            CONVERSATION_CLEARED,
+            kind,
+            text,
             serde_json::json!({"cleared_session_id": self.resume.session_id}),
         ));
         self.db.clear_conversation(&fresh, &mut changes)?;
@@ -831,12 +893,16 @@ impl Space {
     }
 
     pub async fn start_with_global_pause(
-        self,
+        mut self,
         context: &LaunchContext,
         log: Arc<Log>,
         globally_paused: GlobalPauseCheck,
         run: &AppRun,
     ) -> Result<RunningSpace, devora_agent::session::LaunchFailure> {
+        self.handoff = self.start_refreshed_session()?;
+        let refreshed = self.refresh_for_launch(&context.global_config, &log);
+        let refresher =
+            refresh::Refresher::launched(&self, context.global_config.clone(), refreshed);
         let options = self.session_options(context)?;
         let profile_threshold = devora_config::agent::read(&context.global_config, &self.profile)?
             .compact_threshold
@@ -847,6 +913,7 @@ impl Space {
             self,
             options,
             compaction,
+            refresher,
             context,
             log,
             globally_paused,

@@ -109,6 +109,10 @@ public enum SystemKind: Equatable, Hashable, Sendable {
 	/// What Claude Code wrote into the conversation itself as the user (a compaction's summary, "Compacted"): untrusted,
 	/// and never the user's.
 	case cliText
+	/// The first turn of a session the agent started with `refresh_session`, which opens to what the session started from.
+	case sessionRefresh
+	/// Where the agent's session ended for a new one: drawn as a divider, its text the details on hover.
+	case sessionRestarted
 }
 
 /// A tool call waiting for the user's answer, shown as a card.
