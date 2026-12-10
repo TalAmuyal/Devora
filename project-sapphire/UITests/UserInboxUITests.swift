@@ -38,6 +38,8 @@ final class UserInboxUITests: XCTestCase {
 
 		// The "⋯" shows only while the pointer is over a message; its Mark “New” from Here marks the conversation unread
 		// again, from the agent's message on.
+		// From the conversation's title onto the message, so the pointer crosses into it, wherever the reply left it.
+		app.staticTexts.matching(NSPredicate(format: "value == 'What next?'")).firstMatch.hover()
 		app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '#349'")).firstMatch.hover()
 		let more = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-message-more-'")).firstMatch
 		XCTAssertTrue(more.waitForExistence(timeout: 10), "The pointer over a message must show its \u{22EF}")
