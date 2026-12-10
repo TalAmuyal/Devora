@@ -11,7 +11,8 @@ enum UserInboxRecipient: Equatable {
 
 	/// The agents whose name starts with `typed` (in any case), the inbox's profile's first (`profile`, its canonical
 	/// path), then in the order given (by profile, then by name). None until something is typed, nor once it is the one
-	/// matching agent's completion: the system's suggestions window covers the fields below To while it has rows.
+	/// matching agent's completion: the system's suggestions window covers the fields below To while it has rows, and
+	/// macOS reports the main window disabled meanwhile.
 	static func suggestions(_ agents: [UserInboxAgent], typed: String, profile: String?) -> [UserInboxAgent] {
 		let typed = typed.trimmingCharacters(in: .whitespaces).lowercased()
 		guard !typed.isEmpty else { return [] }
