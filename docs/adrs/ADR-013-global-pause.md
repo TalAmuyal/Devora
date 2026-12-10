@@ -34,4 +34,4 @@ Known limit: a process the agent deliberately daemonized (for example `nohup …
 
 Additional integrations share the durable control and choose their own graceful boundary.
 Per-agent resume eligibility follows the in-memory runtime lifecycle.
-Current APIs, lifecycle handling and UI behavior are documented in `project-core/CLAUDE.md` and `project-sapphire/CLAUDE.md`.
+Current APIs, lifecycle handling and UI behavior are documented in the code: the core's `agents/global_pause.rs`, and Sapphire's `PauseProgress.swift`.

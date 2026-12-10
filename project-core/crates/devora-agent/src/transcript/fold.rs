@@ -116,7 +116,10 @@ impl Transcript {
         &self.items
     }
 
-    /// The model of the latest reply in the agent's own conversation, if one is known.
+    /// The model of the latest reply in the agent's own conversation, if one is known. The reply's own `model` is the
+    /// only source of what answered: the session's `init` is wrong under `opusplan` in plan mode, a result's
+    /// `modelUsage` lists what was asked for (subagents included), and `get_settings` and `get_context_usage` give the
+    /// model set, even after a fallback.
     pub fn latest_model(&self) -> Option<&str> {
         self.latest_model.as_deref()
     }
