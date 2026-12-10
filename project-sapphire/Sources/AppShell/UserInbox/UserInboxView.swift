@@ -344,7 +344,6 @@ private struct UserInboxConversationView: View {
 					scroll.scrollTo(request.id, anchor: request.top ? .top : .bottom)
 					model.didScroll(request)
 				}
-				.accessibilityIdentifier("user-inbox-conversation")
 			}
 			if let refusal = model.replyRefusal {
 				Text(refusal).font(.callout).foregroundStyle(.red)
@@ -470,11 +469,7 @@ private struct UserInboxMessageView: View {
 		.padding(12)
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.background(mine ? AnyShapeStyle(Color.accentColor.opacity(0.10)) : AnyShapeStyle(.quaternary.opacity(0.35)), in: .rect(cornerRadius: 8))
-		.onHover { inside in
-			hovering = inside
-			// For a UI test's failure to say whether the hover arrived (`InputTrace`, off unless a test asks).
-			InputTrace.note("inbox hover: message \(message.id) \(inside ? "entered" : "exited")")
-		}
+		.onHover { hovering = $0 }
 		// SwiftUI leaves the hidden "⋯" out of accessibility, so VoiceOver has the item as the message's own action.
 		.accessibilityActions {
 			if let markNew { Button("Mark \u{201C}New\u{201D} from Here", action: markNew) }
