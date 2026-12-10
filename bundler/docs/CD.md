@@ -37,7 +37,7 @@ Do not dispatch CD to test changes without coordinating with the maintainers; it
 
 ## Signing
 
-The build job signs the app with the self-signed "Devora Local Signing" certificate, so the published app keeps its macOS permissions across nightly updates (see `bundler/CLAUDE.md`).
+The build job signs the app with the self-signed "Devora Local Signing" certificate, so the published app keeps its macOS permissions across nightly updates (see the header of `bundler/sign-macos-app.sh`).
 The repository secrets `DEVORA_SIGNING_P12` (the base64 `.p12`, certificate and private key) and `DEVORA_SIGNING_P12_PASSWORD` hold it.
 `ci-signing-keychain.sh create` imports it into a throwaway keychain, the bundle step runs with `DEVORA_SIGNING_IDENTITY` set so a missing identity fails the job instead of shipping ad hoc, and `ci-signing-keychain.sh delete` removes the keychain even when the job fails.
 `verify-dmg-signature.sh` then checks that the app in the DMG is signed with the certificate for its bundle id.
