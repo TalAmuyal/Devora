@@ -1,3 +1,4 @@
+import AppKit
 import Store
 import SwiftUI
 
@@ -26,6 +27,14 @@ enum UserInboxRecipient: Equatable {
 	static func completion(_ agent: UserInboxAgent, among agents: [UserInboxAgent]) -> String {
 		let shared = agents.contains { $0.id != agent.id && $0.name.lowercased() == agent.name.lowercased() }
 		return shared ? "\(agent.name) (\(agent.profileName))" : agent.name
+	}
+
+	/// What Tab in To fills in: the top suggestion's completion, as clicking it does; nothing when none shows, or once an
+	/// arrow key moved through them since To's last edit, since the app can't see which row the arrows highlighted
+	/// (Return takes that one).
+	static func tabCompletion(_ agents: [UserInboxAgent], typed: String, profile: String?, arrowed: Bool) -> String? {
+		guard !arrowed, let top = suggestions(agents, typed: typed, profile: profile).first else { return nil }
+		return completion(top, among: agents)
 	}
 
 	/// The agent `typed` names: a completion, or a name (in any case); a name two profiles' agents share is the inbox's
@@ -99,7 +108,7 @@ struct UserInboxNewMessagePane: View {
 			Divider()
 			row("To:") {
 				HStack(spacing: 6) {
-					TextField("An agent's name", text: Binding(get: { model.newMessage.to }, set: { model.newMessage.to = $0 }))
+					TextField("An agent's name", text: Binding(get: { model.newMessage.to }, set: { model.editTo($0) }))
 						.textFieldStyle(.plain)
 						.focused($field, equals: .to)
 						.textInputSuggestions {
@@ -114,6 +123,14 @@ struct UserInboxNewMessagePane: View {
 							}
 						}
 						.accessibilityIdentifier("user-inbox-new-message-to")
+						.onKeyPress(keys: [.upArrow, .downArrow]) { _ in
+							model.arrowedInTo()
+							return .ignored
+						}
+						.onKeyPress(.tab) {
+							guard !Self.inputMethodComposing, model.tabInTo() else { return .ignored }
+							return .handled
+						}
 					if case .agent(let agent) = recipient {
 						Text(agent.profileName).font(.caption).foregroundStyle(.secondary)
 							.padding(.horizontal, 5).padding(.vertical, 1).overlay(Capsule().stroke(.separator))
@@ -136,6 +153,12 @@ struct UserInboxNewMessagePane: View {
 					.textFieldStyle(.plain)
 					.focused($field, equals: .subject)
 					.accessibilityIdentifier("user-inbox-new-message-subject")
+					// The message is an AppKit editor, which SwiftUI's Tab order doesn't reach.
+					.onKeyPress(.tab) {
+						guard !Self.inputMethodComposing else { return .ignored }
+						model.newMessageComposer.focus()
+						return .handled
+					}
 			}
 			Divider()
 			MessageComposer(
@@ -150,6 +173,7 @@ struct UserInboxNewMessagePane: View {
 			}
 		}
 		.onAppear { if model.newMessage.to.isEmpty { field = .to } }
+		.onChange(of: model.subjectFocusRequests) { field = .subject }
 		.alert("Keep this message as a draft?", isPresented: $model.confirmingCancel) {
 			Button("Keep as Draft") { model.keepDraft() }.keyboardShortcut(.defaultAction)
 			Button("Discard", role: .destructive) { model.discardDraft() }
@@ -157,6 +181,11 @@ struct UserInboxNewMessagePane: View {
 		} message: {
 			Text("Your draft is kept until you send or discard it.")
 		}
+	}
+
+	/// Whether an input method is composing in the focused field, which owns Tab until it ends.
+	private static var inputMethodComposing: Bool {
+		(NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
 	}
 
 	private func row<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {

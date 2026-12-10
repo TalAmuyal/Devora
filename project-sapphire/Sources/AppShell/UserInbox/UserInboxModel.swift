@@ -58,6 +58,10 @@ final class UserInboxModel {
 	private(set) var startRefusal: String?
 	/// Cancel's question, with something written: keep it as a draft, or discard it.
 	var confirmingCancel = false
+	/// Bumped by Shift+Tab in the new message's text, for the pane to focus Subject.
+	private(set) var subjectFocusRequests = 0
+	/// Whether an arrow key moved through To's suggestions since To was last edited (`UserInboxRecipient.tabCompletion`).
+	@ObservationIgnored private var toArrowed = false
 
 	enum Deletion: Equatable {
 		case conversation(Int64)
@@ -331,7 +335,12 @@ final class UserInboxModel {
 
 	func handle(_ key: KeyPress) -> Bool {
 		if key.keyCode == KeyCode.escape, key.modifiers.isEmpty { return escape() }
-		return composing ? newMessageComposer.handle(key) : composer.handle(key)
+		guard composing else { return composer.handle(key) }
+		if key.keyCode == KeyCode.tab, key.modifiers == .shift, newMessageComposer.isFocused, !newMessageComposer.isComposing {
+			subjectFocusRequests += 1
+			return true
+		}
+		return newMessageComposer.handle(key)
 	}
 
 	// MARK: The new message
@@ -344,6 +353,22 @@ final class UserInboxModel {
 	/// Who the To field names, among every profile's agents, the inbox's profile's first.
 	var recipient: UserInboxRecipient { UserInboxRecipient.resolve(newMessage.to, among: agents, profile: profile) }
 	var toSuggestions: [UserInboxAgent] { UserInboxRecipient.suggestions(agents, typed: newMessage.to, profile: profile) }
+
+	func editTo(_ to: String) {
+		toArrowed = false
+		newMessage.to = to
+	}
+
+	func arrowedInTo() { toArrowed = true }
+
+	/// Tab in To: fills in what `UserInboxRecipient.tabCompletion` says, keeping the focus there; false when it fills in
+	/// nothing, for Tab to move on.
+	func tabInTo() -> Bool {
+		guard let completion = UserInboxRecipient.tabCompletion(agents, typed: newMessage.to, profile: profile, arrowed: toArrowed)
+		else { return false }
+		editTo(completion)
+		return true
+	}
 
 	/// To names an agent and there's something to say; the subject may be left empty ("[no subject]").
 	var canStart: Bool {
