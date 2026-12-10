@@ -61,15 +61,8 @@ fn devora_submit_pr(input: &Value) -> Verdict {
     if let Some(description) = description {
         line.push_str(&format!(" -d {}", quoted(description)));
     }
-    for (key, flag) in [
-        ("draft", "--draft"),
-        ("blocked", "--blocked"),
-        ("auto_merge", "--auto-merge"),
-        ("skip_tracker", "--skip-tracker"),
-    ] {
-        if input.get(key) == Some(&Value::Bool(true)) {
-            line.push_str(&format!(" {flag}"));
-        }
+    if input.get("draft") == Some(&Value::Bool(true)) {
+        line.push_str(" --draft");
     }
     bash::decide(&line)
 }

@@ -158,6 +158,8 @@ Types of changes:
 - Removed the Crit integration (the plan-review overlay opened when Claude Code exits plan mode)
 - Crit is no longer bundled with Devora
 - `debi util` and its `json-validate`, `yaml-validate` and `toml-validate` commands
+- `debi pr submit`'s `--blocked` (`-b`), `--auto-merge` and `--skip-tracker`, `debi pr close`'s `--skip-tracker`, and the agents' `submit_pr`'s `blocked`, `auto_merge` and `skip_tracker`: a draft pull request isn't auto-merged (`debi pr submit` no longer tries), otherwise the `pr.auto-merge` setting decides, and a configured tracker is always used, so `debi pr close` completes the task of a pull request closed without merging too
+- `submit_pr` refuses an argument it doesn't take, naming the ones it does, instead of ignoring it
 
 ### Fixed
 

@@ -34,17 +34,14 @@ var ErrNothingToSubmit = errors.New("nothing to submit")
 
 // Options controls submit behavior.
 type Options struct {
-	Message        string // required: commit message, task title, PR title.
-	Description    string // optional: appended to PR body.
-	Draft          bool   // create PR as draft.
-	Blocked        bool   // explicit --blocked: force-skip auto-merge regardless of config.
-	ForceAutoMerge bool   // explicit --auto-merge: force auto-merge on regardless of config.
-	OpenBrowser    bool   // open the PR URL in the default browser on success.
-	JSONOutput     bool   // emit a single JSON object instead of human output.
-	SkipTracker    bool   // treat as no tracker configured, even if one is.
-	NoAssignee     bool   // don't assign the PR to its author (a GitHub App can't assign itself).
-	Verbose        bool   // show live git/gh subprocess output.
-	Quiet          bool   // print only the final PR URL on stdout.
+	Message     string // required: commit message, task title, PR title.
+	Description string // optional: appended to PR body.
+	Draft       bool   // create PR as draft, which isn't auto-merged.
+	OpenBrowser bool   // open the PR URL in the default browser on success.
+	JSONOutput  bool   // emit a single JSON object instead of human output.
+	NoAssignee  bool   // don't assign the PR to its author (a GitHub App can't assign itself).
+	Verbose     bool   // show live git/gh subprocess output.
+	Quiet       bool   // print only the final PR URL on stdout.
 }
 
 // JSONOutput is the shape emitted when Options.JSONOutput is true.
@@ -205,13 +202,10 @@ func Run(w io.Writer, opts Options) error {
 		fmt.Fprintln(progress, style.Success.Render("\u2713 Nothing to commit; submitting the existing commits"))
 	}
 
-	// Resolve tracker. SkipTracker forces nil.
-	var tracker tasktracker.Tracker
-	if !opts.SkipTracker {
-		tracker, err = newTracker()
-		if err != nil {
-			return fmt.Errorf("resolve task-tracker: %w", err)
-		}
+	// A configured tracker is always used: a submit without its task would leave the PR untracked.
+	tracker, err := newTracker()
+	if err != nil {
+		return fmt.Errorf("resolve task-tracker: %w", err)
 	}
 
 	// Pre-fetch: run only the calls we actually need, and only run them in parallel if both are needed.
@@ -388,19 +382,13 @@ func emitJSON(w io.Writer, opts Options, title, prURL, branchName, baseBranch st
 }
 
 // shouldEnableAutoMerge applies the precedence rules:
-//  1. --blocked => false
-//  2. --auto-merge => true
-//  3. per-repo git config (devora.pr.auto-merge)
-//  4. profile then global pr.auto-merge
-//  5. default true
-//
-// The CLI layer rejects --blocked + --auto-merge before Run is invoked, so at most one of opts.Blocked / opts.ForceAutoMerge is set here.
+//  1. --draft => false (GitHub doesn't auto-merge a draft)
+//  2. per-repo git config (devora.pr.auto-merge)
+//  3. profile then global pr.auto-merge
+//  4. default true
 func shouldEnableAutoMerge(opts Options) bool {
-	if opts.Blocked {
+	if opts.Draft {
 		return false
-	}
-	if opts.ForceAutoMerge {
-		return true
 	}
 	return getAutoMergeDefaultForRepo(true, getRepoAutoMerge)
 }

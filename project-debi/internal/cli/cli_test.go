@@ -1006,9 +1006,7 @@ func TestRun_Submit_AllFlagsParsed(t *testing.T) {
 		"-m", "title",
 		"-d", "body",
 		"--draft",
-		"-b",
 		"-o",
-		"--skip-tracker",
 		"--no-assignee",
 		"--json",
 	})
@@ -1024,52 +1022,14 @@ func TestRun_Submit_AllFlagsParsed(t *testing.T) {
 	if !captured.Draft {
 		t.Fatal("expected Draft=true")
 	}
-	if !captured.Blocked {
-		t.Fatal("expected Blocked=true")
-	}
 	if !captured.OpenBrowser {
 		t.Fatal("expected OpenBrowser=true")
 	}
 	if !captured.NoAssignee {
 		t.Fatal("expected NoAssignee=true")
 	}
-	if !captured.SkipTracker {
-		t.Fatal("expected SkipTracker=true")
-	}
 	if !captured.JSONOutput {
 		t.Fatal("expected JSONOutput=true")
-	}
-}
-
-func TestRun_Submit_AutoMergeFlagParsed(t *testing.T) {
-	var captured submit.Options
-	stubSubmitRun(t, func(w io.Writer, opts submit.Options) error {
-		captured = opts
-		return nil
-	})
-	err := Run([]string{"pr", "submit", "-m", "msg", "--auto-merge"})
-	if err != nil {
-		t.Fatalf("expected no error, got: %s", err.Error())
-	}
-	if !captured.ForceAutoMerge {
-		t.Fatal("expected ForceAutoMerge=true")
-	}
-	if captured.Blocked {
-		t.Fatal("expected Blocked=false")
-	}
-}
-
-func TestRun_Submit_BlockedAndAutoMerge_ReturnsUsageError(t *testing.T) {
-	err := Run([]string{"pr", "submit", "-m", "msg", "-b", "--auto-merge"})
-	if err == nil {
-		t.Fatal("expected error for conflicting --blocked and --auto-merge")
-	}
-	var usageErr *UsageError
-	if !errors.As(err, &usageErr) {
-		t.Fatalf("expected *UsageError, got %T: %s", err, err.Error())
-	}
-	if !strings.Contains(err.Error(), "--blocked") || !strings.Contains(err.Error(), "--auto-merge") {
-		t.Fatalf("expected error to mention both flags, got: %s", err.Error())
 	}
 }
 
@@ -1096,7 +1056,6 @@ func TestRun_Close_AllFlagsParsed(t *testing.T) {
 	err := Run([]string{
 		"pr", "close",
 		"-t", "https://tracker/task/1",
-		"--skip-tracker",
 		"-y",
 	})
 	if err != nil {
@@ -1104,9 +1063,6 @@ func TestRun_Close_AllFlagsParsed(t *testing.T) {
 	}
 	if captured.TaskURL != "https://tracker/task/1" {
 		t.Fatalf("expected TaskURL set, got %q", captured.TaskURL)
-	}
-	if !captured.SkipTracker {
-		t.Fatal("expected SkipTracker=true")
 	}
 	if !captured.Force {
 		t.Fatal("expected Force=true")

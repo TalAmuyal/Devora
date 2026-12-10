@@ -22,6 +22,10 @@ use std::time::Duration;
 /// How long a submission may take: a push and a few requests, with room for a slow network and a prepare hook.
 const LIMIT: Duration = Duration::from_secs(10 * 60);
 
+/// The arguments `submit_pr` takes; any other is refused, so that a caller isn't told it submitted as it asked when it
+/// didn't (one that still gives `blocked`, say, which would otherwise be auto-merged without knowing).
+const ARGUMENTS: [&str; 4] = ["directory", "message", "description", "draft"];
+
 /// What a `submit_pr` call asks.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Submission {
@@ -40,6 +44,17 @@ impl Submission {
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
         };
+        if let Some(unknown) = arguments
+            .as_object()
+            .into_iter()
+            .flat_map(|given| given.keys())
+            .find(|key| !ARGUMENTS.contains(&key.as_str()))
+        {
+            return Err(format!(
+                "submit_pr has no argument `{unknown}`; it takes {}",
+                ARGUMENTS.map(|key| format!("`{key}`")).join(", ")
+            ));
+        }
         let flag = |key: &str| arguments[key].as_bool().unwrap_or(false);
         let given = text("directory")
             .ok_or("submit_pr needs the `directory` of the worktree to submit, in your space")?;
@@ -58,22 +73,12 @@ impl Submission {
         let message = text("message").ok_or(
             "submit_pr needs a `message`: the commit message, which is the pull request's title too",
         )?;
-        if flag("blocked") && flag("auto_merge") {
-            return Err("`blocked` and `auto_merge` contradict each other; give one".into());
-        }
         let mut arguments_for_debi = vec!["--json".to_owned(), "-m".into(), message.into()];
         if let Some(description) = text("description") {
             arguments_for_debi.extend(["-d".into(), description.into()]);
         }
-        for (key, flag_for_debi) in [
-            ("draft", "--draft"),
-            ("blocked", "--blocked"),
-            ("auto_merge", "--auto-merge"),
-            ("skip_tracker", "--skip-tracker"),
-        ] {
-            if flag(key) {
-                arguments_for_debi.push(flag_for_debi.into());
-            }
+        if flag("draft") {
+            arguments_for_debi.push("--draft".into());
         }
         Ok(Self {
             directory,
@@ -270,12 +275,10 @@ pub(crate) fn tool() -> Tool {
                 "directory": {"type": "string", "description": "The worktree to submit, relative to your space or absolute within it."},
                 "message": {"type": "string", "description": "The commit message, which is the pull request's title too."},
                 "description": {"type": "string", "description": "The pull request's description (Markdown)."},
-                "draft": {"type": "boolean", "description": "Open it as a draft."},
-                "blocked": {"type": "boolean", "description": "Don't enable auto-merge for it, whatever the configuration says."},
-                "auto_merge": {"type": "boolean", "description": "Enable auto-merge for it, whatever the configuration says."},
-                "skip_tracker": {"type": "boolean", "description": "Don't create a task in the configured tracker."},
+                "draft": {"type": "boolean", "description": "Open it as a draft, which isn't auto-merged."},
             },
             "required": ["directory", "message"],
+            "additionalProperties": false,
         }),
     }
 }
@@ -306,7 +309,7 @@ mod tests {
 
         let submission = read(
             json!({"directory": "Devora", "message": "Add it", "description": "Why: it's needed",
-            "draft": true, "skip_tracker": true}),
+            "draft": true}),
         )
         .unwrap();
         assert_eq!(submission.directory, worktree.canonicalize().unwrap());
@@ -318,8 +321,7 @@ mod tests {
                 "Add it",
                 "-d",
                 "Why: it's needed",
-                "--draft",
-                "--skip-tracker"
+                "--draft"
             ]
         );
         for refused in [
@@ -330,9 +332,23 @@ mod tests {
             json!({"directory": "Devora/nested", "message": "m"}),
             json!({"directory": "elsewhere", "message": "m"}),
             json!({"directory": "../", "message": "m"}),
-            json!({"directory": "Devora", "message": "m", "blocked": true, "auto_merge": true}),
         ] {
             assert!(read(refused.clone()).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_argument_it_doesnt_take_is_refused() {
+        let space = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(space.path().join("Devora")).unwrap();
+        std::fs::write(space.path().join("Devora/.git"), "gitdir: x\n").unwrap();
+        for key in ["blocked", "auto_merge", "skip_tracker", "drafts"] {
+            let call = json!({"directory": "Devora", "message": "m", key: true});
+            let refused = Submission::read(&call, space.path()).unwrap_err();
+            assert!(
+                refused.contains(&format!("no argument `{key}`")),
+                "{refused}"
+            );
         }
     }
 }
