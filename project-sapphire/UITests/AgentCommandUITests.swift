@@ -59,8 +59,8 @@ final class AgentCommandUITests: XCTestCase {
 	}
 
 	/// A command that doesn't offer the agent's model (the fake as `claude-gateway`, without Opus) closes the menu for a
-	/// sheet listing the models it does; picking one and Switch and Restart, on a running agent, launches it again
-	/// through the command with that model.
+	/// sheet listing the models it does; picking one and Switch and Restart during a turn waits for the turn, whose sheet
+	/// may close meanwhile, then launches the agent again through the command with that model.
 	@MainActor
 	func testACommandWithoutTheAgentsModelOffersItsModelsAndSwitchesWithOne() throws {
 		continueAfterFailure = false
@@ -76,8 +76,12 @@ final class AgentCommandUITests: XCTestCase {
 
 		let send = app.buttons["Send"]
 		editor.click()
-		editor.typeText("first")
+		editor.typeText("permission")
 		waitUntil("The agent must be running before its command is changed", timeout: 20) { send.isEnabled }
+		// A turn in flight, waiting for an answer, when the switch is asked.
+		editor.typeKey(.return, modifierFlags: .command)
+		let allow = app.buttons["Allow ⌘Y"]
+		XCTAssertTrue(allow.waitForExistence(timeout: 15), "The permission turn must request approval")
 
 		let more = app.descendants(matching: .any)["agent-more"]
 		XCTAssertTrue(more.waitForExistence(timeout: 10), "The widget bar starts with the more widget")
@@ -110,7 +114,18 @@ final class AgentCommandUITests: XCTestCase {
 		waitUntil("A click picks the model", timeout: 10) { sonnet.value as? String == "selected" }
 		capture(sheet, "a model picked")
 		sheet.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(sheet.waitForNonExistence(timeout: 15), "Switching closes the sheet")
+		// The switch waits for the turn, which can't be taken back: the sheet says so, and its Cancel is Close.
+		let waiting = sheet.descendants(matching: .any)["agent-command-switch-waiting"].firstMatch
+		XCTAssertTrue(waiting.waitForExistence(timeout: 15), "The sheet says the switch waits for the turn")
+		let close = sheet.buttons["agent-command-switch-cancel"].firstMatch
+		XCTAssertEqual(close.label, "Close", "Cancel can't take the switch back while it waits")
+		capture(sheet, "the switch waiting for the turn")
+		close.click()
+		XCTAssertTrue(sheet.waitForNonExistence(timeout: 10), "Close closes the sheet")
+		XCTAssertEqual(starts().count, before, "Nothing restarts while the turn runs")
+		editor.click()
+		editor.typeKey("y", modifierFlags: .command)
+		XCTAssertTrue(allow.waitForNonExistence(timeout: 10), "Command+Y answers the permission")
 		waitUntil("Switch and Restart must launch the agent again", timeout: 30) { starts().count > before }
 		let args = try XCTUnwrap(starts().last)
 		let model = args.firstIndex(of: "--model").map { args[$0 + 1] }

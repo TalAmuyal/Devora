@@ -67,20 +67,6 @@ impl From<&str> for CommandRefusal {
     }
 }
 
-impl std::fmt::Display for CommandRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CommandRefusal::Refused(message) => f.write_str(message),
-            CommandRefusal::ModelNotOffered { model, .. } => {
-                write!(
-                    f,
-                    "Claude Code doesn't offer this agent's model {model} through this command."
-                )
-            }
-        }
-    }
-}
-
 impl Agents {
     /// Sets the agent on `tab` to run `command` from its next launch on. Refused, with what to do about it, unless the
     /// command can be found, answers `--version` as Claude Code does, and offers the model the agent is set to: a
@@ -95,23 +81,15 @@ impl Agents {
     ) -> Result<(), CommandRefusal> {
         let command = command.trim().to_owned();
         let (key, running, context) = self.owner_for_command(tab, Some(generation))?;
-        let model = match &running {
-            Some(_) => self
-                .chat_model(tab)
-                .ok_or("Devora doesn't know this agent's model yet.")?,
-            None => {
-                let launch = context.clone();
-                self.with_space(&key, move |space| Ok(space.launch_model(&launch)?.0))
-                    .await?
-            }
-        };
+        let (model, effort) = self
+            .agent_model(tab, &key, running.is_some(), &context)
+            .await?;
         let offered = self
             .offered_through(&key.profile, &command, &context)
             .await?;
         // What no model field offers (`opusplan`, from a profile's default) is Claude Code's own to run: an agent set to
         // it passes, and never gets the list to switch from.
         if !offered.offers(&model) && !models::IGNORED.contains(&model.as_str()) {
-            let effort = self.chat_effort(tab);
             return Err(CommandRefusal::ModelNotOffered {
                 model,
                 effort,
@@ -162,21 +140,75 @@ impl Agents {
                 "Claude Code doesn't offer the model {model} through “{command}”."
             ));
         }
-        let effort = self.chat_effort(tab).filter(|effort| {
+        let (_, effort) = self
+            .agent_model(tab, &key, running.is_some(), &context)
+            .await?;
+        let effort = effort.filter(|effort| {
             offered
                 .effort_levels(&model)
                 .is_some_and(|levels| levels.contains(effort))
         });
         let choice = devora_agent_space::ModelChoice { model, effort };
-        if running.is_some() {
-            self.pause_after_turn(tab, generation)?;
-            self.stopped(&key).await;
+        if running.is_none() {
+            self.with_space(&key, move |space| space.switch_command(&command, choice))
+                .await?;
+            return self
+                .open(&key.profile, &key.name, context)
+                .await
+                .map(|_| ());
         }
-        self.with_space(&key, move |space| space.switch_command(&command, choice))
-            .await?;
-        self.open(&key.profile, &key.name, context)
+        // The pause can't be taken back once asked for, so the switch goes on from here. If the app quits meanwhile,
+        // the agent comes back paused on its old command, as after a quit during Restart Now.
+        self.pause_after_turn(tab, generation)?;
+        self.stopped(&key).await;
+        // The user may have closed the agent's tab during the turn: then nothing is switched, and it isn't reopened.
+        if !lock(&self.inner)
+            .owners
+            .get(&key)
+            .is_some_and(|owner| owner.tab == Some(tab))
+        {
+            return Err(
+                "The agent's tab was closed before its turn ended, so nothing was switched.".into(),
+            );
+        }
+        // The command may have gone or changed during the turn: it's checked again before it's written.
+        let written = match self.offered_through(&key.profile, &command, &context).await {
+            Ok(offered) if offered.offers(&choice.model) => {
+                self.with_space(&key, move |space| space.switch_command(&command, choice))
+                    .await
+            }
+            Ok(_) => Err(format!(
+                "Claude Code no longer offers the model {} through “{command}”.",
+                choice.model
+            )),
+            Err(error) => Err(error),
+        };
+        // The user didn't pause the agent: it runs again, on its old command when the switch couldn't be written.
+        let opened = self
+            .open(&key.profile, &key.name, context)
             .await
-            .map(|_| ())
+            .map(|_| ());
+        written.and(opened)
+    }
+
+    /// The model and effort the agent on `tab` is set to: as its chat says while it runs (a choice made in this run
+    /// included), else as its space stores them.
+    async fn agent_model(
+        &self,
+        tab: u64,
+        key: &Key,
+        running: bool,
+        context: &LaunchContext,
+    ) -> Result<(String, Option<String>), String> {
+        if running {
+            let model = self
+                .chat_model(tab)
+                .ok_or("Devora doesn't know this agent's model yet.")?;
+            return Ok((model, self.chat_effort(tab)));
+        }
+        let launch = context.clone();
+        self.with_space(key, move |space| space.launch_model(&launch))
+            .await
     }
 
     /// The models `command` offers an agent of `profile`, once it's found and answers `--version` as Claude Code does;

@@ -106,13 +106,31 @@ final class AgentCommandSwitchModel: Identifiable {
 	var picked: String?
 	private(set) var refused: String?
 	private(set) var switching = false
+	/// The switch waits for the agent's running turn to end, which can't be taken back once asked for: the sheet says so,
+	/// and closing it leaves the switch going.
+	private(set) var waitsForTurn = false
+	@ObservationIgnored private var closed = false
 	@ObservationIgnored private let switchWith: (_ command: String, _ model: String) async -> String?
-	@ObservationIgnored var close: () -> Void = {}
+	/// Where a refusal goes once the sheet is closed: the switch went on without it.
+	@ObservationIgnored private let report: (String) -> Void
+	@ObservationIgnored var dismiss: () -> Void = {}
 
-	init(offer: AgentCommandSwitch, running: @escaping () -> Bool, switchWith: @escaping (_ command: String, _ model: String) async -> String?) {
+	init(
+		offer: AgentCommandSwitch, running: @escaping () -> Bool,
+		switchWith: @escaping (_ command: String, _ model: String) async -> String?, report: @escaping (String) -> Void
+	) {
 		self.offer = offer
 		self.running = running
 		self.switchWith = switchWith
+		self.report = report
+	}
+
+	/// Cancel, or Close once a switch waits for the turn.
+	var closeTitle: String { switching ? "Close" : "Cancel" }
+
+	func close() {
+		closed = true
+		dismiss()
 	}
 
 	var rows: [ModelSuggestions.Row] { offer.offered.rows(for: .agentModel) }
@@ -140,9 +158,12 @@ final class AgentCommandSwitchModel: Identifiable {
 	func switchNow() async {
 		guard let picked, canSwitch else { return }
 		switching = true
-		refused = await switchWith(offer.command, picked)
+		waitsForTurn = running()
+		let refusal = await switchWith(offer.command, picked)
 		switching = false
-		if refused == nil { close() }
+		waitsForTurn = false
+		guard let refusal else { return close() }
+		if closed { report(refusal) } else { refused = refusal }
 	}
 }
 
@@ -196,6 +217,16 @@ struct AgentCommandSwitchSheet: View {
 					.fixedSize(horizontal: false, vertical: true)
 					.accessibilityIdentifier("agent-command-effort-note")
 			}
+			if model.waitsForTurn {
+				HStack(alignment: .firstTextBaseline, spacing: 8) {
+					ProgressView().controlSize(.small)
+					Text("Waiting for the agent to finish its turn. It then restarts with this command and model, also if you close this.")
+						.fixedSize(horizontal: false, vertical: true)
+				}
+				.font(.callout).foregroundStyle(.secondary)
+				.accessibilityElement(children: .combine)
+				.accessibilityIdentifier("agent-command-switch-waiting")
+			}
 			if let refused = model.refused {
 				Label(refused, systemImage: "exclamationmark.triangle")
 					.font(.callout).foregroundStyle(.orange)
@@ -204,7 +235,7 @@ struct AgentCommandSwitchSheet: View {
 			}
 			HStack {
 				Spacer()
-				Button("Cancel") { model.close() }
+				Button(model.closeTitle) { model.close() }
 					.keyboardShortcut(.cancelAction)
 					.accessibilityIdentifier("agent-command-switch-cancel")
 				Button(model.switchTitle) { Task { await model.switchNow() } }

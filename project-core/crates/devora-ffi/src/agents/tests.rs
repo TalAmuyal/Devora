@@ -2782,6 +2782,144 @@ fn a_conversation_that_cannot_be_resumed_through_a_changed_command_can_go_back_o
 // A command that doesn't offer the agent's model isn't applied: it answers with the models it does offer. Switching to
 // it with one of them ends the running agent's turn and launches it again with both; going back after a launch through
 // it that couldn't resume the conversation takes the model back too, which the old command offers.
+// A switch asked during a turn waits for the turn to end, then switches and launches again; one whose tab closes
+// before then switches nothing and doesn't bring the agent back, and one that can't be written then leaves it running
+// on its old command.
+#[test]
+fn a_switch_asked_mid_turn_waits_for_its_end_and_one_whose_tab_closes_meanwhile_switches_nothing() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    // A gateway that offers no Opus (`DEVORA_FAKE_GATEWAY`, the name the fake CLI runs under).
+    install_command(
+        &f,
+        "claude-gateway",
+        "#!/bin/sh\nDEVORA_FAKE_GATEWAY=claude exec claude \"$@\"\n",
+    );
+    let tab = echo_with_a_conversation(&f, &events);
+    let chat = f.wait(&events, |c| c.tab == tab && c.command.is_some());
+    block_on(f.core.set_agent_model(tab, chat.generation, "opus".into())).unwrap();
+    f.wait(&events, |c| {
+        c.tab == tab && c.model.as_ref().is_some_and(|model| model.set_to == "opus")
+    });
+    let change = block_on(
+        f.core
+            .set_agent_command(tab, chat.generation, "claude-gateway".into()),
+    )
+    .unwrap();
+    assert!(
+        matches!(change, AgentCommandChange::ModelNotOffered { .. }),
+        "{change:?}"
+    );
+
+    let switch = |generation: u64, command: &str, model: &str| {
+        let (core, command, model) = (f.core.clone(), command.to_owned(), model.to_owned());
+        let (sent, switched) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(block_on(
+                core.switch_agent_command(tab, generation, command, model),
+            ));
+        });
+        switched
+    };
+
+    block_on(
+        f.core
+            .send_agent_turn(tab, chat.generation, "permission".into()),
+    )
+    .unwrap();
+    f.wait(&events, |c| c.tab == tab && !c.questions.is_empty());
+    let switched = switch(chat.generation, "claude-gateway", "gateway/sonnet-fast");
+    f.wait(&events, |c| c.tab == tab && requested(c));
+    assert!(
+        switched.try_recv().is_err(),
+        "the switch waits for the turn"
+    );
+    block_on(f.core.answer_agent_permission(
+        tab,
+        chat.generation,
+        "question".into(),
+        PermissionAnswer::Allow,
+    ))
+    .unwrap();
+    switched.recv().unwrap().unwrap();
+    let on_gateway = f.wait(&events, |c| {
+        c.tab == tab && c.generation != chat.generation && c.phase == ChatPhase::Running
+    });
+    assert_eq!(command_of(&on_gateway).0, "claude-gateway");
+    let args = latest_launch_args(&f);
+    let model = args
+        .iter()
+        .position(|arg| arg == "--model")
+        .map(|at| args[at + 1].as_str());
+    assert_eq!(model, Some("gateway/sonnet-fast"), "{args:?}");
+
+    block_on(
+        f.core
+            .send_agent_turn(tab, on_gateway.generation, "permission".into()),
+    )
+    .unwrap();
+    f.wait(&events, |c| c.tab == tab && !c.questions.is_empty());
+    let switched = switch(on_gateway.generation, "claude", "sonnet");
+    f.wait(&events, |c| c.tab == tab && requested(c));
+    f.core.close_agent_space(tab).unwrap();
+    let refused = switched.recv().unwrap().unwrap_err().to_string();
+    assert!(refused.contains("tab was closed"), "{refused}");
+    let reopened = f.open("Echo");
+    let back = f.wait(&events, |c| c.tab == reopened && c.command.is_some());
+    assert_eq!(
+        command_of(&back).0,
+        "claude-gateway",
+        "nothing was switched"
+    );
+
+    // A switch that can't be written once the turn ends (its command gone meanwhile) leaves the agent running as it
+    // was, on its old command.
+    install_command(
+        &f,
+        "claude-doomed",
+        "#!/bin/sh\nDEVORA_FAKE_GATEWAY=claude exec claude \"$@\"\n",
+    );
+    // Past the turn of the restart notice the closed tab's interrupted turn owes.
+    let running = f.wait(&events, |c| {
+        c.tab == reopened
+            && c.phase == ChatPhase::Running
+            && restart_notices(c) == 1
+            && !c.turn_running
+    });
+    block_on(
+        f.core
+            .send_agent_turn(reopened, running.generation, "permission".into()),
+    )
+    .unwrap();
+    f.wait(&events, |c| c.tab == reopened && !c.questions.is_empty());
+    let (core, generation) = (f.core.clone(), running.generation);
+    let (sent, switched) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(block_on(core.switch_agent_command(
+            reopened,
+            generation,
+            "claude-doomed".into(),
+            "gateway/sonnet-fast".into(),
+        )));
+    });
+    f.wait(&events, |c| c.tab == reopened && requested(c));
+    fs::remove_file(Path::new(&f.bin).join("claude-doomed")).unwrap();
+    block_on(f.core.answer_agent_permission(
+        reopened,
+        running.generation,
+        "question".into(),
+        PermissionAnswer::Allow,
+    ))
+    .unwrap();
+    let refused = switched.recv().unwrap().unwrap_err().to_string();
+    assert!(refused.contains("claude-doomed"), "{refused}");
+    let again = f.wait(&events, |c| {
+        c.tab == reopened && c.generation != running.generation && c.phase == ChatPhase::Running
+    });
+    assert_eq!(command_of(&again).0, "claude-gateway");
+    block_on(f.core.shutdown_agents()).unwrap();
+}
+
 #[test]
 fn a_command_without_the_agents_model_offers_its_models_to_switch_with_and_going_back_restores_the_model(
 ) {

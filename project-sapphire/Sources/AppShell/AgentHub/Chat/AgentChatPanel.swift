@@ -60,10 +60,11 @@ final class AgentPanelModel {
 	/// Opens the sheet that switches the agent to a command that doesn't offer its model, with one the command does.
 	func offerCommandSwitch(_ offer: AgentCommandSwitch) {
 		let chat = chat
-		let sheet = AgentCommandSwitchModel(offer: offer, running: { chat.chat?.phase == .running }) {
-			await chat.switchCommand($0, model: $1)
-		}
-		sheet.close = { [weak self] in self?.commandSwitch = nil }
+		let sheet = AgentCommandSwitchModel(
+			offer: offer, running: { chat.chat?.phase == .running },
+			switchWith: { await chat.switchCommand($0, model: $1) },
+			report: { chat.store?.showError($0) })
+		sheet.dismiss = { [weak self] in self?.commandSwitch = nil }
 		commandSwitch = sheet
 	}
 
