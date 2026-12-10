@@ -45,6 +45,20 @@ pub struct ChatInstructions {
     /// A change waits for the agent's next session.
     pub pending: bool,
     pub failure: Option<String>,
+    /// The prompt sections it links to that couldn't be read, so they render as their last text.
+    pub missing: Vec<ChatMissingSection>,
+}
+
+/// A prompt section an agent links to that couldn't be read (`devora-agent-space`'s `sections`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatMissingSection {
+    pub name: String,
+    /// The global inventory's, rather than the profile's.
+    pub global: bool,
+    pub why: String,
+    /// When the entry was last read, as the text it keeps (seconds since the epoch); none: it was never read, so it
+    /// renders as nothing.
+    pub kept_from: Option<u64>,
 }
 
 /// The model an agent's replies come from, for its model widget.

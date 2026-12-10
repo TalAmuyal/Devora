@@ -7,10 +7,10 @@ use devora_core::agents::{
 };
 use devora_core::state::{
     AgentActivity, AgentPause, Chat, ChatClaudeCommand, ChatContext, ChatEffort, ChatEvent,
-    ChatInstructions, ChatModel, ChatPhase, ChatStep, ChatUpdate, CompactionProgress, Delivery,
-    ItemState, PauseView, PermissionQuestion, RunningAgent, RunningAgents, StepActivity,
-    Subscription, SystemKind, ToolResult, ToolVerdict, TranscriptChange, TranscriptContent,
-    TranscriptItem,
+    ChatInstructions, ChatMissingSection, ChatModel, ChatPhase, ChatStep, ChatUpdate,
+    CompactionProgress, Delivery, ItemState, PauseView, PermissionQuestion, RunningAgent,
+    RunningAgents, StepActivity, Subscription, SystemKind, ToolResult, ToolVerdict,
+    TranscriptChange, TranscriptContent, TranscriptItem,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,10 @@ pub struct AgentCreationForm {
     pub model: Option<AgentModelChoice>,
     /// Who the agent acts as on GitHub; `None`: as the user.
     pub github_identity: Option<AgentGitHubIdentity>,
+    /// Its intro entry; none: its own intro (`inputs["intro"]`), or none.
+    pub intro_entry: Option<crate::prompt_sections::PromptSectionLink>,
+    /// Its prompt sections, in order.
+    pub sections: Vec<crate::prompt_sections::PromptSectionLink>,
 }
 
 /// Who an agent acts as on GitHub (`devora_agent_space::github_identity`), set by the user only.
@@ -149,6 +153,11 @@ impl AgentCreationForm {
             }),
             command: None,
             github_identity: self.github_identity.map(Into::into),
+            sections: devora_core::agents::Sections {
+                intro: self.intro_entry.map(Into::into),
+                list: self.sections.into_iter().map(Into::into).collect(),
+                ..devora_core::agents::Sections::new()
+            },
         }
     }
 }
@@ -503,6 +512,14 @@ pub struct Chat {
 pub struct ChatInstructions {
     pub pending: bool,
     pub failure: Option<String>,
+    pub missing: Vec<ChatMissingSection>,
+}
+#[uniffi::remote(Record)]
+pub struct ChatMissingSection {
+    pub name: String,
+    pub global: bool,
+    pub why: String,
+    pub kept_from: Option<u64>,
 }
 #[uniffi::remote(Record)]
 pub struct ChatClaudeCommand {
@@ -1143,6 +1160,12 @@ impl DevoraCore {
             self.keychain.clone(),
             self.agent_messages(),
         )?;
+        // Before any agent launches, so each launches on its links.
+        if let Err(error) = self.migrate_prompt_sections().await {
+            self.log.report(&format!(
+                "The intro and custom sections couldn't all become prompt sections: {error}"
+            ));
+        }
         self.agents.restore(context).await?;
         Ok(())
     }

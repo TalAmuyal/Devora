@@ -75,6 +75,17 @@ pub(super) fn publish(state: &Store, tab: u64, generation: u64, event: SpaceEven
                 instructions: devora_state::ChatInstructions {
                     pending: shown.pending,
                     failure: shown.failure,
+                    missing: shown
+                        .missing
+                        .into_iter()
+                        .map(|problem| devora_state::ChatMissingSection {
+                            global: problem.link.scope
+                                == devora_agent_space::sections::Scope::Global,
+                            name: problem.link.name,
+                            why: problem.why,
+                            kept_from: problem.kept_from,
+                        })
+                        .collect(),
                 },
             },
         ),

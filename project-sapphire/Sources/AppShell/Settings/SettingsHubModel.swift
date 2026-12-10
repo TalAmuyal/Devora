@@ -60,6 +60,9 @@ final class SettingsHubModel {
 	@ObservationIgnored var confirm: (Confirmation, @escaping () -> Void) -> Void = { _, _ in }
 	/// Opens the Clone Repo dialog for a profile; the closure runs once the repo was cloned.
 	@ObservationIgnored var cloneRepo: (_ profilePath: String, _ onCloned: @escaping () -> Void) -> Void = { _, _ in }
+	/// Opens the Prompt Sections page for a scope (nil: global), on an entry or adding one; the closure runs once it closes.
+	@ObservationIgnored var openPromptSections:
+		(_ profilePath: String?, _ select: String?, _ adding: PromptSectionsModel.Adding?, _ closed: @escaping () -> Void) -> Void = { _, _, _, _ in }
 	@ObservationIgnored private let opening: Opening
 	@ObservationIgnored private let isEditingText: () -> Bool
 	@ObservationIgnored private let clearFocus: () -> Void
@@ -226,6 +229,9 @@ final class SettingsHubModel {
 
 	private func showScope(profilePath: String?) {
 		let scope = ConfigSettingsModel(store: store, profilePath: profilePath)
+		scope.sections?.open = { [weak self, weak scope] select, adding in
+			self?.openPromptSections(profilePath, select, adding) { Task { await scope?.sections?.reload() } }
+		}
 		self.scope = scope
 		Task { await scope.reload() }
 	}

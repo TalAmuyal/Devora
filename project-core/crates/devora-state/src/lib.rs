@@ -20,9 +20,9 @@ mod store;
 
 pub use chat::{
     pause_view, AgentActivity, AgentInbox, AgentPause, Chat, ChatClaudeCommand, ChatCommand,
-    ChatContext, ChatEffort, ChatEvent, ChatInstructions, ChatModel, ChatPhase, ChatStep,
-    ChatUpdate, CompactionProgress, InboxSummary, PauseView, PermissionQuestion, RunningAgent,
-    RunningAgents, StepActivity,
+    ChatContext, ChatEffort, ChatEvent, ChatInstructions, ChatMissingSection, ChatModel, ChatPhase,
+    ChatStep, ChatUpdate, CompactionProgress, InboxSummary, PauseView, PermissionQuestion,
+    RunningAgent, RunningAgents, StepActivity,
 };
 pub use command::{Command, Event, StateError};
 pub use feed::{feed, Feed, Subscription};

@@ -43,6 +43,8 @@ final class Surfaces {
 	@ObservationIgnored private(set) var settings: SettingsHubModel?
 	/// The open Health Hub; nil while it is closed.
 	@ObservationIgnored private(set) var health: HealthHubModel?
+	/// The open Prompt Sections page; nil while it is closed.
+	@ObservationIgnored private(set) var promptSections: PromptSectionsModel?
 	/// The open guide's rendering model; observed by the test bridge.
 	@ObservationIgnored private(set) var userGuide: UserGuideModel?
 	/// The open Command Palette; nil while it is closed.
@@ -112,6 +114,7 @@ final class Surfaces {
 		case .health: openHealthHub()
 		case .newProfile: openSettingsHub(.newProfile)
 		case .settings: openSettingsHub(.list)
+		case .promptSections: openPromptSections(profilePath: store.selectedProfilePath)
 		case .switchProfile(let path):
 			Task { [unowned self, store] in
 				await store.dispatch(.selectProfile(path: path)).value
@@ -346,6 +349,9 @@ final class Surfaces {
 				NewAgentDialogView(model: model)
 			}
 			model.close = { [unowned self] in windowStack.remove(handle) }
+			model.manageSections = { [unowned self] in
+				openPromptSections(profilePath: store.selectedProfilePath) { Task { await model.sections?.reload() } }
+			}
 			model.opened = { [unowned self, store] name in
 				windowStack.remove(handle)
 				if let hub = windowStack.find(AgentHubModel.layerName) { windowStack.remove(hub) }
@@ -617,8 +623,34 @@ final class Surfaces {
 		model.cloneRepo = { [unowned self] profilePath, onCloned in
 			openCloneRepoDialog(profilePath: profilePath) { _ in onCloned() }
 		}
+		model.openPromptSections = { [unowned self] profilePath, select, adding, closed in
+			openPromptSections(profilePath: profilePath, select: select, adding: adding, closed: closed)
+		}
 		settings = model
 		model.load()
+	}
+
+	/// Opens the Prompt Sections page for a profile (nil: the global inventory alone), on an entry of `profilePath`'s scope
+	/// or adding one there; `closed` runs once it's gone, for whatever opened it to read the inventories again.
+	func openPromptSections(
+		profilePath: String?, select: String? = nil, adding: PromptSectionsModel.Adding? = nil, closed: @escaping () -> Void = {}
+	) {
+		guard windowStack.find(PromptSectionsModel.layerName) == nil else { return }
+		let router = router!
+		let profileName = profilePath.flatMap { path in store.profiles.first { $0.path == path }?.name }
+		let model = PromptSectionsModel(store: store, profilePath: profilePath, profileName: profileName)
+		model.isEditingText = { router.isEditingText }
+		model.confirm = { [unowned self] confirmation, action in confirm(confirmation, then: action) }
+		var spec = pageLayer(LayerSpec(name: PromptSectionsModel.layerName) { PromptSectionsView(model: model) })
+		spec.onKey = model.handleKey
+		spec.onCleanup = { [unowned self] in
+			if promptSections === model { promptSections = nil }
+			closed()
+		}
+		let handle = windowStack.push(spec)
+		model.close = { [unowned self] in windowStack.remove(handle) }
+		promptSections = model
+		Task { await model.load(select: select, scope: profilePath, adding: adding) }
 	}
 
 	/// Runs Health on a page above the Workspace Hub and cancels it on dismissal.

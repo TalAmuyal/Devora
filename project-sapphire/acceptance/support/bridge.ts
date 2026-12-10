@@ -318,7 +318,38 @@ export interface ModelSuggestionRow {
   completion: string;
 }
 
+/** A link to a prompt section, by its inventory and name. */
+export interface SectionLinkState {
+  scope: 'global' | 'profile';
+  name: string;
+}
+
+/** The New Agent dialog's (or an agent sheet's) section picker. */
+export interface SectionPickerState {
+  intro: SectionLinkState | { own: string } | null;
+  sections: SectionLinkState[];
+  /** Whether both inventories have been read for its menus. */
+  loaded: boolean;
+}
+
+/** The open Prompt Sections page. */
+export interface PromptSectionsState {
+  global: { name: string; size: number; usedBy: string[]; problem: string | null }[] | null;
+  profile: { name: string; size: number; usedBy: string[]; problem: string | null }[] | null;
+  selected: SectionLinkState | null;
+  draft: { name: string; content: string; dirty: boolean } | null;
+  refusal: string | null;
+}
+
+export type PromptSectionsAction =
+  | { action: 'open' | 'save' | 'close' }
+  | { action: 'write'; scope: 'global' | 'profile' }
+  | { action: 'select'; scope: 'global' | 'profile'; name: string }
+  | { action: 'setName' | 'setContent'; value: string };
+
 export interface NewAgentState {
+  /** The intro and the sections it picks; null without a selected profile. */
+  sections: SectionPickerState | null;
   name: string;
   focus: string;
   canCreate: boolean;
@@ -352,7 +383,12 @@ export type NewAgentAction =
   | { action: 'toggleRepo'; name: string }
   | { action: 'save'; key: string }
   | { action: 'setGitHubIdentity' }
-  | { action: 'create' | 'cancel' };
+  | { action: 'create' | 'cancel' }
+  | { action: 'intro'; scope?: 'global' | 'profile'; name?: string }
+  | { action: 'ownIntro'; value: string }
+  | { action: 'addSection'; scope: 'global' | 'profile'; name: string }
+  | { action: 'moveSection'; name: string; by: -1 | 1 }
+  | { action: 'removeSection'; name: string };
 
 /** The open GitHub identity sheet, the New Agent dialog's or the active agent chat's. */
 export interface GitHubIdentitySheetState {
@@ -397,6 +433,7 @@ export interface AppState {
   cloneRepo: CloneRepoState | null;
   profileForm: ProfileFormState | null;
   settings: SettingsState | null;
+  promptSections: PromptSectionsState | null;
   /** The toolbar's hint while Devora is held ("Pausing… (n of m)", then "Paused"); null while it isn't. */
   pauseIndicator: string | null;
   /** A quit waiting for the agents to stop cleanly; it goes on by itself once they have. */
@@ -746,6 +783,11 @@ export class Bridge {
   /** Fills in or clicks the open New Agent dialog; a disabled Create is a 409. */
   async newAgent(action: NewAgentAction): Promise<void> {
     await this.request('POST', '/test/new-agent', action);
+  }
+
+  /** Opens, fills in or clicks the Prompt Sections page. */
+  async promptSections(action: PromptSectionsAction): Promise<void> {
+    await this.request('POST', '/test/prompt-sections', action);
   }
 
   async newTask(action: NewTaskAction): Promise<void> {

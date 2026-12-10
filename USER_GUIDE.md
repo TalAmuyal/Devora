@@ -191,6 +191,21 @@ An agent reads its profile's threshold when it starts, so a change to the profil
 Compact Now runs the same steps the threshold does: right away on an idle agent, or when the current turn ends.
 A paused agent shows its context, but its threshold and Compact Now wait until it runs.
 
+## Prompt sections
+
+An agent's instructions are its role, its intro, Devora's own part, then its sections, in order.
+The intro and the sections come from inventories of **prompt sections**: the global one (User Defaults) and each profile's.
+A section is either written in Devora, or a file you keep (a team's guidelines in a knowledge base, say), which Devora reads and never writes to.
+A section goes into the instructions as written, so start it with its own `##` heading.
+
+Open the **Prompt Sections** page from the Prompt Sections card on a Settings page (Add, Edit…, Open Page), or from the Command Palette.
+It lists the global sections and the active profile's, with their sizes and the agents that use each; a section over 8 KB is marked, as a budget, not a limit.
+Renaming a section renames it in every agent that uses it.
+
+Pick an agent's intro (a section, or text written for that agent alone) and its sections, in order, in the New Agent dialog, or later with **Instructions…** in the ⋯ menu of its widget bar.
+An edit to a section, a change of an agent's sections, and an edit to a linked file reach the agents that use it as any change to their instructions does: the agent is asked to refresh its session.
+A section that can't be read (removed, its file missing, too large or not text) leaves the agent with the text it last had, and its chat says so above the prompt.
+
 ## Agent memory core
 
 An agent's memory core is `memory/README.md` in its space: its standing rules and a one-line index of its other memory files.

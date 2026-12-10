@@ -83,6 +83,10 @@ final class NewAgentDialogModel {
 
 	/// The profile's knowledge bases: a repo base starts checked, and the instructions list each that resolves.
 	@ObservationIgnored let bases: [ListedKnowledgeBase]
+	/// The agent's intro and prompt sections; nil without a selected profile.
+	let sections: SectionPickerModel?
+	/// Opens the Prompt Sections page, where entries are added.
+	@ObservationIgnored var manageSections: () -> Void = {}
 
 	init(store: Store, repos: [RepoInfo], bases: [ListedKnowledgeBase] = [], clearFocus: @escaping () -> Void) {
 		self.store = store
@@ -93,7 +97,9 @@ final class NewAgentDialogModel {
 			return name
 		})
 		picker = RepoPicker(mode: .multi, repos: repos, selected: Set(repos.filter { baseRepos.contains($0.name) }.map(\.path)))
+		sections = store.selectedProfilePath.map { SectionPickerModel(store: store, profilePath: $0) }
 		self.clearFocus = clearFocus
+		sections?.changed = { [weak self] in self?.refreshPreview() }
 		Task { [weak self, store] in
 			guard let defaults = await store.agentModelDefaults() else { return }
 			self?.applyModelDefaults(defaults)
@@ -115,7 +121,11 @@ final class NewAgentDialogModel {
 		self.effort = effort
 	}
 
-	var editableFields: [AgentField] { fields.filter { $0.source != .derived } }
+	/// The fields typed here: the intro and the custom sections are the picker's (`sections`).
+	var editableFields: [AgentField] {
+		fields.filter { $0.source != .derived && !Self.pickedKeys.contains($0.key) }
+	}
+	static let pickedKeys: Set<String> = ["intro", "custom.sections"]
 	/// The derived fields worth showing: the name is the Name field itself, the space's path shows under it, and the knowledge bases are said under the repos (`basesLine`).
 	var derivedFields: [AgentField] {
 		fields.filter {
@@ -161,7 +171,8 @@ final class NewAgentDialogModel {
 	func refreshFields() {
 		fieldsTask?.cancel()
 		let form = AgentCreationForm(
-			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil, githubIdentity: nil)
+			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil,
+			githubIdentity: nil, introEntry: nil, sections: [])
 		fieldsTask = Task { [weak self, store] in
 			guard let fields = await store.agentCreationFields(form), !Task.isCancelled else { return }
 			self?.fields = fields
@@ -277,14 +288,22 @@ final class NewAgentDialogModel {
 	}
 
 	var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+
+	/// The preview's text, when it rendered.
+	var previewText: String? {
+		if case .text(let text) = preview { return text }
+		return nil
+	}
 	private var trimmedModel: String { model.trimmingCharacters(in: .whitespaces) }
 
 	/// The form as it stands: the editable fields' values over their listed ones.
 	private var currentForm: AgentCreationForm {
-		let inputs = Dictionary(uniqueKeysWithValues: editableFields.map { ($0.key, value(of: $0)) })
+		var inputs = Dictionary(uniqueKeysWithValues: editableFields.map { ($0.key, value(of: $0)) })
+		if let intro = sections?.ownIntro { inputs["intro"] = intro }
 		return AgentCreationForm(
 			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: inputs, keepCodingInstructions: keepCodingInstructions,
-			model: AgentModelChoice(model: trimmedModel, effort: effort), githubIdentity: githubIdentity)
+			model: AgentModelChoice(model: trimmedModel, effort: effort), githubIdentity: githubIdentity,
+			introEntry: sections?.introEntry, sections: sections?.sections ?? [])
 	}
 
 	private var selectedRepoPaths: [String] { picker.selectedPaths }
@@ -368,6 +387,9 @@ struct NewAgentDialogView: View {
 		ForEach(model.editableFields, id: \.key) { agentField in
 			fieldRow(agentField)
 				.id(NewAgentDialogModel.Focus.field(agentField.key))
+		}
+		if let sections = model.sections {
+			SectionPickerView(model: sections, rendered: model.previewText, manage: model.manageSections)
 		}
 		ForEach(model.derivedFields, id: \.key) { agentField in
 			HStack(alignment: .firstTextBaseline) {
@@ -506,16 +528,11 @@ struct NewAgentDialogView: View {
 					.disabled(model.value(of: agentField).isEmpty || model.saved.contains(agentField.key))
 					.accessibilityIdentifier("new-agent-save-\(agentField.key)")
 			}
-			if agentField.key == "intro" {
-				Text(AgentFieldLabel.introHint)
-					.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-			}
 			TextField(agentField.key, text: Binding(
 				get: { model.value(of: agentField) },
 				set: { model.edits[agentField.key] = $0 }), axis: .vertical)
 				.textFieldStyle(.roundedBorder)
-				// The intro is the one field meant for paragraphs.
-				.lineLimit(agentField.key == "intro" ? 6...14 : 1...4)
+				.lineLimit(1...4)
 				.focused($field, equals: .field(agentField.key))
 				.accessibilityIdentifier("new-agent-field-\(agentField.key)")
 			Text(["{{\(agentField.key)}}", sourceLabel(agentField.source)].filter { !$0.isEmpty }.joined(separator: " · "))

@@ -1,0 +1,307 @@
+import CoreBindings
+import Observation
+import Store
+import SwiftUI
+
+/// An agent's intro and ordered prompt sections, as the New Agent dialog and the agent's instructions sheet pick them
+/// (ADR-012): the intro is an entry of the inventories, text written for this agent alone, or none; the sections are
+/// entries, in order. Entries are added on the Prompt Sections page (`manage`), and picked here.
+@MainActor
+@Observable
+final class SectionPickerModel {
+	enum Intro: Equatable {
+		case none
+		case entry(PromptSectionLink)
+		case own(String)
+	}
+
+	let profilePath: String
+	var intro: Intro = .none {
+		didSet { if intro != oldValue { changed() } }
+	}
+	private(set) var sections: [PromptSectionLink] = [] {
+		didSet { if sections != oldValue { changed() } }
+	}
+	/// The inventories, nil until read.
+	private(set) var global: [PromptSection]?
+	private(set) var profile: [PromptSection]?
+	let budget: UInt64
+
+	@ObservationIgnored let store: Store
+	/// Called on every change of the choice, for the preview to follow.
+	@ObservationIgnored var changed: () -> Void = {}
+
+	init(store: Store, profilePath: String) {
+		self.store = store
+		self.profilePath = profilePath
+		budget = store.promptSectionLimits()?.budget ?? 8 * 1024
+	}
+
+	/// Reads both inventories again, after the page changed them.
+	func reload() async {
+		async let global = store.promptSections(profilePath: nil)
+		async let profile = store.promptSections(profilePath: profilePath)
+		let (readGlobal, readProfile) = await (global, profile)
+		if let readGlobal { self.global = readGlobal }
+		if let readProfile { self.profile = readProfile }
+	}
+
+	/// Sets the choice as stored, without announcing it as a change.
+	func load(intro: Intro, sections: [PromptSectionLink]) {
+		let changed = self.changed
+		self.changed = {}
+		self.intro = intro
+		self.sections = sections
+		self.changed = changed
+	}
+
+	func entry(_ link: PromptSectionLink) -> PromptSection? {
+		let entries = link.scope == .global ? global : profile
+		return entries?.first { $0.name.compare(link.name, options: [.caseInsensitive]) == .orderedSame }
+	}
+
+	func add(_ link: PromptSectionLink) {
+		guard !sections.contains(link) else { return }
+		sections.append(link)
+	}
+
+	func remove(at index: Int) {
+		sections.remove(at: index)
+	}
+
+	/// Moves the section at `index` one place up (-1) or down (1).
+	func move(at index: Int, by offset: Int) {
+		let target = index + offset
+		guard sections.indices.contains(index), sections.indices.contains(target) else { return }
+		sections.swapAt(index, target)
+	}
+
+	/// What the intro and the sections add up to, as they read now.
+	var pickedSize: UInt64 {
+		let introSize: UInt64 = switch intro {
+		case .none: 0
+		case .entry(let link): entry(link)?.size ?? 0
+		case .own(let text): UInt64(text.utf8.count)
+		}
+		return sections.reduce(introSize) { $0 + (entry($1)?.size ?? 0) }
+	}
+
+	/// The entries not picked yet, for the Add menu.
+	func addable(_ scope: PromptSectionScope) -> [PromptSection] {
+		(scope == .global ? global : profile)?.filter { !sections.contains(PromptSectionLink(scope: scope, name: $0.name)) } ?? []
+	}
+
+	/// The choice in the form the core stores.
+	var introEntry: PromptSectionLink? {
+		if case .entry(let link) = intro { return link }
+		return nil
+	}
+
+	var ownIntro: String? {
+		if case .own(let text) = intro { return text }
+		return nil
+	}
+}
+
+/// A size as the picker and the page show it, in KB with one decimal.
+enum SectionSize {
+	static func text(_ bytes: UInt64) -> String {
+		String(format: "%.1f KB", Double(bytes) / 1024)
+	}
+}
+
+/// A size, in orange with a warning sign over the budget (a warning, never a refusal).
+struct SectionSizeLabel: View {
+	let size: UInt64?
+	let budget: UInt64
+
+	var body: some View {
+		let over = (size ?? 0) > budget
+		HStack(spacing: 3) {
+			if over { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+			Text(size.map(SectionSize.text) ?? "—").monospacedDigit().foregroundStyle(over ? .orange : .secondary)
+		}
+		.font(.callout)
+		.help(over ? "Over the \(SectionSize.text(budget)) budget for one section" : "")
+		.accessibilityElement(children: .combine)
+		.accessibilityLabel(size.map { over ? "\(SectionSize.text($0)), over the budget" : SectionSize.text($0) } ?? "size unknown")
+	}
+}
+
+struct SectionPickerView: View {
+	@Bindable var model: SectionPickerModel
+	/// The instructions as they would render, for their total size.
+	let rendered: String?
+	/// Opens the Prompt Sections page; nil where it can't open (over a sheet).
+	let manage: (() -> Void)?
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 10) {
+			introRow
+			HStack {
+				label("Sections, in order")
+				Spacer()
+				if let manage {
+					Button("Manage…", action: manage).buttonStyle(.borderless).font(.caption)
+						.accessibilityIdentifier("section-picker-manage")
+				}
+			}
+			sectionList
+			if let rendered {
+				let total = UInt64(rendered.utf8.count)
+				HStack {
+					Text("Instructions in all")
+					Spacer()
+					Text(SectionSize.text(total)).monospacedDigit()
+				}
+				.font(.callout.weight(.medium))
+				.accessibilityElement(children: .combine)
+				.accessibilityIdentifier("section-picker-total")
+				Text("Devora's own part is \(SectionSize.text(total > model.pickedSize ? total - model.pickedSize : 0)) of that.")
+					.font(.caption).foregroundStyle(.secondary)
+			}
+		}
+		.task { await model.reload() }
+	}
+
+	@ViewBuilder private var introRow: some View {
+		HStack {
+			label("Intro")
+			Spacer()
+			Menu(introTitle) {
+				Button("None") { model.intro = .none }
+				entryButtons(.global, "Global") { model.intro = .entry($0) }
+				entryButtons(.profile, "This profile") { model.intro = .entry($0) }
+				Divider()
+				Button("Write for this agent") {
+					if model.ownIntro == nil { model.intro = .own("") }
+				}
+			}
+			.fixedSize()
+			.accessibilityIdentifier("section-picker-intro")
+		}
+		switch model.intro {
+		case .none:
+			Text("No intro.").font(.caption).foregroundStyle(.secondary)
+		case .entry(let link):
+			HStack {
+				Text(scopeLabel(link, model.entry(link))).font(.caption).foregroundStyle(.secondary)
+				Spacer()
+				SectionSizeLabel(size: model.entry(link)?.size, budget: model.budget)
+			}
+			problem(link)
+		case .own:
+			Text(AgentFieldLabel.introHint)
+				.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+			TextField("intro", text: Binding(get: { model.ownIntro ?? "" }, set: { model.intro = .own($0) }), axis: .vertical)
+				.textFieldStyle(.roundedBorder)
+				.lineLimit(6...14)
+				.accessibilityIdentifier("section-picker-own-intro")
+			HStack {
+				SectionSizeLabel(size: UInt64((model.ownIntro ?? "").utf8.count), budget: model.budget)
+				Spacer()
+			}
+		}
+	}
+
+	private var introTitle: String {
+		switch model.intro {
+		case .none: "None"
+		case .entry(let link): link.name
+		case .own: "Written for this agent"
+		}
+	}
+
+	private var sectionList: some View {
+		VStack(spacing: 0) {
+			ForEach(Array(model.sections.enumerated()), id: \.element) { index, link in
+				sectionRow(index, link)
+				Divider()
+			}
+			HStack {
+				Menu {
+					entryButtons(.global, "Global", picked: model.addable(.global)) { model.add($0) }
+					entryButtons(.profile, "This profile", picked: model.addable(.profile)) { model.add($0) }
+					if let manage {
+						Divider()
+						Button("Manage…", action: manage)
+					}
+				} label: {
+					Label("Add Section", systemImage: "plus")
+				}
+				.menuStyle(.borderlessButton).fixedSize()
+				.accessibilityIdentifier("section-picker-add")
+				Spacer()
+			}
+			.padding(.horizontal, 8).padding(.vertical, 6)
+		}
+		.background(.background, in: .rect(cornerRadius: 6))
+		.overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+	}
+
+	private func sectionRow(_ index: Int, _ link: PromptSectionLink) -> some View {
+		let entry = model.entry(link)
+		let last = model.sections.count - 1
+		return VStack(alignment: .leading, spacing: 2) {
+			HStack(spacing: 6) {
+				VStack(alignment: .leading, spacing: 0) {
+					Text(link.name)
+					Text(scopeLabel(link, entry)).font(.caption2).foregroundStyle(.secondary)
+				}
+				Spacer()
+				SectionSizeLabel(size: entry?.size, budget: model.budget)
+				Button { model.move(at: index, by: -1) } label: { Image(systemName: "chevron.up") }
+					.buttonStyle(.borderless).disabled(index == 0).help("Move Up")
+				Button { model.move(at: index, by: 1) } label: { Image(systemName: "chevron.down") }
+					.buttonStyle(.borderless).disabled(index == last).help("Move Down")
+				Button { model.remove(at: index) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+					.buttonStyle(.borderless).help("Remove from this agent")
+			}
+			problem(link)
+		}
+		.padding(.horizontal, 8).padding(.vertical, 5)
+		.contextMenu {
+			Button("Move Up") { model.move(at: index, by: -1) }.disabled(index == 0)
+			Button("Move Down") { model.move(at: index, by: 1) }.disabled(index == last)
+			Button("Remove") { model.remove(at: index) }
+		}
+		.accessibilityElement(children: .combine)
+		.accessibilityIdentifier("section-picker-row-\(index)")
+		.accessibilityAction(named: "Move Up") { model.move(at: index, by: -1) }
+		.accessibilityAction(named: "Move Down") { model.move(at: index, by: 1) }
+		.accessibilityAction(named: "Remove") { model.remove(at: index) }
+	}
+
+	@ViewBuilder private func problem(_ link: PromptSectionLink) -> some View {
+		if let entry = model.entry(link), let problem = entry.problem {
+			Text(problem).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+		} else if model.global != nil, model.profile != nil, model.entry(link) == nil {
+			Text("There's no section named \"\(link.name)\": the agent keeps the text it last had.")
+				.font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+		}
+	}
+
+	private func scopeLabel(_ link: PromptSectionLink, _ entry: PromptSection?) -> String {
+		let scope = link.scope == .global ? "Global" : "This profile"
+		guard let entry else { return scope }
+		return scope + (entry.linkedFile == nil ? " · stored" : " · file")
+	}
+
+	@ViewBuilder private func entryButtons(
+		_ scope: PromptSectionScope, _ title: String, picked: [PromptSection]? = nil,
+		_ choose: @escaping (PromptSectionLink) -> Void
+	) -> some View {
+		let entries = picked ?? (scope == .global ? model.global : model.profile) ?? []
+		if !entries.isEmpty {
+			Section(title) {
+				ForEach(entries, id: \.name) { entry in
+					Button(entry.name) { choose(PromptSectionLink(scope: scope, name: entry.name)) }
+				}
+			}
+		}
+	}
+
+	private func label(_ text: String) -> some View {
+		Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+	}
+}

@@ -209,7 +209,10 @@ final class TestBridge {
 				} ?? NSNull()
 				// The instructions line: whether a change waits for the agent's next session, and why a render failed.
 				observation["instructions"] = panel.chat.chat.map { chat in
-					["pending": chat.instructions.pending, "failure": chat.instructions.failure ?? NSNull()] as [String: Any]
+					[
+						"pending": chat.instructions.pending, "failure": chat.instructions.failure ?? NSNull(),
+						"missing": chat.instructions.missing.map(\.name),
+					] as [String: Any]
 				} ?? NSNull()
 				return .init(status: 200, body: observation)
 			case ("POST", "/test/agent-chat"):
@@ -319,6 +322,9 @@ final class TestBridge {
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/github-identity"):
 				return .init(status: 200, body: try await githubIdentityAction(request.json()))
+			case ("POST", "/test/prompt-sections"):
+				try promptSectionsAction(request.json())
+				return .init(status: 200, body: [:])
 			case ("POST", "/test/new-agent"):
 				try newAgentAction(request.json())
 				return .init(status: 200, body: [:])
@@ -1401,6 +1407,7 @@ final class TestBridge {
 				] as [String: Any]
 			},
 			"repos": dialog.picker.visible.map { ["name": $0.name, "selected": dialog.picker.selected.contains($0.path)] },
+			"sections": dialog.sections.map(Self.sectionPickerState) ?? NSNull(),
 			"progress": dialog.run.map { run in
 				["steps": run.steps, "outcome": run.outcome.map { "\($0)" } ?? NSNull()] as [String: Any]
 			} ?? NSNull(),
@@ -1434,7 +1441,87 @@ final class TestBridge {
 			guard dialog.canCreate else { throw BridgeError(status: 409, "Create is disabled") }
 			dialog.create()
 		case "cancel": dialog.cancel()
+		case "intro", "ownIntro", "addSection", "moveSection", "removeSection":
+			guard let picker = dialog.sections else { throw BridgeError(status: 409, "the dialog has no section picker") }
+			try sectionPickerAction(body, picker: picker)
 		default: throw BridgeError(status: 400, "unknown new agent action \(String(describing: body["action"]))")
+		}
+	}
+
+	/// What the picker shows: the intro, and the sections in order, by scope and name.
+	private static func sectionPickerState(_ picker: SectionPickerModel) -> Any {
+		let intro: Any = switch picker.intro {
+		case .none: NSNull()
+		case .entry(let link): ["scope": "\(link.scope)", "name": link.name]
+		case .own(let text): ["own": text]
+		}
+		return [
+			"intro": intro,
+			"sections": picker.sections.map { ["scope": "\($0.scope)", "name": $0.name] },
+			"loaded": picker.global != nil && picker.profile != nil,
+		] as [String: Any]
+	}
+
+	/// Acts on a section picker as its menus and its rows' actions (Move Up, Move Down, Remove) do.
+	private func sectionPickerAction(_ body: [String: Any], picker: SectionPickerModel) throws {
+		let scope: PromptSectionScope = body["scope"] as? String == "global" ? .global : .profile
+		let named = { () throws -> PromptSectionLink in
+			guard let name = body["name"] as? String else { throw BridgeError(status: 400, "missing name") }
+			guard let entry = picker.entry(PromptSectionLink(scope: scope, name: name)) else {
+				throw BridgeError(status: 404, "no \(scope) section \(name) in the picker's menus")
+			}
+			return PromptSectionLink(scope: scope, name: entry.name)
+		}
+		let index = { () throws -> Int in
+			guard let name = body["name"] as? String, let index = picker.sections.firstIndex(where: { $0.name == name }) else {
+				throw BridgeError(status: 404, "no picked section \(String(describing: body["name"]))")
+			}
+			return index
+		}
+		switch body["action"] as? String {
+		case "intro": picker.intro = body["name"] == nil ? .none : .entry(try named())
+		case "ownIntro": picker.intro = .own(body["value"] as? String ?? "")
+		case "addSection": picker.add(try named())
+		case "moveSection": picker.move(at: try index(), by: body["by"] as? Int ?? 0)
+		case "removeSection": picker.remove(at: try index())
+		default: throw BridgeError(status: 400, "unknown picker action")
+		}
+	}
+
+	/// The open Prompt Sections page: both inventories, the selection and the editor.
+	private func promptSectionsState() -> Any {
+		guard let page = surfaces.promptSections else { return NSNull() }
+		let entries = { (sections: [PromptSection]?) -> Any in
+			sections.map { $0.map { ["name": $0.name, "size": $0.size ?? 0, "usedBy": $0.usedBy, "problem": $0.problem ?? NSNull()] as [String: Any] } } ?? NSNull()
+		}
+		return [
+			"global": entries(page.global),
+			"profile": entries(page.profile),
+			"selected": page.selected.map { ["scope": $0.profilePath == nil ? "global" : "profile", "name": $0.name] } ?? NSNull(),
+			"draft": page.draft.map { ["name": $0.name, "content": $0.content, "dirty": page.isDirty] as [String: Any] } ?? NSNull(),
+			"refusal": page.refusal ?? NSNull(),
+		] as [String: Any]
+	}
+
+	private func promptSectionsAction(_ body: [String: Any]) throws {
+		let scope = body["scope"] as? String == "global" ? nil : store.selectedProfilePath
+		if body["action"] as? String == "open" {
+			surfaces.openPromptSections(profilePath: store.selectedProfilePath)
+			return
+		}
+		guard let page = surfaces.promptSections else { throw BridgeError(status: 409, "the Prompt Sections page isn't open") }
+		switch body["action"] as? String {
+		case "write": page.add(.write, in: scope)
+		case "select":
+			guard let name = body["name"] as? String else { throw BridgeError(status: 400, "missing name") }
+			page.choose(PromptSectionsModel.Key(profilePath: scope, name: name))
+		case "setName": page.draft?.name = body["value"] as? String ?? ""
+		case "setContent": page.draft?.content = body["value"] as? String ?? ""
+		case "save":
+			guard page.isDirty, page.nameRefusal == nil else { throw BridgeError(status: 409, "Save is disabled") }
+			page.save()
+		case "close": page.requestClose()
+		default: throw BridgeError(status: 400, "unknown Prompt Sections action \(String(describing: body["action"]))")
 		}
 	}
 
@@ -1622,6 +1709,7 @@ final class TestBridge {
 			"cloneRepo": cloneRepoState(),
 			"profileForm": profileFormState(),
 			"settings": settingsState(),
+			"promptSections": promptSectionsState(),
 			"fontSize": TerminalRuntime.shared.fontSize,
 			"terminalBackground": TerminalRuntime.shared.dark ? TerminalRuntime.shared.palettes.dark.background : TerminalRuntime.shared.palettes.light.background,
 			"appearance": [

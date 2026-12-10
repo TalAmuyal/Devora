@@ -13,7 +13,7 @@ import TestSupport
 	let core = try DevoraCore(configPath: fixture.configPath, statePath: nil, log: fixture.log())
 	let creation = try core.createAgentSpace(
 		profilePath: profile,
-		form: AgentCreationForm(name: "Delta", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil),
+		form: AgentCreationForm(name: "Delta", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: []),
 		launchInputs: [:])
 	while !(try await creation.events.nextBatch(max: 100)).contains(where: { if case .done = $0 { true } else { false } }) {}
 	try creation.events.close()
