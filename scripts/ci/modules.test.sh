@@ -56,13 +56,11 @@ project-sapphire/CLAUDE.md
 project-sapphire/Packages/TranscriptKit/CLAUDE.md
 project-sapphire/Sources/AppShell/AgentHub/CLAUDE.md
 project-sapphire/Sources/AppShell/AgentHub/Chat/CLAUDE.md
-project-sapphire/Sources/AppShell/CLAUDE.md
 project-sapphire/Sources/AppShell/Preview/CLAUDE.md
 project-sapphire/Sources/AppShell/Profiles/CLAUDE.md
 project-sapphire/Sources/AppShell/Repos/CLAUDE.md
 project-sapphire/Sources/AppShell/Settings/CLAUDE.md
 project-sapphire/Sources/AppShell/TaskCreation/CLAUDE.md
-project-sapphire/Sources/AppShell/UserInbox/CLAUDE.md
 project-sapphire/Sources/AppShell/WorkspaceHub/CLAUDE.md
 project-sapphire/Sources/Layers/CLAUDE.md
 project-sapphire/Sources/Store/CLAUDE.md
