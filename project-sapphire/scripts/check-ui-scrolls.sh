@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails when an XCUITest relied on XCUITest's own "Scroll element to visible", naming each test and the action it scrolled for (CLAUDE.md, "An XCUITest clicks only what's already in view").
+# Fails when an XCUITest relied on XCUITest's own "Scroll element to visible", naming each test and the action it scrolled for (`UITests/CLAUDE.md`).
 # A bundle, or a test's activities, it can't read fails the check too: it never passes without having looked.
 # Usage: check-ui-scrolls.sh <bundle.xcresult>, or check-ui-scrolls.sh --json <activities.json>... (`xcresulttool get test-results activities` outputs).
 set -euo pipefail
@@ -62,6 +62,6 @@ found=$(sed '/^$/d' <<<"$found")
 if [ -n "$found" ]; then
 	echo "XCUITest scrolled a control into view itself before acting on it, a wheel scroll posted wherever the pointer rests (the race behind flaky clicks):"
 	echo "$found"
-	echo "Bring the control into view in the test first (e.g. scrollSettingsDetail(to:)); see project-sapphire/CLAUDE.md, \"An XCUITest clicks only what's already in view\"."
+	echo "Bring the control into view in the test first (e.g. scrollSettingsDetail(to:)); see project-sapphire/UITests/CLAUDE.md."
 	exit 1
 fi

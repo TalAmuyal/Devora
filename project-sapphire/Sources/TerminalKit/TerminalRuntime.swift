@@ -159,7 +159,8 @@ public final class TerminalRuntime {
 	}
 
 	/// In this order, since setting a surface's scheme replays its config, which reads the theme files then: the files,
-	/// the config, then the scheme of each terminal.
+	/// the config, then the scheme of each terminal. A switch can report to a program twice (once for the config change,
+	/// once for the scheme), as in Ghostty's own app; programs take a repeat as no change.
 	private func reconfigure() {
 		Self.write(palette, to: themes)
 		let config = Self.makeConfig(themes: themes, fontSize: fontSize)
@@ -197,8 +198,13 @@ public final class TerminalRuntime {
 
 	/// libghostty has no setter API: a config is built by loading a file, so write ours to a temporary file.
 	/// The colors are the theme files', both the active variant; never a scheme on the app (`ghostty_app_set_color_scheme`),
-	/// since a terminal made while the app's scheme differs from the config's default gets a replayed copy of the config
-	/// that drops its environment and command (TerminalKit's CLAUDE.md).
+	/// since a terminal made while the app's scheme differs from the config's default is made from a replay of the config
+	/// (`Surface.init`), which drops the environment and command the embedding API set on it (`opts.env_vars`, `opts.command`):
+	/// its shell would start without `DEVORA_PTY_ID`, `DEVORA_IPC_PORT` and its Default app. A surface's own scheme is set
+	/// after its process started, and a replay then never restarts it (`Termio.changeConfig`).
+	/// Both theme files hold the active palette because libghostty reports the scheme only for a conditional theme
+	/// (`Config.changeConditionalState`), whose light and dark names must differ; identical contents keep either scheme
+	/// from drawing other colors than Sapphire chose, so a new terminal in Dark has no light first frame.
 	private static func makeConfig(themes: ThemeFiles, fontSize: Double) -> ghostty_config_t {
 		let lines = [
 			// Sapphire routes its own chords before the terminal (ADR-003), and binds only copy here.

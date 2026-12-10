@@ -155,7 +155,7 @@ async function stopTheRun(reason, activity) {
   const unanswered = !capture.finished && !capture.error ? `WindowServer didn't answer within ${SCREENSHOT_SECONDS}s` : '';
   append(`## Screenshot\n${capture.finished ? screenshot : unanswered ? `no screenshot: ${unanswered}` : missing('screencapture', SCREENSHOT_SECONDS, capture)}`);
 
-  // The UI test watchdog's rule (project-sapphire/UITests/CLAUDE.md): the runner, not the test, when WindowServer logged
+  // The UI test watchdog's rule (`project-sapphire/scripts/ui-test-watchdog.sh`): the runner, not the test, when WindowServer logged
   // GPU fence timeouts since the run started and didn't answer when the watchdog fired.
   const fences = await bounded('log', ['show', '--start', logTime(startedAt), '--style', 'compact',
     '--predicate', 'process == "WindowServer" AND eventMessage CONTAINS "timed out fence"'], LOG_SECONDS);

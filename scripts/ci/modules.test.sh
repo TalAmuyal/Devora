@@ -55,8 +55,6 @@ project-judgess/CLAUDE.md
 project-sapphire/CLAUDE.md
 project-sapphire/Packages/TranscriptKit/CLAUDE.md
 project-sapphire/Sources/Layers/CLAUDE.md
-project-sapphire/Sources/Store/CLAUDE.md
-project-sapphire/Sources/TerminalKit/CLAUDE.md
 project-sapphire/Tests/CLAUDE.md
 project-sapphire/UITests/CLAUDE.md
 project-sapphire/acceptance/CLAUDE.md
