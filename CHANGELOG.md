@@ -98,6 +98,7 @@ Types of changes:
 
 ### Changed
 
+- In Devora Sapphire's agent chat and inbox, a single newline in a message starts a new line, as written, instead of reading as a space; a blank line still starts a new paragraph
 - Sapphire is now the Devora that nightly and stable releases ship (`Devora-Sapphire.dmg`)
 - `install.sh` installs Devora Sapphire: the latest stable release, or the nightly with `--nightly`; until a stable release carries Sapphire, the stable install says so and points to `--nightly`; `--app sapphire` is still accepted
 - A compaction due while a Devora Sapphire agent still runs on older instructions restarts the agent first, so that the compaction applies its current ones; its background commands and subagents end with the restart, as with a pause. A `/compact` you type takes the same path, with Devora's compaction instructions in place of your own

@@ -137,6 +137,8 @@ struct UserInboxRowLabelTests {
 		#expect(UserInboxRow.preview(conversation) == "Build 7 failed in tests/inbox", "cut inside bold")
 		conversation.preview = "Build 7 failed in `tests/in"
 		#expect(UserInboxRow.preview(conversation) == "Build 7 failed in tests/in", "cut inside code")
+		conversation.preview = "Status:\n- build green"
+		#expect(UserInboxRow.preview(conversation) == "Status: build green", "a message's lines, on one line")
 		conversation.senderKind = .subscription
 		conversation.preview = "* 3 _failed_\n# done"
 		#expect(UserInboxRow.preview(conversation) == "* 3 _failed_ # done", "a program's output, as it came, on one line")

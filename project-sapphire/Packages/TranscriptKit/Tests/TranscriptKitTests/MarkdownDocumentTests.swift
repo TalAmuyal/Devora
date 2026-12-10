@@ -58,7 +58,25 @@ struct MarkdownDocumentTests {
 		#expect(document.blocks == [
 			.paragraph([
 				InlineRun("bold ", style: .strong), InlineRun("both", style: [.strong, .emphasis]),
-				InlineRun("\nnext same line"),
+				InlineRun("\nnext\nsame line"),
+			]),
+		])
+	}
+
+	@Test func aNewlineBreaksTheLineWithinItsParagraphAndABlankLineStartsAnother() {
+		#expect(MarkdownDocument("one\ntwo\n\nthree").blocks == [
+			.paragraph([InlineRun("one\ntwo")]), .paragraph([InlineRun("three")]),
+		])
+		// A line that isn't blank continues the list item above it, on a line of its own.
+		#expect(MarkdownDocument("- tests failed\nNext: fix them.").blocks == [
+			.list(start: nil, items: [[.paragraph([InlineRun("tests failed\nNext: fix them.")])]]),
+		])
+		#expect(MarkdownDocument("> quoted\n> on two lines").blocks == [.quote([.paragraph([InlineRun("quoted\non two lines")])])])
+		// Inside emphasis or a link, the break keeps the run's style and link: what's selected and copied has the newline.
+		#expect(MarkdownDocument("_one\ntwo_ [a\nlink](https://example.com)").blocks == [
+			.paragraph([
+				InlineRun("one\ntwo", style: .emphasis), InlineRun(" "),
+				InlineRun("a\nlink", link: URL(string: "https://example.com")),
 			]),
 		])
 	}
