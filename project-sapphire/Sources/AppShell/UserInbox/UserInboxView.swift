@@ -437,7 +437,8 @@ private struct UserInboxMessageView: View {
 				SenderGlyph(kind: message.senderKind)
 				Text(mine ? "You" : message.sender).fontWeight(.semibold)
 				Spacer()
-				// Only while the pointer is over the message, as macOS shows a row's actions.
+				// Only while the pointer is over the message, as macOS shows a row's actions. It is a menu button rather than a
+				// context menu, so a right-click on the text keeps macOS's own text menu.
 				Menu {
 					Button("Mark \u{201C}New\u{201D} from Here") { markNew?() }
 						.disabled(markNew == nil)

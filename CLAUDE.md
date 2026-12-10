@@ -40,16 +40,24 @@ Tasks live in the root `mise.toml` and in each project's own; a repeating task b
 
 ## CLAUDE.md files
 
-A `CLAUDE.md` holds what an agent needs in order to work in its directory today: current behavior, conventions and gotchas, not history.
-Claude Code loads a nested `CLAUDE.md` only when it works with files in that directory, so knowledge sits as close to its code as it can:
+A `CLAUDE.md` adds to the code; it never duplicates, rephrases or summarizes it.
+Knowledge goes in a name first, then in a comment on the type or function that owns it, and only then in a `CLAUDE.md`, at the directory it applies to.
 
-- On the type or module that owns it, when a comment there can say it.
-- In a `CLAUDE.md` at a subsystem's directory root, when it spans several files of that subsystem (e.g. `project-ember/src/ui/layers/CLAUDE.md`).
-- In a project's `CLAUDE.md`, only when anyone working in that project needs it: its layout, how to build and test it, its cross-cutting rules, and one line pointing to each subsystem's own file.
+- A line belongs in a `CLAUDE.md` only if an agent working in that directory would get something wrong without it, and couldn't learn it from the code, its comments or its tests.
+- What qualifies:
+	- intent and design reasoning;
+	- a constraint that comes from outside the code;
+	- a trap, where the code misleads;
+	- how to build, run or test there, when it isn't the directory's obvious `mise` task.
+- What doesn't: what a feature does; lists of types, files, functions, constants or values; history.
+- Each line says why, in a clause: a line without a reason can't be safely deleted later.
+- A change doesn't touch a `CLAUDE.md` by default.
+	Add a line when a review or a failure showed a mistake that the line would have prevented, and name that mistake in its reason.
+	A change that makes a line untrue removes or corrects it.
+- A rule that must always hold becomes a test, a lint or a hook, not a line.
+- There is no size target: a file that grows is a signal to review it.
 
-Aim for about 10 KB per file; one that outgrows that should split by subsystem, each part at its subsystem's directory root.
-The change that alters behavior updates the nearest `CLAUDE.md`, and replaces what described the old behavior there: it doesn't add a paragraph beside it.
-Don't tell an agent to go and read a specific `CLAUDE.md`: if that seems needed, the knowledge is in the wrong place.
+Claude Code loads a nested `CLAUDE.md` only when it works with files in that directory, and not again after a compaction until it next does, so nothing in one is always present.
 
 ## Architecture Decision Records
 
