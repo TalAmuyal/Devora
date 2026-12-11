@@ -47,12 +47,6 @@ It is conservative by rule: a path in `everything`, or matching no module and no
 It keeps the invariant `ember-affected.test.sh` checks today: nothing the bundler packs (`populate-app-resources.sh --list-sources`) is in `nothing`.
 Today's classifier test cases carry over as selection cases.
 
-### Adoption
-
-1. Replace both classifiers: `affected.sh` prints the same two answers (Sapphire's job, Ember's jobs), and every existing case still holds.
-2. Select within Sapphire: TranscriptKit's tests and each Swift target's on their own, and Rust's per crate.
-3. Later: reuse a module's green result when the hash of its inputs is one CI has already tested.
-
 ## Consequences
 
 - A new file under a module's path is mapped with no edit; a new dependency is picked up from the build graph.

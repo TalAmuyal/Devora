@@ -21,14 +21,10 @@ If each UI owned its layout state, durability, commands, and keymaps would be bu
 	Unsent prompts stream from the embedded editor to the core, debounced.
 - **Each app keeps its own databases.**
 	Ember and Sapphire never share a state database; workspaces and config stay shared through the filesystem, as today.
-- **Conversation history lives in a separate DB**
-	- Fixed tables:
-		- `agents`
-		- `agent_sessions`: agent, Claude session id, an optional workspace, who spawned it, start and end
-		- `events`: session, sequence number, kind, payload
+- **Conversation history is kept apart from the UI's state**
+	- It is an ordered log of events per agent session, in a database of its own; ADR-012 puts that database in the agent's space.
 	- Whole messages and UI-only facts are stored (Judgess verdicts, permission answers, interruptions). Token deltas stay in memory.
-	- Large tool outputs are compressed or stored content-addressed.
-	- History is deleted with its session or workspace.
+	- History is deleted with what owns it.
 - **Agents and agent sessions are first-class state, not panes**
 	- An agent is a long-lived identity that may reference a workspace but is not owned by one. An agent session is one Claude conversation.
 	- A pane views a session, so a session can run unseen, be shown twice, or belong to no workspace.
