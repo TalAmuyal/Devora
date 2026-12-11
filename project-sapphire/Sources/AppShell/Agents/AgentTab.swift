@@ -3,18 +3,20 @@ import Store
 import SwiftUI
 
 /// An agent's status as its tab shows it (ADR-012): ⚙️ turning slowly while it works, ❓ when it waits for the user, 💤 idle, ⏸️ pausing, ⚠️ failed.
-/// The cog stands still under Reduce Motion and while the window isn't active.
+/// Only the cog turns: it is a view of its own, so no other emoji can keep its rotation.
 struct AgentStatusEmoji: View {
 	let status: AgentStatus
-	@Environment(\.accessibilityReduceMotion) private var reduceMotion
-	@Environment(\.appearsActive) private var appearsActive
 
 	var body: some View {
-		Text(Self.emoji(status))
-			.rotationEffect(.degrees(isTurning ? 360 : 0))
-			.animation(isTurning ? .linear(duration: 4).repeatForever(autoreverses: false) : .default, value: isTurning)
-			.help(Self.describe(status))
-			.accessibilityLabel(Self.describe(status))
+		Group {
+			if Self.turns(status) {
+				TurningCog()
+			} else {
+				Text(Self.emoji(status))
+			}
+		}
+		.help(Self.describe(status))
+		.accessibilityLabel(Self.describe(status))
 	}
 
 	static func describe(_ status: AgentStatus) -> String {
@@ -28,7 +30,10 @@ struct AgentStatusEmoji: View {
 		}
 	}
 
-	private var isTurning: Bool { status == .working && !reduceMotion && appearsActive }
+	/// Whether the status shows the turning cog; the statuses that ask for the user (a question, a failure) stand still, as idle and paused do.
+	static func turns(_ status: AgentStatus) -> Bool {
+		status == .working
+	}
 
 	static func emoji(_ status: AgentStatus) -> String {
 		switch status {
@@ -38,5 +43,24 @@ struct AgentStatusEmoji: View {
 		case .pausing, .paused: "⏸️"
 		case .failed: "⚠️"
 		}
+	}
+}
+
+/// The working cog, one turn every few seconds; it stands still under Reduce Motion and while the window isn't active.
+/// Its angle is read from the clock on each frame rather than animated, so there is no rotation in flight to outlive it.
+private struct TurningCog: View {
+	static let secondsPerTurn = 4.0
+	@Environment(\.accessibilityReduceMotion) private var reduceMotion
+	@Environment(\.appearsActive) private var appearsActive
+
+	var body: some View {
+		let still = reduceMotion || !appearsActive
+		TimelineView(.animation(paused: still)) { context in
+			Text("⚙️").rotationEffect(.degrees(still ? 0 : Self.angle(at: context.date)))
+		}
+	}
+
+	static func angle(at date: Date) -> Double {
+		date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: secondsPerTurn) / secondsPerTurn * 360
 	}
 }
