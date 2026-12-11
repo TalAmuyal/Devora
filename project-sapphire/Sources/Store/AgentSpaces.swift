@@ -285,6 +285,10 @@ extension Store {
 					}
 					let statuses = chats.mapValues { pauseView(pause: $0.pause, phase: $0.phase).pauseRequested ? .pausing : AgentStatus(phase: $0.phase, turnRunning: $0.turn, questions: $0.questions.count) }
 					guard statuses != published else { continue }
+					// Logged as each tab's status changes, so a tab's emoji seen flickering can be told from its status flickering.
+					for (tab, status) in statuses.sorted(by: { $0.key < $1.key }) where published[tab] != status {
+						try? log.write(level: .info, message: "Agent status of tab \(tab): \(status)")
+					}
 					published = statuses
 					await MainActor.run { [weak self] in self?.agentStatuses = statuses }
 				}
