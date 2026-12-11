@@ -43,7 +43,7 @@ async function createAgent(world: SapphireWorld, name: string): Promise<void> {
   await world.bridge.newAgent({ action: 'create' });
 }
 
-Given('the Agent Hub is open', async function (this: SapphireWorld) {
+Given('the Workspace Hub shows the agents', async function (this: SapphireWorld) {
   await openAgentHub(this);
 });
 

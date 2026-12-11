@@ -5,7 +5,7 @@ Feature: An agent's GitHub identity
   Background:
     Given an origin-backed profile "Work" with repo "api"
     And Devora is running with no sessions open
-    And the Agent Hub is open
+    And the Workspace Hub shows the agents
 
   Scenario: A new agent is created acting as a token kept in a file of the user's alone
     Given a GitHub token file "token" readable only by the user

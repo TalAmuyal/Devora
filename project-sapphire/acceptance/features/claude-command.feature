@@ -6,7 +6,7 @@ Feature: The Claude Code command
   Background:
     Given an origin-backed profile "Work" with repo "api"
     And Devora is running with no sessions open
-    And the Agent Hub is open
+    And the Workspace Hub shows the agents
 
   Scenario: A new agent runs the profile's command, and an agent made before it keeps its own
     Given an agent "Echo" was created
@@ -15,7 +15,7 @@ Feature: The Claude Code command
     When the user closes the agent "Echo" and opens it again
     Then the agent "Echo" should be idle
     And the agent "Echo" should run claude itself
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     And an agent "Foxtrot" was created
     When the user opens the chat for "Foxtrot"
     Then the agent "Foxtrot" should be idle

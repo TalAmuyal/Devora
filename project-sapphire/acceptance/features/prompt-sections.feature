@@ -5,7 +5,7 @@ Feature: Prompt sections
   Scenario: A section written on the page reaches a new agent in the order picked, and an edit to it waits for the agent's next session
     Given an origin-backed profile "Work" with repo "api"
     And Devora is running with no sessions open
-    And the Agent Hub is open
+    And the Workspace Hub shows the agents
     When the user writes the profile prompt section "Style" with "## Style\n\nPlain words."
     And the user writes the profile prompt section "Review" with "## Review\n\nRead it whole."
     And the user opens the New Agent dialog

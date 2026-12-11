@@ -16,7 +16,7 @@ Feature: Knowledge bases
     Then the Knowledge Bases card should list "notes (repo)" with "Open a PR; a maintainer merges it."
     And the Knowledge Bases card should list the folder "handbook" with "Read only; ask me to change it."
     When the user presses "q"
-    And the Agent Hub is open
+    And the Workspace Hub shows the agents
     And the user opens the New Agent dialog
     And the user names the new agent "Echo"
     Then the new agent's repo "notes" should be checked

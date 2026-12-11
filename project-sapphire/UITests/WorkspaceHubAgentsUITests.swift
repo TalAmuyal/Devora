@@ -1,6 +1,6 @@
 import XCTest
 
-final class AgentHubUITests: XCTestCase {
+final class WorkspaceHubAgentsUITests: XCTestCase {
 	private var scratch: URL!
 
 	override func setUpWithError() throws {
