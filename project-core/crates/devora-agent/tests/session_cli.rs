@@ -4,7 +4,7 @@ use devora_agent::protocol::{Content, KnownMessage, Message};
 use devora_agent::session::*;
 use devora_app::log::Log;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -161,7 +161,7 @@ impl Fixture {
             ]),
             resume: None,
             tools: vec![],
-            worktree_tools: false,
+            tool_groups: BTreeSet::new(),
         }
     }
 
@@ -503,7 +503,7 @@ async fn pinned_cli_auto_memory_is_off_with_the_switch_agent_spaces_pass() {
     backend.stop().await;
 }
 
-// Claude Code's worktree tools are off unless `worktree_tools` turns them on (`devora-agent`'s `worktrees`). Off, a
+// Claude Code's worktree tools are off unless `ToolGroup::Worktrees` is on (`devora-agent`'s `worktrees`). Off, a
 // helper asked for by an Agent call's `isolation` and one whose agent type asks for it in its own definition each get no
 // worktree, the first with a refusal that names the setting, and `EnterWorktree` isn't offered; on, each gets one, which
 // its change (a file it writes there) keeps.
@@ -558,7 +558,11 @@ async fn pinned_cli_gives_helpers_worktrees_only_with_the_worktree_tools_on() {
             // Auto mode's safety check can't run offline, and refuses the Agent tool without it.
             options.permission_mode = "default".into();
             options.settings["permissions"] = json!({"allow":["Agent","Bash"]});
-            options.worktree_tools = worktree_tools;
+            options.tool_groups = if worktree_tools {
+                BTreeSet::from([ToolGroup::Worktrees])
+            } else {
+                BTreeSet::new()
+            };
             let mut session = Session::start(options, fixture.log()).await.unwrap();
             // The backend's Agent call answers the second turn.
             turn_with_devoras_tool(&mut session, "Hello.").await;
@@ -578,6 +582,110 @@ async fn pinned_cli_gives_helpers_worktrees_only_with_the_worktree_tools_on() {
             );
             backend.stop().await;
         }
+    }
+}
+
+// The tools a launch offers the agent, by name: those it describes in the request and the deferred ones it lists by name.
+fn offered_tools(snapshot: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
+    let request = snapshot["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|request| request["body"]["tools"].is_array())
+        .expect("a request with tools");
+    let described = request["body"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect();
+    let sent = request.to_string().replace("\\n", "\n");
+    let listed = sent
+        .split_once("before calling them:\n")
+        .expect("a list of deferred tools")
+        .1
+        .split("\n\n")
+        .next()
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    (described, listed)
+}
+
+// A launch with Devora's defaults offers exactly the built-in tools Devora classifies as on, and with every group of
+// `ToolGroup` on, those groups' tools as well (but `AskUserQuestion` never). A pin that offers a tool Devora doesn't
+// know, or that changes which tools turning one off brings or takes away, fails here until `builtin_tools` is updated.
+// (`RemoteTrigger` is one only some accounts get, which the offline launch isn't offered either way.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_offers_exactly_the_built_in_tools_devora_turns_on() {
+    check_pin().await;
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<BTreeSet<_>>()
+    };
+    let always_described = [
+        "Agent",
+        "Bash",
+        "DeferredToolPlaceholder",
+        "Edit",
+        "Read",
+        "Skill",
+        "ToolSearch",
+        "Write",
+    ];
+    let always_listed = [
+        "EnterPlanMode",
+        "ExitPlanMode",
+        "Monitor",
+        "NotebookEdit",
+        "SendMessage",
+        "TaskStop",
+        "WebFetch",
+        "WebSearch",
+    ];
+    for all_on in [false, true] {
+        let fixture = Fixture::new();
+        let mut backend = Backend::start(fixture.root.path()).await;
+        backend.command(json!({"action":"configure"})).await;
+        let mut options =
+            fixture.options(backend.port, Instructions::Append("Tool list probe".into()));
+        if all_on {
+            options.tool_groups = BTreeSet::from(ToolGroup::ALL);
+        }
+        let mut session = Session::start(options, fixture.log()).await.unwrap();
+        turn_with_devoras_tool(&mut session, "Hello.").await;
+        session.pause().await.unwrap();
+        let (described, listed) =
+            offered_tools(&backend.command(json!({"action":"snapshot"})).await);
+        let (more_described, more_listed): (&[&str], &[&str]) = if all_on {
+            (
+                &["ListAgents", "ReportFindings", "ScheduleWakeup", "Workflow"],
+                &[
+                    "CronCreate",
+                    "CronDelete",
+                    "CronList",
+                    "EnterWorktree",
+                    "ExitWorktree",
+                ],
+            )
+        } else {
+            (&[], &[])
+        };
+        assert_eq!(
+            described,
+            &names(&always_described) | &names(more_described),
+            "all on: {all_on}"
+        );
+        assert_eq!(
+            listed,
+            &names(&always_listed) | &names(more_listed),
+            "all on: {all_on}"
+        );
+        backend.stop().await;
     }
 }
 
