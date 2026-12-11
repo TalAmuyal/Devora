@@ -116,17 +116,18 @@ description = "Run Gherkin acceptance tests (verifies app-bundle freshness, rebu
 
 [tasks.stress-e2e]
 dir = "."
-description = "Run the e2e scenarios matching --name (a regex, as cucumber-js's) --times times on the efficiency cores, and print the tally"
+description = "Run the e2e scenarios matching --name (a regex, as cucumber-js's) --times times under load (the Mac held at --band % CPU, the tests at utility QoS), and print the tally"
 usage = '''
 flag "--name <regex>" required=#true help="The scenarios to run"
 flag "--times <n>" default="10" help="How many runs"
+flag "--band <low-high>" default="85-95" help="The whole Mac's CPU use to hold each run within, in percent"
 '''
 run = """
 set -e
 if ! node --import tsx scripts/check-app-freshness.ts; then
 	mise run -C "$(git rev-parse --show-toplevel)" build-ember-app
 fi
-EMBER_E2E_PREBUILT=1 ../scripts/with-ui-lock.sh ../acceptance/stress.sh "$usage_name" "$usage_times" test-results/stress-e2e -- mise run test-e2e -- --name "$usage_name"
+EMBER_E2E_PREBUILT=1 ../scripts/with-ui-lock.sh ../acceptance/stress.sh --band "$usage_band" "$usage_name" "$usage_times" test-results/stress-e2e -- mise run test-e2e -- --name "$usage_name"
 """
 
 [tasks.record-claude]

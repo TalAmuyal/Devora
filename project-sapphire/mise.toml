@@ -180,13 +180,14 @@ depends = ["build", "npm-install", "test-tools"]
 run = "../scripts/with-ui-lock.sh node --import tsx ./node_modules/.bin/cucumber-js acceptance/features/ ../acceptance/features/ --tags 'not @ember-only and not @bundled-tools' --import 'acceptance/steps/*.ts' --import 'acceptance/support/*.ts' --format progress --format json:build/test-outcomes/acceptance.json --format ../acceptance/hang-watchdog-formatter.ts:build/test-outcomes/acceptance-progress.txt"
 
 [tasks.stress-acceptance]
-description = "Run the acceptance scenarios matching --name (a regex, as cucumber-js's) --times times on the efficiency cores, and print the tally"
+description = "Run the acceptance scenarios matching --name (a regex, as cucumber-js's) --times times under load (the Mac held at --band % CPU, the tests at utility QoS), and print the tally"
 depends = ["build", "npm-install", "test-tools"]
 usage = '''
 flag "--name <regex>" required=#true help="The scenarios to run"
 flag "--times <n>" default="10" help="How many runs"
+flag "--band <low-high>" default="85-95" help="The whole Mac's CPU use to hold each run within, in percent"
 '''
-run = '../scripts/with-ui-lock.sh ../acceptance/stress.sh "$usage_name" "$usage_times" build/stress-acceptance -- mise run --skip-deps test-acceptance -- --name "$usage_name"'
+run = '../scripts/with-ui-lock.sh ../acceptance/stress.sh --band "$usage_band" "$usage_name" "$usage_times" build/stress-acceptance -- mise run --skip-deps test-acceptance -- --name "$usage_name"'
 
 [tasks.stress-ui]
 description = "Run the XCUITests --only names (Class or Class/test) --times times with every core busy, and print the tally"
