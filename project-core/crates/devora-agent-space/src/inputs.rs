@@ -1,5 +1,5 @@
-//! The template's inputs and where each comes from (ADR-012): the launch spec,
-//! the built-in default role, the global or profile config, or the space itself. The creation form lists them with [`fields`], and
+//! The template's inputs and where each comes from (ADR-012): the built-in
+//! default role, the global or profile config, or the space itself. The creation form lists them with [`fields`], and
 //! creation renders them with the form's values on top.
 use crate::{template, CreationForm};
 use devora_config::agent::{self, Scope};
@@ -10,7 +10,6 @@ pub(crate) const DEFAULT_ROLE: &str = "a general-purpose assistant";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    Launch,
     Default,
     Global,
     Profile,
@@ -35,18 +34,11 @@ pub(crate) struct Inputs {
     pub bases: Vec<crate::bases::KnowledgeBase>,
 }
 
-/// The inputs before the form: the launch spec, then the default role, then the
-/// global and profile config, each overriding the previous one per key.
-pub(crate) fn prefilled(
-    profile: &Path,
-    global_config: &Path,
-    launch_inputs: BTreeMap<String, String>,
-) -> Result<Inputs, String> {
+/// The inputs before the form: the default role, then the global and profile
+/// config, each overriding the previous one per key.
+pub(crate) fn prefilled(profile: &Path, global_config: &Path) -> Result<Inputs, String> {
     let config = agent::read(global_config, profile)?;
-    let mut values: BTreeMap<_, _> = launch_inputs
-        .into_iter()
-        .map(|(key, value)| (key, (value, Source::Launch)))
-        .collect();
+    let mut values = BTreeMap::new();
     values
         .entry("agent.role".into())
         .or_insert_with(|| (DEFAULT_ROLE.into(), Source::Default));
@@ -197,7 +189,6 @@ pub(crate) fn migrate(
 pub fn preview(
     profile: &Path,
     global_config: &Path,
-    launch_inputs: BTreeMap<String, String>,
     form: &CreationForm,
 ) -> Result<String, String> {
     let profile = std::fs::canonicalize(profile).map_err(crate::db::storage)?;
@@ -210,12 +201,7 @@ pub fn preview(
         form = crate::sections::render(&form.sections, &profile, global_config, &|_, _| Ok(None))?
             .fill(&form);
     }
-    render(
-        prefilled(&profile, global_config, launch_inputs)?,
-        &form,
-        &space,
-    )
-    .map(|(_, text)| text)
+    render(prefilled(&profile, global_config)?, &form, &space).map(|(_, text)| text)
 }
 
 /// The template's placeholders for the creation form: the ones only the form can
@@ -224,11 +210,10 @@ pub fn preview(
 pub fn fields(
     profile: &Path,
     global_config: &Path,
-    launch_inputs: BTreeMap<String, String>,
     form: &CreationForm,
 ) -> Result<Vec<Field>, String> {
     let profile = std::fs::canonicalize(profile).map_err(crate::db::storage)?;
-    let inputs = prefilled(&profile, global_config, launch_inputs)?;
+    let inputs = prefilled(&profile, global_config)?;
     let derived = (!form.name.is_empty())
         .then(|| {
             crate::agent_spaces(&profile)

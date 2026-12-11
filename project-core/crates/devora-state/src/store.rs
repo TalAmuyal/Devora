@@ -303,37 +303,6 @@ mod tests {
         assert_eq!(subscription.try_next_batch(100), vec![]);
     }
 
-    #[test]
-    fn next_batch_blocking_waits_for_an_event_from_another_thread() {
-        let store = Arc::new(Store::new());
-        let subscription = store.subscribe();
-        subscription.next_batch_blocking(100);
-
-        let dispatcher = {
-            let store = store.clone();
-            thread::spawn(move || open_shell(&store, "a"))
-        };
-        let batch = subscription.next_batch_blocking(100);
-        let expected = dispatcher.join().unwrap();
-        // The dispatcher's two events are queued under one lock, so a woken consumer sees both.
-        assert_eq!(batch, expected);
-    }
-
-    #[test]
-    fn close_wakes_a_blocked_next_batch_with_an_empty_batch() {
-        let store = Store::new();
-        let subscription = Arc::new(store.subscribe());
-        subscription.next_batch_blocking(100);
-
-        let waiter = {
-            let subscription = subscription.clone();
-            thread::spawn(move || subscription.next_batch_blocking(100))
-        };
-        subscription.close();
-        assert_eq!(waiter.join().unwrap(), vec![]);
-        assert!(subscription.is_closed());
-    }
-
     /// Awaits `next_batch` on another thread, and returns once that wait is known to be pending.
     fn await_next_batch_on_another_thread(
         subscription: &Arc<Subscription<Event>>,
@@ -570,7 +539,7 @@ mod global_pause_tests {
             finished.recv().unwrap();
             boundary.send(()).unwrap();
             while worker_store.global_paused() {
-                changes.next_batch_blocking(32);
+                futures_lite::future::block_on(changes.next_batch(32));
             }
             next.send(()).unwrap();
         });

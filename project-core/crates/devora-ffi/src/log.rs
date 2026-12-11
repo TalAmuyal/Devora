@@ -18,7 +18,7 @@ pub enum Level {
     Warn,
 }
 
-/// The app's log: the one place both sides write to, and the one way to report an error (`report_error`).
+/// The app's log: the one place both sides write to, and where the core reports its errors (`report`).
 #[derive(uniffi::Object)]
 pub struct AppLog {
     log: Arc<Log>,
@@ -83,12 +83,6 @@ impl AppLog {
         Ok(())
     }
 
-    /// Writes `message` as an error, then queues it on [`AppLog::errors`] for the UI to show.
-    pub fn report_error(&self, message: String) -> Result<(), CoreError> {
-        self.report(&message);
-        Ok(())
-    }
-
     /// The reported errors, from the log's opening on: one stream per log, so errors reported before the UI pulls wait for it.
     /// Every call returns that same stream, for one consumer: once closed, it delivers nothing more.
     pub fn errors(&self) -> Result<Arc<ErrorSubscription>, CoreError> {
@@ -128,7 +122,7 @@ mod tests {
         let log = AppLog::open(path.to_string_lossy().into_owned()).unwrap();
 
         log.write(Level::Warn, "careful".into()).unwrap();
-        log.report_error("boom".into()).unwrap();
+        log.report("boom");
 
         let contents = std::fs::read_to_string(&path).unwrap();
         assert!(contents.contains("[WARN] careful"), "{contents}");

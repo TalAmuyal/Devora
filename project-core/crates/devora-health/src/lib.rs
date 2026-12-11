@@ -36,13 +36,6 @@ fn resolve_debi_path(resource_dir: Option<&Path>) -> String {
     "debi".to_string()
 }
 
-/// Run `debi health --json` and return its raw JSON stdout.
-/// `profile_path`, when set, is forwarded as `--profile-path` so the credential rows reflect the active profile.
-/// `resource_dir` is the app bundle's resource directory, when there is one.
-pub fn run(resource_dir: Option<&Path>, profile_path: Option<String>) -> Result<String, String> {
-    run_inner(resource_dir, profile_path, &HealthCancellation::new()).map(|(json, _)| json)
-}
-
 /// A run can be cancelled before it starts or while the child is running.
 #[derive(Clone, Default)]
 pub struct HealthCancellation(Arc<AtomicBool>);
@@ -60,6 +53,7 @@ impl HealthCancellation {
 }
 
 /// Run and parse the report, preserving the executable's resolved path in parse errors.
+/// `profile_path`, when set, is forwarded as `--profile-path` so the credential rows reflect the active profile.
 pub fn run_report(
     resource_dir: Option<&Path>,
     profile_path: Option<String>,

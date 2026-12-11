@@ -48,15 +48,6 @@ pub struct RepoStatusTiming {
     pub spawn_overhead_ms: f64,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceStatusResult {
-    pub statuses: Vec<RepoStatus>,
-    pub thread_spawn_ms: f64,
-    pub thread_join_ms: f64,
-    pub handler_total_ms: f64,
-}
-
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoInfo {
@@ -230,50 +221,6 @@ pub fn list_workspaces(
 
     workspaces.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(workspaces)
-}
-
-pub fn get_workspace_status(
-    workspace_path: &str,
-    repo_names: Vec<String>,
-) -> Result<WorkspaceStatusResult, String> {
-    use std::time::Instant;
-
-    let handler_start = Instant::now();
-
-    let ws_dir = Path::new(workspace_path);
-    if !ws_dir.exists() {
-        return Err(format!("workspace path does not exist: {workspace_path}"));
-    }
-
-    let spawn_start = Instant::now();
-    let handles: Vec<_> = repo_names
-        .into_iter()
-        .map(|name| {
-            let repo_path = ws_dir.join(&name);
-            thread::spawn(move || get_single_repo_status(&name, &repo_path))
-        })
-        .collect();
-    let thread_spawn_ms = spawn_start.elapsed().as_secs_f64() * 1000.0;
-
-    let join_start = Instant::now();
-    let mut statuses = Vec::new();
-    for handle in handles {
-        match handle.join() {
-            Ok(Ok(status)) => statuses.push(status),
-            Ok(Err(e)) => return Err(e),
-            Err(_) => return Err("thread panicked while getting repo status".to_string()),
-        }
-    }
-    let thread_join_ms = join_start.elapsed().as_secs_f64() * 1000.0;
-
-    statuses.sort_by(|a, b| a.name.cmp(&b.name));
-
-    Ok(WorkspaceStatusResult {
-        statuses,
-        thread_spawn_ms,
-        thread_join_ms,
-        handler_total_ms: handler_start.elapsed().as_secs_f64() * 1000.0,
-    })
 }
 
 #[derive(Deserialize)]
@@ -1091,31 +1038,6 @@ mod tests {
         assert!(!result.is_detached);
         assert_eq!(result.modified, 0);
         assert_eq!(result.untracked, 1);
-    }
-
-    #[test]
-    fn test_get_workspace_status_uses_provided_repo_names() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ws_path = tmp.path();
-
-        // Create two git repos in the workspace directory
-        for name in ["repo-a", "repo-b"] {
-            let repo_dir = ws_path.join(name);
-            fs::create_dir_all(&repo_dir).unwrap();
-            let init = Command::new("git")
-                .args(["init"])
-                .current_dir(&repo_dir)
-                .output()
-                .unwrap();
-            assert!(init.status.success(), "git init failed for {name}");
-        }
-
-        // Only pass repo-a; repo-b exists on disk but should be ignored
-        let result =
-            get_workspace_status(&ws_path.to_string_lossy(), vec!["repo-a".to_string()]).unwrap();
-
-        assert_eq!(result.statuses.len(), 1);
-        assert_eq!(result.statuses[0].name, "repo-a");
     }
 
     /// Creates a git repo with one committed file, optionally on a detached HEAD.

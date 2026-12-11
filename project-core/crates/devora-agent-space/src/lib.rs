@@ -321,7 +321,6 @@ impl Space {
     pub fn create(
         profile: &Path,
         form: CreationForm,
-        launch_inputs: BTreeMap<String, String>,
         global_config: &Path,
         handle: &CreationHandle,
         events: &EventSink,
@@ -370,15 +369,7 @@ impl Space {
                     return Err(format!("duplicate or reserved repo name: {name}"));
                 }
             }
-            // A launch input the profile's config doesn't override is the agent's own, as a typed one is, since a
-            // re-render reads the profile alone.
-            let launched = inputs::prefilled(&profile, global_config, launch_inputs)?;
-            for (key, (value, source)) in launched.values {
-                if source == inputs::Source::Launch {
-                    form.inputs.entry(key).or_insert(value);
-                }
-            }
-            let prefilled = inputs::prefilled(&profile, global_config, BTreeMap::new())?;
+            let prefilled = inputs::prefilled(&profile, global_config)?;
             let form = inputs::own(&prefilled, form)?;
             let linked = (form.sections.version >= sections::VERSION)
                 .then(|| {
@@ -505,7 +496,7 @@ impl Space {
         let rendered = sections::render(&form.sections, &profile, global_config, &|scope, key| {
             sections::kept(&db, scope, key)
         })?;
-        let prefilled = inputs::prefilled(&profile, global_config, BTreeMap::new())?;
+        let prefilled = inputs::prefilled(&profile, global_config)?;
         inputs::render(prefilled, &rendered.fill(&form), &path).map(|(_, text)| text)
     }
 
@@ -698,7 +689,7 @@ impl Space {
         global_config: &Path,
         log: &Log,
     ) -> Result<(String, String), String> {
-        let prefilled = inputs::prefilled(&self.profile, global_config, BTreeMap::new())?;
+        let prefilled = inputs::prefilled(&self.profile, global_config)?;
         self.keep_own_inputs(&prefilled, log)?;
         if self.form.sections.version < sections::VERSION {
             self.section_problems.clear();
@@ -752,7 +743,7 @@ impl Space {
         if let sections::Change::Migrate { global_config, .. } = change {
             // What is the agent's own is known only once its form keeps nothing else, which needs the config's intro
             // and custom sections, still there while this migration runs.
-            let prefilled = inputs::prefilled(&self.profile, global_config, BTreeMap::new())?;
+            let prefilled = inputs::prefilled(&self.profile, global_config)?;
             self.keep_own_inputs(&prefilled, log)?;
         }
         let mut form = self.form.clone();

@@ -51,7 +51,7 @@ extension Store {
 	public func agentCreationFields(_ form: AgentCreationForm) async -> [AgentField]? {
 		guard let core, let profile = selectedProfilePath else { return nil }
 		return try? await call("agent_creation_fields", {
-			try core.agentCreationFields(profilePath: profile, form: form, launchInputs: [:])
+			try core.agentCreationFields(profilePath: profile, form: form)
 		})
 	}
 
@@ -65,7 +65,7 @@ extension Store {
 	public func agentCreationPreview(_ form: AgentCreationForm, profilePath: String? = nil) async -> AgentPreview? {
 		guard let core, let profile = profilePath ?? selectedProfilePath else { return nil }
 		do {
-			return .text(try await Task.detached { try core.agentCreationPreview(profilePath: profile, form: form, launchInputs: [:]) }.value)
+			return .text(try await Task.detached { try core.agentCreationPreview(profilePath: profile, form: form) }.value)
 		} catch {
 			return .failure(Self.describe(error))
 		}
@@ -94,7 +94,7 @@ extension Store {
 	private func drive(_ run: AgentCreationRun, _ form: AgentCreationForm) async {
 		guard let core, let profile = selectedProfilePath,
 		      let creation = try? await call("create_agent_space", {
-		      	try core.createAgentSpace(profilePath: profile, form: form, launchInputs: [:])
+		      	try core.createAgentSpace(profilePath: profile, form: form)
 		      })
 		else {
 			run.end(.failed("the creation didn't start"))

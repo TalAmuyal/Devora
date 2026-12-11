@@ -15,7 +15,6 @@
     "allow-unregister-profile",
     "allow-validate-profile-path",
     "allow-list-workspaces",
-    "allow-get-workspace-status",
     "allow-get-all-workspace-statuses",
     "allow-get-registered-repos",
     "allow-get-claude-settings",

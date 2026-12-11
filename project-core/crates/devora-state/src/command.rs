@@ -68,11 +68,6 @@ pub enum Command {
     MoveActiveTabBackward,
     /// Moves the active tab one place towards the end of the tab bar; it doesn't wrap, so the last tab stays put.
     MoveActiveTabForward,
-    /// Moves a tab to `index` in the tab bar, shifting the tabs in between.
-    MoveTab {
-        tab: TabId,
-        index: u32,
-    },
     SetTitle {
         tab: TabId,
         title: String,
@@ -181,10 +176,6 @@ pub enum StateError {
     UnknownTab {
         tab: TabId,
     },
-    IndexOutOfRange {
-        index: u32,
-        len: u32,
-    },
     /// A creation outcome was reported for a tab that isn't creating a workspace.
     NotCreating {
         tab: TabId,
@@ -212,9 +203,6 @@ impl fmt::Display for StateError {
             Self::UnknownTerminal { terminal } => write!(f, "no terminal pane with id {terminal}"),
             Self::UnknownPreview { pane } => write!(f, "no preview pane with id {pane}"),
             Self::UnknownTab { tab } => write!(f, "no tab with id {tab}"),
-            Self::IndexOutOfRange { index, len } => {
-                write!(f, "tab index {index} is out of range for {len} tabs")
-            }
             Self::NotCreating { tab } => write!(f, "tab {tab} is not creating a workspace"),
             Self::Storage { message } | Self::InUse { message } => f.write_str(message),
         }
@@ -472,24 +460,6 @@ pub(crate) fn apply(
                     }]
                 }
                 _ => vec![],
-            }
-        }
-        Command::MoveTab { tab, index } => {
-            let from = find(window, tab)?;
-            let len = to_u32(window.tabs.len());
-            if index >= len {
-                return Err(StateError::IndexOutOfRange { index, len });
-            }
-            if from as u32 == index {
-                vec![]
-            } else {
-                let moved = window.tabs.remove(from);
-                window.tabs.insert(index as usize, moved);
-                vec![Event::TabMoved {
-                    tab,
-                    from: from as u32,
-                    to: index,
-                }]
             }
         }
         Command::SetTitle { tab, title } => {
@@ -873,38 +843,6 @@ mod tests {
     }
 
     #[test]
-    fn move_tab_shifts_the_tabs_in_between() {
-        let mut state = State::new();
-        let a = shell(&mut state, "a");
-        let b = shell(&mut state, "b");
-        let c = shell(&mut state, "c");
-
-        assert_eq!(
-            state.apply(Command::MoveTab { tab: a, index: 2 }).unwrap(),
-            vec![Event::TabMoved {
-                tab: a,
-                from: 0,
-                to: 2
-            }]
-        );
-        assert_eq!(order(&state), vec![b, c, a]);
-        assert_eq!(
-            state.apply(Command::MoveTab { tab: a, index: 0 }).unwrap(),
-            vec![Event::TabMoved {
-                tab: a,
-                from: 2,
-                to: 0
-            }]
-        );
-        assert_eq!(order(&state), vec![a, b, c]);
-        assert_eq!(
-            active(&state),
-            Some(c),
-            "moving doesn't change the active tab"
-        );
-    }
-
-    #[test]
     fn move_active_tab_moves_it_one_place_without_wrapping() {
         let mut state = State::new();
         let a = shell(&mut state, "a");
@@ -943,30 +881,6 @@ mod tests {
         let mut state = State::new();
         assert_eq!(state.apply(Command::MoveActiveTabForward).unwrap(), vec![]);
         assert_eq!(state.apply(Command::MoveActiveTabBackward).unwrap(), vec![]);
-    }
-
-    #[test]
-    fn move_tab_to_its_own_index_does_nothing() {
-        let mut state = State::new();
-        let a = shell(&mut state, "a");
-        shell(&mut state, "b");
-        assert_eq!(
-            state.apply(Command::MoveTab { tab: a, index: 0 }).unwrap(),
-            vec![]
-        );
-    }
-
-    #[test]
-    fn move_tab_past_the_end_is_rejected() {
-        let mut state = State::new();
-        let a = shell(&mut state, "a");
-        shell(&mut state, "b");
-        let before = state.snapshot().clone();
-        assert_eq!(
-            state.apply(Command::MoveTab { tab: a, index: 2 }),
-            Err(StateError::IndexOutOfRange { index: 2, len: 2 })
-        );
-        assert_eq!(state.snapshot(), &before);
     }
 
     #[test]
@@ -1126,10 +1040,6 @@ mod tests {
         for command in [
             Command::CloseSession { tab: unknown },
             Command::ActivateTab { tab: unknown },
-            Command::MoveTab {
-                tab: unknown,
-                index: 0,
-            },
             Command::SetTitle {
                 tab: unknown,
                 title: "x".into(),
@@ -1157,10 +1067,6 @@ mod tests {
         assert_eq!(
             StateError::UnknownTab { tab: 7 }.to_string(),
             "no tab with id 7"
-        );
-        assert_eq!(
-            StateError::IndexOutOfRange { index: 3, len: 2 }.to_string(),
-            "tab index 3 is out of range for 2 tabs"
         );
         assert_eq!(
             StateError::NotCreating { tab: 7 }.to_string(),

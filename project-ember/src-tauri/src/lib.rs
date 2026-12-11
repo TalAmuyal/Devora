@@ -114,7 +114,6 @@ pub fn run() {
             commands::unregister_profile,
             commands::validate_profile_path,
             commands::list_workspaces,
-            commands::get_workspace_status,
             commands::get_all_workspace_statuses,
             commands::get_registered_repos,
             commands::get_claude_settings,

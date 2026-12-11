@@ -56,23 +56,17 @@ impl Fixture {
     }
     /// Creates a space, uncancelled, so it ends done or failed.
     fn create(&self, form: CreationForm) -> Result<Space, String> {
-        match self.create_with(form, BTreeMap::new(), &CreationHandle::new()) {
+        match self.create_with(form, &CreationHandle::new()) {
             Ending::Done(space) => Ok(space),
             Ending::Failed(message) => Err(message),
             Ending::Cancelled => panic!("cancelled without a cancel"),
         }
     }
-    fn create_with(
-        &self,
-        form: CreationForm,
-        inputs: BTreeMap<String, String>,
-        handle: &CreationHandle,
-    ) -> Ending<Space> {
+    fn create_with(&self, form: CreationForm, handle: &CreationHandle) -> Ending<Space> {
         let events: EventSink = Arc::new(|_| {});
         Space::create(
             &self.profile,
             form,
-            inputs,
             &self.global,
             handle,
             &events,
@@ -256,7 +250,7 @@ fn validates_names_repos_and_cleans_failed_or_cancelled_creation() {
     let handle = CreationHandle::new();
     handle.request_cancel();
     assert!(matches!(
-        fixture.create_with(fixture.form("cancelled"), BTreeMap::new(), &handle),
+        fixture.create_with(fixture.form("cancelled"), &handle),
         Ending::Cancelled
     ));
     assert!(!fixture.profile.join("agent-spaces/cancelled").exists());
@@ -285,7 +279,6 @@ fn a_cancelled_creation_whose_rollback_fails_ends_as_a_failure_that_says_so() {
     let ending = Space::create(
         &fixture.profile,
         form,
-        BTreeMap::new(),
         &fixture.global,
         &handle,
         &events,
@@ -316,13 +309,7 @@ fn frozen_rendering_merges_inputs_and_survives_template_removal() {
     form.role = Some("form role".into());
     form.inputs
         .insert("value".into(), "form {{literal}}".into());
-    let space = fixture
-        .create_with(
-            form,
-            BTreeMap::from([("value".into(), "launch".into())]),
-            &CreationHandle::new(),
-        )
-        .unwrap();
+    let space = fixture.create_with(form, &CreationHandle::new()).unwrap();
     assert_eq!(
         space.instructions(),
         "Delta|form role|form {{literal}}|from global|profile user\n"
@@ -548,7 +535,6 @@ fn a_held_creation_keeps_the_catalogue_available_for_other_spaces() {
         Space::create(
             &profile,
             form,
-            BTreeMap::new(),
             &global,
             &CreationHandle::new(),
             &events,
@@ -945,13 +931,9 @@ fn a_symlinked_agent_spaces_gives_every_path_under_it_through_its_target() {
         json!({"prepare-command":"true","agent":{"template-file":"instructions.md"}}).to_string(),
     )
     .unwrap();
-    let named = devora_agent_space::preview(
-        &fixture.profile,
-        &fixture.global,
-        BTreeMap::new(),
-        &fixture.form("Delta"),
-    )
-    .unwrap();
+    let named =
+        devora_agent_space::preview(&fixture.profile, &fixture.global, &fixture.form("Delta"))
+            .unwrap();
 
     let space = fixture.create(fixture.form("Delta")).unwrap();
     assert_eq!(space.path(), elsewhere.join("Delta"));
@@ -985,16 +967,11 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
     )
     .unwrap();
     let fields = |form: &CreationForm| {
-        devora_agent_space::fields(
-            &fixture.profile,
-            &fixture.global,
-            BTreeMap::from([("ticket".into(), "T-1".into())]),
-            form,
-        )
-        .unwrap()
-        .into_iter()
-        .map(|f| (f.key, f.value, f.source))
-        .collect::<Vec<_>>()
+        devora_agent_space::fields(&fixture.profile, &fixture.global, form)
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.key, f.value, f.source))
+            .collect::<Vec<_>>()
     };
     use devora_agent_space::Source::*;
     let some = |s: &str| Some(s.to_string());
@@ -1002,6 +979,7 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
         fields(&fixture.form("")),
         vec![
             ("focus".into(), None, None),
+            ("ticket".into(), None, None),
             (
                 "agent.role".into(),
                 some("a general-purpose assistant"),
@@ -1009,7 +987,6 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
             ),
             ("team".into(), some("core"), Some(Profile)),
             ("intro".into(), some("Tal"), Some(Global)),
-            ("ticket".into(), some("T-1"), Some(Launch)),
             ("agent.name".into(), None, Some(Derived)),
             ("space.path".into(), None, Some(Derived)),
         ]
@@ -1625,9 +1602,7 @@ fn the_preview_is_what_creation_renders_and_coding_instructions_can_be_replaced(
     let fixture = Fixture::new();
     let mut form = fixture.form("Echo");
     form.keep_coding_instructions = false;
-    let preview =
-        devora_agent_space::preview(&fixture.profile, &fixture.global, BTreeMap::new(), &form)
-            .unwrap();
+    let preview = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap();
     let space = fixture.create(form).unwrap();
     assert_eq!(preview, space.instructions());
     assert!(matches!(
@@ -1646,13 +1621,8 @@ fn the_preview_is_what_creation_renders_and_coding_instructions_can_be_replaced(
         json!({"prepare-command":"true","agent":{"template-file":"template.md"}}).to_string(),
     )
     .unwrap();
-    let error = devora_agent_space::preview(
-        &fixture.profile,
-        &fixture.global,
-        BTreeMap::new(),
-        &fixture.form(""),
-    )
-    .unwrap_err();
+    let error = devora_agent_space::preview(&fixture.profile, &fixture.global, &fixture.form(""))
+        .unwrap_err();
     assert!(error.contains("team"), "{error}");
 }
 
@@ -5455,9 +5425,7 @@ fn the_memory_core_hook_is_added_only_to_a_launch_with_the_apps_port_and_the_age
 fn without_knowledge_bases_the_built_in_template_renders_as_it_did_before_them() {
     let fixture = Fixture::new();
     let form = fixture.form("Echo");
-    let now =
-        devora_agent_space::preview(&fixture.profile, &fixture.global, BTreeMap::new(), &form)
-            .unwrap();
+    let now = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap();
     let before: String = devora_agent_space::template::DEFAULT
         .split_inclusive('\n')
         .filter(|line| !line.starts_with("{{knowledge."))
@@ -5468,9 +5436,7 @@ fn without_knowledge_bases_the_built_in_template_renders_as_it_did_before_them()
         json!({"prepare-command":"true","agent":{"template-file":"before.md"}}).to_string(),
     )
     .unwrap();
-    let then =
-        devora_agent_space::preview(&fixture.profile, &fixture.global, BTreeMap::new(), &form)
-            .unwrap();
+    let then = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap();
     assert_eq!(now, then);
 }
 
@@ -5505,8 +5471,7 @@ fn the_instructions_list_each_folder_base_and_each_repo_base_the_agent_has_a_wor
             repos,
             ..fixture.form("Echo")
         };
-        devora_agent_space::preview(&fixture.profile, &fixture.global, BTreeMap::new(), &form)
-            .unwrap()
+        devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap()
     };
 
     let with_notes = preview(vec![notes.to_string_lossy().into_owned()]);
@@ -5725,37 +5690,6 @@ fn an_agent_follows_its_profile_except_for_the_values_it_was_created_with_its_ow
         space.current_instructions(&fixture.global, &log).unwrap(),
         ("new role".into(), "new role|mine||New intro.\n".into()),
         "the typed and the cleared values stay; the shown ones follow the profile"
-    );
-}
-
-#[test]
-fn a_launch_input_is_the_agents_own_only_where_the_profile_has_no_value_of_its_own() {
-    let fixture = Fixture::new();
-    let log = Log::open(&fixture.root.path().join("log")).unwrap();
-    with_template(&fixture, json!({"inputs": {"value": "profile"}}));
-    let launched = BTreeMap::from([
-        ("value".into(), "launch value".into()),
-        ("other".into(), "launch other".into()),
-    ]);
-    let mut space =
-        match fixture.create_with(fixture.form("Delta"), launched, &CreationHandle::new()) {
-            Ending::Done(space) => space,
-            _ => panic!("creation failed"),
-        };
-    assert_eq!(
-        space.instructions(),
-        "a general-purpose assistant|profile|launch other|\n",
-        "the profile's config overrides the launch spec"
-    );
-
-    with_template(
-        &fixture,
-        json!({"inputs": {"value": "changed", "other": "profile other"}}),
-    );
-    assert_eq!(
-        space.current_instructions(&fixture.global, &log).unwrap().1,
-        "a general-purpose assistant|changed|launch other|\n",
-        "what the launch spec alone supplied stays the agent's own"
     );
 }
 
