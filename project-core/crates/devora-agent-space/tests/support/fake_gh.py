@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """A `gh` for tests of the pull request subscription: `gh api -i [-H 'If-None-Match: <etag>'] <path>` answered, as
-GitHub would answer it, from `github.json` beside this script, which a test edits between polls:
+GitHub would answer it, from `github.json` beside this script, which a test replaces whenever it likes (`set_github`):
 
     {"user": "agent", "pull": {...}, "comments": [...], "reviews": [...], "review_comments": [...],
      "checks": [...], "workflows": [...], "statuses": [...], "fail": null}
 
 The pull request is `o/r#7`. `fail`, when set, is the status every request is answered with. `user` is the login of
 `gh`'s own; a request made with `GH_TOKEN` is that token's, `tokens[GH_TOKEN]`. Each request is appended to `asked.log`
-beside it: the path, whether it was conditional, and its token."""
+beside it: the path, whether it was conditional, and its token.
+A poll reads the pull request first, so that read takes a copy of `github.json` that the rest of the poll is answered
+from: a test's change lands between two polls, never inside one, where it would split one change across two polls (the
+new comments with the old head, and the push in the next poll's batch)."""
 import hashlib
 import json
 import os
@@ -23,7 +26,11 @@ if "-H" in args:
 path = args[-1]
 with open(here / "asked.log", "a") as log:
     log.write(json.dumps({"path": path, "conditional": etag is not None, "token": os.environ.get("GH_TOKEN")}) + "\n")
-world = json.loads((here / "github.json").read_text())
+base, _, query = path.partition("?")
+polled = here / "github.poll.json"
+if base == "repos/o/r/pulls/7":
+    polled.write_text((here / "github.json").read_text())
+world = json.loads((polled if base != "user" and polled.exists() else here / "github.json").read_text())
 
 
 def answer(status, body, headers=()):
@@ -40,7 +47,6 @@ def answer(status, body, headers=()):
 
 if world.get("fail"):
     answer(world["fail"], {"message": "Server Error"})
-base, _, query = path.partition("?")
 params = dict(pair.split("=", 1) for pair in query.split("&") if "=" in pair)
 head = world["pull"]["head"]["sha"]
 

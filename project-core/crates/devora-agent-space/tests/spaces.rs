@@ -4620,7 +4620,7 @@ fn fake_gh(dir: &Path, world: &serde_json::Value) -> PathBuf {
     program
 }
 
-/// What the fake `gh` in `dir` answers from now on, changed at once for a poll under way.
+/// What the fake `gh` in `dir` answers from its next poll on: a poll under way keeps answering from what it began with.
 fn set_github(dir: &Path, world: &serde_json::Value) {
     let next = dir.join("github.json.next");
     std::fs::write(&next, world.to_string()).unwrap();
