@@ -311,7 +311,8 @@ export interface HealthState {
 export interface HubAgentsState {
   loaded: boolean;
   focused: string | null;
-  items: { name: string; role: string | null; error: string | null }[];
+  /** `status` is what the agent's tab shows, while it is open: `working`, `waiting`, `idle`, `pausing`, `paused` or `failed`. */
+  items: { name: string; role: string | null; error: string | null; status: string | null }[];
 }
 
 /** A row of a model field's suggestions menu, in the menu's order: what it shows, and what picking it puts in the field. */

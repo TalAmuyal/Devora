@@ -1171,7 +1171,9 @@ final class TestBridge {
 		[
 			"loaded": agents.loaded,
 			"focused": agents.focused?.name ?? NSNull(),
-			"items": agents.items.map { ["name": $0.name, "role": $0.role ?? NSNull(), "error": $0.error ?? NSNull()] as [String: Any] },
+			"items": agents.items.map {
+				["name": $0.name, "role": $0.role ?? NSNull(), "error": $0.error ?? NSNull(), "status": agents.status(of: $0).map { "\($0)" } ?? NSNull()] as [String: Any]
+			},
 		]
 	}
 

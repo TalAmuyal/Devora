@@ -119,15 +119,20 @@ extension Store {
 		try? call("cancel_agent_creation") { try core.cancelAgentCreation(id: id) }
 	}
 
+	/// The open tab of the selected profile's agent `name`, if any.
+	/// The core records the profile's canonical path, which may differ from the configured one (/var and /private/var).
+	public func agentTab(named name: String) -> AppTab? {
+		guard let profile = selectedProfilePath else { return nil }
+		let canonical = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+		let selected = canonical(profile)
+		return app.window.tabs.first { $0.session.kind == .agentSpace(name: name) && $0.session.profilePath.map(canonical) == selected }
+	}
+
 	/// Deletes an agent's space, its draft kept first; the core pauses an open agent at once and closes its tab before deleting.
 	public func deleteAgentSpace(_ name: String) async -> Bool {
 		guard let core, let profile = selectedProfilePath else { return false }
 		do {
-			// The core records the profile's canonical path, which may differ from the configured one (/var and /private/var).
-			let canonical = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
-			if let tab = app.window.tabs.first(where: {
-				$0.session.kind == .agentSpace(name: name) && $0.session.profilePath.map(canonical) == canonical(profile)
-			}) {
+			if let tab = agentTab(named: name) {
 				guard agentModels[tab.id]?.value?.flushDraft() != false else { return false }
 			}
 			try await core.deleteAgentSpace(profilePath: profile, name: name)

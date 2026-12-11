@@ -65,6 +65,14 @@ Feature: The Workspace Hub's agents
     And there should be 0 sessions
     And the agent space "Echo" should not exist
 
+  Scenario: An open agent's row shows the status its tab shows, and a closed agent's row shows none
+    Given the Workspace Hub shows the agents
+    And an agent "Echo" was created
+    Then the Workspace Hub should show the agent "Echo" as "idle"
+    When the user closes the agent "Echo"
+    And the Workspace Hub shows the agents
+    Then the Workspace Hub should show the agent "Echo" with no status
+
   Scenario: An open agent is paused on quit and resumed on the next launch
     Given the Workspace Hub shows the agents
     And an agent "Echo" was created

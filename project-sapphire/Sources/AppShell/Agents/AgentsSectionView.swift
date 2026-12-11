@@ -19,7 +19,7 @@ struct AgentList: View {
 			CursorScrollView(focused: focused) {
 				LazyVStack(spacing: 2) {
 					ForEach(items, id: \.name) { space in
-						AgentRow(space: space, isFocused: space.name == focused)
+						AgentRow(space: space, status: section.status(of: space), isFocused: space.name == focused)
 							.id(space.name)
 							.onTapGesture { section.select(space) }
 					}
@@ -31,12 +31,17 @@ struct AgentList: View {
 	}
 }
 
+/// An agent's row: the status its tab shows while it is open (ADR-012), in a column of its own so that the names line up, then its name and role.
 private struct AgentRow: View {
 	let space: AgentSpace
+	let status: AgentStatus?
 	let isFocused: Bool
 
 	var body: some View {
 		HStack(spacing: 8) {
+			Color.clear
+				.frame(width: 20, height: 1)
+				.overlay { if let status { AgentStatusEmoji(status: status) } }
 			Text(space.name).lineLimit(1)
 			Spacer(minLength: 8)
 			Text(space.error == nil ? space.role ?? "" : "invalid")
