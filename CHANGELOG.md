@@ -20,6 +20,7 @@ Types of changes:
 
 ### Added
 
+- Devora Sapphire's Workspace Hub shows each open agent's status beside its name, with the emoji its tab shows (working, waiting for you, idle, paused, failed)
 - Devora Sapphire switches an agent to a Claude Code command that doesn't offer its model: the command card's Apply opens a sheet listing the models the command offers, and picking one switches the agent to both, restarting a running agent (its turn ends first); the sheet says when the pick doesn't take the agent's effort level, and going back to the previous command after a conversation couldn't be resumed takes the previous model back too
 - Devora Sapphire's agents follow their profile: when its template, settings or knowledge bases change, each agent's instructions are rendered again (keeping the values you gave that agent), and the agent is asked to refresh its session so that it runs on them; the chat shows a change waiting, and a render that fails, above the prompt
 - Devora Sapphire's agents can refresh their session (`refresh_session`): the agent writes a handoff, and a new session starts from it on its current instructions; Ask Session Refresh, in the Context popover, asks it to, and a green divider marks the cut in the transcript

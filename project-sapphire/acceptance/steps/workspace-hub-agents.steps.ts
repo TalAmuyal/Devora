@@ -245,3 +245,19 @@ Then('the New Agent dialog should not allow Create', async function (this: Sapph
 Then('the New Agent model note should read {string}', async function (this: SapphireWorld, note: string) {
   await waitForDialog(this, `the model note "${note}"`, (dialog) => dialog.modelNote === note);
 });
+
+When('the user closes the agent {string}', async function (this: SapphireWorld, name: string) {
+  if ((await this.bridge.state()).windowLayers.length > 0) await closeWindowSurfaces(this);
+  const tab = (await this.bridge.state()).tabs.find((tab) => tab.kind === 'agentSpace' && tab.title === name);
+  assert.ok(tab, `${name} has a tab`);
+  await this.bridge.dispatch({ command: 'closeTab', id: tab.id });
+  await this.bridge.waitFor(`${name}'s tab to close`, () => this.bridge.state(), (s) => !s.tabs.some((open) => open.title === name));
+});
+
+Then('the Workspace Hub should show the agent {string} as {string}', async function (this: SapphireWorld, name: string, status: string) {
+  await waitForAgents(this, `${name}'s row to show ${status}`, (agents) => agents.items.some((item) => item.name === name && item.status === status));
+});
+
+Then('the Workspace Hub should show the agent {string} with no status', async function (this: SapphireWorld, name: string) {
+  await waitForAgents(this, `${name}'s row to show no status`, (agents) => agents.items.some((item) => item.name === name && item.status === null));
+});
