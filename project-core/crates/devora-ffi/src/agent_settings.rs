@@ -178,6 +178,11 @@ mod tests {
             Some(AgentSettingValue::Bool { value: true })
         );
         assert_eq!(field("enter-sends").source, AgentSettingSource::Global);
+        assert_eq!(
+            field("worktree-tools").resolved,
+            Some(AgentSettingValue::Bool { value: false })
+        );
+        assert_eq!(field("worktree-tools").source, AgentSettingSource::Default);
         assert_eq!(field("role").stored, Some(AgentSettingValue::Cleared));
         core.set_agent_input(
             path.clone(),

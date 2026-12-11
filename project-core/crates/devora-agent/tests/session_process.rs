@@ -77,6 +77,7 @@ impl Fixture {
             ]),
             resume: None,
             tools: vec![],
+            worktree_tools: false,
         }
     }
 

@@ -99,6 +99,7 @@ Types of changes:
 
 ### Changed
 
+- Devora Sapphire's agents no longer use Claude Code's worktree tools by default (helpers in their own git worktrees, and entering or leaving one), since a helper's worktree with changes was left in the repo's `.claude/worktrees` and nothing removed it; an agent that asks for one is told to run the helper without it, and Worktree tools, in Settings' Agent card (global or per profile), turns them back on from an agent's next session
 - The intro and custom sections set in Settings become prompt sections, linked from every agent that used them, at the first start after the upgrade, so no agent's instructions change; an older build no longer finds them, and a new agent starts with no intro and no sections
 - Sapphire is now the Devora that nightly and stable releases ship (`Devora-Sapphire.dmg`)
 - `install.sh` installs Devora Sapphire: the latest stable release, or the nightly with `--nightly`; until a stable release carries Sapphire, the stable install says so and points to `--nightly`; `--app sapphire` is still accepted

@@ -55,6 +55,9 @@ pub struct SessionOptions {
     pub resume: Option<Resume>,
     /// The tools Devora serves this agent from its own process (`super::tools`); none declares no server.
     pub tools: Vec<super::tools::Tool>,
+    /// Whether the agent may use Claude Code's worktree tools (`super::worktrees`), which leave its helpers' worktrees
+    /// behind in the repo.
+    pub worktree_tools: bool,
 }
 
 impl SessionOptions {
@@ -80,6 +83,9 @@ impl SessionOptions {
             .as_object()
             .cloned()
             .ok_or("settings must be a JSON object")?;
+        if !self.worktree_tools {
+            super::worktrees::deny_tools(&mut settings)?;
+        }
         let configured = settings.entry("env").or_insert_with(|| json!({}));
         let configured = configured
             .as_object_mut()

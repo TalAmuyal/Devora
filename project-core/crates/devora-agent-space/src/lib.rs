@@ -901,6 +901,10 @@ impl Space {
                 vec![session_refresh::tool()],
             ]
             .concat(),
+            worktree_tools: config::worktree_tools_in(
+                &context.global_config,
+                self.profile.to_str().ok_or("profile path is not UTF-8")?,
+            )?,
         })
     }
 
@@ -1108,6 +1112,8 @@ fn probe_options(
         environment: context.environment.clone(),
         resume: None,
         tools: vec![],
+        // A probe runs no tool.
+        worktree_tools: false,
     })
 }
 

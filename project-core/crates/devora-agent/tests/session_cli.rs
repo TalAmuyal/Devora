@@ -161,6 +161,7 @@ impl Fixture {
             ]),
             resume: None,
             tools: vec![],
+            worktree_tools: false,
         }
     }
 
@@ -500,6 +501,84 @@ async fn pinned_cli_auto_memory_is_off_with_the_switch_agent_spaces_pass() {
         );
     }
     backend.stop().await;
+}
+
+// Claude Code's worktree tools are off unless `worktree_tools` turns them on (`devora-agent`'s `worktrees`). Off, a
+// helper asked for by an Agent call's `isolation` and one whose agent type asks for it in its own definition each get no
+// worktree, the first with a refusal that names the setting, and `EnterWorktree` isn't offered; on, each gets one, which
+// its change (a file it writes there) keeps.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_gives_helpers_worktrees_only_with_the_worktree_tools_on() {
+    check_pin().await;
+    for worktree_tools in [false, true] {
+        for by_definition in [false, true] {
+            let case =
+                format!("worktree tools on: {worktree_tools}, by definition: {by_definition}");
+            let fixture = Fixture::new();
+            let mut backend = Backend::start(fixture.root.path()).await;
+            let git = |args: &[&str]| {
+                let output = std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&fixture.work)
+                    .env("HOME", &fixture.home)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+                String::from_utf8(output.stdout).unwrap()
+            };
+            git(&["init", "-q"]);
+            git(&[
+                "-c",
+                "user.name=probe",
+                "-c",
+                "user.email=probe@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ]);
+            std::fs::create_dir_all(fixture.work.join(".claude/agents")).unwrap();
+            std::fs::write(
+                fixture.work.join(".claude/agents/isolated.md"),
+                "---\nname: isolated\ndescription: A helper in its own worktree\nisolation: worktree\n---\nHelp.\n",
+            )
+            .unwrap();
+            let mut configure = json!({"action":"configure", "agentPrompt":"SUBAGENT_ISOLATED",
+                "agentBackground": false, "subagentCommand": "touch helper-change"});
+            if by_definition {
+                configure["agentType"] = json!("isolated");
+            } else {
+                configure["agentIsolation"] = json!("worktree");
+            }
+            backend.command(configure).await;
+            let mut options =
+                fixture.options(backend.port, Instructions::Append("Worktree probe".into()));
+            // Auto mode's safety check can't run offline, and refuses the Agent tool without it.
+            options.permission_mode = "default".into();
+            options.settings["permissions"] = json!({"allow":["Agent","Bash"]});
+            options.worktree_tools = worktree_tools;
+            let mut session = Session::start(options, fixture.log()).await.unwrap();
+            // The backend's Agent call answers the second turn.
+            turn_with_devoras_tool(&mut session, "Hello.").await;
+            turn_with_devoras_tool(&mut session, "Start the helper.").await;
+            session.pause().await.unwrap();
+            let worktrees = git(&["worktree", "list"]).lines().count() - 1;
+            assert_eq!(worktrees, usize::from(worktree_tools), "{case}");
+            let sent = backend
+                .command(json!({"action":"snapshot"}))
+                .await
+                .to_string();
+            assert_eq!(sent.contains("EnterWorktree"), worktree_tools, "{case}");
+            assert_eq!(
+                sent.contains("agent.worktree-tools"),
+                !worktree_tools && !by_definition,
+                "the refusal names the setting: {case}"
+            );
+            backend.stop().await;
+        }
+    }
 }
 
 // Agent Spaces load the memory core through a SessionStart hook in their inline settings (`devora-agent-space`'s

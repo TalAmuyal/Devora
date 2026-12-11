@@ -95,6 +95,9 @@ struct ConfigCard {
 
 	static let agent = ConfigCard(title: "Agent", fields: [
 		ConfigField(key: "agent.enter-sends", label: "Enter sends", hint: "Shift+Enter always inserts a newline", kind: .bool),
+		ConfigField(
+			key: "agent.worktree-tools", label: "Worktree tools", hint: "helpers in their own git worktrees", kind: .bool,
+			note: "The worktrees go in the repo's .claude/worktrees, and Devora doesn't remove them. Applies from an agent's next session."),
 	])
 
 	static let repoUpdates = ConfigCard(title: "Repository Updates", fields: [
@@ -301,7 +304,7 @@ final class ConfigSettingsModel {
 	/// What "Default" inherits, shown beside it: the resolved value, or Devora's default when nothing applies; nil for a field that doesn't show it.
 	func inheritedHint(_ field: ConfigField) -> String? {
 		guard field.showsInherited else { return nil }
-		if field.key == "agent.enter-sends", let entry = agent?.entry("enter-sends") {
+		if field.key.hasPrefix("agent."), let entry = agent?.entry(String(field.key.dropFirst("agent.".count))) {
 			return agent?.hint(entry)
 		}
 		return Self.describe(resolved(field.key))

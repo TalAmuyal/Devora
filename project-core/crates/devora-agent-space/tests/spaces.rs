@@ -659,6 +659,34 @@ fn every_launch_switches_claude_codes_auto_memory_off() {
     );
 }
 
+// Claude Code's worktree tools are off for an agent unless its profile's `agent.worktree-tools` turns them on, the
+// profile's value winning over the global one; a change applies from the agent's next launch. (The pinned-CLI suite
+// asserts what off does.)
+#[test]
+fn the_worktree_tools_are_off_unless_the_agents_profile_turns_them_on() {
+    let fixture = Fixture::new();
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let context = fixture.context();
+    let worktree_tools = |global: serde_json::Value, profile: serde_json::Value| {
+        std::fs::write(&fixture.global, global.to_string()).unwrap();
+        std::fs::write(fixture.profile.join("config.json"), profile.to_string()).unwrap();
+        space.session_options(&context).unwrap().worktree_tools
+    };
+    assert!(!worktree_tools(json!({}), json!({})));
+    assert!(worktree_tools(
+        json!({"agent":{"worktree-tools":true}}),
+        json!({})
+    ));
+    assert!(!worktree_tools(
+        json!({"agent":{"worktree-tools":true}}),
+        json!({"agent":{"worktree-tools":false}})
+    ));
+    assert!(worktree_tools(
+        json!({}),
+        json!({"agent":{"worktree-tools":true}})
+    ));
+}
+
 #[test]
 fn a_chosen_model_and_effort_outlive_profile_changes_and_no_effort_leaves_it_to_claude_code() {
     let fixture = Fixture::new();

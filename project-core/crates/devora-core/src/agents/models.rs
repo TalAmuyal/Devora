@@ -358,6 +358,7 @@ mod tests {
             ]),
             resume: None,
             tools: vec![],
+            worktree_tools: false,
         }
     }
 

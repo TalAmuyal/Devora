@@ -1,7 +1,7 @@
 use super::tree::{stop_tree, CliProcess};
 use super::{
-    judging, tools, Command, PermissionAnswer, Reply, SessionEvent, SessionOptions, StopInfo,
-    UsageSource,
+    judging, tools, worktrees, Command, PermissionAnswer, Reply, SessionEvent, SessionOptions,
+    StopInfo, UsageSource,
 };
 use crate::protocol::*;
 use devora_app::log::{Level, Log};
@@ -345,14 +345,27 @@ pub(super) async fn run(
             worker.emit(SessionEvent::Spawned(cli));
         }
         let initialize = ControlRequest::Initialize {
-            hooks: Nullable::Value(BTreeMap::from_iter([(
-                "PreToolUse".into(),
-                vec![HookMatcher {
-                    matcher: "^(?!ExitPlanMode$).*".into(),
-                    hook_callback_ids: vec![CALLBACK.into()],
-                    extra: Map::new(),
-                }],
-            )])),
+            hooks: Nullable::Value(BTreeMap::from_iter(
+                [(
+                    "PreToolUse".into(),
+                    vec![HookMatcher {
+                        matcher: "^(?!ExitPlanMode$).*".into(),
+                        hook_callback_ids: vec![CALLBACK.into()],
+                        extra: Map::new(),
+                    }],
+                )]
+                .into_iter()
+                .chain((!worker.options.worktree_tools).then(|| {
+                    (
+                        "WorktreeCreate".into(),
+                        vec![HookMatcher {
+                            matcher: String::new(),
+                            hook_callback_ids: vec![worktrees::WORKTREE_CREATE.into()],
+                            extra: Map::new(),
+                        }],
+                    )
+                })),
+            )),
             // The server of Devora's own tools, which the CLI then reaches over `mcp_message`.
             extra: if worker.options.tools.is_empty() {
                 Map::new()
@@ -452,6 +465,12 @@ pub(super) async fn run(
 }
 
 impl Worker {
+    /// The PreToolUse hook's refusal of a call it doesn't leave to Judgess, if it refuses `input`'s.
+    fn refusal(&self, input: &Value) -> Option<Value> {
+        tools::refusal(input)
+            .or_else(|| (!self.options.worktree_tools).then(|| worktrees::refusal(input))?)
+    }
+
     fn emit(&self, event: SessionEvent) {
         let _ = self.events.send(event);
     }
@@ -861,8 +880,8 @@ impl Worker {
                     input,
                     tool_use_id,
                     ..
-                } if callback_id == CALLBACK && tools::refusal(input).is_some() => {
-                    let output = tools::refusal(input).expect("checked");
+                } if callback_id == CALLBACK && self.refusal(input).is_some() => {
+                    let output = self.refusal(input).expect("checked");
                     process
                         .send(Message::success(request_id.clone(), output))
                         .await?;
@@ -884,6 +903,16 @@ impl Worker {
                     });
                     process
                         .send(Message::success(request_id.clone(), output))
+                        .await?;
+                }
+                ControlRequest::HookCallback { callback_id, .. }
+                    if callback_id == worktrees::WORKTREE_CREATE =>
+                {
+                    process
+                        .send(Message::success(
+                            request_id.clone(),
+                            worktrees::creation_refused(),
+                        ))
                         .await?;
                 }
                 ControlRequest::CanUseTool(question) => {

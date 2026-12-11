@@ -142,18 +142,21 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
         });
     }
     let generic = crate::config::read_config_settings_in(global, profile.and_then(Path::to_str))?;
-    let source = sections
-        .iter()
-        .rev()
-        .find(|(_, _, section)| section.get("enter-sends").is_some_and(Value::is_boolean))
-        .map(|(_, scope, _)| Source::from(*scope))
-        .unwrap_or(Source::Default);
-    fields.push(Entry {
-        key: "enter-sends".into(),
-        stored: generic.stored.get("agent.enter-sends").cloned(),
-        resolved: generic.resolved.get("agent.enter-sends").cloned(),
-        source,
-    });
+    for key in SWITCHES {
+        let source = sections
+            .iter()
+            .rev()
+            .find(|(_, _, section)| section.get(key).is_some_and(Value::is_boolean))
+            .map(|(_, scope, _)| Source::from(*scope))
+            .unwrap_or(Source::Default);
+        let path = format!("agent.{key}");
+        fields.push(Entry {
+            key: key.into(),
+            stored: generic.stored.get(&path).cloned(),
+            resolved: generic.resolved.get(&path).cloned(),
+            source,
+        });
+    }
     Ok(Settings {
         fields,
         inputs,
@@ -163,17 +166,21 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
     })
 }
 
+/// The Agent card's on/off settings: generic config fields (`agent.<key>`), listed here too so that the card shows
+/// each with its source.
+const SWITCHES: [&str; 2] = ["enter-sends", "worktree-tools"];
+
 pub fn write_setting(
     global: &Path,
     profile: Option<&Path>,
     key: &str,
     value: Option<&str>,
 ) -> Result<(), String> {
-    if key == "enter-sends" {
+    if SWITCHES.contains(&key) {
         return write_config_setting_in(
             global,
             profile.and_then(Path::to_str),
-            "agent.enter-sends",
+            &format!("agent.{key}"),
             if value.is_some() { "value" } else { "default" },
             value,
         );
