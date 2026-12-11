@@ -16,10 +16,11 @@ struct AgentList: View {
 			HubPlaceholder(text: section.filter.isEmpty ? "No agents yet — press n to create one." : "No agents found")
 		} else {
 			let focused = section.focused?.name
+			let statuses = section.statuses()
 			CursorScrollView(focused: focused) {
 				LazyVStack(spacing: 2) {
 					ForEach(items, id: \.name) { space in
-						AgentRow(space: space, status: section.status(of: space), isFocused: space.name == focused)
+						AgentRow(space: space, status: statuses[space.name], isFocused: space.name == focused)
 							.id(space.name)
 							.onTapGesture { section.select(space) }
 					}
