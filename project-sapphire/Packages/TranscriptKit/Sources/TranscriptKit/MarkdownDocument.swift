@@ -128,8 +128,9 @@ struct MarkdownDocument: Equatable {
 		case is Strong: children(style: style.union(.strong), link: link)
 		case is Strikethrough: children(style: style.union(.strikethrough), link: link)
 		case let anchor as Markdown.Link: children(style: style, link: anchor.destination.flatMap(URL.init(string:)) ?? link)
-		case is SoftBreak: add(" ", style)
-		case is LineBreak: add("\n", style)
+		// A single newline breaks the line, as it does in a chat, not CommonMark's space: what an agent or the user writes
+		// reads as it was written. A blank line is still a new paragraph.
+		case is SoftBreak, is LineBreak: add("\n", style)
 		case let image as Markdown.Image: add(image.plainText, style)
 		case let html as InlineHTML: add(html.rawHTML, style)
 		default: children(style: style, link: link)
