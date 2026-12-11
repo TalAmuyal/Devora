@@ -57,11 +57,9 @@ All of it sits over the shared core (ADR-007) and its state model (ADR-008).
 		Drawing the messages is required rather than cosmetic: otherwise any burst of messages raises a press-enter prompt that blocks every RPC request.
 		Multigrid is deferred; until then, plugins that draw their own floating windows render into the grid.
 	- **Startup and shutdown assume Neovim can hang.**
-		Neovim serves RPC requests while its config still runs, so the host waits for the config to finish before touching the buffer.
-		Meanwhile the host polls the editor's mode, which Neovim answers even while blocked, and dismisses blocking prompts.
-		Shutdown kills Neovim after a grace period, because one stuck at a prompt on its way out ignores both EOF and SIGTERM; the host ignores SIGPIPE so a dying editor can't take the app down.
+		The host doesn't touch the buffer until the editor's config has finished, and dismisses blocking prompts meanwhile.
+		Shutdown kills Neovim after a grace period, because one stuck at a prompt on its way out ignores both EOF and SIGTERM.
 	- **Drafts survive a crash with their cursor and undo history.**
-		Restore sets the text without recording an undo step, since the saved undo history only loads against the exact text it was saved with.
 		The prompt buffer never has a swap file, since a killed editor would leave an ATTENTION prompt behind.
 	- `Ctrl-h/j/k/l` moves between Neovim windows first, and hands off to Sapphire's panes at the edge.
 - **Web panes are `WKWebView`**, with a persistent per-profile data store.
