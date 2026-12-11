@@ -11,4 +11,5 @@
 - Never `Task.sleep` to let work happen, nor to show that something doesn't: assert the synchronous state that would show it (nothing asked for, nothing queued), or wait for a later event that would have come after it, since a sleep that expires under load proves nothing.
 - Load reproduces CI's contention: `taskpolicy -c background swift test --filter AppShellTests` runs on the efficiency cores only, where a wall-clock wait fails within a run or two.
 - A PR that adds or changes an XCUITest, or an acceptance scenario or step, runs those tests 10 times under load first (`mise run stress-ui`, `mise run stress-acceptance`), and its description reports the tally ("10 of 10 passed under load"), or says why it couldn't: flakes are cheapest to catch when they're written.
+	`stress-acceptance` holds the whole Mac near 90 % CPU at normal priority while it runs, so others' work, a `taskpolicy -c background` test run above all, slows down meanwhile: expect it, and don't read a slow run of your own then as a regression.
 	For a changed shared step, run the scenarios that use it, up to its feature file, not the whole suite.
