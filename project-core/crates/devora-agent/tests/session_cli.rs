@@ -1,5 +1,9 @@
 //! Explicit integration coverage invoked by Sapphire's standard test command.
 //! Default cargo test compiles this target but does not require Node or Claude.
+//!
+//! The offline launch here (an API key, no network) is offered tools a real account may not be (`SendMessage` was,
+//! where a live launch wasn't), and it delivers no message between two sessions, even to one that accepts them: a
+//! claim about either needs a live check, since a test here can pass on what no user's launch has.
 use devora_agent::protocol::{Content, KnownMessage, Message};
 use devora_agent::session::*;
 use devora_app::log::Log;
