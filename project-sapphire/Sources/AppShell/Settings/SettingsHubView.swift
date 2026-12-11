@@ -249,6 +249,7 @@ private struct ScopeCards: View {
 
 	var body: some View {
 		if let bases = scope.bases { KnowledgeBasesCard(model: bases) }
+		if let sections = scope.sections { PromptSectionsCard(model: sections) }
 		if let claude = scope.claude { ClaudeSettingsCard(model: claude) }
 		if let models = scope.models { ModelEntriesCard(model: models) }
 		ForEach(ConfigCard.all.filter { $0.fields.contains(where: scope.isVisible) }, id: \.title) { card in

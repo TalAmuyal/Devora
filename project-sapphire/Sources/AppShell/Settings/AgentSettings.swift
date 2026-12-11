@@ -13,8 +13,6 @@ struct AgentSettingsField: Identifiable {
 		.init(key: "compact-threshold", label: "Compact threshold (%)"),
 		.init(key: "template-file", label: "Template file"),
 		.init(key: "role", label: "Role"),
-		.init(key: "intro", label: "Intro"),
-		.init(key: "custom-sections", label: "Custom sections"),
 	]
 }
 

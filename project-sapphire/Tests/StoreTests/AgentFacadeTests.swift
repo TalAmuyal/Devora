@@ -19,7 +19,7 @@ import Testing
 
 	let creation = try core.createAgentSpace(
 		profilePath: profile,
-		form: AgentCreationForm(name: "Delta", role: "Developer", repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil),
+		form: AgentCreationForm(name: "Delta", role: "Developer", repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: []),
 		launchInputs: [:])
 	var finished = false
 	while !finished {
@@ -70,7 +70,7 @@ import Testing
 	let creation = try core.createAgentSpace(
 		profilePath: profile,
 		form: AgentCreationForm(
-			name: "Delta", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: identity),
+			name: "Delta", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: identity, introEntry: nil, sections: []),
 		launchInputs: [:])
 	while !(try await creation.events.nextBatch(max: 100)).contains(where: { if case .done = $0 { true } else { false } }) {}
 	try creation.events.close()

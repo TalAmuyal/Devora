@@ -281,6 +281,8 @@ struct AgentMoreWidget: NSViewRepresentable {
 	/// Who the agent acts as on GitHub, in a line, under the menu's GitHub identity item.
 	let githubIdentity: String
 	let onGitHubIdentity: () -> Void
+	/// Opens the agent's instructions sheet.
+	let onInstructions: () -> Void
 
 	func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -304,6 +306,11 @@ struct AgentMoreWidget: NSViewRepresentable {
 
 		@objc func open(_ button: NSButton) {
 			let menu = NSMenu()
+			let instructions = NSMenuItem(title: "Instructions…", action: #selector(openInstructions), keyEquivalent: "")
+			instructions.target = self
+			instructions.setAccessibilityIdentifier("agent-more-instructions")
+			menu.addItem(instructions)
+			menu.addItem(.separator())
 			let command = NSMenuItem(title: "Claude Code command", action: nil, keyEquivalent: "")
 			// Until the core has said the agent's command, there is nothing to edit.
 			command.isEnabled = widget.command != nil
@@ -330,6 +337,7 @@ struct AgentMoreWidget: NSViewRepresentable {
 		}
 
 		@objc func githubIdentity() { widget.onGitHubIdentity() }
+		@objc func openInstructions() { widget.onInstructions() }
 	}
 }
 
@@ -354,32 +362,64 @@ struct AgentCommandRestartLine: View {
 }
 
 /// The line above the prompt about the agent's instructions: a change waiting for its next session, with Ask Session
-/// Refresh, or a render that failed, so it keeps the ones it has (the core's `refresh`).
+/// Refresh, a render that failed, so it keeps the ones it has (the core's `refresh`), or prompt sections it links to
+/// that couldn't be read, so they render as their last text (the core's `sections`).
 struct AgentInstructionsLine: View {
 	let instructions: ChatInstructions
 	let canAsk: Bool
 	let onAsk: () -> Void
+	/// Now, for how long ago a missing section's kept text was read.
+	var now = Date()
 
 	var body: some View {
-		HStack(alignment: .firstTextBaseline, spacing: 8) {
+		// Each fact on a line of its own, since any of them can hold with the others.
+		VStack(alignment: .leading, spacing: 6) {
 			if let failure = instructions.failure {
-				Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
-				Text("Its instructions couldn't be rendered again, so it keeps the ones it has: \(failure)")
-					.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-			} else {
-				Image(systemName: "arrow.triangle.2.circlepath").accessibilityHidden(true)
-				Text("Its instructions changed. The agent was asked to refresh its session at a good stopping point.")
-					.fixedSize(horizontal: false, vertical: true)
+				line("exclamationmark.triangle.fill") {
+					Text("Its instructions couldn't be rendered again, so it keeps the ones it has: \(failure)")
+						.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+				}
 			}
-			Spacer()
+			if !instructions.missing.isEmpty {
+				line("exclamationmark.triangle.fill") {
+					Text(Self.missingText(instructions.missing, now: now))
+						.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+						.accessibilityIdentifier("agent-instructions-missing")
+				}
+			}
 			if instructions.pending {
-				Button("Ask Session Refresh", action: onAsk).disabled(!canAsk)
-					.accessibilityIdentifier("agent-instructions-ask-refresh")
+				line("arrow.triangle.2.circlepath") {
+					Text("Its instructions changed. The agent was asked to refresh its session at a good stopping point.")
+						.fixedSize(horizontal: false, vertical: true)
+					Spacer()
+					Button("Ask Session Refresh", action: onAsk).disabled(!canAsk)
+						.accessibilityIdentifier("agent-instructions-ask-refresh")
+				}
 			}
 		}
 		.padding(.horizontal, 12).padding(.vertical, 8).foregroundStyle(.orange)
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("agent-instructions")
+	}
+
+	private func line(_ symbol: String, @ViewBuilder _ content: () -> some View) -> some View {
+		HStack(alignment: .firstTextBaseline, spacing: 8) {
+			Image(systemName: symbol).accessibilityHidden(true)
+			content()
+		}
+		.frame(maxWidth: .infinity, alignment: .leading)
+	}
+
+	/// Each missing section, with what it renders as: the text it last had, read so long ago, or nothing.
+	static func missingText(_ missing: [ChatMissingSection], now: Date) -> String {
+		let each = missing.map { section -> String in
+			let kept = section.keptFrom.map { read -> String in
+				let ago = UInt64(max(0, now.timeIntervalSince1970 - Double(read)))
+				return "keeps the text it read \((try? formatDuration(seconds: ago)) ?? "") ago"
+			} ?? "was never read, so it's left out"
+			return "\"\(section.name)\" (\(section.why)) \(kept)"
+		}
+		return (missing.count == 1 ? "A prompt section can't be read: " : "Prompt sections can't be read: ") + each.joined(separator: "; ") + "."
 	}
 }
 

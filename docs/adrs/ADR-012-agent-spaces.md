@@ -29,6 +29,12 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 	- A change reaches an agent when a session starts on it, since Claude Code resends the prompt a conversation started with until it is compacted. Devora tells the agent its instructions changed and asks it to end its session at a good stopping point (`refresh_session`). If it hasn't by the next compaction Devora or the user starts, Devora relaunches the CLI first, so that compaction applies the change; the relaunch ends the agent's background commands and subagents, as a pause does, and the restart notice tells the agent what it lost.
 	- A change applies by itself: no approval, and no threshold by the size of the change.
 	- The launch spec and the profile's agent defaults are editable in Sapphire's Settings Hub, as `ccc`'s settings are, as well as in the creation form.
+- **The instructions' multi-line parts come from an inventory of prompt sections, global and per profile**
+	- An agent's instructions are: its role, its intro, Devora's own part (the template), then an ordered list of sections. The intro is an entry too, or text written for that one agent alone.
+	- A scope's inventory is its `sections/` folder (the global one beside the global config, a profile's at its root), one Markdown file per entry, named after it. An entry Devora stores is a regular file there; an entry the user keeps elsewhere is a symlink there to that file. So the folder is the whole inventory: it backs up, diffs and edits by hand, with no index to keep in step.
+	- Devora edits only what it stores: a linked file is read, never written, since writing a file in a profile's clone would stop that clone's updates.
+	- An entry's content goes into the instructions as written, its own heading included.
+	- The agent keeps links to its entries, not their text, so an edit reaches it as any other change to what its instructions are rendered from. It also keeps the text each entry last rendered to, so an entry that is deleted, missing or unreadable leaves its instructions as they were, and the user is told.
 - **An agent's space holds its sessions one after another**
 	- `refresh_session` ends one and starts the next from a handoff the agent writes, as clearing the conversation does without one; the earlier transcript stays in the space's database.
 - **Devora configures Claude itself, without relying on the user's configuration**

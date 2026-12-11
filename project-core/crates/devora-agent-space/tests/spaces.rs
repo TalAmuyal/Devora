@@ -2,11 +2,13 @@ use devora_agent::protocol::{KnownMessage, Message};
 use devora_agent::session::{stop_tree, CliProcess, SessionEvent};
 use devora_agent::transcript::{ItemState, SystemKind, TranscriptChange, TranscriptContent};
 use devora_agent_space::inbox::{SubscriptionHealth, SubscriptionKind};
+use devora_agent_space::sections::{Link as SectionLink, Scope as SectionScope, Sections};
 use devora_agent_space::{
     model_defaults, template, AppRun, ChosenEffort, ChosenModel, CreationForm, LaunchContext,
     ModelChoice, Notification, RunningSpace, Space, SpaceEvent,
 };
 use devora_app::log::Log;
+use devora_config::agent::sections as inventory;
 use devora_platform::processes::{ProcessTable, SystemProcessTable};
 use devora_workspace::creation::{CreationHandle, EventSink};
 use devora_workspace::operation::Ending;
@@ -49,6 +51,7 @@ impl Fixture {
             model: None,
             command: None,
             github_identity: None,
+            sections: Default::default(),
         }
     }
     /// Creates a space, uncancelled, so it ends done or failed.
@@ -1075,7 +1078,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 13);
+    assert_eq!(version(), 14);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1113,7 +1116,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 13);
+    assert_eq!(version(), 14);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert!(
         reopened.instructions().starts_with("Hi,\n\nYou are Legacy"),
@@ -2011,7 +2014,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -2024,7 +2027,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        13
+        14
     );
 }
 
@@ -5511,6 +5514,151 @@ fn with_template(fixture: &Fixture, agent: serde_json::Value) {
         json!({"prepare-command": "true", "agent": agent}).to_string(),
     )
     .unwrap();
+}
+
+fn with_sections_template(fixture: &Fixture) {
+    std::fs::write(
+        fixture.profile.join("instructions.md"),
+        "{{intro}}|{{custom.sections}}",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"prepare-command": "true", "agent": {
+            "template-file": "instructions.md",
+            "intro": "The profile's intro.",
+            "custom-sections": "The profile's sections.",
+        }})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+fn link(scope: SectionScope, name: &str) -> SectionLink {
+    SectionLink {
+        scope,
+        name: name.into(),
+    }
+}
+
+#[test]
+fn an_agent_renders_its_linked_entries_in_order_and_never_the_profiles_intro_or_sections() {
+    let fixture = Fixture::new();
+    let log = Log::open(&fixture.root.path().join("log")).unwrap();
+    with_sections_template(&fixture);
+    let global = inventory::global_folder(&fixture.global);
+    let profile = inventory::folder(&fixture.profile);
+    inventory::save(&global, "Maintainer", "I maintain the core.\n").unwrap();
+    inventory::save(
+        &profile,
+        "Guidelines",
+        "## Guidelines\n\nOne item at a time.\n",
+    )
+    .unwrap();
+    inventory::save(&global, "Review", "## Review\n\nRead it whole.\n").unwrap();
+
+    let mut form = fixture.form("Delta");
+    form.sections = Sections {
+        intro: Some(link(SectionScope::Global, "maintainer")),
+        list: vec![
+            link(SectionScope::Profile, "Guidelines"),
+            link(SectionScope::Global, "Review"),
+        ],
+        ..Sections::new()
+    };
+    let mut space = fixture.create(form).unwrap();
+    assert_eq!(
+        space.instructions(),
+        "I maintain the core.\n|## Guidelines\n\nOne item at a time.\n\n## Review\n\nRead it whole.\n"
+    );
+
+    inventory::save(
+        &profile,
+        "Guidelines",
+        "## Guidelines\n\nTwo items at a time.\n",
+    )
+    .unwrap();
+    assert!(
+        space
+            .current_instructions(&fixture.global, &log)
+            .unwrap()
+            .1
+            .contains("Two items at a time."),
+        "an edit to an entry reaches the agent"
+    );
+    assert!(space.section_problems().is_empty());
+
+    // Without an intro entry, the agent has its own intro, or none: never the profile's.
+    let mut own = fixture.form("Echo");
+    own.inputs = BTreeMap::from([("intro".into(), "The profile's intro.".into())]);
+    own.sections = Sections::new();
+    assert_eq!(
+        fixture.create(own).unwrap().instructions(),
+        "The profile's intro.|\n",
+        "an own intro equal to the profile's is kept"
+    );
+    let mut none = fixture.form("Foxtrot");
+    none.sections = Sections::new();
+    assert_eq!(fixture.create(none).unwrap().instructions(), "|\n");
+}
+
+#[test]
+fn an_entry_that_cant_be_read_renders_as_its_last_text_and_says_so() {
+    let fixture = Fixture::new();
+    let log = Log::open(&fixture.root.path().join("log")).unwrap();
+    with_sections_template(&fixture);
+    let profile = inventory::folder(&fixture.profile);
+    let kept = fixture.root.path().join("checklist.md");
+    std::fs::write(&kept, "## Checklist\n\nTag it.\n").unwrap();
+    inventory::link(&profile, "Checklist", &kept).unwrap();
+
+    let mut form = fixture.form("Delta");
+    form.sections = Sections {
+        list: vec![
+            link(SectionScope::Profile, "Checklist"),
+            link(SectionScope::Profile, "Never written"),
+        ],
+        ..Sections::new()
+    };
+    let mut space = fixture.create(form).unwrap();
+    let before = space.instructions().to_owned();
+    assert_eq!(before, "|## Checklist\n\nTag it.\n");
+
+    std::fs::remove_file(&kept).unwrap();
+    let (_, after) = space.current_instructions(&fixture.global, &log).unwrap();
+    assert_eq!(
+        after, before,
+        "a missing file leaves the instructions as they were"
+    );
+    let problems: Vec<_> = space
+        .section_problems()
+        .iter()
+        .map(|problem| {
+            (
+                problem.link.name.as_str(),
+                problem.why.clone(),
+                problem.kept_from.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            ("Checklist", format!("{} is missing.", kept.display()), true),
+            (
+                "Never written",
+                "There's no section named \"Never written\".".to_string(),
+                false
+            ),
+        ]
+    );
+
+    inventory::remove(&profile, "Checklist").unwrap();
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log).unwrap().1,
+        before,
+        "so does a deleted entry"
+    );
 }
 
 #[test]

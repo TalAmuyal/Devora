@@ -134,6 +134,8 @@ impl Space {
 pub struct InstructionsState {
     pub pending: bool,
     pub failure: Option<String>,
+    /// The linked prompt sections the last render couldn't read (`crate::sections`).
+    pub missing: Vec<crate::sections::Problem>,
 }
 
 /// The running agent's side of the rules: the text its process was launched with, and what its chat was last told.
@@ -222,6 +224,7 @@ impl Refresher {
         let state = InstructionsState {
             pending: space.instructions_pending()?,
             failure,
+            missing: space.section_problems().to_vec(),
         };
         if self.shown.as_ref() != Some(&state) {
             let _ = events.send(SpaceEvent::Instructions(state.clone()));

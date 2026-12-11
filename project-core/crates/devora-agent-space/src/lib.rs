@@ -19,6 +19,7 @@ mod notifications;
 pub mod refresh;
 mod restart_notice;
 mod running;
+pub mod sections;
 pub mod session_refresh;
 mod sources;
 pub use sources::{check_github_identity, AGENT_KEY, SHIMS};
@@ -98,6 +99,9 @@ pub struct CreationForm {
     /// creation form, since the user may change it later.
     #[serde(skip)]
     pub github_identity: Option<GitHubIdentity>,
+    /// The agent's intro and prompt sections, as links to inventory entries (`sections`).
+    #[serde(default)]
+    pub sections: sections::Sections,
 }
 
 fn keep_by_default() -> bool {
@@ -170,6 +174,8 @@ pub struct Entry {
     pub name: String,
     pub path: PathBuf,
     pub identity: Option<Identity>,
+    /// Its prompt sections, read with its identity.
+    pub sections: Option<sections::Sections>,
     pub error: Option<String>,
 }
 
@@ -184,6 +190,8 @@ pub struct Space {
     resume: Resume,
     /// The handoff a launch found and the first turn it makes of it (`session_refresh`), for the actor to send.
     handoff: Option<(String, String)>,
+    /// What the last render couldn't read of the agent's prompt sections (`sections`).
+    section_problems: Vec<sections::Problem>,
 }
 
 /// The transcript's row where a conversation was cleared (`Space::clear_conversation`).
@@ -372,15 +380,33 @@ impl Space {
             }
             let prefilled = inputs::prefilled(&profile, global_config, BTreeMap::new())?;
             let form = inputs::own(&prefilled, form)?;
-            let (role, instructions) = inputs::render(prefilled, &form, &path)?;
+            let linked = (form.sections.version >= sections::VERSION)
+                .then(|| {
+                    sections::render(&form.sections, &profile, global_config, &|_, _| Ok(None))
+                })
+                .transpose()?;
+            let filled = linked
+                .as_ref()
+                .map_or_else(|| form.clone(), |rendered| rendered.fill(&form));
+            let (role, instructions) = inputs::render(prefilled, &filled, &path)?;
             let identity = Identity {
                 name: form.name.clone(),
                 role,
             };
             let ownership = reserve(&root, &path, &form.name)?;
-            Ok((profile, form, root, path, identity, instructions, ownership))
+            Ok((
+                profile,
+                form,
+                root,
+                path,
+                identity,
+                instructions,
+                ownership,
+                linked,
+            ))
         })();
-        let (profile, form, root, path, identity, instructions, ownership) = match prepared {
+        let (profile, form, root, path, identity, instructions, ownership, linked) = match prepared
+        {
             Ok(prepared) => prepared,
             Err(message) => return Ending::Failed(message),
         };
@@ -390,6 +416,9 @@ impl Space {
             || {
                 let mut db = Db::create(&path.join(DATABASE), &identity, &form, &instructions)?;
                 db.set_github_identity(form.github_identity.as_ref())?;
+                if let Some(rendered) = &linked {
+                    rendered.keep(&mut db)?;
+                }
                 fs::create_dir(path.join("memory")).map_err(storage)?;
                 creation::create_worktrees(
                     handle,
@@ -417,6 +446,7 @@ impl Space {
                 instructions,
                 resume,
                 handoff: None,
+                section_problems: vec![],
             })
         })
     }
@@ -445,7 +475,38 @@ impl Space {
             instructions,
             resume,
             handoff: None,
+            section_problems: vec![],
         })
+    }
+
+    /// An agent's creation form, read without taking its space, so a running agent's can be read too.
+    pub fn read_form(profile: &Path, name: &str) -> Result<CreationForm, String> {
+        let path = checked_path(&agent_spaces(profile)?, name)?;
+        let (_, form, _, _) = Db::open(&path.join(DATABASE), true)?.load()?;
+        Ok(form)
+    }
+
+    /// The instructions the agent `name` would have with its role, own intro and links set as given (its instructions
+    /// sheet's preview): its stored form with them applied as setting them does (`sections::set`), rendered as its next
+    /// render would, a missing entry as its last text. Read-only, so a running agent's space can be previewed.
+    pub fn instructions_preview(
+        profile: &Path,
+        global_config: &Path,
+        name: &str,
+        role: &Option<String>,
+        intro: &Option<String>,
+        links: &sections::Sections,
+    ) -> Result<String, String> {
+        let profile = fs::canonicalize(profile).map_err(storage)?;
+        let path = checked_path(&agent_spaces(&profile)?, name)?;
+        let db = Db::open(&path.join(DATABASE), true)?;
+        let (_, form, _, _) = db.load()?;
+        let form = sections::set(name, &form, role, intro, links)?;
+        let rendered = sections::render(&form.sections, &profile, global_config, &|scope, key| {
+            sections::kept(&db, scope, key)
+        })?;
+        let prefilled = inputs::prefilled(&profile, global_config, BTreeMap::new())?;
+        inputs::render(prefilled, &rendered.fill(&form), &path).map(|(_, text)| text)
     }
 
     pub fn list(profile: &Path) -> Result<Vec<Entry>, String> {
@@ -470,21 +531,22 @@ impl Space {
             let result = checked_path(item.path().parent().ok_or("space has no parent")?, &name)
                 .and_then(|path| Db::open(&path.join(DATABASE), true))
                 .and_then(|db| db.load())
-                .and_then(|(identity, _, _, _)| {
+                .and_then(|(identity, form, _, _)| {
                     if identity.name == name {
-                        Ok(identity)
+                        Ok((identity, form.sections))
                     } else {
                         Err("database name disagrees with directory".into())
                     }
                 });
-            let (identity, error) = match result {
-                Ok(identity) => (Some(identity), None),
-                Err(error) => (None, Some(error)),
+            let (identity, sections, error) = match result {
+                Ok((identity, sections)) => (Some(identity), Some(sections), None),
+                Err(error) => (None, None, Some(error)),
             };
             entries.push(Entry {
                 name,
                 path: item.path(),
                 identity,
+                sections,
                 error,
             });
         }
@@ -637,24 +699,126 @@ impl Space {
         log: &Log,
     ) -> Result<(String, String), String> {
         let prefilled = inputs::prefilled(&self.profile, global_config, BTreeMap::new())?;
-        if !self.db.own_inputs()? {
-            let (form, kept) = inputs::migrate(&prefilled, self.form.clone())?;
-            self.db.set_own_form(&form, &self.form)?;
-            self.form = form;
-            log.write(
-                devora_app::log::Level::Info,
-                &format!(
-                    "{}: its creation form now keeps only its own values; kept as its own: {}",
-                    self.identity.name,
-                    if kept.is_empty() {
-                        "none".into()
-                    } else {
-                        kept.join(", ")
-                    }
-                ),
-            );
+        self.keep_own_inputs(&prefilled, log)?;
+        if self.form.sections.version < sections::VERSION {
+            self.section_problems.clear();
+            return inputs::render(prefilled, &self.form, &self.path);
         }
-        inputs::render(prefilled, &self.form, &self.path)
+        let db = &self.db;
+        let rendered = sections::render(
+            &self.form.sections,
+            &self.profile,
+            global_config,
+            &|scope, key| sections::kept(db, scope, key),
+        )?;
+        rendered.keep(&mut self.db)?;
+        let form = rendered.fill(&self.form);
+        self.section_problems = rendered.problems;
+        inputs::render(prefilled, &form, &self.path)
+    }
+
+    /// Migrates a form from before it kept only its own values (`inputs::migrate`), against the config as it is now;
+    /// the log names the inputs it kept as its own, since nothing shows them yet and a later change to them in the
+    /// profile won't reach the agent.
+    fn keep_own_inputs(&mut self, prefilled: &inputs::Inputs, log: &Log) -> Result<(), String> {
+        if self.db.own_inputs()? {
+            return Ok(());
+        }
+        let (form, kept) = inputs::migrate(prefilled, self.form.clone())?;
+        self.db.set_own_form(&form, &self.form)?;
+        self.form = form;
+        log.write(
+            devora_app::log::Level::Info,
+            &format!(
+                "{}: its creation form now keeps only its own values; kept as its own: {}",
+                self.identity.name,
+                if kept.is_empty() {
+                    "none".into()
+                } else {
+                    kept.join(", ")
+                }
+            ),
+        );
+        Ok(())
+    }
+
+    /// Applies a change to the agent's prompt sections and stores its form; whether the form changed, so that its
+    /// instructions need rendering again.
+    pub fn change_sections(
+        &mut self,
+        change: &sections::Change,
+        log: &Log,
+    ) -> Result<bool, String> {
+        if let sections::Change::Migrate { global_config, .. } = change {
+            // What is the agent's own is known only once its form keeps nothing else, which needs the config's intro
+            // and custom sections, still there while this migration runs.
+            let prefilled = inputs::prefilled(&self.profile, global_config, BTreeMap::new())?;
+            self.keep_own_inputs(&prefilled, log)?;
+        }
+        let mut form = self.form.clone();
+        match change {
+            sections::Change::Rename { scope, from, to } => {
+                if !form.sections.rename(*scope, from, to) {
+                    return Ok(false);
+                }
+                self.db.rename_section(&form, *scope, from, to)?;
+                self.form = form;
+                return Ok(true);
+            }
+            sections::Change::Set {
+                role,
+                intro,
+                sections,
+            } => {
+                form = sections::set(&self.identity.name, &form, role, intro, sections)?;
+            }
+            sections::Change::Migrate {
+                intro,
+                sections: followed,
+                ..
+            } => {
+                if form.sections.version >= sections::VERSION {
+                    return Ok(false);
+                }
+                let own_sections = form
+                    .inputs
+                    .remove("custom.sections")
+                    .filter(|text| !text.trim().is_empty());
+                let list = match own_sections {
+                    Some(text) => {
+                        let name = sections::keep_as_entry(
+                            &devora_config::agent::sections::folder(&self.profile),
+                            &format!("{}'s sections", self.identity.name),
+                            &text,
+                        )?;
+                        vec![sections::Link {
+                            scope: sections::Scope::Profile,
+                            name,
+                        }]
+                    }
+                    None => followed.iter().cloned().collect(),
+                };
+                // An intro of its own stays the agent's own; otherwise it links to the one it followed.
+                let intro = if form.inputs.contains_key("intro") {
+                    None
+                } else {
+                    intro.clone()
+                };
+                form.sections = sections::Sections {
+                    version: sections::VERSION,
+                    intro,
+                    list,
+                };
+            }
+        }
+        self.db.set_form(&form)?;
+        self.form = form;
+        Ok(true)
+    }
+
+    /// The linked entries the last render couldn't read, so they rendered as their last text.
+    pub fn section_problems(&self) -> &[sections::Problem] {
+        &self.section_problems
     }
 
     pub fn path(&self) -> &Path {

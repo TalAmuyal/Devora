@@ -32,7 +32,7 @@ Feature: Agent Hub
     Given the Agent Hub is open
     When the user opens the New Agent dialog
     And the user names the new agent "Echo"
-    And the user fills the agent field "intro" with "You review the payments team's pull requests."
+    And the user writes the new agent's own intro "You review the payments team's pull requests."
     Then the New Agent preview should contain:
       """
       You are Echo and you are working with me as a general-purpose assistant.

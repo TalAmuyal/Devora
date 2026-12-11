@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub mod bases;
+pub mod sections;
 pub mod settings;
 
 pub const DEFAULT_COMPACT_THRESHOLD: u8 = 80;
@@ -72,6 +73,11 @@ pub struct AgentConfig {
 
 pub fn read(global: &Path, profile: &Path) -> Result<AgentConfig, String> {
     resolve(&sections(global, Some(profile))?)
+}
+
+/// The global config file's own values, as no profile overrides them.
+pub fn read_global(global: &Path) -> Result<AgentConfig, String> {
+    resolve(&sections(global, None)?)
 }
 
 type ConfigSection = (PathBuf, Scope, Map<String, Value>);
@@ -226,6 +232,40 @@ pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> 
                     .as_object_mut()
                     .ok_or("agent.inputs must be an object")?
                     .insert(placeholder.into(), value);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Removes the intro and the custom sections from a config file, once they are inventory entries (`sections`); a file
+/// without them is left as it is. The first template's role and user details stay, since a custom template may still
+/// name `user.details`.
+pub fn remove_intro_and_sections(file: &Path) -> Result<(), String> {
+    let Some(section) = section(file)? else {
+        return Ok(());
+    };
+    let inputs = section.get("inputs").and_then(Value::as_object);
+    let has = |key: &str| section.contains_key(key);
+    let has_input = |key: &str| inputs.is_some_and(|inputs| inputs.contains_key(key));
+    if !(has("intro")
+        || has("custom-sections")
+        || has_input("intro")
+        || has_input("custom.sections"))
+    {
+        return Ok(());
+    }
+    ConfigDoc::edit(file, |document, _| {
+        let Some(section) = document.get_mut("agent").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        section.remove("intro");
+        section.remove("custom-sections");
+        if let Some(Value::Object(inputs)) = section.get_mut("inputs") {
+            inputs.remove("intro");
+            inputs.remove("custom.sections");
+            if inputs.is_empty() {
+                section.remove("inputs");
             }
         }
         Ok(())

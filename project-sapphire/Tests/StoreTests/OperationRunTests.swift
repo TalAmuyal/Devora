@@ -67,7 +67,7 @@ struct OperationRunTests {
 @Suite(.timeLimit(.minutes(2)))
 struct AgentCreationTests {
 	private func form(repos: [String]) -> AgentCreationForm {
-		AgentCreationForm(name: "Delta", role: "Developer", repos: repos, inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil)
+		AgentCreationForm(name: "Delta", role: "Developer", repos: repos, inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: [])
 	}
 
 	@Test func aCreationStreamsItsStepsAndEndsDone() async throws {

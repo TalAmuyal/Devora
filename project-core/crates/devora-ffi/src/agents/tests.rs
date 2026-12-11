@@ -180,21 +180,23 @@ impl Fixture {
     }
 
     fn create(&self, name: &str) {
+        self.create_form(AgentCreationForm {
+            name: name.into(),
+            role: None,
+            repos: vec![],
+            inputs: HashMap::new(),
+            keep_coding_instructions: true,
+            model: None,
+            github_identity: None,
+            intro_entry: None,
+            sections: vec![],
+        });
+    }
+
+    fn create_form(&self, form: AgentCreationForm) {
         let creation = self
             .core
-            .create_agent_space(
-                self.profile.path_string(),
-                AgentCreationForm {
-                    name: name.into(),
-                    role: None,
-                    repos: vec![],
-                    inputs: HashMap::new(),
-                    keep_coding_instructions: true,
-                    model: None,
-                    github_identity: None,
-                },
-                HashMap::new(),
-            )
+            .create_agent_space(self.profile.path_string(), form, HashMap::new())
             .unwrap();
         loop {
             let batch = block_on(creation.events.next_batch(100)).unwrap();
@@ -718,6 +720,8 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
                 keep_coding_instructions: true,
                 model: None,
                 github_identity: None,
+                intro_entry: None,
+                sections: vec![],
             },
             HashMap::new(),
         )
@@ -753,6 +757,8 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
                 keep_coding_instructions: true,
                 model: None,
                 github_identity: None,
+                intro_entry: None,
+                sections: vec![],
             },
             HashMap::new(),
         )
@@ -3816,8 +3822,8 @@ fn a_change_to_the_instructions_shows_pending_in_the_chat_and_the_user_can_ask_t
         .save_agent_field(
             f.profile.path_string(),
             Scope::Profile,
-            "intro".into(),
-            "You work on the inventory.".into(),
+            "agent.role".into(),
+            "a reviewer".into(),
         )
         .unwrap();
     let chat = f.wait(&events, |c| {
@@ -3879,8 +3885,8 @@ fn a_compaction_on_older_instructions_relaunches_the_agent_and_compacts_there() 
         .save_agent_field(
             f.profile.path_string(),
             Scope::Profile,
-            "intro".into(),
-            "You work on the inventory.".into(),
+            "agent.role".into(),
+            "a reviewer".into(),
         )
         .unwrap();
     let chat = f.wait(&events, |c| {
@@ -3946,4 +3952,452 @@ fn the_users_pause_wins_over_a_session_refresh_and_their_resume_starts_the_new_s
     });
     assert_eq!(f.launches(), launches + 1);
     block_on(f.core.shutdown_agents()).unwrap();
+}
+
+impl Fixture {
+    /// Registers the profile, gives it a template made of the intro and the custom sections alone, and sets the
+    /// global intro and the profile's custom sections, as a config from before the inventory has them.
+    fn sections_from_before(&self) {
+        let mut global: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&self.config).unwrap()).unwrap();
+        global["profiles"] = json!([self.profile.path_string()]);
+        global["agent"] = json!({"inputs": {"intro": "The global intro."}});
+        fs::write(&self.config, global.to_string()).unwrap();
+        fs::write(
+            self.profile.path.join("instructions.md"),
+            "{{intro}}|{{custom.sections}}",
+        )
+        .unwrap();
+        let config = self.profile.path.join("config.json");
+        let mut profile: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+        profile["agent"] = json!({"template-file": "instructions.md", "custom-sections": "The profile's sections."});
+        fs::write(config, profile.to_string()).unwrap();
+    }
+
+    /// Creates an agent, then makes its form one from before the inventory, with `own` as its own inputs.
+    fn create_from_before(&self, name: &str, own: serde_json::Value) {
+        self.create_with_old_form(name, own, true);
+    }
+
+    /// Creates an agent, then makes its form one from before the inventory with `inputs`, which are its own values
+    /// alone or, without `own_inputs`, a full copy of what its creation form showed, as an agent's from before that.
+    fn create_with_old_form(&self, name: &str, inputs: serde_json::Value, own_inputs: bool) {
+        self.create(name);
+        let database = self
+            .profile
+            .path
+            .join("agent-spaces")
+            .join(name)
+            .join(".agent-space.db");
+        let connection = rusqlite::Connection::open(database).unwrap();
+        connection
+            .execute(
+                "UPDATE space SET form=json_set(json_remove(form, '$.sections'), '$.inputs', json(?1)), own_inputs=?2",
+                rusqlite::params![inputs.to_string(), own_inputs],
+            )
+            .unwrap();
+    }
+
+    /// The agent's instructions as they render now, read from its space as its next launch would.
+    fn rendered(&self, name: &str) -> String {
+        let log =
+            devora_core::log::Log::open(&self.profile.root.path().join("render.log")).unwrap();
+        let mut space = devora_agent_space::Space::open(&self.profile.path, name).unwrap();
+        space
+            .current_instructions(Path::new(&self.config), &log)
+            .unwrap()
+            .1
+    }
+
+    fn sections(&self, profile: Option<String>) -> Vec<(String, Vec<String>)> {
+        self.core
+            .list_prompt_sections(profile)
+            .unwrap()
+            .into_iter()
+            .map(|section| (section.name, section.used_by))
+            .collect()
+    }
+
+    fn agent_config(&self, file: &Path) -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&fs::read_to_string(file).unwrap()).unwrap()
+            ["agent"]
+            .clone()
+    }
+}
+
+#[test]
+fn the_migration_turns_the_configs_intro_and_sections_into_entries_and_keeps_every_prompt() {
+    let f = Fixture::new(false);
+    f.sections_from_before();
+    f.create_from_before("Follows", json!({}));
+    f.create_from_before("OwnIntro", json!({"intro": "Its own intro."}));
+    f.create_from_before(
+        "OwnSections",
+        json!({"custom.sections": "Its own sections."}),
+    );
+    let before = [
+        ("Follows", "The global intro.|The profile's sections.\n"),
+        ("OwnIntro", "Its own intro.|The profile's sections.\n"),
+        ("OwnSections", "The global intro.|Its own sections.\n"),
+    ];
+    for (name, text) in before {
+        assert_eq!(f.rendered(name), text, "{name}, from before");
+    }
+
+    for run in ["first", "second"] {
+        block_on(f.core.migrate_prompt_sections()).unwrap();
+        for (name, text) in before {
+            assert_eq!(
+                f.rendered(name),
+                text,
+                "{name} renders as it did, after the {run} run"
+            );
+        }
+        assert_eq!(
+            f.sections(None),
+            [(
+                "Intro".into(),
+                vec![
+                    format!(
+                        "{}/Follows",
+                        f.profile.path.file_name().unwrap().to_string_lossy()
+                    ),
+                    format!(
+                        "{}/OwnSections",
+                        f.profile.path.file_name().unwrap().to_string_lossy()
+                    )
+                ]
+            )],
+            "after the {run} run"
+        );
+        assert_eq!(
+            f.sections(Some(f.profile.path_string())),
+            [
+                (
+                    "Custom sections".into(),
+                    vec!["Follows".to_string(), "OwnIntro".to_string()]
+                ),
+                (
+                    "OwnSections's sections".into(),
+                    vec!["OwnSections".to_string()]
+                ),
+            ],
+            "after the {run} run"
+        );
+    }
+    assert_eq!(
+        f.agent_config(Path::new(&f.config)),
+        json!({}),
+        "the global intro is gone from the config"
+    );
+    assert_eq!(
+        f.agent_config(&f.profile.path.join("config.json")),
+        json!({"template-file": "instructions.md"}),
+        "and so are the profile's sections"
+    );
+}
+
+#[test]
+fn the_configs_keys_stay_until_every_agent_is_migrated_and_an_agent_made_meanwhile_keeps_its_prompt(
+) {
+    let f = Fixture::new(false);
+    f.sections_from_before();
+    f.create_from_before("Busy", json!({}));
+
+    // A space another holder has can't be migrated, so the keys stay for the next start.
+    let held = devora_agent_space::Space::open(&f.profile.path, "Busy").unwrap();
+    block_on(f.core.migrate_prompt_sections()).unwrap();
+    assert_eq!(
+        f.agent_config(&f.profile.path.join("config.json"))["custom-sections"],
+        "The profile's sections."
+    );
+    assert_eq!(
+        f.agent_config(Path::new(&f.config))["inputs"]["intro"],
+        "The global intro."
+    );
+    drop(held);
+
+    // Made after the upgrade, it has no intro and no sections, whatever the config still says.
+    f.create("New");
+    assert_eq!(f.rendered("New"), "|\n");
+
+    block_on(f.core.migrate_prompt_sections()).unwrap();
+    assert_eq!(
+        f.rendered("Busy"),
+        "The global intro.|The profile's sections.\n"
+    );
+    assert_eq!(
+        f.rendered("New"),
+        "|\n",
+        "the second run leaves a form made since alone"
+    );
+    assert_eq!(
+        f.agent_config(&f.profile.path.join("config.json")),
+        json!({"template-file": "instructions.md"})
+    );
+}
+
+#[test]
+fn a_global_intro_no_profile_follows_becomes_a_global_entry_before_it_leaves_the_config() {
+    let f = Fixture::new(false);
+    f.sections_from_before();
+    let config = f.profile.path.join("config.json");
+    let mut profile: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    profile["agent"]["intro"] = json!("The profile's intro.");
+    fs::write(&config, profile.to_string()).unwrap();
+    f.create_from_before("Follows", json!({}));
+
+    block_on(f.core.migrate_prompt_sections()).unwrap();
+    assert_eq!(
+        f.sections(None),
+        [("Intro".into(), vec![])],
+        "the global intro is kept, though nothing links to it"
+    );
+    assert_eq!(
+        f.core.read_prompt_section(None, "Intro".into()).unwrap(),
+        "The global intro."
+    );
+    assert_eq!(
+        f.rendered("Follows"),
+        "The profile's intro.|The profile's sections.\n"
+    );
+    assert_eq!(f.agent_config(Path::new(&f.config)), json!({}));
+}
+
+#[test]
+fn a_form_that_kept_full_copies_migrates_to_links_and_one_from_before_the_intro_keeps_its_prompt() {
+    let f = Fixture::new(false);
+    f.sections_from_before();
+    // What the creation form showed, copied whole, as every agent's from before it kept only its own values.
+    f.create_with_old_form(
+        "Copied",
+        json!({"intro": "The global intro.", "custom.sections": "The profile's sections."}),
+        false,
+    );
+    // From before the intro: what composed it then.
+    f.create_with_old_form(
+        "BeforeIntro",
+        json!({"role.details": "A reviewer.", "user.details": "The user.", "custom.sections": "The profile's sections."}),
+        false,
+    );
+
+    block_on(f.core.migrate_prompt_sections()).unwrap();
+    let profile_name = f
+        .profile
+        .path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        f.sections(None),
+        [("Intro".into(), vec![format!("{profile_name}/Copied")])],
+        "a copy of the config's intro follows the entry it became"
+    );
+    assert_eq!(
+        f.sections(Some(f.profile.path_string())),
+        [(
+            "Custom sections".into(),
+            vec!["BeforeIntro".to_string(), "Copied".to_string()]
+        )],
+        "a copy of the config's sections follows its entry, with no entry of its own"
+    );
+    assert_eq!(
+        f.rendered("Copied"),
+        "The global intro.|The profile's sections.\n"
+    );
+    assert_eq!(
+        f.rendered("BeforeIntro"),
+        "A reviewer.\n\nThe user.|The profile's sections.\n",
+        "the intro its details composed is its own, byte for byte"
+    );
+}
+
+#[test]
+fn instructions_are_set_only_once_migrated_and_a_dropped_link_forgets_its_text() {
+    use crate::prompt_sections::{AgentSections, PromptSectionLink, PromptSectionScope};
+    let f = Fixture::new(false);
+    f.sections_from_before();
+    f.create_from_before("Follows", json!({}));
+    let none = || AgentSections {
+        role: None,
+        intro_entry: None,
+        intro: None,
+        sections: vec![],
+    };
+
+    // Unmigrated, its links aren't known: what the sheet showed isn't what it follows.
+    let held = devora_agent_space::Space::open(&f.profile.path, "Follows").unwrap();
+    block_on(f.core.migrate_prompt_sections()).unwrap();
+    drop(held);
+    assert!(f
+        .core
+        .agent_sections(f.profile.path_string(), "Follows".into())
+        .is_err());
+    assert!(block_on(
+        f.core
+            .set_agent_sections(f.profile.path_string(), "Follows".into(), none())
+    )
+    .is_err());
+    assert_eq!(
+        f.rendered("Follows"),
+        "The global intro.|The profile's sections.\n"
+    );
+
+    block_on(f.core.migrate_prompt_sections()).unwrap();
+    f.rendered("Follows");
+    let kept = || -> i64 {
+        rusqlite::Connection::open(f.profile.path.join("agent-spaces/Follows/.agent-space.db"))
+            .unwrap()
+            .query_row("SELECT count(*) FROM section_texts", [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(kept(), 2, "the intro's text and the sections'");
+    block_on(f.core.set_agent_sections(
+        f.profile.path_string(),
+        "Follows".into(),
+        AgentSections {
+            sections: vec![PromptSectionLink {
+                scope: PromptSectionScope::Profile,
+                name: "Custom sections".into(),
+            }],
+            ..none()
+        },
+    ))
+    .unwrap();
+    assert_eq!(kept(), 1, "the intro it no longer links to is forgotten");
+    assert_eq!(f.rendered("Follows"), "|The profile's sections.\n");
+}
+
+#[test]
+fn the_instructions_sheets_preview_is_what_the_agent_is_told_once_saved() {
+    use crate::prompt_sections::{AgentSections, PromptSectionLink, PromptSectionScope};
+    let f = Fixture::new(false);
+    f.sections_from_before();
+    f.create("Keeper");
+    fs::write(
+        f.profile.path.join("instructions.md"),
+        "{{intro}}|{{custom.sections}}|{{space.repos}}|{{note}}",
+    )
+    .unwrap();
+    // Its repos, and an input of its own the sheet doesn't show, which setting its sections leaves alone.
+    rusqlite::Connection::open(
+        f.profile
+            .path
+            .join("agent-spaces/Keeper/.agent-space.db"),
+    )
+    .unwrap()
+    .execute(
+        "UPDATE space SET form=json_set(form, '$.repos', json('[\"~/work/devora\"]'), '$.inputs.note', 'Its own note.')",
+        [],
+    )
+    .unwrap();
+    f.core
+        .save_prompt_section(
+            Some(f.profile.path_string()),
+            "Style".into(),
+            "Be brief.".into(),
+        )
+        .unwrap();
+    let sections = AgentSections {
+        role: None,
+        intro_entry: None,
+        intro: Some("Its intro.".into()),
+        sections: vec![PromptSectionLink {
+            scope: PromptSectionScope::Profile,
+            name: "Style".into(),
+        }],
+    };
+
+    let preview = f
+        .core
+        .agent_sections_preview(f.profile.path_string(), "Keeper".into(), sections.clone())
+        .unwrap();
+    assert_eq!(
+        preview,
+        "Its intro.|Be brief.|~/work/devora|Its own note.\n"
+    );
+    block_on(
+        f.core
+            .set_agent_sections(f.profile.path_string(), "Keeper".into(), sections),
+    )
+    .unwrap();
+    assert_eq!(f.rendered("Keeper"), preview);
+}
+
+#[test]
+fn renaming_an_entry_follows_it_in_a_running_agents_links_and_keeps_its_instructions() {
+    let f = Fixture::new(false);
+    f.sections_from_before();
+    let profile = Some(f.profile.path_string());
+    f.core
+        .save_prompt_section(
+            profile.clone(),
+            "Rules".into(),
+            "## Rules\n\nOne at a time.\n".into(),
+        )
+        .unwrap();
+    let link = |name: &str| crate::prompt_sections::PromptSectionLink {
+        scope: crate::prompt_sections::PromptSectionScope::Profile,
+        name: name.into(),
+    };
+    f.create_form(AgentCreationForm {
+        name: "Linked".into(),
+        role: None,
+        repos: vec![],
+        inputs: HashMap::new(),
+        keep_coding_instructions: true,
+        model: None,
+        github_identity: None,
+        intro_entry: None,
+        sections: vec![link("rules")],
+    });
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Linked");
+    f.wait(&events, |c| {
+        c.tab == tab && c.phase == ChatPhase::Running && !c.turn_running
+    });
+
+    let unreached = block_on(f.core.rename_prompt_section(
+        profile.clone(),
+        "RULES".into(),
+        "House rules".into(),
+    ))
+    .unwrap();
+    assert!(unreached.is_empty());
+    assert_eq!(
+        f.core
+            .agent_sections(f.profile.path_string(), "Linked".into())
+            .unwrap()
+            .sections,
+        [link("House rules")]
+    );
+    assert_eq!(
+        f.sections(profile.clone()),
+        [("House rules".into(), vec!["Linked".to_string()])]
+    );
+
+    // The same text under the new name: nothing changed for the agent to refresh to.
+    let chat = f.wait(&events, |c| c.tab == tab);
+    assert!(!chat.instructions.pending);
+
+    // Removed, it keeps its text, and the chat says it's missing.
+    f.core
+        .remove_prompt_section(profile.clone(), "House rules".into())
+        .unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && !c.instructions.missing.is_empty()
+    });
+    let missing = &chat.instructions.missing[0];
+    assert_eq!(
+        (missing.name.as_str(), missing.global),
+        ("House rules", false)
+    );
+    assert!(missing.kept_from.is_some());
+    assert!(!chat.instructions.pending, "its text is the same");
+    block_on(f.core.shutdown_agents()).unwrap();
+    events.close().unwrap();
+    assert_eq!(f.rendered("Linked"), "|## Rules\n\nOne at a time.\n");
 }

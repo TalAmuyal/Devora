@@ -25,10 +25,20 @@ final class AgentPanelModel {
 	var commandSwitch: AgentCommandSwitchModel?
 	/// The agent's subscriptions and queue, for the inbox widget and its popover.
 	let inbox: AgentInboxModel?
+	/// The agent's instructions sheet, while it's open.
+	var instructionsSheet: AgentInstructionsSheetModel?
 
 	init(chat: AgentChat) {
 		self.chat = chat
 		inbox = chat.store.map { AgentInboxModel(store: $0, profile: chat.profile, name: chat.name) }
+	}
+
+	/// Opens the sheet that edits the agent's role, intro and prompt sections.
+	func editInstructions() {
+		guard let store = chat.store else { return }
+		let sheet = AgentInstructionsSheetModel(store: store, profilePath: chat.profile, name: chat.name)
+		sheet.close = { [weak self] in self?.instructionsSheet = nil }
+		instructionsSheet = sheet
 	}
 
 	func loadGitHubIdentity() async {
@@ -159,7 +169,7 @@ struct AgentChatPanel: View {
 					onClear: { Task { await model.chat.clearConversation() } })
 			} else if let command = model.chat.chat?.command, command.runs != nil, model.chat.chat?.phase == .running {
 				AgentCommandRestartLine(command: command.setTo) { Task { await model.chat.restart() } }
-			} else if let instructions = model.chat.chat?.instructions, instructions.pending || instructions.failure != nil {
+			} else if let instructions = model.chat.chat?.instructions, instructions.pending || instructions.failure != nil || !instructions.missing.isEmpty {
 				AgentInstructionsLine(
 					instructions: instructions, canAsk: model.contextPresentation.unavailableReason == nil
 				) { Task { await model.chat.askSessionRefresh() } }
@@ -197,6 +207,7 @@ struct AgentChatPanel: View {
 				onAskRefresh: { Task { await model.chat.askSessionRefresh() } },
 				githubIdentity: GitHubIdentitySummary.text(model.githubIdentity),
 				onGitHubIdentity: { model.editGitHubIdentity() },
+				onInstructions: { model.editInstructions() },
 				inbox: model.inbox,
 				paused: model.chat.chat?.phase == .paused
 			)
@@ -214,6 +225,7 @@ struct AgentChatPanel: View {
 				.onDisappear { model.identitySheetDismissed(sheet) }
 		}
 		.sheet(item: $model.commandSwitch) { AgentCommandSwitchSheet(model: $0) }
+		.sheet(item: $model.instructionsSheet) { AgentInstructionsSheet(model: $0) }
 		.task(id: model.chat.chat?.phase) {
 			guard let phase = model.chat.chat?.phase, phase != .opening else { return }
 			await model.chat.prepareHistory()
@@ -254,6 +266,7 @@ struct AgentWidgetBar: View {
 	/// Who the agent acts as on GitHub, in a line, for the More menu.
 	let githubIdentity: String
 	let onGitHubIdentity: () -> Void
+	let onInstructions: () -> Void
 	/// The agent's subscriptions and queue, for the inbox widget; nil without a store.
 	let inbox: AgentInboxModel?
 	let paused: Bool
@@ -272,7 +285,8 @@ struct AgentWidgetBar: View {
 	var body: some View {
 		HStack(spacing: 12) {
 			AgentMoreWidget(
-				command: command, onCommand: onCommand, githubIdentity: githubIdentity, onGitHubIdentity: onGitHubIdentity
+				command: command, onCommand: onCommand, githubIdentity: githubIdentity, onGitHubIdentity: onGitHubIdentity,
+				onInstructions: onInstructions
 			).fixedSize()
 			AgentContextWidget(context: context)
 				.popover(compaction, onThreshold: onThreshold, onCompactNow: onCompactNow, onAskRefresh: onAskRefresh)

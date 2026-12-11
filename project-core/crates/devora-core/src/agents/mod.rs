@@ -8,6 +8,8 @@ mod instructions;
 mod launch;
 mod models;
 mod operations;
+mod prompt_sections;
+pub use prompt_sections::{ListedSection, MIGRATED_INTRO, MIGRATED_SECTIONS};
 mod running;
 mod user_inbox;
 pub use devora_agent_space::user_messages::UserMessages;
@@ -20,6 +22,10 @@ pub use devora_agent::session::{PermissionAnswer, Plugin};
 pub use devora_agent_space::github_identity::{GitHubIdentity, Secret, PASTED_SERVICE};
 use devora_agent_space::inbox::{Inbox, InboxSummary};
 use devora_agent_space::memory_core::{self, Budget as MemoryBudget};
+pub use devora_agent_space::sections::{
+    Change as SectionsChange, Link as SectionLink, Problem as SectionProblem,
+    Scope as SectionScope, Sections,
+};
 use devora_agent_space::{
     ActiveModel, ChosenEffort, ChosenModel, RunningSpace, SpaceEvent, SpaceHandle,
 };
@@ -110,12 +116,14 @@ pub enum ForAgent {
     ReadInbox,
     /// The user removed its subscription `id`, saying `message` to it if anything.
     RemoveSubscription { id: i64, message: Option<String> },
+    /// A change to its prompt sections (`devora_agent_space::sections::Change`).
+    Sections(SectionsChange),
 }
 
 impl ForAgent {
     /// Writes it to `space`, which the caller holds and no actor runs, answering what it reads. What changes or reads
     /// the agent's inbox also returns its summary, which the caller publishes, since no actor will.
-    fn write(&self, space: &mut Space) -> Result<(Value, Option<InboxSummary>), String> {
+    fn write(&self, space: &mut Space, log: &Log) -> Result<(Value, Option<InboxSummary>), String> {
         let changed_inbox = |space: &mut Space| -> Result<_, String> {
             Ok((Value::Null, Some(space.inbox()?.summary())))
         };
@@ -139,6 +147,10 @@ impl ForAgent {
                 space.remove_subscription(*id, message.as_deref())?;
                 changed_inbox(space)
             }
+            // Not running, it renders them again at its next launch.
+            ForAgent::Sections(change) => space
+                .change_sections(change, log)
+                .map(|_| (Value::Null, None)),
         }
     }
 
@@ -158,6 +170,9 @@ impl ForAgent {
                 .remove_subscription(id, message)
                 .await
                 .map(|()| Value::Null),
+            ForAgent::Sections(change) => {
+                handle.change_sections(change).await.map(|()| Value::Null)
+            }
         }
     }
 }
@@ -1116,7 +1131,10 @@ impl Agents {
             }
             let event = event.clone();
             // The open's refusal (another holder has the space) stays in `written`, to be retried as the write's is.
-            let written = self.with_space(&key, move |space| event.write(space)).await;
+            let log = self.log.clone();
+            let written = self
+                .with_space(&key, move |space| event.write(space, &log))
+                .await;
             match written {
                 Err(error)
                     if devora_agent_space::is_in_use(&error) && started.elapsed() < NOTIFY_WAIT =>
@@ -1708,7 +1726,7 @@ async fn run_session(
             _ = changes.next_batch(32) => {},
             // Held before its launch: stored for the batch its launch delivers.
             Some((event, stored)) = notified.recv() => {
-                let written = event.write(&mut space).map(|(value, summary)| {
+                let written = event.write(&mut space, log).map(|(value, summary)| {
                     if let Some(summary) = summary {
                         events::inbox(state, &key.profile, &key.name, summary);
                     }

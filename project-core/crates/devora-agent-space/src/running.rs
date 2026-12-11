@@ -198,6 +198,7 @@ enum Action {
     CompactNow,
     /// The host wrote what the agent's instructions are rendered from (`crate::refresh`).
     RefreshInstructions,
+    ChangeSections(crate::sections::Change),
     /// The model the agent runs from now on: stored, then told to the CLI between turns.
     SetModel(String),
     /// The effort the agent runs from now on (none is Claude Code's default): stored, then told to the CLI between turns.
@@ -367,6 +368,11 @@ impl SpaceHandle {
     /// Renders the agent's instructions again, after the host wrote what they are rendered from (`crate::refresh`).
     pub async fn refresh_instructions(&self) -> Result<(), String> {
         self.call(Action::RefreshInstructions).await.map(|_| ())
+    }
+    /// Applies a change to the agent's prompt sections (`Space::change_sections`), and renders its instructions again
+    /// when its links changed.
+    pub async fn change_sections(&self, change: crate::sections::Change) -> Result<(), String> {
+        self.call(Action::ChangeSections(change)).await.map(|_| ())
     }
 
     /// Compacts as reaching the threshold would: now with no turn running, else
@@ -836,6 +842,7 @@ fn begin(
         | Action::GitHubToken { .. }
         | Action::CompactNow
         | Action::RefreshInstructions
+        | Action::ChangeSections(_)
         | Action::SetModel(_)
         | Action::SetEffort(_)
         | Action::Inbox
@@ -922,6 +929,7 @@ fn begin(
             | Action::GitHubToken { .. }
             | Action::CompactNow
             | Action::RefreshInstructions
+            | Action::ChangeSections(_)
             | Action::SetModel(_)
             | Action::SetEffort(_)
             | Action::Inbox
@@ -1645,6 +1653,18 @@ async fn pump(
                     }
                     Some(Command { action: Action::CompactNow, reply }) if refresher.stale(space) => {
                         let _ = reply.send(relaunch_to_compact(space,transcript,compaction,events,&mut pause_after_turn,&mut relaunching).map(|()| Value::Null));
+                    }
+                    Some(Command { action: Action::ChangeSections(change), reply }) => {
+                        let refreshed = space.change_sections(&change, log).and_then(|changed| {
+                            if !changed {
+                                return Ok(false);
+                            }
+                            refresher.refresh(space, log, events)
+                        });
+                        if refreshed == Ok(true) {
+                            countdown.event(tokio::time::Instant::now());
+                        }
+                        let _ = reply.send(refreshed.map(|_| Value::Null));
                     }
                     Some(Command { action: Action::RefreshInstructions, reply }) => {
                         let refreshed = refresher.refresh(space, log, events);

@@ -131,6 +131,17 @@ ALTER TABLE space ADD COLUMN compact_on_launch INTEGER NOT NULL DEFAULT 0 CHECK(
 ALTER TABLE space ADD COLUMN refresh_handoff TEXT;
 ALTER TABLE space ADD COLUMN refresh_cut INTEGER NOT NULL DEFAULT 0 CHECK(refresh_cut IN (0,1));
 ";
+// Version 14: the text each prompt section the agent links to last rendered to (`crate::sections`), by its scope and its
+// name's key (`devora_config::agent::sections::key`), so an entry that can't be read leaves the instructions as they were.
+const SECTION_TEXTS_SCHEMA: &str = "
+CREATE TABLE section_texts (
+    scope TEXT NOT NULL CHECK(scope IN ('global','profile')),
+    key TEXT NOT NULL,
+    text TEXT NOT NULL,
+    read_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, key)
+);
+";
 /// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
 const MIGRATOR: Migrator = Migrator {
     steps: &[
@@ -147,6 +158,7 @@ const MIGRATOR: Migrator = Migrator {
         Step::Sql(MEMORY_SCHEMA),
         Step::Sql(PREVIOUS_MODEL_SCHEMA),
         Step::Sql(OWN_INPUTS_SCHEMA),
+        Step::Sql(SECTION_TEXTS_SCHEMA),
     ],
 };
 
@@ -300,6 +312,93 @@ impl Db {
         Ok(())
     }
 
+    /// Stores the agent's creation form as it is now (its prompt sections changed), and forgets the last texts of the
+    /// entries it no longer links to, each up to the read limit.
+    pub fn set_form(&mut self, form: &CreationForm) -> Result<(), String> {
+        use devora_config::agent::sections::key;
+        let linked: Vec<(&str, String)> = form
+            .sections
+            .links()
+            .map(|link| (link.scope.column(), key(&link.name)))
+            .collect();
+        let tx = self.conn.transaction().map_err(storage)?;
+        tx.execute(
+            "UPDATE space SET form=?1 WHERE id=0",
+            params![serde_json::to_string(form).map_err(storage)?],
+        )
+        .map_err(storage)?;
+        let kept: Vec<(String, String)> = tx
+            .prepare("SELECT scope, key FROM section_texts")
+            .and_then(|mut rows| {
+                rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect()
+            })
+            .map_err(storage)?;
+        for (scope, kept_key) in kept {
+            if !linked.iter().any(|(s, k)| *s == scope && *k == kept_key) {
+                tx.execute(
+                    "DELETE FROM section_texts WHERE scope=?1 AND key=?2",
+                    params![scope, kept_key],
+                )
+                .map_err(storage)?;
+            }
+        }
+        tx.commit().map_err(storage)
+    }
+
+    /// The text a prompt section last rendered to, with when it was read (seconds since the epoch).
+    pub fn section_text(&self, scope: &str, key: &str) -> Result<Option<(String, u64)>, String> {
+        self.conn
+            .query_row(
+                "SELECT text, read_at FROM section_texts WHERE scope=?1 AND key=?2",
+                params![scope, key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(storage)
+    }
+
+    /// Keeps the text a prompt section was last read as, and when (`read_at`), which a missing entry renders as.
+    pub fn set_section_text(
+        &mut self,
+        scope: &str,
+        key: &str,
+        text: &str,
+        read_at: u64,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO section_texts (scope, key, text, read_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (scope, key) DO UPDATE SET text=excluded.text, read_at=excluded.read_at",
+                params![scope, key, text, read_at],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Stores a form whose links follow a renamed entry, and moves the entry's last text to its new name, together.
+    pub fn rename_section(
+        &mut self,
+        form: &CreationForm,
+        scope: crate::sections::Scope,
+        from: &str,
+        to: &str,
+    ) -> Result<(), String> {
+        use devora_config::agent::sections::key;
+        let tx = self.conn.transaction().map_err(storage)?;
+        tx.execute(
+            "UPDATE space SET form=?1 WHERE id=0",
+            params![serde_json::to_string(form).map_err(storage)?],
+        )
+        .map_err(storage)?;
+        tx.execute(
+            "UPDATE OR REPLACE section_texts SET key=?3 WHERE scope=?1 AND key=?2",
+            params![scope.column(), key(from), key(to)],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)
+    }
+
     /// Stores the instructions the agent launches with from now on, and the role they give it; with `session`, the
     /// text its conversation runs on too, in the same write.
     pub fn set_instructions(
@@ -317,7 +416,6 @@ impl Db {
         Ok(())
     }
 
-    /// Withdraws the queued notifications that say `line` under `subject` and haven't gone out in a batch yet.
     /// Whether a notification with `subject` and `line` waits for the agent's next batch.
     pub fn is_queued(&self, subject: &str, line: &str) -> Result<bool, String> {
         self.conn
@@ -329,6 +427,7 @@ impl Db {
             .map_err(storage)
     }
 
+    /// Withdraws the queued notifications that say `line` under `subject` and haven't gone out in a batch yet.
     pub fn withdraw_queued(&mut self, subject: &str, line: &str) -> Result<usize, String> {
         self.conn
             .execute(
@@ -1327,6 +1426,7 @@ mod tests {
                 }),
                 command: Some("claude-gateway".into()),
                 github_identity: None,
+                sections: Default::default(),
             },
             "instructions",
         )
@@ -1350,7 +1450,7 @@ mod tests {
         db.conn
             .execute_batch(
                 "UPDATE space SET previous_model='null'; \
-                 ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; \
+                 DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; \
                  ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; \
                  ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; \
                  PRAGMA user_version = 12;",
@@ -1365,12 +1465,17 @@ mod tests {
                 .unwrap(),
             VERSION
         );
-        assert_eq!(VERSION, 13);
+        assert_eq!(VERSION, 14);
         // Its conversation runs on the instructions it has, so nothing is pending, and its form is from before.
         assert_eq!(db.session_instructions().unwrap(), "instructions");
         assert!(!db.own_inputs().unwrap());
         assert_eq!(db.refresh_handoff().unwrap(), None);
         assert!(!db.refresh_cut().unwrap());
+        assert_eq!(
+            db.section_text("profile", "intro").unwrap(),
+            None,
+            "it keeps no section's text yet"
+        );
         // Version 12's column is untouched.
         assert_eq!(db.previous_model().unwrap(), Some(None));
     }
@@ -1391,6 +1496,7 @@ mod tests {
                 model: None,
                 command: None,
                 github_identity: None,
+                sections: Default::default(),
             },
             "instructions",
         )
@@ -1429,7 +1535,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -1493,7 +1599,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
+                "DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
                  DROP TABLE notifications; PRAGMA user_version = 7;",
             )
             .unwrap();
@@ -1706,6 +1812,7 @@ mod schema_tests {
             model: None,
             command: None,
             github_identity: None,
+            sections: Default::default(),
         }
     }
 

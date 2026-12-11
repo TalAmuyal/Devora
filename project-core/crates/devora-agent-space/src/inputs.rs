@@ -153,8 +153,13 @@ pub(crate) fn own(prefilled: &Inputs, mut form: CreationForm) -> Result<Creation
             .get(key)
             .is_none_or(|(prefilled, _)| prefilled != value)
     };
+    // A form with prompt sections takes its intro and sections from its links and its own intro alone, never from the
+    // profile's config (`crate::sections`), so its own intro is kept even when the config says the same.
+    let linked = form.sections.version >= crate::sections::VERSION;
     form.inputs.retain(|key, value| {
-        named.contains(key) && !DERIVED_KEYS.contains(&key.as_str()) && differs(key, value)
+        named.contains(key)
+            && !DERIVED_KEYS.contains(&key.as_str())
+            && (differs(key, value) || (linked && key == "intro"))
     });
     form.role = form.role.filter(|role| differs("agent.role", role));
     Ok(form)
@@ -201,6 +206,10 @@ pub fn preview(
         form.name = "<name>".into();
     }
     let space = crate::agent_spaces(&profile)?.join(&form.name);
+    if form.sections.version >= crate::sections::VERSION {
+        form = crate::sections::render(&form.sections, &profile, global_config, &|_, _| Ok(None))?
+            .fill(&form);
+    }
     render(
         prefilled(&profile, global_config, launch_inputs)?,
         &form,

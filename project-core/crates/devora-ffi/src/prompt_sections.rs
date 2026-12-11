@@ -1,0 +1,321 @@
+//! The prompt-section inventories, for the Prompt Sections page, and an agent's links, for the New Agent dialog and
+//! the agent's instructions sheet (`devora-core`'s `agents::prompt_sections`). A scope is a profile's path, or none
+//! for the global inventory.
+use crate::{CoreError, DevoraCore};
+use devora_core::agent_config::sections as inventory;
+use devora_core::agents::{SectionLink, SectionScope};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PromptSectionScope {
+    Global,
+    Profile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PromptSectionLink {
+    pub scope: PromptSectionScope,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PromptSection {
+    pub name: String,
+    /// What the name is compared by (`prompt_section_key`).
+    pub key: String,
+    /// The file a linked entry points at; none for one Devora stores.
+    pub linked_file: Option<String>,
+    /// The content's size in bytes, when it can be read.
+    pub size: Option<u64>,
+    /// Why it can't be used, when it can't.
+    pub problem: Option<String>,
+    /// The agents that link to it: by name, or "<profile>/<name>" for a global entry.
+    pub used_by: Vec<String>,
+}
+
+/// An agent's role, intro and sections, as its instructions sheet edits them.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AgentSections {
+    /// The agent's own role; none follows the profile's.
+    pub role: Option<String>,
+    /// An intro entry; none: its own intro, or none.
+    pub intro_entry: Option<PromptSectionLink>,
+    /// Its own intro, when it has no intro entry.
+    pub intro: Option<String>,
+    pub sections: Vec<PromptSectionLink>,
+}
+
+/// The sizes the UI warns over and the reads are cut at, as the core has them.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PromptSectionLimits {
+    pub budget: u64,
+    pub read_limit: u64,
+    pub name_limit: u32,
+}
+
+impl From<PromptSectionScope> for SectionScope {
+    fn from(scope: PromptSectionScope) -> Self {
+        match scope {
+            PromptSectionScope::Global => SectionScope::Global,
+            PromptSectionScope::Profile => SectionScope::Profile,
+        }
+    }
+}
+
+impl From<SectionScope> for PromptSectionScope {
+    fn from(scope: SectionScope) -> Self {
+        match scope {
+            SectionScope::Global => PromptSectionScope::Global,
+            SectionScope::Profile => PromptSectionScope::Profile,
+        }
+    }
+}
+
+impl From<PromptSectionLink> for SectionLink {
+    fn from(link: PromptSectionLink) -> Self {
+        SectionLink {
+            scope: link.scope.into(),
+            name: link.name,
+        }
+    }
+}
+
+impl From<SectionLink> for PromptSectionLink {
+    fn from(link: SectionLink) -> Self {
+        PromptSectionLink {
+            scope: link.scope.into(),
+            name: link.name,
+        }
+    }
+}
+
+impl DevoraCore {
+    /// The registered profiles, the ones a global entry may be linked from.
+    fn profiles(&self) -> Result<Vec<PathBuf>, CoreError> {
+        devora_core::profile::registered_paths(&self.config_path)?
+            .into_iter()
+            .map(|path| Ok(PathBuf::from(devora_core::config::expand_tilde(&path)?)))
+            .collect()
+    }
+
+    /// Turns the config's intro and custom sections into entries and links every agent from before to them
+    /// (`Agents::migrate_sections`), before any agent launches.
+    pub(crate) async fn migrate_prompt_sections(&self) -> Result<(), CoreError> {
+        let profiles = self.profiles()?;
+        Ok(self
+            .agents
+            .migrate_sections(&self.config_path, &profiles)
+            .await?)
+    }
+}
+
+#[uniffi::export]
+impl DevoraCore {
+    pub fn prompt_section_limits(&self) -> PromptSectionLimits {
+        PromptSectionLimits {
+            budget: inventory::BUDGET,
+            read_limit: inventory::READ_LIMIT,
+            name_limit: inventory::NAME_LIMIT as u32,
+        }
+    }
+
+    /// A scope's entries, by name, with the agents that link to each.
+    pub fn list_prompt_sections(
+        &self,
+        profile_path: Option<String>,
+    ) -> Result<Vec<PromptSection>, CoreError> {
+        let profiles = self.profiles()?;
+        Ok(self
+            .agents
+            .list_sections(
+                profile_path.as_deref().map(Path::new),
+                &self.config_path,
+                &profiles,
+            )?
+            .into_iter()
+            .map(|listed| PromptSection {
+                key: inventory::key(&listed.entry.name),
+                name: listed.entry.name,
+                linked_file: match listed.entry.kind {
+                    inventory::Kind::Stored => None,
+                    inventory::Kind::Linked(target) => Some(target.to_string_lossy().into_owned()),
+                },
+                size: listed.entry.size,
+                problem: listed.entry.problem,
+                used_by: listed.used_by,
+            })
+            .collect())
+    }
+
+    /// An entry's content, as it goes into the instructions.
+    pub fn read_prompt_section(
+        &self,
+        profile_path: Option<String>,
+        name: String,
+    ) -> Result<String, CoreError> {
+        Ok(inventory::read(
+            &self.section_folder(profile_path.as_deref()),
+            &name,
+        )?)
+    }
+
+    /// What linking `path` would show: its content, read by the inventory's rules (its size, text, a regular file), or
+    /// why it can't be used.
+    pub fn read_prompt_section_file(&self, path: String) -> Result<String, CoreError> {
+        Ok(inventory::read_file(Path::new(&path))?)
+    }
+
+    /// What an entry's name is compared by, as every comparison of the core makes it: two names with the same key name
+    /// the same entry.
+    pub fn prompt_section_key(&self, name: String) -> Result<String, CoreError> {
+        Ok(inventory::key(&name))
+    }
+
+    /// Whether `name` can name a new entry of the scope: a refusal to show, or none.
+    pub fn check_prompt_section_name(
+        &self,
+        profile_path: Option<String>,
+        name: String,
+        previous: Option<String>,
+    ) -> Result<Option<String>, CoreError> {
+        if let Err(refusal) = inventory::check_name(&name) {
+            return Ok(Some(refusal));
+        }
+        let taken = inventory::find(&self.section_folder(profile_path.as_deref()), &name)?;
+        Ok(taken
+            .filter(|taken| {
+                previous
+                    .as_deref()
+                    .is_none_or(|previous| inventory::key(previous) != inventory::key(taken))
+            })
+            .map(|taken| format!("There's already a section named \"{taken}\".")))
+    }
+
+    /// Saves a stored entry, creating it when there is none by that name.
+    pub fn save_prompt_section(
+        &self,
+        profile_path: Option<String>,
+        name: String,
+        content: String,
+    ) -> Result<(), CoreError> {
+        Ok(self.agents.save_section(
+            profile_path.as_deref().map(Path::new),
+            &self.config_path,
+            &name,
+            &content,
+        )?)
+    }
+
+    /// Links an entry to a file the user keeps, creating it or re-pointing it.
+    pub fn link_prompt_section(
+        &self,
+        profile_path: Option<String>,
+        name: String,
+        target: String,
+    ) -> Result<(), CoreError> {
+        Ok(self.agents.link_section(
+            profile_path.as_deref().map(Path::new),
+            &self.config_path,
+            &name,
+            Path::new(&target),
+        )?)
+    }
+
+    /// Removes an entry; the agents that link to it keep its last text.
+    pub fn remove_prompt_section(
+        &self,
+        profile_path: Option<String>,
+        name: String,
+    ) -> Result<(), CoreError> {
+        Ok(self.agents.remove_section(
+            profile_path.as_deref().map(Path::new),
+            &self.config_path,
+            &name,
+        )?)
+    }
+
+    /// Renames an entry and the links to it: the agents the change couldn't reach, which show it missing.
+    pub async fn rename_prompt_section(
+        &self,
+        profile_path: Option<String>,
+        from: String,
+        to: String,
+    ) -> Result<Vec<String>, CoreError> {
+        let profiles = self.profiles()?;
+        Ok(self
+            .agents
+            .rename_section(
+                profile_path.as_deref().map(Path::new),
+                &self.config_path,
+                &profiles,
+                &from,
+                &to,
+            )
+            .await?)
+    }
+
+    /// An agent's role, intro and sections, as stored.
+    pub fn agent_sections(
+        &self,
+        profile_path: String,
+        name: String,
+    ) -> Result<AgentSections, CoreError> {
+        let form = self.agents.form(Path::new(&profile_path), &name)?;
+        Ok(AgentSections {
+            role: form.role,
+            intro_entry: form.sections.intro.map(Into::into),
+            intro: form.inputs.get("intro").cloned(),
+            sections: form.sections.list.into_iter().map(Into::into).collect(),
+        })
+    }
+
+    /// The instructions the agent would have with `sections` set, as setting them would make them.
+    pub fn agent_sections_preview(
+        &self,
+        profile_path: String,
+        name: String,
+        sections: AgentSections,
+    ) -> Result<String, CoreError> {
+        Ok(self.agents.instructions_preview(
+            Path::new(&profile_path),
+            &self.config_path,
+            &name,
+            sections.role,
+            sections.intro,
+            &devora_core::agents::Sections {
+                intro: sections.intro_entry.map(Into::into),
+                list: sections.sections.into_iter().map(Into::into).collect(),
+                ..devora_core::agents::Sections::new()
+            },
+        )?)
+    }
+
+    /// Sets an agent's role, intro and sections; a running agent renders its instructions again.
+    pub async fn set_agent_sections(
+        &self,
+        profile_path: String,
+        name: String,
+        sections: AgentSections,
+    ) -> Result<(), CoreError> {
+        Ok(self
+            .agents
+            .set_agent_sections(
+                Path::new(&profile_path),
+                &name,
+                sections.role,
+                sections.intro,
+                sections.sections.into_iter().map(Into::into).collect(),
+                sections.intro_entry.map(Into::into),
+            )
+            .await?)
+    }
+}
+
+impl DevoraCore {
+    fn section_folder(&self, profile_path: Option<&str>) -> PathBuf {
+        match profile_path {
+            Some(profile) => inventory::folder(Path::new(profile)),
+            None => inventory::global_folder(&self.config_path),
+        }
+    }
+}

@@ -54,6 +54,7 @@ mod knowledge_bases;
 mod log;
 mod model_entries;
 mod profiles;
+mod prompt_sections;
 mod repo_updater;
 mod repos;
 mod settings;
