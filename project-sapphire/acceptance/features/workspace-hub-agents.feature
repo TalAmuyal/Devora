@@ -1,23 +1,25 @@
-Feature: Agent Hub
-  The Agent Hub lists, creates, opens and deletes the selected profile's Agent Spaces (ADR-012).
+Feature: The Workspace Hub's agents
+  The Workspace Hub lists, creates, opens and deletes the selected profile's Agent Spaces (ADR-012), as a kind of its own beside the workspace categories.
   Agents run the core's fake Claude CLI here, never Claude itself.
 
   Background:
     Given an origin-backed profile "Work" with repo "api"
     And Devora is running with no sessions open
 
-  Scenario: Ctrl+S opens the Agent Hub, and switches between the hubs inside one
+  Scenario: Ctrl+S shows the agents, opening the Workspace Hub or inside it, and a, 1 and 2 switch between the agents and the workspaces
     When the user presses Ctrl+S
-    Then the Agent Hub should be visible
+    Then the Workspace Hub should show the agents
+    When the user presses "1"
+    Then the Workspace Hub should show the workspaces
     When the user presses Ctrl+S
-    Then the Workspace Hub should be visible
-    And the Agent Hub should not be visible
-    When the user presses Ctrl+S
-    Then the Agent Hub should be visible
-    And the Workspace Hub should not be visible
+    Then the Workspace Hub should show the agents
+    When the user presses "2"
+    Then the Workspace Hub should show the workspaces
+    When the user presses "a"
+    Then the Workspace Hub should show the agents
 
   Scenario: A new agent is created with the template's fields and opens in its tab
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     Then the New Agent dialog should show the field "agent.role" from "Default"
     When the user names the new agent "Echo"
@@ -29,7 +31,7 @@ Feature: Agent Hub
     And the agent "Echo" should have a worktree of "api" and a memory directory
 
   Scenario: The intro written in the New Agent dialog follows the agent's first line
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     And the user names the new agent "Echo"
     And the user writes the new agent's own intro "You review the payments team's pull requests."
@@ -44,7 +46,7 @@ Feature: Agent Hub
 
   Scenario: A template field only the form fills is required, and can be saved to the profile
     Given the profile's agent template is "{{agent.name}} works on {{team}}"
-    And the Agent Hub is open
+    And the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     Then the New Agent dialog should require the field "team"
     When the user names the new agent "Echo"
@@ -55,23 +57,23 @@ Feature: Agent Hub
     And the agent can be created
 
   Scenario: Deleting an open agent asks first, closes its tab, then removes it
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     And an agent "Echo" was created
     When the user deletes the agent "Echo"
     And the user confirms the dialog
-    Then the Agent Hub should list no agents
+    Then the Workspace Hub should list no agents
     And there should be 0 sessions
     And the agent space "Echo" should not exist
 
   Scenario: An open agent is paused on quit and resumed on the next launch
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     And an agent "Echo" was created
     When Sapphire is quit and relaunched
     Then an agent tab "Echo" should be active
     And the agent "Echo" should be idle
 
   Scenario: Unchecking "Include coding instructions" replaces Claude Code's system prompt
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     And the user names the new agent "Echo"
     And the user unchecks including coding instructions
@@ -80,7 +82,7 @@ Feature: Agent Hub
     And Claude should have been launched with the instructions as its whole system prompt
 
   Scenario: The New Agent dialog starts with opus and leaves the effort to Claude Code when none is set
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     And the user names the new agent "Echo"
     Then the New Agent dialog should start with the model "opus" and Claude Code's default effort
@@ -90,7 +92,7 @@ Feature: Agent Hub
     And Claude should have been launched with the model "opus" and no effort
 
   Scenario: The model field suggests the models Claude Code offers, and any other name still works
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     And the user names the new agent "Echo"
     Then the New Agent model field should suggest, in order:
@@ -124,7 +126,7 @@ Feature: Agent Hub
   Scenario: A model the config describes goes by its name, in the model field and for the replies it answers
     Given Claude Code also offers the models "example.zeta-2[1m]" and "example.eta-1"
     And the User Defaults describe the model "example.zeta-2[1m]" as "Zeta 2", of the family "zeta" version "2", answering as "zeta-2-serving-v1"
-    And the Agent Hub is open
+    And the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     And the user names the new agent "Echo"
     Then the New Agent model field should suggest first, among the model IDs, "Zeta 2" storing "example.zeta-2[1m]"
@@ -137,7 +139,7 @@ Feature: Agent Hub
     And the agent model widget's tooltip gives the reply's own name "zeta-2-serving-v1"
 
   Scenario: A chosen model and effort are what Claude is launched with
-    Given the Agent Hub is open
+    Given the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     And the user names the new agent "Echo"
     And the user sets the new agent's model to "sonnet" and its effort to "high"

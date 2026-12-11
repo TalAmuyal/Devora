@@ -3,7 +3,7 @@ import Layers
 import Store
 import SwiftUI
 
-/// One open New Agent dialog (ADR-012): the name, the initial repos, and the template's fields, as a modal layer over the Agent Hub, then the creation's progress in its place.
+/// One open New Agent dialog (ADR-012): the name, the initial repos, and the template's fields, as a modal layer over the Workspace Hub, then the creation's progress in its place.
 ///
 /// The fields come from the template (`agent_creation_fields`): the ones only the form fills first, then the pre-filled ones, editable for this agent, each with a button that saves its value to its source; the derived ones are read-only.
 /// Its keys follow the New Task dialog's: Escape cancels and Enter creates, except that Enter toggles the active repo while the filter has the focus, where ↑ and ↓ move it; Tab and Shift+Tab cycle the fields and buttons.

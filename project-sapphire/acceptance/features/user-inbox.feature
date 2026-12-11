@@ -6,7 +6,7 @@ Feature: User inbox
   Background:
     Given an origin-backed profile "Work" with repo "api"
     And Devora is running with no sessions open
-    And the Agent Hub is open
+    And the Workspace Hub shows the agents
     And an agent "Echo" was created
     When the user opens the chat for "Echo"
 

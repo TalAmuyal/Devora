@@ -47,9 +47,9 @@ When('the user closes the agent {string} and opens it again', async function (th
   assert.ok(tab, `${name} has a tab`);
   await this.bridge.dispatch({ command: 'closeTab', id: tab.id });
   await this.bridge.waitFor(`${name}'s tab closed`, () => this.bridge.state(), (s) => !s.tabs.some((tab) => tab.title === name));
-  if (!(await this.bridge.state()).agentHub?.loaded) await this.bridge.press('s', ['control']);
-  await this.bridge.waitFor('the Agent Hub loaded', () => this.bridge.state(), (s) => s.agentHub?.loaded === true);
-  await this.bridge.agentHub({ action: 'open', name });
+  if ((await this.bridge.state()).hub?.kind !== 'agents') await this.bridge.press('s', ['control']);
+  await this.bridge.waitFor('the agents to load', () => this.bridge.state(), (s) => s.hub?.kind === 'agents' && s.hub.agents.loaded);
+  await this.bridge.hubAgents({ action: 'open', name });
   await this.bridge.waitFor(`${name}'s chat running`, () => this.bridge.agentChat(), (s) => s.phase === 'running');
 });
 

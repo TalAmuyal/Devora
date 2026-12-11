@@ -13,7 +13,7 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 
 - **A new entity, the Agent Space: a directory owned by one persistent agent**
 	- It lives under its profile, at `<profile>/agent-spaces/<name>/`, beside `repos/` and `workspaces/`.
-		It is not a Workspace: it has no task, no Active or Inactive status, and it doesn't appear in the Workspace Hub.
+		It is not a Workspace: it has no task and no Active or Inactive status.
 	- Its agent is created with it and has a name, a role, and a continuous Claude session (a conversation).
 		The agent moves from task to task in the same space and the same conversation.
 	- `memory/`, in its root, is the agent's own persistent memory, which it organizes itself.

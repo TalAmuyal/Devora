@@ -232,7 +232,7 @@ pub struct Inbox {
     pub queued: Vec<InboxQueued>,
 }
 
-/// What an inbox comes to, for the widget and the Agent Hub.
+/// What an inbox comes to, for the widget and the Workspace Hub.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InboxSummary {
     pub subscriptions: u32,

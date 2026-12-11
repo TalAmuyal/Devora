@@ -2,9 +2,9 @@ import CoreBindings
 import Store
 import SwiftUI
 
-/// The Workspace Hub's page: the header, the workspace list beside the focused workspace's details, and the key hints.
+/// The Workspace Hub's page: the header, the list of the shown kind beside its focused row's details, and the key hints.
 ///
-/// The header, the filter and the hints draw at once; the list shows a placeholder until the workspaces are loaded, and each status as it arrives.
+/// The header, the filter and the hints draw at once; the list shows a placeholder until its kind is listed, and each workspace status as it arrives.
 struct WorkspaceHubView: View {
 	@Bindable var model: WorkspaceHubModel
 	nonisolated static let coordinateSpace = "workspace-hub"
@@ -41,17 +41,19 @@ struct WorkspaceHubView: View {
 					.accessibilityIdentifier("hub-hint-bar")
 			} else {
 				HSplitView {
-					WorkspaceListPanel(model: model)
+					HubListPanel(model: model)
 						.frame(minWidth: 280, idealWidth: 340, maxWidth: 480)
-					WorkspaceDetailPanel(model: model)
-						.frame(minWidth: 360, maxWidth: .infinity)
+					Group {
+						switch model.kind {
+						case .agents: AgentDetailPanel(section: model.agents)
+						case .workspaces: WorkspaceDetailPanel(section: model.workspaces)
+						}
+					}
+					.frame(minWidth: 360, maxWidth: .infinity)
 				}
 				Divider()
-				KeyHintBar(hints: [
-					("j/k", "navigate"), ("Enter", "open"), ("f", "filter"), ("1/2/3", "active/inactive/all"),
-					("n", "new task"), ("P", "profiles"), ("R", "refresh"), ("q/Esc", "close"), ("?", "all shortcuts"),
-				])
-				.accessibilityIdentifier("hub-hint-bar")
+				KeyHintBar(hints: model.hints)
+					.accessibilityIdentifier("hub-hint-bar")
 			}
 		}
 		.background(.windowBackground)
@@ -72,10 +74,6 @@ private struct HubHeader: View {
 		HStack {
 			Text("Devora").font(.title2.weight(.semibold))
 			Spacer()
-			if model.welcome == nil {
-				HubSwitcher(current: .workspaces, switchHub: model.switchHub)
-				Spacer()
-			}
 			if !store.profiles.isEmpty {
 				MenuTrigger(menu: .profiles, model: model) {
 					HStack(spacing: 6) {
@@ -118,7 +116,8 @@ private struct MenuTrigger<Label: View>: View {
 	}
 }
 
-private struct WorkspaceListPanel: View {
+/// The filter, the kind (the agents set apart from the workspace categories, which are no status of theirs), the "New" button, and the shown kind's list.
+private struct HubListPanel: View {
 	@Bindable var model: WorkspaceHubModel
 	@FocusState private var filterFocused: Bool
 
@@ -130,39 +129,62 @@ private struct WorkspaceListPanel: View {
 					.focused($filterFocused)
 					.accessibilityIdentifier("hub-filter")
 				HStack {
-					Picker("Category", selection: $model.category) {
-						ForEach(HubCategory.allCases, id: \.self) { Text($0.label).tag($0) }
+					Toggle("Agents", isOn: Binding(get: { model.kind == .agents }, set: { model.show($0 ? .agents : .workspaces) }))
+						.toggleStyle(.button)
+						.accessibilityIdentifier("hub-agents")
+					// Toggles rather than a segmented picker, so that none is on while the agents are shown: a picker's selection must be one of its tags.
+					ControlGroup {
+						ForEach(HubCategory.allCases, id: \.self) { category in
+							Toggle(category.label, isOn: Binding(
+								get: { model.kind == .workspaces && model.workspaces.category == category },
+								set: { if $0 { model.show(category) } }
+							))
+						}
 					}
-					.pickerStyle(.segmented)
-					.labelsHidden()
-					Button("+ New Task") { model.newTask(nil) }
-						.accessibilityIdentifier("hub-new-task")
+					.toggleStyle(.button)
+					.fixedSize()
+					.accessibilityIdentifier("hub-category")
+					switch model.kind {
+					case .agents:
+						Button("+ New Agent", action: model.agents.create)
+							.accessibilityIdentifier("hub-new-agent")
+					case .workspaces:
+						Button("+ New Task", action: model.workspaces.create)
+							.accessibilityIdentifier("hub-new-task")
+					}
 				}
 			}
 			.padding(12)
 			Divider()
-			list
+			switch model.kind {
+			case .agents: AgentList(section: model.agents)
+			case .workspaces: WorkspaceList(section: model.workspaces)
+			}
 		}
 		.syncedFocus(Bindable(model).filterFocused, $filterFocused)
 	}
+}
 
-	@ViewBuilder private var list: some View {
-		let items = model.items
-		if !model.loaded {
-			placeholder("Loading workspaces...")
+private struct WorkspaceList: View {
+	let section: WorkspacesSection
+
+	var body: some View {
+		let items = section.items
+		if !section.loaded {
+			HubPlaceholder(text: "Loading workspaces...")
 		} else if items.isEmpty {
-			placeholder("No workspaces found")
+			HubPlaceholder(text: "No workspaces found")
 		} else {
-			let focusedPath = model.focused?.path
+			let focusedPath = section.focused?.path
 			CursorScrollView(focused: focusedPath) {
 				LazyVStack(spacing: 2) {
 					ForEach(items, id: \.path) { workspace in
 						WorkspaceRow(
-							workspace: workspace, dot: workspace.dot(status: model.status(of: workspace)),
+							workspace: workspace, dot: workspace.dot(status: section.status(of: workspace)),
 							isFocused: workspace.path == focusedPath
 						)
 						.id(workspace.path)
-						.onTapGesture { model.select(workspace) }
+						.onTapGesture { section.select(workspace) }
 					}
 				}
 				.padding(6)
@@ -170,7 +192,13 @@ private struct WorkspaceListPanel: View {
 		}
 	}
 
-	private func placeholder(_ text: String) -> some View {
+}
+
+/// What a list shows while it loads, or when nothing matches.
+struct HubPlaceholder: View {
+	let text: String
+
+	var body: some View {
 		Text(text)
 			.foregroundStyle(.secondary)
 			.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -221,12 +249,12 @@ struct StatusDotView: View {
 }
 
 private struct WorkspaceDetailPanel: View {
-	let model: WorkspaceHubModel
+	let section: WorkspacesSection
 
 	var body: some View {
-		if model.loaded, let workspace = model.focused {
+		if section.loaded, let workspace = section.focused {
 			ScrollView {
-				WorkspaceDetail(workspace: workspace, status: model.status(of: workspace), model: model)
+				WorkspaceDetail(workspace: workspace, status: section.status(of: workspace), section: section)
 				.padding(20)
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
@@ -239,7 +267,7 @@ private struct WorkspaceDetailPanel: View {
 private struct WorkspaceDetail: View {
 	let workspace: Workspace
 	let status: WorkspaceStatus?
-	let model: WorkspaceHubModel
+	let section: WorkspacesSection
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 14) {
@@ -262,14 +290,14 @@ private struct WorkspaceDetail: View {
 					.background(.red.opacity(0.08), in: .rect(cornerRadius: 6))
 			}
 			HStack(spacing: 8) {
-				Button("Open") { model.openWorkspace(workspace) }
+				Button("Open") { section.openWorkspace(workspace) }
 					.buttonStyle(.borderedProminent)
 				if workspace.active {
-					Button("Duplicate") { model.newTask(workspace) }
-					Button("Add Repo") { model.addRepo(workspace) }
-					Button("Remove Task") { model.removeTask(workspace) }
+					Button("Duplicate") { section.newTask(workspace) }
+					Button("Add Repo") { section.addRepo(workspace) }
+					Button("Remove Task") { section.removeTask(workspace) }
 				} else {
-					Button("Delete") { model.deleteWorkspace(workspace) }
+					Button("Delete") { section.deleteWorkspace(workspace) }
 				}
 			}
 			if status?.error == nil {

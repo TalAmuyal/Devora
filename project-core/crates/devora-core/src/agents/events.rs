@@ -13,7 +13,7 @@ pub(super) fn update(state: &Store, tab: u64, generation: u64, update: ChatUpdat
     });
 }
 
-/// Publishes what the agent `name` of `profile`'s subscriptions and queue come to, for its widget and the Agent Hub.
+/// Publishes what the agent `name` of `profile`'s subscriptions and queue come to, for its widget and the Workspace Hub.
 pub(super) fn inbox(state: &Store, profile: &std::path::Path, name: &str, summary: InboxSummary) {
     let _ = state.dispatch_chat(ChatCommand::Inbox {
         inbox: devora_state::AgentInbox {

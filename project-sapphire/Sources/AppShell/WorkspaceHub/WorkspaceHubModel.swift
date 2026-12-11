@@ -3,9 +3,10 @@ import Layers
 import Store
 import SwiftUI
 
-/// One opening of the Workspace Hub: its filters, its cursor and its toast, over the store's profiles, workspaces and statuses.
+/// One opening of the Workspace Hub: the kind it shows, its filter, its toast and its menus, over its two sections, the agents and the workspaces.
 ///
 /// It lives as long as the hub's layer, so closing the hub forgets the filters, as Ember's `unload` does.
+/// Each kind is listed the first time it is shown in an opening, so the agents alone never list the workspaces or load their statuses.
 @MainActor
 @Observable
 final class WorkspaceHubModel {
@@ -15,17 +16,11 @@ final class WorkspaceHubModel {
 	static let refreshingMinimum = Duration.seconds(1)
 	static let refreshedDuration = Duration.seconds(3)
 	let store: Store
-	var category = HubCategory.active {
-		didSet { cursor.select(0) }
-	}
-	var filter = "" {
-		didSet { cursor.filterChanged(count: items.count) }
-	}
+	let agents: AgentsSection
+	let workspaces: WorkspacesSection
+	private(set) var kind: HubKind
 	/// Whether the filter field should have the keyboard focus; the view keeps it in step with the field's focus.
 	var filterFocused = false
-	private(set) var cursor = ListCursor()
-	/// False until the first load is done, while the list shows its loading placeholder.
-	private(set) var loaded = false
 	private(set) var toast: String?
 	/// The header's open dropdown; its popup layer (`Surfaces`) keeps this in step.
 	var openMenu: HubMenu?
@@ -34,61 +29,79 @@ final class WorkspaceHubModel {
 	/// The first-run welcome's profile form, while the latest listing found no profiles; the hub can't be closed meanwhile, since there is nothing behind it.
 	private(set) var welcome: ProfileFormModel?
 
-	@ObservationIgnored var openWorkspace: (Workspace) -> Void = { _ in }
 	@ObservationIgnored var showCheatsheet: () -> Void = {}
 	/// Opens a header dropdown, closing the other one; closes it if it is the one open.
 	@ObservationIgnored var toggleMenu: (HubMenu) -> Void = { _ in }
 	@ObservationIgnored var closeMenu: () -> Void = {}
-	/// Asks with a confirmation dialog, then runs the action if the user confirms.
-	@ObservationIgnored var confirm: (Confirmation, @escaping () -> Void) -> Void = { _, _ in }
-	/// Opens the New Task dialog; with a workspace, it duplicates that workspace's task.
-	@ObservationIgnored var newTask: (_ duplicating: Workspace?) -> Void = { _ in }
 	/// Opens the Settings Hub, on the active profile or on the New Profile form.
 	@ObservationIgnored var openSettings: (SettingsHubModel.Opening) -> Void = { _ in }
 	/// Opens the Health Hub.
 	@ObservationIgnored var openHealth: () -> Void = {}
-	/// Switches to the Agent Hub, as `Ctrl+S` does.
-	@ObservationIgnored var switchHub: () -> Void = {}
-	/// Opens the Add Repo dialog for an active workspace.
-	@ObservationIgnored var addRepo: (Workspace) -> Void = { _ in }
 	@ObservationIgnored private let isEditingText: () -> Bool
 	@ObservationIgnored private let clearFocus: () -> Void
-	@ObservationIgnored private var loadTask: Task<Void, Never>?
+	/// Each kind's latest listing; a later listing of a kind wins over an earlier one.
+	@ObservationIgnored private var loadTasks: [HubKind: Task<Bool, Never>] = [:]
 	@ObservationIgnored private var refreshTask: Task<Void, Never>?
 	@ObservationIgnored private var toastTask: Task<Void, Never>?
-	/// The profile whose workspaces the latest listing listed: another one starts the cursor over.
+	/// The profile each kind was last listed for in this opening, from the start of its listing: a kind not listed for the selected profile lists when it is shown.
+	@ObservationIgnored private var listedFor: [HubKind: String?] = [:]
+	/// The profile the latest listing listed: another one starts the cursors over.
 	@ObservationIgnored private var listedProfile: String?
 
-	init(store: Store, isEditingText: @escaping () -> Bool, clearFocus: @escaping () -> Void) {
+	init(store: Store, kind: HubKind = .workspaces, isEditingText: @escaping () -> Bool, clearFocus: @escaping () -> Void) {
 		self.store = store
+		self.kind = kind
+		agents = AgentsSection(store: store)
+		workspaces = WorkspacesSection(store: store)
 		self.isEditingText = isEditingText
 		self.clearFocus = clearFocus
 	}
 
-	var items: [Workspace] { store.workspaces.filtered(category: category, filter: filter) }
-
-	var focused: Workspace? {
-		let items = items
-		return cursor.position(in: items.count).map { items[$0] }
+	var current: any HubSection {
+		switch kind {
+		case .agents: agents
+		case .workspaces: workspaces
+		}
 	}
 
-	func status(of workspace: Workspace) -> WorkspaceStatus? {
-		store.workspaceStatuses[workspace.path]
+	/// The filter field's text, the shown kind's.
+	var filter: String {
+		get { current.filter }
+		set { current.filter = newValue }
 	}
 
-	/// Loads the profiles and the workspaces, then their statuses, from scratch.
+	/// The key hints: the hub's, with the shown kind's in between.
+	var hints: [(keys: String, description: String)] {
+		[("j/k", "navigate"), ("Enter", "open"), ("f", "filter")]
+			+ current.hints
+			+ [("P", "profiles"), ("R", "refresh"), ("q/Esc", "close"), ("?", "all shortcuts")]
+	}
+
+	/// Lists the shown kind from scratch.
 	func load() {
-		loaded = false
-		list(freshStatuses: true) { await $0.store.load() }
+		list(fresh: true, startingOver: true)
 	}
 
-	/// Reloads silently when a page over the hub closes, keeping the filters, the cursor and the statuses already loaded; after the Settings Hub made another profile active, it loads that one from scratch.
+	/// Lists the shown kind again silently when a page over the hub closes, keeping the filter, the cursor and the statuses already loaded;
+	/// after the Settings Hub made another profile active, it lists that one from scratch.
 	func reload() {
-		if store.selectedProfilePath != listedProfile { loaded = false }
-		list(freshStatuses: false) { await $0.store.load() }
+		list(fresh: false, startingOver: store.selectedProfilePath != listedProfile)
 	}
 
-	/// Reloads everything with a toast: "Refreshing…", then "Refreshed successfully" unless a call failed, which has its banner; the latest press wins.
+	/// Shows the agents, or the workspaces; the filter is cleared, and a kind not listed yet for the selected profile in this opening is listed.
+	func show(_ kind: HubKind) {
+		guard kind != self.kind else { return }
+		current.filter = ""
+		self.kind = kind
+		if listedFor[kind].map({ $0 != store.selectedProfilePath }) ?? true { list(fresh: true, startingOver: true) }
+	}
+
+	func show(_ category: HubCategory) {
+		show(.workspaces)
+		workspaces.category = category
+	}
+
+	/// Lists the shown kind again with a toast: "Refreshing…", then "Refreshed successfully" unless a call failed, which has its banner; the latest press wins.
 	func refresh() {
 		refreshTask?.cancel()
 		toastTask?.cancel()
@@ -96,9 +109,8 @@ final class WorkspaceHubModel {
 			guard let self else { return }
 			toast = "Refreshing…"
 			let started = ContinuousClock.now
-			let succeeded = await store.load()
+			let succeeded = await list(fresh: true, startingOver: false).value
 			guard !Task.isCancelled else { return }
-			store.dispatch(.loadWorkspaceStatuses(fresh: true))
 			try? await Task.sleep(until: started + Self.refreshingMinimum)
 			guard !Task.isCancelled else { return }
 			toast = nil
@@ -115,46 +127,18 @@ final class WorkspaceHubModel {
 		welcome == nil ? .close : .veto
 	}
 
-	/// After a profile was registered: it is selected, and the hub loads it from scratch.
+	/// After a profile was registered: it is selected, and the hub lists its workspaces from scratch, on Active, since the
+	/// first-run welcome registers the first profile, which is where a new user starts, as the User Guide's first launch says.
 	func profileRegistered(_ path: String) {
-		cursor.select(0)
-		loaded = false
-		list(freshStatuses: true) { await $0.store.load(selecting: path) }
+		current.filter = ""
+		kind = .workspaces
+		workspaces.category = .active
+		list(selecting: path, fresh: true, startingOver: true)
 	}
 
 	func selectProfile(_ path: String) {
 		guard path != store.selectedProfilePath else { return }
-		cursor.select(0)
-		list(freshStatuses: true) { await $0.store.dispatch(.selectProfile(path: path)).value }
-	}
-
-	func select(_ workspace: Workspace) {
-		if let index = items.firstIndex(where: { $0.path == workspace.path }) { cursor.select(index) }
-	}
-
-	/// Ends an active workspace's task: at once when its repos are clean and detached, otherwise after a confirmation listing what will be lost.
-	func removeTask(_ workspace: Workspace) {
-		switch RemoveTaskDecision(status: status(of: workspace)) {
-		case .removeNow:
-			performRemoveTask(workspace)
-		case .confirm(let problems):
-			confirm(RemoveTaskDecision.confirmation(for: workspace, problems: problems)) { [weak self] in
-				self?.performRemoveTask(workspace)
-			}
-		}
-	}
-
-	/// After a repo was added to a workspace: the store has listed the workspaces again and dropped that workspace's status, which loads again.
-	func repoAdded() {
-		store.dispatch(.loadWorkspaceStatuses(fresh: false))
-	}
-
-	/// Deletes an inactive or invalid workspace, with no confirmation, as Ember does.
-	func deleteWorkspace(_ workspace: Workspace) {
-		Task {
-			guard await store.deleteWorkspace(workspace) else { return }
-			store.dispatch(.loadWorkspaceStatuses(fresh: false))
-		}
+		list(selecting: path, fresh: true, startingOver: false)
 	}
 
 	/// Writes the latest load's latencies to the profile's `diagnostics/`, and says where in a toast.
@@ -194,12 +178,12 @@ final class WorkspaceHubModel {
 
 	/// The layer's cleanup: stops what is still loading, so nothing changes a closed hub.
 	func close() {
-		loadTask?.cancel()
+		loadTasks.values.forEach { $0.cancel() }
 		refreshTask?.cancel()
 		toastTask?.cancel()
 	}
 
-	/// The hub's keys; `q` and Escape go on to the stack's dismissal, unless the filter has the focus, where Escape leaves the field and `q` types.
+	/// The hub's keys, then the shown kind's; `q` and Escape go on to the stack's dismissal, unless the filter has the focus, where Escape leaves the field and `q` types.
 	/// A key that reaches the hub closes an open dropdown first: the dropdown's popup layer passes on what it doesn't claim, and closes on `q` and Escape itself.
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		if openMenu != nil { closeMenu() }
@@ -211,24 +195,26 @@ final class WorkspaceHubModel {
 			return true
 		}
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
+		let section = current
 		switch key.characters {
 		case "?": showCheatsheet()
 		case "f": filterFocused = true
-		case "1": category = .active
-		case "2": category = .inactive
-		case "3": category = .all
-		case "n": newTask(nil)
+		case "a": show(.agents)
+		case "1": show(.active)
+		case "2": show(.inactive)
+		case "3": show(.all)
+		case "n": section.create()
 		case "P": openSettings(.list)
 		case "H": openHealth()
-		case "j": cursor.move(by: 1, in: items.count)
-		case "k": cursor.move(by: -1, in: items.count)
+		case "j": section.cursor.move(by: 1, in: section.count)
+		case "k": section.cursor.move(by: -1, in: section.count)
 		case "R": refresh()
 		default:
 			switch key.keyCode {
-			case KeyCode.downArrow: cursor.move(by: 1, in: items.count)
-			case KeyCode.upArrow: cursor.move(by: -1, in: items.count)
-			case KeyCode.returnKey, KeyCode.keypadEnter: if let focused { openWorkspace(focused) }
-			default: return key.isUnusedOnAPage
+			case KeyCode.downArrow: section.cursor.move(by: 1, in: section.count)
+			case KeyCode.upArrow: section.cursor.move(by: -1, in: section.count)
+			case KeyCode.returnKey, KeyCode.keypadEnter: section.openFocused()
+			default: return section.handleKey(key) || key.isUnusedOnAPage
 			}
 		}
 		return true
@@ -262,13 +248,6 @@ final class WorkspaceHubModel {
 			onRegistered: { [weak self] path in self?.profileRegistered(path) })
 	}
 
-	private func performRemoveTask(_ workspace: Workspace) {
-		Task {
-			guard await store.removeTask(workspace) else { return }
-			store.dispatch(.loadWorkspaceStatuses(fresh: false))
-		}
-	}
-
 	/// Shows a toast for a few seconds, replacing the one up.
 	private func flash(_ text: String) {
 		toastTask?.cancel()
@@ -280,21 +259,29 @@ final class WorkspaceHubModel {
 		}
 	}
 
-	/// Runs `listing`, then loads the statuses; a later listing wins over an earlier one.
-	private func list(freshStatuses: Bool, _ listing: @escaping @MainActor (WorkspaceHubModel) async -> Void) {
-		loadTask?.cancel()
-		loadTask = Task { [weak self] in
-			guard let self else { return }
-			await listing(self)
-			guard !Task.isCancelled else { return }
+	/// Lists the shown kind, selecting `profile` first when it is given, and tells whether every call succeeded.
+	/// `startingOver` shows the loading placeholder meanwhile; a listing that finds another profile starts the cursors over, and the other kind lists again when it is shown.
+	@discardableResult
+	private func list(selecting profile: String? = nil, fresh: Bool, startingOver: Bool) -> Task<Bool, Never> {
+		let kind = kind
+		let section = current
+		loadTasks[kind]?.cancel()
+		if startingOver { section.reset() }
+		listedFor[kind] = profile ?? store.selectedProfilePath
+		let task = Task { [weak self] in
+			let succeeded = await section.list(selecting: profile, fresh: fresh)
+			guard let self, !Task.isCancelled else { return succeeded }
+			listedFor[kind] = store.selectedProfilePath
 			if store.selectedProfilePath != listedProfile {
 				listedProfile = store.selectedProfilePath
-				cursor.select(0)
+				agents.cursor.select(0)
+				workspaces.cursor.select(0)
 			}
 			syncWelcome()
-			loaded = true
-			store.dispatch(.loadWorkspaceStatuses(fresh: freshStatuses))
+			return succeeded
 		}
+		loadTasks[kind] = task
+		return task
 	}
 }
 

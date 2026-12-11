@@ -317,8 +317,8 @@ final class TestBridge {
 			// What the user does in the inbox (`userInboxAction`).
 			case ("POST", "/test/user-inbox"):
 				return .init(status: 200, body: try await userInboxAction(request.json()))
-			case ("POST", "/test/agent-hub"):
-				try agentHubAction(request.json())
+			case ("POST", "/test/hub-agents"):
+				try hubAgentsAction(request.json())
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/github-identity"):
 				return .init(status: 200, body: try await githubIdentityAction(request.json()))
@@ -493,17 +493,17 @@ final class TestBridge {
 		guard let hub = surfaces.hub else { throw BridgeError(status: 409, "the Workspace Hub isn't open") }
 		switch body["action"] as? String {
 		case "removeTask", "delete":
-			guard let workspace = hub.focused else { throw BridgeError(status: 409, "no workspace is focused") }
+			guard let workspace = hub.workspaces.focused else { throw BridgeError(status: 409, "no workspace is focused") }
 			let removes = body["action"] as? String == "removeTask"
 			guard workspace.active == removes else {
 				throw BridgeError(status: 409, "\(workspace.id) has no \(removes ? "Remove Task" : "Delete") button")
 			}
-			if removes { hub.removeTask(workspace) } else { hub.deleteWorkspace(workspace) }
+			if removes { hub.workspaces.removeTask(workspace) } else { hub.workspaces.deleteWorkspace(workspace) }
 		case "newTask":
-			hub.newTask(nil)
+			hub.workspaces.newTask(nil)
 		case "duplicate", "addRepo":
-			guard let workspace = hub.focused, workspace.active else { throw BridgeError(status: 409, "no active workspace is focused") }
-			if body["action"] as? String == "duplicate" { hub.newTask(workspace) } else { hub.addRepo(workspace) }
+			guard let workspace = hub.workspaces.focused, workspace.active else { throw BridgeError(status: 409, "no active workspace is focused") }
+			if body["action"] as? String == "duplicate" { hub.workspaces.newTask(workspace) } else { hub.workspaces.addRepo(workspace) }
 		case "toggleMenu":
 			guard let menu = (body["menu"] as? String).flatMap(HubMenu.init) else { throw BridgeError(status: 400, "unknown menu") }
 			hub.toggleMenu(menu)
@@ -1166,14 +1166,13 @@ final class TestBridge {
 		CreationPageState(store: store, tab: id).closeOrCancel()
 	}
 
-	/// What the Agent Hub draws: its agents, the focused one, and whether the first listing is done.
-	private func agentHubState() -> Any {
-		guard let hub = surfaces.agentHub else { return NSNull() }
-		return [
-			"loaded": hub.loaded,
-			"focused": hub.focused?.name ?? NSNull(),
-			"items": hub.items.map { ["name": $0.name, "role": $0.role ?? NSNull(), "error": $0.error ?? NSNull()] as [String: Any] },
-		] as [String: Any]
+	/// What the Workspace Hub draws of its agents: the agents under the filter, the focused one, and whether this opening has listed them.
+	private func hubAgentsState(_ agents: AgentsSection) -> [String: Any] {
+		[
+			"loaded": agents.loaded,
+			"focused": agents.focused?.name ?? NSNull(),
+			"items": agents.items.map { ["name": $0.name, "role": $0.role ?? NSNull(), "error": $0.error ?? NSNull()] as [String: Any] },
+		]
 	}
 
 	/// The user inbox as the core keeps it: the conversations not archived, of every profile, each with its messages;
@@ -1353,20 +1352,22 @@ final class TestBridge {
 		return [:]
 	}
 
-	/// Clicks what the Agent Hub draws: `newAgent`, or `open` and `delete` on the agent named `name` (which also focuses it).
-	private func agentHubAction(_ body: [String: Any]) throws {
-		guard let hub = surfaces.agentHub else { throw BridgeError(status: 409, "the Agent Hub isn't open") }
+	/// Clicks what the Workspace Hub draws while it shows the agents: `newAgent`, or `open` and `delete` on the agent named `name` (which also focuses it).
+	private func hubAgentsAction(_ body: [String: Any]) throws {
+		guard let hub = surfaces.hub else { throw BridgeError(status: 409, "the Workspace Hub isn't open") }
+		guard hub.kind == .agents else { throw BridgeError(status: 409, "the Workspace Hub doesn't show the agents") }
+		let agents = hub.agents
 		let action = body["action"] as? String
 		if action == "newAgent" {
-			hub.newAgent()
+			agents.newAgent()
 			return
 		}
-		guard let space = hub.items.first(where: { $0.name == body["name"] as? String }) else { throw BridgeError(status: 404, "no such agent") }
-		hub.select(space)
+		guard let space = agents.items.first(where: { $0.name == body["name"] as? String }) else { throw BridgeError(status: 404, "no such agent") }
+		agents.select(space)
 		switch action {
-		case "open": hub.openFocused()
-		case "delete": hub.delete(space)
-		default: throw BridgeError(status: 400, "unknown agent hub action \(String(describing: action))")
+		case "open": agents.openFocused()
+		case "delete": agents.delete(space)
+		default: throw BridgeError(status: 400, "unknown hub agents action \(String(describing: action))")
 		}
 	}
 
@@ -1640,19 +1641,22 @@ final class TestBridge {
 
 	private func hubState() -> Any {
 		guard let hub = surfaces.hub else { return NSNull() }
-		let focused = hub.focused
+		let workspaces = hub.workspaces
+		let focused = workspaces.focused
 		return [
 			"profileLabel": store.profiles.first { $0.path == store.selectedProfilePath }?.name ?? NSNull(),
 			"menu": menuState(of: hub),
-			"loading": !hub.loaded,
+			"kind": hub.kind == .agents ? "agents" : "workspaces",
+			"agents": hubAgentsState(hub.agents),
+			"loading": !workspaces.loaded,
 			"welcome": hub.welcome != nil,
-			"category": hub.category.label,
+			"category": workspaces.category.label,
 			"filter": hub.filter,
 			"filterFocused": surfaces.router.isEditingText,
-			"items": hub.items.map { ["id": $0.id, "title": $0.title, "dot": $0.dot(status: hub.status(of: $0)).rawValue] },
+			"items": workspaces.items.map { ["id": $0.id, "title": $0.title, "dot": $0.dot(status: workspaces.status(of: $0)).rawValue] },
 			"focused": focused?.id ?? NSNull(),
 			"detail": focused.map { workspace -> [String: Any] in
-				let status = hub.status(of: workspace)
+				let status = workspaces.status(of: workspace)
 				return [
 					"id": workspace.id,
 					"error": status?.error ?? NSNull(),
@@ -1695,7 +1699,6 @@ final class TestBridge {
 			} ?? NSNull(),
 			"repurpose": surfaces.repurposeDialog.map { ["title": $0.title] } ?? NSNull(),
 			"hub": hubState(),
-			"agentHub": agentHubState(),
 			"newAgent": newAgentState(),
 			"githubIdentitySheet": githubIdentitySheetState(),
 			"health": healthState(),

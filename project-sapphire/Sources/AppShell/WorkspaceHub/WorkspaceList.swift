@@ -88,7 +88,7 @@ struct ListCursor: Equatable {
 	}
 }
 
-/// A hub's list (the Workspace Hub's, the Agent Hub's), which scrolls the focused row into view whenever the cursor moves
+/// A list of the Workspace Hub's (its agents, its workspaces), which scrolls the focused row into view whenever the cursor moves
 /// to another one: each row carries its own `.id`, the one `focused` names.
 struct CursorScrollView<ID: Hashable, Content: View>: View {
 	let focused: ID?

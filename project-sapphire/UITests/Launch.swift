@@ -16,7 +16,7 @@ func writeConfigWithAProfile(in dir: URL, appearance: String? = nil) throws -> U
 }
 
 /// Launches the app over the fake CLI with a profile and a scratch state of its own, creates the agent "Echo" from the
-/// Agent Hub, and returns the app, the agent's prompt editor and the scratch directory (with the fake CLI's report).
+/// Workspace Hub's agents, and returns the app, the agent's prompt editor and the scratch directory (with the fake CLI's report).
 /// Quitting in teardown reaps the fake agent before the scratch directory goes.
 /// `environment` is added to the app's launch environment.
 @MainActor
@@ -41,7 +41,7 @@ func launchWithANewAgent(
 	}
 	XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10), "The launch hub must appear")
 	app.typeKey("s", modifierFlags: .control)
-	XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10), "The Agent Hub must open")
+	XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10), "The Workspace Hub must show the agents")
 	app.typeKey("n", modifierFlags: [])
 	let name = app.textFields["new-agent-name"]
 	XCTAssertTrue(name.waitForExistence(timeout: 10), "The New Agent dialog must open")

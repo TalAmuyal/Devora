@@ -5,7 +5,7 @@ Feature: An agent's instructions follow its profile
   Scenario: A changed profile setting waits for the agent's next session, which its refresh starts
     Given an origin-backed profile "Work" with repo "api"
     And Devora is running with no sessions open
-    And the Agent Hub is open
+    And the Workspace Hub shows the agents
     And an agent "Echo" was created
     When the user opens the chat for "Echo"
     And the user shows the agent's system messages

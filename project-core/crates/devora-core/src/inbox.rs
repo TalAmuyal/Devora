@@ -58,7 +58,7 @@ pub fn attention_label(summary: &InboxSummary) -> Option<String> {
     }
 }
 
-/// The Agent Hub's line for an agent.
+/// The Workspace Hub's line for an agent.
 pub fn summary_line(summary: &InboxSummary) -> String {
     let mut parts = vec![
         match summary.subscriptions {

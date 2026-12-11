@@ -613,7 +613,7 @@ mod global_pause_tests {
         );
     }
 
-    // The widget and the Agent Hub read one fact from one place, which a relaunch starts without.
+    // The widget and the Workspace Hub read one fact from one place, which a relaunch starts without.
     #[test]
     fn an_agents_inbox_summary_is_published_when_it_changes_and_kept_for_the_next_snapshot() {
         let store = Store::new();
