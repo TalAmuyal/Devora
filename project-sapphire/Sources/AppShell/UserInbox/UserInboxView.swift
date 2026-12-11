@@ -329,7 +329,13 @@ private struct UserInboxConversationView: View {
 						header
 						Divider()
 						ForEach(model.messages, id: \.id) { message in
-							if message.id == model.newFrom { NewDivider() }
+							if message.id == model.newFrom {
+								NewDivider()
+									.onGeometryChange(for: Bool.self) { proxy in
+										proxy.bounds(of: .scrollView)?.intersects(CGRect(origin: .zero, size: proxy.size)) ?? false
+									} action: { model.dividerVisible = $0 }
+									.onDisappear { model.dividerVisible = nil }
+							}
 							UserInboxMessageView(
 								message: message,
 								markNew: model.canMarkNew(from: message.id) ? { Task { await model.markNew(from: message.id) } } : nil

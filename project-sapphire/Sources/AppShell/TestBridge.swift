@@ -1241,6 +1241,7 @@ final class TestBridge {
 					"top": scrolled.request.top, "count": scrolled.count,
 				] as [String: Any]
 			} ?? NSNull(),
+			"dividerVisible": model.dividerVisible ?? NSNull(),
 			"replyTo": model.replyTo ?? NSNull(),
 			"draft": model.draft,
 			"replyRefusal": model.replyRefusal ?? NSNull(),

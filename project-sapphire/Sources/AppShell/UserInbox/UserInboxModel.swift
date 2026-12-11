@@ -37,6 +37,9 @@ final class UserInboxModel {
 	private(set) var scrollRequest: UserInboxScrollRequest?
 	/// The last scroll the conversation's view made, and how many it has made, for the bridge.
 	@ObservationIgnored private(set) var scrolled: (request: UserInboxScrollRequest, count: Int)?
+	/// Whether any of the "New" divider is in the conversation view's visible part, as the view last measured it; nil
+	/// while no divider is shown. For the bridge: `scrolled` says a scroll was made, this says where the view ended up.
+	@ObservationIgnored var dividerVisible: Bool?
 
 	/// The view scrolled as `request` asked.
 	func didScroll(_ request: UserInboxScrollRequest) {

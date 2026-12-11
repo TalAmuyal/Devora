@@ -46,6 +46,14 @@ When('the agent follows up on {string} with {string}', async function (this: Sap
   await callTool(this, 'message_user', { kind: 'fyi', subject, body, thread });
 });
 
+// Enough of them that the conversation needs scrolling, so that a step can tell where its view is.
+When('the agent follows up on {string} with {int} more messages', async function (this: SapphireWorld, subject: string, count: number) {
+  const { thread } = await conversation(this, subject);
+  for (let n = 1; n <= count; n++) {
+    await callTool(this, 'message_user', { kind: 'fyi', subject, body: `More ${n}`, thread });
+  }
+});
+
 Then('the user inbox has the question {string} from {string}', async function (this: SapphireWorld, subject: string, agent: string) {
   const found = await conversation(this, subject);
   assert.equal(found.kind, 'question');
@@ -151,13 +159,14 @@ Then('the open conversation shows {string} and what follows under the New divide
   });
 });
 
-// Each check wants a scroll the view made since the last one checked: one equal to the last isn't a new scroll.
+// Each check wants a scroll the view made since the last one checked: one equal to the last isn't a new scroll. And the
+// divider on screen: a scroll made isn't one that took effect.
 Then('the open conversation scrolls to the divider above {string}', async function (this: SapphireWorld, body: string) {
   const seen = this.inboxScrolls;
-  const tab = await inboxTab(this, `a scroll to the divider above "${body}"`, tab => {
+  const tab = await inboxTab(this, `a scroll to the divider above "${body}", with the divider on screen`, tab => {
     const scrolled = tab.scrolled;
     return scrolled !== null && scrolled.count > seen && scrolled.top
-      && scrolled.message !== null && tab.messages[scrolled.message]?.body === body;
+      && scrolled.message !== null && tab.messages[scrolled.message]?.body === body && tab.dividerVisible === true;
   });
   this.inboxScrolls = tab.scrolled!.count;
 });
