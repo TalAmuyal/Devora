@@ -5,7 +5,7 @@ final class WorkspaceHubAgentsUITests: XCTestCase {
 
 	override func setUpWithError() throws {
 		continueAfterFailure = false
-		scratch = FileManager.default.temporaryDirectory.appending(path: "sapphire-agent-hub-ui-\(UUID().uuidString)")
+		scratch = FileManager.default.temporaryDirectory.appending(path: "sapphire-hub-agents-ui-\(UUID().uuidString)")
 	}
 
 	override func tearDownWithError() throws {
@@ -30,16 +30,16 @@ final class WorkspaceHubAgentsUITests: XCTestCase {
 		addTeardownBlock { @MainActor in app.terminate() }
 
 		app.typeKey("s", modifierFlags: .control)
-		let list = app.scrollViews["agent-hub-list"]
+		let list = app.scrollViews["hub-agent-list"]
 		let first = list.staticTexts[names[0]]
-		XCTAssertTrue(first.waitForExistence(timeout: 10), "The Agent Hub must list the agents")
+		XCTAssertTrue(first.waitForExistence(timeout: 10), "The Workspace Hub must list the agents")
 		let last = list.staticTexts[names[names.count - 1]]
 		XCTAssertFalse(
 			last.exists && list.frame.contains(last.frame), "The window must be short enough that the list scrolls")
 
 		for _ in 1..<names.count { app.typeKey("j", modifierFlags: []) }
 		let capture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-		capture.name = "The Agent Hub with its cursor on the last agent"
+		capture.name = "The Workspace Hub's agents with the cursor on the last one"
 		capture.lifetime = .keepAlways
 		add(capture)
 		// Read once, after the presses: the list scrolls as each key moves the cursor.

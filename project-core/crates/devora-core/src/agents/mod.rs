@@ -384,7 +384,7 @@ impl Agents {
 
     /// Starts opening immediately. Ready/failure is delivered through the Store.
     /// A request during pause waits for ownership release, then opens again.
-    /// The user's own open (Resume, Retry, the Agent Hub) clears an individual pause first.
+    /// The user's own open (Resume, Retry, the Workspace Hub) clears an individual pause first.
     pub async fn open(
         &self,
         profile: &Path,

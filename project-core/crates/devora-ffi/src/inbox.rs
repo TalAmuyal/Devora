@@ -110,7 +110,7 @@ pub fn inbox_attention_label(summary: InboxSummary) -> Result<Option<String>, Co
     Ok(inbox::attention_label(&summary_of(summary)))
 }
 
-/// The Agent Hub's line for an agent's summary.
+/// The Workspace Hub's line for an agent's summary.
 #[uniffi::export]
 pub fn inbox_summary_line(summary: InboxSummary) -> Result<String, CoreError> {
     Ok(inbox::summary_line(&summary_of(summary)))

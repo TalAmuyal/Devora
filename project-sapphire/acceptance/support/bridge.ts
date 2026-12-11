@@ -245,7 +245,10 @@ export type CloneRepoAction =
 
 /** The open Workspace Hub; `items` is the list as it shows, filters applied. */
 export interface HubState {
-  /** Until the first load is done, the list shows its placeholder. */
+  /** What the list shows: the agents, or the workspaces of `category`. */
+  kind: 'agents' | 'workspaces';
+  agents: HubAgentsState;
+  /** Until the workspaces' first listing in this opening is done, their list shows its placeholder. */
   loading: boolean;
   /** The first-run welcome, which shows instead of the list while there are no profiles. */
   welcome: boolean;
@@ -304,7 +307,8 @@ export interface HealthState {
   sections: { title: string; items: { name: string; message: string }[] }[];
 }
 
-export interface AgentHubState {
+/** What the Workspace Hub draws of its agents (ADR-012). */
+export interface HubAgentsState {
   loaded: boolean;
   focused: string | null;
   items: { name: string; role: string | null; error: string | null }[];
@@ -372,7 +376,7 @@ export interface NewAgentState {
   preview: { text?: string; error?: string } | null;
 }
 
-export type AgentHubAction = { action: 'newAgent' } | { action: 'open' | 'delete'; name: string };
+export type HubAgentsAction = { action: 'newAgent' } | { action: 'open' | 'delete'; name: string };
 
 export type NewAgentAction =
   | { action: 'setName'; value: string }
@@ -420,7 +424,6 @@ export type GitHubIdentityAction =
 
 export interface AppState {
   globalPaused: boolean;
-  agentHub: AgentHubState | null;
   newAgent: NewAgentState | null;
   githubIdentitySheet: GitHubIdentitySheetState | null;
 	palette: { items: { id: string; title: string }[]; selected: string | null; filter: string; focused: boolean } | null;
@@ -749,9 +752,9 @@ export class Bridge {
   }
 
   /** Clicks what the open New Task dialog draws. */
-  /** Clicks what the open Agent Hub draws. */
-  async agentHub(action: AgentHubAction): Promise<void> {
-    await this.request('POST', '/test/agent-hub', action);
+  /** Clicks what the Workspace Hub draws while it shows the agents. */
+  async hubAgents(action: HubAgentsAction): Promise<void> {
+    await this.request('POST', '/test/hub-agents', action);
   }
 
   /** The user inbox's conversations not archived, of every profile, newest first, each with its messages. */

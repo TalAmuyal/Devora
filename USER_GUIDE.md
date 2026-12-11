@@ -81,7 +81,14 @@ From the Workspace Hub:
 5. Run the `ccc` command to launch Claude Code in the workspace context
 	- Now, Claude Code is ready with all of the Devora features and has access to all of the worktrees in the workspace
 
-Once a workspace exists, you can manage it from the Workspace Hub (press `ctrl + s` of from the Command Palette)
+Once a workspace exists, you can manage it from the Workspace Hub (open it with `ctrl + s` or from the Command Palette, then press `1`)
+
+## Agents
+
+An agent is a persistent Claude Code agent with its own directory, memory and conversation, which it keeps from task to task.
+The Workspace Hub lists the profile's agents as a kind of its own: `ctrl + s` opens the hub on them (and shows them when the hub is already open), and `a` shows them from a workspace category.
+On the agents, `n` creates one (the New Agent dialog), `enter` opens the selected one in its tab, and `d` deletes it, after asking.
+The filter matches an agent's name and its role, and switching between the agents and the workspaces clears it.
 
 ## Git shortcuts
 
@@ -265,7 +272,7 @@ An agent can ask Devora to watch something for it, instead of keeping a backgrou
 
 Subscriptions are the agent's and outlast restarts, but they work only while the agent runs: pausing an agent, the Global Pause, or closing its tab stops its commands, and what came in meanwhile reaches it when it runs again. Judgess judges a command when an agent subscribes to it, as it would the same command run in the agent's shell (for a pull request, the `gh api` call Devora makes for it; for `submit_pr`, the `debi pr submit` it runs), and what Judgess leaves alone is permitted as any other call is. If you are asked, the card has no "Always allow": each new subscription is checked on its own. Once subscribed, the command runs with your rights again and again with nothing checking each run, so look at what an agent has subscribed to when in doubt (below), and remove what you don't want. An agent holds at most 20 subscriptions; a command that prints more than 200 notifications in an hour, or fails for more than a day, is stopped and says so.
 
-The tray in an agent's widget bar shows what is waiting for it ("2 queued"), or else how many subscriptions it has ("3 subscribed"); it is hidden when there is neither. A click opens its two lists: **Queued**, the notifications waiting for the agent's next batch (a paused agent gets them when it resumes), and **Subscriptions**, each with its number, which a click copies (to quote it to the agent), what it watches, and how it runs. A subscription that fails while the Mac is online, awake and unlocked turns orange after 10 minutes of that, and the tray gets an orange dot; failures while the Mac is offline, asleep or locked, or a pull request that GitHub couldn't be reached for, stay grey, since there's nothing to do but wait. One that Devora stopped is red. **Remove** (the minus button) ends a subscription, and the agent is told in its next batch, with your message if you write one. The Agent Hub shows the same summary beside each agent ("5 subscriptions · 1 queued", and how many need attention).
+The tray in an agent's widget bar shows what is waiting for it ("2 queued"), or else how many subscriptions it has ("3 subscribed"); it is hidden when there is neither. A click opens its two lists: **Queued**, the notifications waiting for the agent's next batch (a paused agent gets them when it resumes), and **Subscriptions**, each with its number, which a click copies (to quote it to the agent), what it watches, and how it runs. A subscription that fails while the Mac is online, awake and unlocked turns orange after 10 minutes of that, and the tray gets an orange dot; failures while the Mac is offline, asleep or locked, or a pull request that GitHub couldn't be reached for, stay grey, since there's nothing to do but wait. One that Devora stopped is red. **Remove** (the minus button) ends a subscription, and the agent is told in its next batch, with your message if you write one. The Workspace Hub shows the same summary in the selected agent's details ("5 subscriptions · 1 queued", and how many need attention).
 
 ## An agent's GitHub identity
 
@@ -423,7 +430,7 @@ The current version is displayed in the window title.
 ### Devora-wide
 
 - Rapid `shift + shift`: Open the Command Palette for quick access to all commands and settings
-- `ctrl + s`: Open the Workspace Hub (covers the whole window)
+- `ctrl + s`: Open the Workspace Hub on the agents (covers the whole window)
 - `ctrl + shift + s`: Open shell in a new tab
 - `ctrl + left / right`: Navigate between tabs (sessions)
 - `ctrl + shift + left / right`: Reorder tabs
@@ -433,8 +440,10 @@ The current version is displayed in the window title.
 
 ### Workspace Hub
 
-- `<enter>`: Open selected task in a new session tab
-- `n`: New task (reuses or creates a workspace and opens it in a new tab)
+- `<enter>`: Open the selected task in a new session tab, or the selected agent in its tab
+- `n`: New task (reuses or creates a workspace and opens it in a new tab), or new agent while the agents are shown
+- `a`: Show the agents
+- `d`: Delete the selected agent (asks first)
 - `R`: Refresh Workspace Hub
 - `1 / 2 / 3`: Filter workspaces by "Active" (has a task, default) / "Inactive" / "All"
 - `j / k`: Navigate list

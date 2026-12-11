@@ -21,8 +21,6 @@ final class Surfaces {
 	private(set) var previewModels: [UInt64: PreviewPaneModel] = [:]
 	/// The open Workspace Hub's model; nil while it is closed.
 	@ObservationIgnored private(set) var hub: WorkspaceHubModel?
-	/// The open Agent Hub's model; nil while it is closed.
-	@ObservationIgnored private(set) var agentHub: AgentHubModel?
 	/// The open New Agent dialog; nil while none is.
 	@ObservationIgnored private(set) var newAgent: NewAgentDialogModel?
 	/// The open cheatsheet's scrolling; nil while it is closed.
@@ -65,7 +63,7 @@ final class Surfaces {
 		self.store = store
 		router = LayerRouter { [unowned self] in store.app.window.activeTab.flatMap { tabStacks[$0] } }
 		shortcuts = AppShortcuts(store: store, windowStack: router.windowStack,
-			hubs: { [unowned self] in hubShortcut() },
+			openWorkspaceHub: { [unowned self] in workspaceHubShortcut() },
 			openUserGuide: { [unowned self] in openUserGuide() })
 		router.shortcuts = shortcuts.handle
 		shortcuts.openCommandPalette = { [unowned self] in openCommandPalette() }
@@ -98,8 +96,7 @@ final class Surfaces {
 		switch action {
 		case .runRepoUpdates: Task { await store.runRepoUpdates() }
 		case .toggleGlobalPause: store.dispatch(.setGlobalPaused(!store.app.globalPaused))
-		case .agentHub: openAgentHub()
-		case .workspaceHub: openWorkspaceHub()
+		case .workspaceHub: openWorkspaceHub(on: .agents)
 		case .newShell: store.dispatch(.openShell)
 		case .addRepo:
 			if let target = store.addRepoTargetOfActiveTab() { openAddRepoDialog(for: target) {} }
@@ -249,12 +246,12 @@ final class Surfaces {
 		stack.push(spec)
 	}
 
-	/// Opens the Workspace Hub over the window and loads it; it is a page, so a page closing over it reloads it.
-	func openWorkspaceHub() {
+	/// Opens the Workspace Hub over the window on `kind`, and lists it; it is a page, so a page closing over it lists that kind again.
+	func openWorkspaceHub(on kind: HubKind = .workspaces) {
 		guard windowStack.find(WorkspaceHubModel.layerName) == nil else { return }
 		let router = router!
 		let model = WorkspaceHubModel(
-			store: store, isEditingText: { router.isEditingText }, clearFocus: { router.clearFocus() })
+			store: store, kind: kind, isEditingText: { router.isEditingText }, clearFocus: { router.clearFocus() })
 		var spec = pageLayer(LayerSpec(name: WorkspaceHubModel.layerName) { WorkspaceHubView(model: model) })
 		spec.onKey = model.handleKey
 		spec.onReveal = model.reload
@@ -264,17 +261,25 @@ final class Surfaces {
 			if hub === model { hub = nil }
 		}
 		let handle = windowStack.push(spec)
+		let workspaces = model.workspaces, agents = model.agents
 		// Opening a workspace closes the hub without asking it, as Ember's `dismissWsHub` does.
-		model.openWorkspace = { [unowned self, store] workspace in
+		workspaces.openWorkspace = { [unowned self, store] workspace in
 			closeHubMenu()
 			windowStack.remove(handle)
 			store.dispatch(.openWorkspace(workspace))
 		}
+		agents.open = { [unowned self, store] space in
+			closeHubMenu()
+			windowStack.remove(handle)
+			Task { await store.openAgentSpace(space.name) }
+		}
 		model.showCheatsheet = { [unowned self] in openCheatsheet() }
 		model.toggleMenu = { [unowned self, unowned model] menu in toggleHubMenu(menu, of: model) }
 		model.closeMenu = { [unowned self] in closeHubMenu() }
-		model.confirm = { [unowned self] confirmation, action in confirm(confirmation, then: action) }
-		model.newTask = { [unowned self] source in openNewTaskDialog(duplicating: source) }
+		workspaces.confirm = { [unowned self] confirmation, action in confirm(confirmation, then: action) }
+		agents.confirm = workspaces.confirm
+		workspaces.newTask = { [unowned self] source in openNewTaskDialog(duplicating: source) }
+		agents.newAgent = { [unowned self] in openNewAgentDialog() }
 		model.openSettings = { [unowned self] opening in
 			closeHubMenu()
 			openSettingsHub(opening)
@@ -283,61 +288,24 @@ final class Surfaces {
 			closeHubMenu()
 			openHealthHub()
 		}
-		model.addRepo = { [unowned self, unowned model] workspace in
+		workspaces.addRepo = { [unowned self, unowned workspaces] workspace in
 			closeHubMenu()
-			openAddRepoDialog(for: AddRepoTarget(workspace)) { [weak model] in model?.repoAdded() }
+			openAddRepoDialog(for: AddRepoTarget(workspace)) { [weak workspaces] in workspaces?.repoAdded() }
 		}
-		model.switchHub = { [unowned self] in switchHubs() }
 		hub = model
 		model.load()
 	}
 
-	/// `Ctrl+S` (ADR-012): inside a hub it switches to the other one; otherwise it opens the Agent Hub, unless another window surface is open.
-	func hubShortcut() {
-		switch windowStack.top?.spec.name {
-		case AgentHubModel.layerName, WorkspaceHubModel.layerName:
-			switchHubs()
-		default:
-			if !windowStack.hasOpaqueLayer { openAgentHub() }
+	/// `Ctrl+S` (ADR-012): shows the agents, in the Workspace Hub when it is on top, which it never closes, or else in a hub it opens, unless another window surface is open.
+	func workspaceHubShortcut() {
+		if windowStack.top?.spec.name == WorkspaceHubModel.layerName {
+			hub?.show(.agents)
+		} else if !windowStack.hasOpaqueLayer {
+			openWorkspaceHub(on: .agents)
 		}
 	}
 
-	/// Replaces the open hub with the other one; the first-run welcome, which can't be closed, stays.
-	private func switchHubs() {
-		if let handle = windowStack.find(AgentHubModel.layerName) {
-			windowStack.remove(handle)
-			openWorkspaceHub()
-		} else if let hub, let handle = windowStack.find(WorkspaceHubModel.layerName), hub.dismissDecision() == .close {
-			closeHubMenu()
-			windowStack.remove(handle)
-			openAgentHub()
-		}
-	}
-
-	/// Opens the Agent Hub over the window and lists the selected profile's agents; a page closing over it lists them again.
-	func openAgentHub() {
-		guard windowStack.find(AgentHubModel.layerName) == nil else { return }
-		let model = AgentHubModel(store: store)
-		var spec = pageLayer(LayerSpec(name: AgentHubModel.layerName) { AgentHubView(model: model) })
-		spec.onKey = model.handleKey
-		spec.onReveal = model.load
-		spec.onCleanup = { [unowned self] in
-			model.close()
-			if agentHub === model { agentHub = nil }
-		}
-		let handle = windowStack.push(spec)
-		model.open = { [unowned self, store] space in
-			windowStack.remove(handle)
-			Task { await store.openAgentSpace(space.name) }
-		}
-		model.newAgent = { [unowned self] in openNewAgentDialog() }
-		model.switchHub = { [unowned self] in switchHubs() }
-		model.confirm = { [unowned self] confirmation, action in confirm(confirmation, then: action) }
-		agentHub = model
-		model.load()
-	}
-
-	/// Opens the New Agent dialog over the Agent Hub once the profile's repos have loaded; a created agent opens in its tab, closing the hub.
+	/// Opens the New Agent dialog over the Workspace Hub once the profile's repos have loaded; a created agent opens in its tab, closing the hub.
 	private func openNewAgentDialog() {
 		openDialog(NewAgentDialogModel.layerName) { [unowned self, store] in
 			guard let repos = await store.registeredRepos() else { return }
@@ -354,7 +322,7 @@ final class Surfaces {
 			}
 			model.opened = { [unowned self, store] name in
 				windowStack.remove(handle)
-				if let hub = windowStack.find(AgentHubModel.layerName) { windowStack.remove(hub) }
+				if let hub = windowStack.find(WorkspaceHubModel.layerName) { windowStack.remove(hub) }
 				Task { await store.openAgentSpace(name) }
 			}
 			model.refreshFields()

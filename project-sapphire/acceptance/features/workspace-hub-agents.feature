@@ -1,20 +1,22 @@
-Feature: Agent Hub
-  The Agent Hub lists, creates, opens and deletes the selected profile's Agent Spaces (ADR-012).
+Feature: The Workspace Hub's agents
+  The Workspace Hub lists, creates, opens and deletes the selected profile's Agent Spaces (ADR-012), as a kind of its own beside the workspace categories.
   Agents run the core's fake Claude CLI here, never Claude itself.
 
   Background:
     Given an origin-backed profile "Work" with repo "api"
     And Devora is running with no sessions open
 
-  Scenario: Ctrl+S opens the Agent Hub, and switches between the hubs inside one
+  Scenario: Ctrl+S shows the agents, opening the Workspace Hub or inside it, and a, 1 and 2 switch between the agents and the workspaces
     When the user presses Ctrl+S
-    Then the Agent Hub should be visible
+    Then the Workspace Hub should show the agents
+    When the user presses "1"
+    Then the Workspace Hub should show the workspaces
     When the user presses Ctrl+S
-    Then the Workspace Hub should be visible
-    And the Agent Hub should not be visible
-    When the user presses Ctrl+S
-    Then the Agent Hub should be visible
-    And the Workspace Hub should not be visible
+    Then the Workspace Hub should show the agents
+    When the user presses "2"
+    Then the Workspace Hub should show the workspaces
+    When the user presses "a"
+    Then the Workspace Hub should show the agents
 
   Scenario: A new agent is created with the template's fields and opens in its tab
     Given the Workspace Hub shows the agents
@@ -59,7 +61,7 @@ Feature: Agent Hub
     And an agent "Echo" was created
     When the user deletes the agent "Echo"
     And the user confirms the dialog
-    Then the Agent Hub should list no agents
+    Then the Workspace Hub should list no agents
     And there should be 0 sessions
     And the agent space "Echo" should not exist
 

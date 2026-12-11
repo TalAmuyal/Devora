@@ -18,7 +18,7 @@ final class NewAgentDialogUITests: XCTestCase {
 	func testTheFocusedFieldScrollsFullyIntoViewInAShortWindow() throws {
 		let app = try launchWithRepos((1...12).map { String(format: "repo%02d", $0) })
 		app.typeKey("s", modifierFlags: .control)
-		XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10), "The Agent Hub must open")
+		XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10), "The Workspace Hub must show the agents")
 		app.typeKey("n", modifierFlags: [])
 		let form = app.scrollViews["new-agent-form"]
 		XCTAssertTrue(form.waitForExistence(timeout: 10), "The New Agent dialog must open")

@@ -20,9 +20,8 @@ Below are terms that have a specific meaning in the context of Devora:
 - **Worktree**: A git worktree checkout inside a workspace; each registered repo gets its own worktree directory
 - **Prepare Command**: A user-configured shell command that runs after worktree creation (config key: `prepare-command`)
 - **Agent Space**: A directory under a profile's `agent-spaces/` owned by one persistent agent (with a name, a role and one Claude session), holding its worktrees, its `memory/` and its own database (ADR-012). Not a Workspace: it has no task. A Sapphire feature
-- **Agent Hub**: The Sapphire UI for listing, creating and deleting Agent Spaces
 - **Knowledge base**: A repo of a profile or a folder, marked in a profile's Settings as where shared knowledge is kept; new agents' instructions list the ones they have.
-- **Workspace Hub**: The UI for listing, filtering, creating, and managing workspaces; a tab-covering overlay
+- **Workspace Hub**: The UI for listing, filtering, creating, and managing workspaces, and in Sapphire Agent Spaces too; a tab-covering overlay
 - **Settings Hub**: The Devora-Ember tab-covering overlay for managing profiles and editing settings
 - **Terminal Pane** (Ember): An xterm.js terminal instance within a session
 - **Tab Bar** (Ember): The strip at the bottom of the window showing open sessions

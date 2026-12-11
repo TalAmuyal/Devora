@@ -33,7 +33,7 @@ public enum AgentPreview: Equatable, Sendable {
 	case failure(String)
 }
 
-/// The Agent Hub's calls (ADR-012): listing, creating, deleting and opening the selected profile's Agent Spaces.
+/// The calls for the Workspace Hub's agents (ADR-012): listing, creating, deleting and opening the selected profile's Agent Spaces.
 extension Store {
 	/// Lists the selected profile's Agent Spaces into `agentSpaces`.
 	@discardableResult

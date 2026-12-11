@@ -8,7 +8,7 @@ import { NOTIFICATION_QUIET_MS } from '../support/app';
 import { notificationBatches } from '../support/fake-cli';
 
 When('the user opens the chat for {string}', async function (this: SapphireWorld, name: string) {
-  await this.bridge.agentHub({ action: 'open', name });
+  await this.bridge.hubAgents({ action: 'open', name });
   await this.bridge.waitFor('the chat renderer', () => this.bridge.agentChat(), s => s.phase === 'running');
 });
 When('the user drafts the agent prompt {string}', async function (this: SapphireWorld, text: string) {
@@ -57,8 +57,8 @@ When('the user closes and reopens the agent chat {string}', async function (this
   await this.bridge.dispatch({ command: 'closeTab', id: state.activeTab! });
   await this.bridge.waitFor('agent tab closed', () => this.bridge.state(), s => !s.tabs.some(t => t.title === name));
   await this.bridge.press('s', ['control']);
-  await this.bridge.waitFor('Agent Hub loaded', () => this.bridge.state(), s => s.agentHub?.loaded === true);
-  await this.bridge.agentHub({ action: 'open', name });
+  await this.bridge.waitFor('the agents to load', () => this.bridge.state(), s => s.hub?.kind === 'agents' && s.hub.agents.loaded);
+  await this.bridge.hubAgents({ action: 'open', name });
   await this.bridge.waitFor('reopened chat', () => this.bridge.agentChat(), s => s.phase === 'running');
 });
 Then('the agent chat shows a permission card', async function (this: SapphireWorld) {
