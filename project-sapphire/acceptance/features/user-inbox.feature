@@ -58,6 +58,7 @@ Feature: User inbox
 
   Scenario: The user marks "New" from a message, which the conversation keeps until Escape, across a relaunch too
     When the agent messages the user "The plan" asking "Part 1"
+    And the agent follows up on "The plan" with 20 more messages
     And the agent follows up on "The plan" with "Part 2"
     And the agent follows up on "The plan" with "Part 3"
     And the user opens the inbox
