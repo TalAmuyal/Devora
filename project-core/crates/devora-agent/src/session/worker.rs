@@ -1,7 +1,7 @@
 use super::tree::{stop_tree, CliProcess};
 use super::{
     judging, tools, worktrees, Command, PermissionAnswer, Reply, SessionEvent, SessionOptions,
-    StopInfo, UsageSource,
+    StopInfo, ToolGroup, UsageSource,
 };
 use crate::protocol::*;
 use devora_app::log::{Level, Log};
@@ -355,7 +355,7 @@ pub(super) async fn run(
                     }],
                 )]
                 .into_iter()
-                .chain((!worker.options.worktree_tools).then(|| {
+                .chain((!worker.options.may_use(ToolGroup::Worktrees)).then(|| {
                     (
                         "WorktreeCreate".into(),
                         vec![HookMatcher {
@@ -467,8 +467,9 @@ pub(super) async fn run(
 impl Worker {
     /// The PreToolUse hook's refusal of a call it doesn't leave to Judgess, if it refuses `input`'s.
     fn refusal(&self, input: &Value) -> Option<Value> {
-        tools::refusal(input)
-            .or_else(|| (!self.options.worktree_tools).then(|| worktrees::refusal(input))?)
+        tools::refusal(input).or_else(|| {
+            (!self.options.may_use(ToolGroup::Worktrees)).then(|| worktrees::refusal(input))?
+        })
     }
 
     fn emit(&self, event: SessionEvent) {

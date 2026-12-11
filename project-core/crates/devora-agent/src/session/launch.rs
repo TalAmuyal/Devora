@@ -1,6 +1,6 @@
 use crate::LaunchSpec;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// Inline instructions chosen by the caller. Normal Claude settings and memory
@@ -55,12 +55,15 @@ pub struct SessionOptions {
     pub resume: Option<Resume>,
     /// The tools Devora serves this agent from its own process (`super::tools`); none declares no server.
     pub tools: Vec<super::tools::Tool>,
-    /// Whether the agent may use Claude Code's worktree tools (`super::worktrees`), which leave its helpers' worktrees
-    /// behind in the repo.
-    pub worktree_tools: bool,
+    /// The groups of Claude Code's built-in tools the agent may use; it doesn't use the others (`super::builtin_tools`).
+    pub tool_groups: BTreeSet<super::ToolGroup>,
 }
 
 impl SessionOptions {
+    pub fn may_use(&self, group: super::ToolGroup) -> bool {
+        self.tool_groups.contains(&group)
+    }
+
     /// Resolve the persistent-process command without reading environment or
     /// configuration files. The resulting environment replaces the inherited one.
     pub(crate) fn launch(
@@ -83,9 +86,7 @@ impl SessionOptions {
             .as_object()
             .cloned()
             .ok_or("settings must be a JSON object")?;
-        if !self.worktree_tools {
-            super::worktrees::deny_tools(&mut settings)?;
-        }
+        super::builtin_tools::restrict(&mut settings, &self.tool_groups)?;
         let configured = settings.entry("env").or_insert_with(|| json!({}));
         let configured = configured
             .as_object_mut()

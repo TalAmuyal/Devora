@@ -95,9 +95,27 @@ struct ConfigCard {
 
 	static let agent = ConfigCard(title: "Agent", fields: [
 		ConfigField(key: "agent.enter-sends", label: "Enter sends", hint: "Shift+Enter always inserts a newline", kind: .bool),
+	])
+
+	static let claudeTools = ConfigCard(title: "Claude Code Tools", fields: [
 		ConfigField(
 			key: "agent.worktree-tools", label: "Worktree tools", hint: "helpers in their own git worktrees", kind: .bool,
 			note: "The worktrees go in the repo's .claude/worktrees, and Devora doesn't remove them. Applies from an agent's next session."),
+		ConfigField(
+			key: "agent.scheduled-prompts", label: "Scheduled prompts", hint: "CronCreate, CronDelete, CronList, ScheduleWakeup", kind: .bool,
+			note: "They live in the Claude process: a relaunch, a refresh or a pause loses them. Devora's subscriptions don't."),
+		ConfigField(
+			key: "agent.other-sessions", label: "Other sessions", hint: "ListAgents", kind: .bool,
+			note: "Lists the Claude sessions on this Mac, yours and other agents', which an agent has no use for."),
+		ConfigField(
+			key: "agent.remote-triggers", label: "Remote triggers", hint: "RemoteTrigger", kind: .bool,
+			note: "Runs work in the cloud, off this Mac."),
+		ConfigField(
+			key: "agent.workflows", label: "Workflows", hint: "Workflow", kind: .bool,
+			note: "Devora doesn't show a workflow's progress or results."),
+		ConfigField(
+			key: "agent.review-findings", label: "Review findings", hint: "ReportFindings", kind: .bool,
+			note: "Devora doesn't show the findings."),
 	])
 
 	static let repoUpdates = ConfigCard(title: "Repository Updates", fields: [
@@ -107,7 +125,7 @@ struct ConfigCard {
 		userDefaultsOnly(.text("repo-update.interval-minutes", "Interval", hint: "positive number of minutes", placeholder: "60")),
 	])
 
-	static let all = [appearance, agent, terminal, pullRequests, taskTracker, repoUpdates]
+	static let all = [appearance, agent, claudeTools, terminal, pullRequests, taskTracker, repoUpdates]
 
 	private static func userDefaultsOnly(_ field: ConfigField) -> ConfigField {
 		var field = field

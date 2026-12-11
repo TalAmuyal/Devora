@@ -19,6 +19,7 @@
 //! boundaries are delivered directly from the CLI. Space-specific state stays
 //! with the caller.
 
+mod builtin_tools;
 mod judging;
 mod launch;
 mod saved;
@@ -30,6 +31,7 @@ mod worktrees;
 use crate::protocol::{
     CompactMetadata, ControlRequest, InitializeResponse, Message, PermissionRequest,
 };
+pub use builtin_tools::ToolGroup;
 use devora_app::log::Log;
 pub use launch::{Instructions, Plugin, Resume, SessionOptions};
 pub use saved::{saved_model, saved_turn};

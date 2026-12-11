@@ -1,36 +1,20 @@
-//! Claude Code's worktree tools, off for a session unless `SessionOptions::worktree_tools` turns them on: a helper's
-//! worktree with changes is left under the repo's `.claude/worktrees/`, and nothing removes it.
+//! Claude Code's worktree tools, off for a session unless its `ToolGroup::Worktrees` is on: a helper's worktree with
+//! changes is left under the repo's `.claude/worktrees/`, and nothing removes it.
 //!
 //! Off is three layers, since no one of them covers every path to a worktree:
-//! - `EnterWorktree` and `ExitWorktree` are denied, which takes them out of the tools the agent is offered;
+//! - `EnterWorktree` and `ExitWorktree` are denied (`super::builtin_tools`), which takes them out of the tools the agent
+//!   is offered;
 //! - an `Agent` call with `isolation: "worktree"` is refused before it runs, with a reason that tells the agent what to
 //!   do instead (`refusal`);
 //! - every worktree creation is refused (`WORKTREE_CREATE`), which also covers an agent type whose own definition asks
 //!   for isolation, as its call carries no `isolation`.
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 /// The callback that answers the CLI's `WorktreeCreate` hook when the tools are off.
 pub(super) const WORKTREE_CREATE: &str = "devora-worktree-create";
 
-const DENIED_TOOLS: [&str; 2] = ["EnterWorktree", "ExitWorktree"];
-
 const REFUSED: &str = "Worktree isolation is off for Devora's agents: run the agent without `isolation`. \
-     The user can turn it on in Devora's Settings › Agent › Worktree tools (`agent.worktree-tools`).";
-
-/// Adds the deny rules of the worktree tools to `settings`, beside any the caller has.
-pub(super) fn deny_tools(settings: &mut Map<String, Value>) -> Result<(), String> {
-    let deny = settings
-        .entry("permissions")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or("settings.permissions must be a JSON object")?
-        .entry("deny")
-        .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .ok_or("settings.permissions.deny must be a JSON array")?;
-    deny.extend(DENIED_TOOLS.map(Value::from));
-    Ok(())
-}
+     The user can turn it on in Devora's Settings › Claude Code Tools › Worktree tools (`agent.worktree-tools`).";
 
 /// The PreToolUse hook's refusal of an `Agent` call that asks for worktree isolation; None for any other call.
 pub(super) fn refusal(input: &Value) -> Option<Value> {
