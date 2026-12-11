@@ -339,8 +339,10 @@ private struct UserInboxConversationView: View {
 					.padding(20)
 					.frame(maxWidth: .infinity, alignment: .leading)
 				}
-				.onChange(of: model.scrollRequest) { _, request in
-					guard let request else { return }
+				// Initial too: the open's request can come before this view does, when the core answers before SwiftUI
+				// builds it, and a change alone would never see it. One already made (an earlier open's) isn't made again.
+				.onChange(of: model.scrollRequest, initial: true) { _, request in
+					guard let request, model.scrolled?.request != request else { return }
 					scroll.scrollTo(request.id, anchor: request.top ? .top : .bottom)
 					model.didScroll(request)
 				}

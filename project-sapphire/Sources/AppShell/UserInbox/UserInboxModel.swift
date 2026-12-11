@@ -292,7 +292,8 @@ final class UserInboxModel {
 	}
 
 	/// Each request is new, even to the same place: the conversation's view is made again each time it opens, and
-	/// scrolls on a change of request.
+	/// scrolls on a change of request, or on appearing to one it hasn't made (`didScroll`), since the request may come
+	/// first.
 	private func requestScroll(to id: Int64, top: Bool) {
 		scrollRequest = UserInboxScrollRequest(id: id, top: top, serial: (scrollRequest?.serial ?? 0) + 1)
 	}
