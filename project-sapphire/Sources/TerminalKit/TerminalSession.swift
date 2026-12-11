@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import GhosttyKit
 import Observation
@@ -74,31 +73,6 @@ public final class TerminalSession: Identifiable {
 	func markClosed() {
 		isClosed = true
 		if exitCode == nil, let startedAt { runtime = ContinuousClock.now - startedAt }
-	}
-
-	/// The process in the foreground of the terminal (the shell, or what it is running).
-	public var foregroundPID: pid_t? {
-		guard let surface = view?.surface else { return nil }
-		let pid = ghostty_surface_foreground_pid(surface)
-		return pid == 0 ? nil : pid_t(pid)
-	}
-
-	/// The foreground process's cwd, read from the kernel: works without any shell integration.
-	public var currentDirectory: String? {
-		guard let pid = foregroundPID else { return nil }
-		var info = proc_vnodepathinfo()
-		let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
-		guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
-		return withUnsafeBytes(of: info.pvi_cdir.vip_path) { raw in
-			String(cString: raw.bindMemory(to: CChar.self).baseAddress!)
-		}
-	}
-
-	public var ttyName: String? {
-		guard let surface = view?.surface else { return nil }
-		let name = ghostty_surface_tty_name(surface)
-		defer { ghostty_string_free(name) }
-		return name.ptr.map { String(cString: $0) }
 	}
 
 	/// Makes the terminal its window's first responder, so typed keys go to it; before its view is in a window, it does so once it is.

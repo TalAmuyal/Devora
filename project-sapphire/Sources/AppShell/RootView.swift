@@ -164,22 +164,12 @@ public struct RootView: View {
 		if !TestBridge.isEnabled { store.watchSystem(MacSystemMonitor()) }
 		// Restored agent tabs resume in the background, each showing its own failure.
 		Task { await store.restoreAgentSpaces() }
-		if let path = LaunchOptions.value("--open-workspace") {
-			if let workspace = store.workspaces.first(where: { $0.path == path }) {
-				store.dispatch(.openWorkspace(workspace))
-			} else {
-				store.showError("--open-workspace: \(path) is not a workspace of the selected profile")
-			}
-		}
-		if store.hasNoTabs() || LaunchOptions.value("--surface") == WorkspaceHubModel.layerName {
+		if store.hasNoTabs() {
 			surfaces.openWorkspaceHub()
 		}
 		// Started after the launch's commands, so that the harness finds them dispatched.
 		if TestBridge.isEnabled {
 			TestBridge.start(store: store, terminals: terminals, surfaces: surfaces, appearance: appearance)
-		}
-		if let path = LaunchOptions.value("--snapshot") {
-			await Snapshot.run(store: store, terminals: terminals, to: path)
 		}
 	}
 }

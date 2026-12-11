@@ -192,10 +192,6 @@ public final class TerminalRuntime {
 		ghostty_surface_update_config(surface, config)
 	}
 
-	public func setAppFocus(_ focused: Bool) {
-		ghostty_app_set_focus(app, focused)
-	}
-
 	/// libghostty has no setter API: a config is built by loading a file, so write ours to a temporary file.
 	/// The colors are the theme files', both the active variant; never a scheme on the app (`ghostty_app_set_color_scheme`),
 	/// since a terminal made while the app's scheme differs from the config's default is made from a replay of the config
