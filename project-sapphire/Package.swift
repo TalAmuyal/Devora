@@ -25,6 +25,7 @@ let package = Package(
 		.target(name: "Store", dependencies: ["CoreBindings"]),
 		// The layer system (ADR-003): the stacks, the key router and the presets; it knows no surface and no domain.
 		.target(name: "Layers"),
+		// Not named `App`, which collides with SwiftUI's `App` protocol.
 		.target(
 			name: "AppShell",
 			dependencies: [
