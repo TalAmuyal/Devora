@@ -237,7 +237,8 @@ struct LayerRoutingTests {
 		}
 		let a = stack.push(tracked("a"))
 		stack.push(tracked("b"))
-		stack.replaceTop(tracked("c"))
+		stack.pop()
+		stack.push(tracked("c"))
 		stack.remove(a)
 		stack.remove(a)
 		stack.push(tracked("d"))

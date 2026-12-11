@@ -84,21 +84,6 @@ public final class LayerStack {
 		if wasTop { reveal(after: removed.spec) }
 	}
 
-	/// Swaps the top layer: the old one's cleanup runs, the new one takes the focus, and nothing below is revealed.
-	@discardableResult
-	public func replaceTop(_ spec: LayerSpec) -> LayerHandle {
-		if let top { detach(top.handle) }
-		return push(spec)
-	}
-
-	/// Runs the top layer's dismissal, as `q` or Escape would; returns whether there was a layer to ask.
-	@discardableResult
-	public func requestUserDismiss() -> Bool {
-		guard let top else { return false }
-		dismiss(top)
-		return true
-	}
-
 	/// Teardown: every layer's cleanup, top first, with no reveal and no focus change.
 	public func clear() {
 		while let top { detach(top.handle) }

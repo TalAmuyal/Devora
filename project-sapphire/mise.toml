@@ -106,8 +106,8 @@ echo "Built $SAPPHIRE_APP and its UI tests"
 """
 
 [tasks.run]
-description = "Run the app through LaunchServices; arguments are --flag value pairs (e.g. --snapshot <out.png>)"
-run = 'open -n -W "$SAPPHIRE_APP" --args'
+description = "Run the app through LaunchServices"
+run = 'open -n -W "$SAPPHIRE_APP"'
 
 [tasks.bundle]
 description = "Build the signed distribution with all shared resources"

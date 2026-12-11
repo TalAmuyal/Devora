@@ -758,9 +758,9 @@ struct TranscriptExpansionTests {
 		defer { window.close() }
 		let rowView = view.table.rowView(atRow: 9, makeIfNecessary: true)!
 		let cell = rowView.view(atColumn: 0) as! TranscriptCell
-		#expect(cell.isShowing)
+		#expect(cell.entry != nil)
 		view.tableView(view.table, didRemove: rowView, forRow: -1)
-		#expect(!cell.isShowing)
+		#expect(cell.entry == nil)
 	}
 }
 
