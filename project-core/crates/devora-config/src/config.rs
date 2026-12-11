@@ -583,6 +583,12 @@ const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
         user_defaults_only: false,
     },
     ConfigFieldSpec {
+        key: WORKTREE_TOOLS,
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
         key: "terminal.default-app",
         kind: ConfigFieldKind::Text,
         builtin_default: BuiltinDefault::None, // unset = bare login shell
@@ -741,6 +747,21 @@ pub fn read_config_settings_in(
     }
 
     Ok(ConfigSettingsResponse { stored, resolved })
+}
+
+/// Whether a profile's agents may use Claude Code's worktree tools, which leave their helpers' worktrees in the repo.
+const WORKTREE_TOOLS: &str = "agent.worktree-tools";
+
+/// `WORKTREE_TOOLS` as it resolves for `profile_path`, against the global config at `global_config`.
+pub fn worktree_tools_in(global_config: &Path, profile_path: &str) -> Result<bool, String> {
+    let profile_cfg = read_config_opt(&profile_config_path(profile_path))?;
+    let user_cfg = read_config_opt(global_config)?;
+    let spec = config_field(WORKTREE_TOOLS).expect("a config field");
+    Ok(
+        resolve_config(profile_cfg.as_ref(), user_cfg.as_ref(), spec)
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false),
+    )
 }
 
 /// Coerces a UI-supplied string into the field's JSON value, validating the field kind.

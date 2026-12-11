@@ -25,6 +25,7 @@ mod saved;
 pub mod tools;
 mod tree;
 mod worker;
+mod worktrees;
 
 use crate::protocol::{
     CompactMetadata, ControlRequest, InitializeResponse, Message, PermissionRequest,

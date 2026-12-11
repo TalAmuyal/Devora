@@ -86,6 +86,9 @@ function toolInteraction(command: string) {
 // `delayMs`, as a model would after thinking. Requests for these are routed by
 // their content, outside the main sequence.
 let agentPrompt: string | undefined;
+// The Agent call's type and isolation, when not a general-purpose helper's without isolation.
+let agentType: string | undefined;
+let agentIsolation: string | undefined;
 let subagentCommand: string | undefined;
 // The subagent's own context, reported on its replies; and whether it runs in the background (the default) or
 // within the turn that starts it.
@@ -108,7 +111,8 @@ function reset() {
     ...(toolCommand === undefined ? [] : [toolInteraction(toolCommand)]),
     ...(tool === undefined ? [] : [toolUse(tool.name, tool.input)]),
     ...(agentPrompt === undefined ? [] : [interaction(), toolUse('Agent', {
-      description: 'a CI wait', prompt: agentPrompt, subagent_type: 'general-purpose', run_in_background: agentBackground,
+      description: 'a CI wait', prompt: agentPrompt, subagent_type: agentType ?? 'general-purpose', run_in_background: agentBackground,
+      ...(agentIsolation === undefined ? {} : { isolation: agentIsolation }),
     })]),
     ...Array.from({ length: 50 }, interaction),
   ];
@@ -227,6 +231,8 @@ for await (const line of lines) {
     errorAt = command.errorAt;
     holdStream = command.holdStream ?? false;
     agentPrompt = command.agentPrompt;
+    agentType = command.agentType;
+    agentIsolation = command.agentIsolation;
     subagentCommand = command.subagentCommand;
     subagentInputTokens = command.subagentInputTokens;
     agentBackground = command.agentBackground ?? true;
