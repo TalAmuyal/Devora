@@ -47,7 +47,7 @@ struct AgentStatusEmoji: View {
 }
 
 /// The working cog, one turn every few seconds; it stands still under Reduce Motion and while the window isn't active.
-/// Its angle is read from the clock on each frame rather than animated, so there is no rotation in flight to outlive it.
+/// Its angle is read from the clock on each frame rather than animated, so there is no rotation in flight to outlive it. 30 frames a second are plenty for one slow turn.
 private struct TurningCog: View {
 	static let secondsPerTurn = 4.0
 	@Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -55,7 +55,7 @@ private struct TurningCog: View {
 
 	var body: some View {
 		let still = reduceMotion || !appearsActive
-		TimelineView(.animation(paused: still)) { context in
+		TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { context in
 			Text("⚙️").rotationEffect(.degrees(still ? 0 : Self.angle(at: context.date)))
 		}
 	}
