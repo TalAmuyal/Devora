@@ -43,8 +43,8 @@ final class WorkspaceHubModel {
 	@ObservationIgnored private var loadTasks: [HubKind: Task<Bool, Never>] = [:]
 	@ObservationIgnored private var refreshTask: Task<Void, Never>?
 	@ObservationIgnored private var toastTask: Task<Void, Never>?
-	/// The kinds listed in this opening since the profile last changed; another kind lists the first time it is shown.
-	@ObservationIgnored private var listed: Set<HubKind> = []
+	/// The profile each kind was last listed for in this opening, from the start of its listing: a kind not listed for the selected profile lists when it is shown.
+	@ObservationIgnored private var listedFor: [HubKind: String?] = [:]
 	/// The profile the latest listing listed: another one starts the cursors over.
 	@ObservationIgnored private var listedProfile: String?
 
@@ -88,12 +88,12 @@ final class WorkspaceHubModel {
 		list(fresh: false, startingOver: store.selectedProfilePath != listedProfile)
 	}
 
-	/// Shows the agents, or the workspaces; the filter is cleared, and a kind not listed yet in this opening is listed.
+	/// Shows the agents, or the workspaces; the filter is cleared, and a kind not listed yet for the selected profile in this opening is listed.
 	func show(_ kind: HubKind) {
 		guard kind != self.kind else { return }
 		current.filter = ""
 		self.kind = kind
-		if !listed.contains(kind) { list(fresh: true, startingOver: true) }
+		if listedFor[kind].map({ $0 != store.selectedProfilePath }) ?? true { list(fresh: true, startingOver: true) }
 	}
 
 	func show(_ category: HubCategory) {
@@ -267,15 +267,15 @@ final class WorkspaceHubModel {
 		let section = current
 		loadTasks[kind]?.cancel()
 		if startingOver { section.reset() }
-		listed.insert(kind)
+		listedFor[kind] = profile ?? store.selectedProfilePath
 		let task = Task { [weak self] in
 			let succeeded = await section.list(selecting: profile, fresh: fresh)
 			guard let self, !Task.isCancelled else { return succeeded }
+			listedFor[kind] = store.selectedProfilePath
 			if store.selectedProfilePath != listedProfile {
 				listedProfile = store.selectedProfilePath
 				agents.cursor.select(0)
 				workspaces.cursor.select(0)
-				listed = [kind]
 			}
 			syncWelcome()
 			return succeeded

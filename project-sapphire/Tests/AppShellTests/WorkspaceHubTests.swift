@@ -140,8 +140,10 @@ struct WorkspaceHubKindTests {
 	let store: Store
 	let model: WorkspaceHubModel
 	let asked = Asked()
+	let home: String
 
-	/// A profile with two active workspaces and three agent spaces, which list as invalid, since they have no database.
+	/// A profile with two active workspaces and three agent spaces, which list as invalid, since they have no database,
+	/// and a second one, Home, with the agent Echo alone.
 	init() throws {
 		let directory = FileManager.default.temporaryDirectory.appending(path: "hub-kinds-\(UUID().uuidString)")
 		let profile = directory.appending(path: "Work")
@@ -156,8 +158,12 @@ struct WorkspaceHubKindTests {
 		for name in ["Bravo", "Delta", "Vitus"] {
 			try FileManager.default.createDirectory(at: profile.appending(path: "agent-spaces/\(name)"), withIntermediateDirectories: true)
 		}
+		home = directory.appending(path: "Home").path
+		try FileManager.default.createDirectory(atPath: home + "/agent-spaces/Echo", withIntermediateDirectories: true)
+		try FileManager.default.createDirectory(atPath: home + "/repos", withIntermediateDirectories: true)
+		try #"{"name": "Home"}"#.write(toFile: home + "/config.json", atomically: true, encoding: .utf8)
 		let config = directory.appending(path: "config.json")
-		try #"{"repo-update":{"enabled":false},"profiles": ["\#(profile.path)"]}"#.write(to: config, atomically: true, encoding: .utf8)
+		try #"{"repo-update":{"enabled":false},"profiles": ["\#(profile.path)", "\#(home)"]}"#.write(to: config, atomically: true, encoding: .utf8)
 		store = Store(configPath: config.path, state: .inMemory, log: try AppLog.open(path: directory.appending(path: "app.log").path))
 		model = WorkspaceHubModel(store: store, kind: .agents, isEditingText: { false }, clearFocus: {})
 		let asked = asked
@@ -230,6 +236,20 @@ struct WorkspaceHubKindTests {
 		#expect(model.agents.focused?.error != nil)
 		_ = model.handleKey(KeyPress(keyCode: KeyCode.returnKey, characters: "\r"))
 		#expect(asked.opened.isEmpty)
+	}
+
+	/// Each kind lists again, once, for a profile selected while it wasn't shown.
+	@Test func aKindListedForAnotherProfileListsAgainOnceWhenShown() async throws {
+		model.load()
+		try await eventually { model.agents.loaded }
+		press("1")
+		try await eventually { model.workspaces.loaded }
+		model.selectProfile(home)
+		try await eventually { store.selectedProfilePath == home && model.workspaces.items.isEmpty }
+		press("a")
+		try await eventually { model.agents.items.map(\.name) == ["Echo"] }
+		press("1")
+		#expect(model.workspaces.loaded, "the workspaces, listed for Home already, don't list again")
 	}
 
 	@Test func theFilterMatchesAnAgentsNameIgnoringCase() async throws {

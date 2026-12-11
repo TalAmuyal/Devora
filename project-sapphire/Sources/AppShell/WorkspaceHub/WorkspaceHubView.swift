@@ -132,15 +132,18 @@ private struct HubListPanel: View {
 					Toggle("Agents", isOn: Binding(get: { model.kind == .agents }, set: { model.show($0 ? .agents : .workspaces) }))
 						.toggleStyle(.button)
 						.accessibilityIdentifier("hub-agents")
-					// No segment is selected while the agents are shown.
-					Picker("Category", selection: Binding<HubCategory?>(
-						get: { model.kind == .workspaces ? model.workspaces.category : nil },
-						set: { if let category = $0 { model.show(category) } }
-					)) {
-						ForEach(HubCategory.allCases, id: \.self) { Text($0.label).tag(HubCategory?.some($0)) }
+					// Toggles rather than a segmented picker, so that none is on while the agents are shown: a picker's selection must be one of its tags.
+					ControlGroup {
+						ForEach(HubCategory.allCases, id: \.self) { category in
+							Toggle(category.label, isOn: Binding(
+								get: { model.kind == .workspaces && model.workspaces.category == category },
+								set: { if $0 { model.show(category) } }
+							))
+						}
 					}
-					.pickerStyle(.segmented)
-					.labelsHidden()
+					.toggleStyle(.button)
+					.fixedSize()
+					.accessibilityIdentifier("hub-category")
 					switch model.kind {
 					case .agents:
 						Button("+ New Agent", action: model.agents.create)
