@@ -18,7 +18,7 @@ If each UI owned its layout state, durability, commands, and keymaps would be bu
 	- The flow is command → reducer → one transaction → event to the UIs.
 		This gives one place for undo, logging, and future scripting or agent control of the UI.
 - **SQLite in WAL mode, written through per command**, so a `kill -9` loses at most the last debounce window of typing.
-	Unsent prompts stream from the embedded editor to the core, debounced to about 250 ms.
+	Unsent prompts stream from the embedded editor to the core, debounced.
 - **Each app keeps its own databases.**
 	Ember and Sapphire never share a state database; workspaces and config stay shared through the filesystem, as today.
 - **Conversation history lives in a separate DB**

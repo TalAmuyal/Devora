@@ -1,10 +1,5 @@
 # ADR-011: Sapphire Testing
 
-## Status
-
-Proposed, as part of TalAmuyal/Devora#230 (M6).
-It records the approach Sapphire's tests have followed since TalAmuyal/Devora#244.
-
 ## Context
 
 Sapphire (ADR-006, ADR-010) must keep feature parity with Ember, whose acceptance tests (ADR-001) drive the real, built app through an eval bridge, with Gherkin scenarios run by Cucumber.js.
@@ -31,11 +26,11 @@ At the same time, most behavior is the same in both apps (sessions, hubs, dialog
 	`@ember-only` and `@sapphire-only` tags mark the exceptions, and features with no counterpart in the other app stay in that app's own `features/`.
 	`project-sapphire/acceptance/PARITY.md` maps every scenario Sapphire doesn't run to its Sapphire coverage, or lists it as a gap.
 - **Real dependencies.**
-	Tests run real tools rather than fakes where they can: Debi and CCC are built from source (`test-tools`), workspaces are real git repos, and the Claude Code CLI runs against Ember's recorded cassettes.
+	Tests run real tools rather than fakes where they can: Debi and CCC are built from source, workspaces are real git repos, and the Claude Code CLI runs against Ember's recorded cassettes.
 	Only what would touch the user's machine is replaced: `DEVORA_TEST_MODE=1` selects in-memory credentials, and every scenario has its own config and state directory.
 - **The window server is a requirement, not an option.**
 	The acceptance scenarios need an unlocked screen, since the display link that folds events doesn't fire on a locked one.
-	The XCUITests need it too, and `scripts/test-ui.sh` skips them, saying why, when the screen is locked or `SAPPHIRE_SKIP_UI_TESTS=1`.
+	The XCUITests need it too, and they are skipped, saying why, when the screen is locked or when skipping is asked for.
 	CI's macOS runners have a window server, so CI runs all three layers.
 - **A failure leaves evidence.**
 	A failed scenario saves the app state, the active terminal's text and the app's stderr.

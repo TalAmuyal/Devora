@@ -1,9 +1,5 @@
 # ADR-015: One Module Map for CI Test Selection
 
-## Status
-
-Accepted.
-
 ## Context
 
 A pull request's CI decides which macOS jobs to run with two hand-kept deny-lists, `scripts/ci/sapphire-affected.sh` and `scripts/ci/ember-affected.sh`: each lists the paths that can't affect its app, and anything else runs the app's whole job.
@@ -27,16 +23,16 @@ The job that selects runs on Linux, where SwiftPM isn't available, so the graphs
 
 What an app loads at runtime is derived too, not declared: the bundled tools (Debi, Judgess), the web renderer's assets, the vendored configurations and the Claude Code pin are what the bundler packs, so `populate-app-resources.sh --list-sources` is part of each app's acceptance, UI and bundle modules' inputs.
 
-Two repo-wide groups complete it: `everything`, whose change runs every module (CI's workflows, the root `mise.toml`, `scripts/ci/` itself, `scripts/ci/tools/`), and `nothing`, which affects no test (`docs/`, the changelog, the READMEs: today's deny-lists).
+Two repo-wide groups complete it: `everything`, whose change runs every module, and `nothing`, which affects no test: today's deny-lists.
 
 ### Derived, committed, checked
 
-`mise run ci-modules` reads the build graphs (`swift package dump-package` for each package, `cargo metadata` for each workspace, the mise tasks' `sources` and `depends`) and the bundler's list, together with `modules.toml`, and writes `scripts/ci/modules.lock.json`: for each module, every path its result depends on, its dependencies' included.
+`mise run ci-modules` reads the build graphs and the bundler's list, together with `modules.toml`, and writes `scripts/ci/modules.lock.json`: for each module, every path its result depends on, its dependencies' included.
 The paths are directory prefixes (ending in `/`) and exact files, no general globs, so bash matches them with a prefix test; and they're sorted, one per line, so two pull requests rarely conflict in it, and a conflict is resolved by running `ci-modules` again.
 It's committed, because the Linux selection job can't derive it.
 It runs where the toolchains are (a developer's Mac, and the macOS jobs).
 
-A change to any build manifest (`Package.swift`, `Package.resolved`, `Cargo.toml`, `Cargo.lock`, `package.json`, a lockfile, `go.mod`, a `mise.toml`) runs everything, since it may change the graph.
+A change to any build manifest runs everything, since it may change the graph.
 That full run includes `mise run ci-modules --check`, which fails when the committed lock differs from what it derives, so a stale lock can't outlive the change that made it stale.
 It runs in the `sapphire` job, which has the Swift and Rust toolchains and runs whenever everything does, on pull requests and on every push to master.
 
@@ -63,4 +59,4 @@ Today's classifier test cases carry over as selection cases.
 - CI can run part of an app's tests, rather than all or none.
 - A committed, derived file must stay fresh; the manifest rule and the `--check` keep it so, at the cost of a full run on every manifest change.
 - The hand-declared edges can rot. A missing one makes a pull request skip tests it needed; master's full run still catches the failure, after the merge rather than before it.
-  A master run that fails in a module the merged pull request's selection skipped is how a missing edge shows itself, so it's treated like a new flake: an item at the top of Ready, to add the edge (CI can point it out by comparing the two runs; a follow-up).
+  A master run that fails in a module the merged pull request's selection skipped is how a missing edge shows itself, so it's treated like a new flake, to be fixed first by adding the edge.

@@ -1,9 +1,5 @@
 # ADR-013: Global Pause
 
-## Status
-
-Accepted.
-
 ## Context
 
 Agents and the planned periodic repository updater need a shared pause control.

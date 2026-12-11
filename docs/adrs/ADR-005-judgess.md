@@ -1,9 +1,5 @@
 # ADR-005: Judgess (Permission Hook)
 
-## Status
-
-Accepted
-
 ## Context
 
 By default, Claude code protects the user by providing a tool-usage permission system.
@@ -21,13 +17,13 @@ Make **Judgess**, a Rust binary (`project-judgess/`), with these decisions:
 - **A real shell parser**
 	- `brush-parser` yields every simple command that would execute (including nested substitutions) and byte spans for every word.
 	- Any parse error is an abstention.
-	- The parser is hidden in `shell.rs`; swapping it should not touch rules.
+	- The parser is hidden in one module; swapping it should not touch rules.
 - **A single deep module**
 	- `decide(&Request) -> Verdict` is pure; the hook binary, persistence, classify and export are thin layers around it.
 	- This also removes any need for a "test mode".
 - **A four-way verdict collapsed to three on the wire**
 	- `Approve`, `Deny`, `Defer` (the user/auto-mode must decide, declared) and `Abstain` (`Known`: deliberately left alone; `Unknown`: a gap to be queued).
-	- Only allow and deny produce output; `Defer` is silent for now, because forcing a prompt even in auto mode needs a `PreToolUse` hook returning `ask` (a follow-up that only changes the wire mapping in `wire.rs`).
+	- Only allow and deny produce output; `Defer` is silent for now, because forcing a prompt even in auto mode needs a `PreToolUse` hook returning `ask` (a follow-up that only changes the wire mapping).
 - **Compound verdicts by precedence**: `Deny > Defer > Unknown > Known > Approve`, so the agent gets the redirect first.
 - **A normalizer over more rules**: Wrappers (`timeout`, `env`, `xargs`, ...), `git -C`, `mise exec --`, `bash -c`, and `find -exec` reduce to the commands they run, which are then judged by the ordinary rules.
 - **Vocabulary-based redaction with a raw -> labelled -> exported pipeline**
@@ -35,9 +31,9 @@ Make **Judgess**, a Rust binary (`project-judgess/`), with these decisions:
 	- The vocabulary is derived from the rule tables, so a rule's tokens cannot be redacted away.
 - **Never fail closed on the agent**: errors and panics produce no output and exit 0.
 
-### Parser spike (Step 0)
+### Parser spike
 
-`brush-parser` (0.4) was chosen over `tree-sitter-bash` after enumerating the commands of every adversarial input below and obtaining word spans: newline and `&` separators; substitutions inside double quotes (`$(...)` and backquotes); unquoted heredocs (expand) vs quoted heredocs (literal); process substitution; `for`/`if`/subshell/brace groups; substitution inside arithmetic; inside an assignment; inside a redirect target.
+`brush-parser` was chosen over `tree-sitter-bash` after enumerating the commands of every adversarial input and obtaining word spans.
 
 It returns a typed AST with word locations, a word-piece parser that exposes substitutions with their offsets, and heredoc bodies, and it is pure Rust (no C toolchain).
 Limits found and handled conservatively (the construct becomes `Abstain(Unknown)`, or the command is not redacted in place):
@@ -49,5 +45,5 @@ Limits found and handled conservatively (the construct becomes `Abstain(Unknown)
 
 ## Consequences
 
-- Adds a Rust build to the bundle (`bundle-ember.sh` builds it; `populate-app-resources.sh` copies the binary into the plugin directory).
+- Adds a Rust build to the bundle.
 - Rules and tests are driven by `cases.json`; the labelling pipeline keeps real usage as the source of new cases without committing private data.
