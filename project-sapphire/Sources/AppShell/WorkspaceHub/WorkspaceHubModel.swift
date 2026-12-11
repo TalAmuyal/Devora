@@ -72,7 +72,7 @@ final class WorkspaceHubModel {
 
 	/// The key hints: the hub's, with the shown kind's in between.
 	var hints: [(keys: String, description: String)] {
-		[("j/k", "navigate"), ("Enter", "open"), ("f", "filter"), ("a/1/2/3", "agents/active/inactive/all")]
+		[("j/k", "navigate"), ("Enter", "open"), ("f", "filter")]
 			+ current.hints
 			+ [("P", "profiles"), ("R", "refresh"), ("q/Esc", "close"), ("?", "all shortcuts")]
 	}

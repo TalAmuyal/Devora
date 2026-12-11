@@ -94,7 +94,7 @@ final class WorkspacesSection: HubSection {
 
 	func handleKey(_ key: Layers.KeyPress) -> Bool { false }
 
-	var hints: [(keys: String, description: String)] { [("n", "new task")] }
+	var hints: [(keys: String, description: String)] { [("a", "agents"), ("1/2/3", "active/inactive/all"), ("n", "new task")] }
 
 	private func performRemoveTask(_ workspace: Workspace) {
 		Task {

@@ -84,5 +84,5 @@ final class AgentsSection: HubSection {
 		return true
 	}
 
-	var hints: [(keys: String, description: String)] { [("n", "new agent"), ("d", "delete")] }
+	var hints: [(keys: String, description: String)] { [("1/2/3", "workspaces"), ("n", "new agent"), ("d", "delete")] }
 }
