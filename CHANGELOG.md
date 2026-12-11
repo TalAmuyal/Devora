@@ -28,7 +28,7 @@ Types of changes:
 - An agent can send you a suggestion through Devora Sapphire's inbox when something in its instructions, a CLAUDE.md or the code misled it: it is tagged "Suggestion" in the inbox and is otherwise a message like any other, and the compaction sweep asks for one as its optional last step
 - Devora Sapphire has an inbox where your agents message you, a question or an FYI, across every profile: the toolbar button left of Pause shows how many are unread and opens the inbox tab, which lists each conversation with its profile, filters by Inbox, All or Archived and by profile, and shows the whole conversation with a reply bar under it; your reply reaches the agent, which reads it; a message that comes in while you read is marked New until you press Escape; archive, mark as unread and delete (which asks first) act on the whole conversation
 - Devora Sapphire's inbox takes your own subscriptions, as your agents have: a pull request (its comments, reviews, pushes, CI, merge or close, as your own `gh` sees them), a command (each line it prints; it starts with its program's absolute path and runs in your home directory) or a timer, from the card on the inbox's empty pane; each reports into a conversation of its own, whose footer shows how it runs and removes it, and the card says when one needs your attention
-- Devora Sapphire's inbox lets you start a conversation with an agent: New Message… in the empty pane, with To suggesting your agents across profiles and an optional subject; the agent is told, reads it and answers it as it does its own conversations
+- Devora Sapphire's inbox lets you start a conversation with an agent: New Message… in the empty pane, with To suggesting your agents across profiles (Tab fills in the top one) and an optional subject, Tab and Shift+Tab moving between the fields and the message; the agent is told, reads it and answers it as it does its own conversations
 - Devora Sapphire's inbox lets you keep your place in a long conversation: a message's "⋯" (shown while the pointer is over it) has Mark “New” from Here, which marks it and what follows unread and moves the "New" divider above it; the conversation then opens there and stays unread, across a relaunch too, until you press Escape in it, and a message that arrives while it's open is kept under the divider the same way
 - Devora Sapphire's inbox keeps what you're writing across a relaunch: each conversation's reply draft and the new message, which go when you send or discard them, and a conversation's draft when you delete it
 - Devora Sapphire's inbox draws your agents' messages and your replies as Markdown, as the agent chat does (their links open only on the web), and the list's preview reads without the Markdown; a subscription's lines show as they came, with their web addresses clickable
@@ -149,6 +149,7 @@ Types of changes:
 - Migrated Debi's `internal/config` spec into code comments and removed `docs/specs/config.md`
 - Migrated Debi's remaining package specs into code comments and removed `docs/specs/`
 - `debi health` shell completion now offers `--json` and `--profile-path`
+- `submit_pr` refuses an argument it doesn't take, naming the ones it does, instead of ignoring it
 
 ### Deprecated
 
@@ -163,6 +164,7 @@ Types of changes:
 - Removed the Crit integration (the plan-review overlay opened when Claude Code exits plan mode)
 - Crit is no longer bundled with Devora
 - `debi util` and its `json-validate`, `yaml-validate` and `toml-validate` commands
+- `debi pr submit`'s `--blocked` (`-b`), `--auto-merge` and `--skip-tracker`, `debi pr close`'s `--skip-tracker`, and the agents' `submit_pr`'s `blocked`, `auto_merge` and `skip_tracker`: a draft pull request isn't auto-merged (`debi pr submit` no longer tries), otherwise the `pr.auto-merge` setting decides, and a configured tracker is always used, so `debi pr close` completes the task of a pull request closed without merging too
 
 ### Fixed
 

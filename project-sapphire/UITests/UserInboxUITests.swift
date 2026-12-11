@@ -151,6 +151,61 @@ final class UserInboxUITests: XCTestCase {
 		capture(app.windows["main"].firstMatch, "the conversation the user started")
 	}
 
+	/// Tab through the new message by keyboard alone. Where the focus is, is told by where the next typed text lands: the
+	/// main window reports itself disabled while the suggestions window shows, so a focus query isn't reliable then.
+	@MainActor
+	func testTabFillsInToAndMovesThroughTheNewMessage() throws {
+		continueAfterFailure = false
+		let (app, _, _) = try launchWithANewAgent(self, scratchName: "sapphire-user-inbox-new-message-tab")
+		app.buttons["user-inbox-button"].firstMatch.click()
+		let newMessage = app.buttons["user-inbox-new-message"].firstMatch
+		XCTAssertTrue(newMessage.waitForExistence(timeout: 10), "The empty pane must offer New Message…")
+		newMessage.click()
+		let to = app.textFields["user-inbox-new-message-to"].firstMatch
+		let subject = app.textFields["user-inbox-new-message-subject"].firstMatch
+		let body = app.textViews["user-inbox-new-message-body"].firstMatch
+		XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message… must open the new message")
+		waitUntil("The new message must start in To", timeout: 10) { to.matches("hasKeyboardFocus == true") }
+		let echo = app.buttons["Echo, Work"].firstMatch
+
+		// After an arrow, which row it highlighted isn't known, so Tab fills in nothing and moves on.
+		app.typeText("Ec")
+		XCTAssertTrue(echo.waitForExistence(timeout: 10), "To must suggest Echo")
+		app.typeKey(.downArrow, modifierFlags: [])
+		app.typeKey(.tab, modifierFlags: [])
+		app.typeText("N")
+		waitUntil("Tab after an arrow must move to Subject, filling in nothing", timeout: 10) {
+			subject.value as? String == "N" && to.value as? String == "Ec"
+		}
+
+		// Each move into a field selects its text: the right arrow keeps what's there, to type after it.
+		app.typeKey(.tab, modifierFlags: .shift)
+		app.typeKey(.rightArrow, modifierFlags: [])
+		app.typeText("h")
+		XCTAssertTrue(echo.waitForExistence(timeout: 10), "Shift+Tab must go back to To, which suggests Echo again")
+		app.typeKey(.tab, modifierFlags: [])
+		waitUntil("Tab must fill in the top suggestion", timeout: 10) { to.value as? String == "Echo" }
+		XCTAssertTrue(echo.waitForNonExistence(timeout: 10), "Filling it in must close the suggestions")
+		app.typeText("!")
+		waitUntil("The focus must stay in To", timeout: 10) { to.value as? String == "Echo!" }
+		app.typeKey(.delete, modifierFlags: [])
+
+		app.typeKey(.tab, modifierFlags: [])
+		app.typeKey(.rightArrow, modifierFlags: [])
+		app.typeText("otes")
+		waitUntil("Tab with no suggestions must move to Subject", timeout: 10) { subject.value as? String == "Notes" }
+		app.typeKey(.tab, modifierFlags: [])
+		app.typeText("Hi")
+		waitUntil("Tab in Subject must move to the message", timeout: 10) { body.value as? String == "Hi" }
+		app.typeKey(.tab, modifierFlags: .shift)
+		app.typeKey(.rightArrow, modifierFlags: [])
+		app.typeText("!")
+		waitUntil("Shift+Tab in the message must go back to Subject", timeout: 10) {
+			subject.value as? String == "Notes!" && body.value as? String == "Hi"
+		}
+		capture(app.windows["main"].firstMatch, "a new message written by keyboard")
+	}
+
 	private func capture(_ element: XCUIElement, _ name: String) {
 		let screenshot = XCTAttachment(screenshot: element.screenshot())
 		screenshot.name = name

@@ -819,7 +819,10 @@ export class Bridge {
     return (await this.request('POST', '/test/errors/scrape')).errors;
   }
 
-  /** Polls `read` until `done` accepts its value; a `BridgeError` (e.g. a terminal that isn't running yet) counts as not done. */
+  /**
+   * Polls `read` until `done` accepts its value; a `BridgeError` (e.g. a terminal that isn't running yet) counts as not done.
+   * Steps poll `state` rather than reading it once, since a change folds into it on the app's next frame.
+   */
   async waitFor<T>(what: string, read: () => Promise<T>, done: (value: T) => boolean, timeoutMs = 10_000): Promise<T> {
     const start = Date.now();
     let last: T | BridgeError | undefined;

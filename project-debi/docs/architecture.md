@@ -30,11 +30,11 @@ detached HEAD on origin/<default>
    │  debi pr submit  │  1. Guard: HEAD must be detached
    │   -m "..."       │  2. git add -A && git commit -m "<message>"; with nothing
    │                  │     staged, no commit, but HEAD must be ahead of origin/HEAD
-   │                  │  3. (optional) tracker.CreateTask via tasktracker
+   │                  │  3. (when a tracker is configured) tracker.CreateTask via tasktracker
    │                  │  4. git checkout -b <prefix>-<slug>; set branch.<name>.task-id
    │                  │  5. git push --set-upstream
    │                  │  6. gh pr create --assignee @me [--draft]
-   │                  │  7. (per pr.auto-merge per-repo/profile/global config + flags) gh pr merge --auto --squash
+   │                  │  7. (not a draft; per pr.auto-merge per-repo/profile/global config) gh pr merge --auto --squash
    └──────┬───────────┘
           ▼
   feature branch with open PR

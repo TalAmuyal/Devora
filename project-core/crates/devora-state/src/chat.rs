@@ -184,7 +184,8 @@ pub struct Chat {
     pub generation: u64,
     pub phase: ChatPhase,
     /// A turn is running: one the user sent (or Devora: a compaction step, the restart notice), or one the agent's CLI
-    /// started itself (`agent_turn`).
+    /// started itself (`agent_turn`). It ends when the space says so (`ChatUpdate::Turn`), not at a result item: a
+    /// result can end a turn other than the one shown.
     pub turn_running: bool,
     /// The running turn is one the agent's CLI started itself, as when a background task reports. The user can still
     /// send: a prompt joins that turn, which is then theirs.

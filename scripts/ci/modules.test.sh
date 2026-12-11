@@ -39,13 +39,10 @@ acceptance/CLAUDE.md
 bundler/CLAUDE.md
 project-code-cleanup/CLAUDE.md
 project-core/CLAUDE.md
-project-core/crates/debi/CLAUDE.md
 project-core/crates/devora-agent-space/CLAUDE.md
 project-core/crates/devora-agent/CLAUDE.md
 project-core/crates/devora-config/CLAUDE.md
-project-core/crates/devora-core/CLAUDE.md
 project-core/crates/devora-core/src/agents/CLAUDE.md
-project-core/crates/devora-state/CLAUDE.md
 project-debi/CLAUDE.md
 project-detached-flow/CLAUDE.md
 project-ember/CLAUDE.md
@@ -55,8 +52,6 @@ project-judgess/CLAUDE.md
 project-sapphire/CLAUDE.md
 project-sapphire/Packages/TranscriptKit/CLAUDE.md
 project-sapphire/Sources/Layers/CLAUDE.md
-project-sapphire/Sources/Store/CLAUDE.md
-project-sapphire/Sources/TerminalKit/CLAUDE.md
 project-sapphire/Tests/CLAUDE.md
 project-sapphire/UITests/CLAUDE.md
 project-sapphire/acceptance/CLAUDE.md

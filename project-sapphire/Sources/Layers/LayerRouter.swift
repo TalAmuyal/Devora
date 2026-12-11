@@ -66,6 +66,7 @@ public final class LayerRouter {
 	}
 
 	/// Routes every key-down meant for `window` through `handle` before AppKit dispatches it, so neither the menu, the first responder nor libghostty sees a consumed key.
+	/// Only that window's keys: sheets, popovers and alerts are windows of their own, so their keys are left to them.
 	public func install(in window: NSWindow) {
 		uninstall()
 		focus.window = window

@@ -6,7 +6,7 @@ import { SapphireWorld } from '../support/world';
 
 // What a program started in a new Sapphire terminal sees, at every moment a terminal can be made: libghostty makes a
 // terminal created while the app's color scheme differs from the config's default from a replayed copy of the config,
-// which drops the environment and command Sapphire gives it (`Sources/TerminalKit/CLAUDE.md`).
+// which drops the environment and command Sapphire gives it (`TerminalRuntime.makeConfig`).
 
 const standin = path.resolve(import.meta.dirname, '../fixtures/default-app-standin.sh');
 

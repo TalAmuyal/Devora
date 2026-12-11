@@ -137,6 +137,8 @@ struct UserInboxRowLabelTests {
 		#expect(UserInboxRow.preview(conversation) == "Build 7 failed in tests/inbox", "cut inside bold")
 		conversation.preview = "Build 7 failed in `tests/in"
 		#expect(UserInboxRow.preview(conversation) == "Build 7 failed in tests/in", "cut inside code")
+		conversation.preview = "Status:\n- build green"
+		#expect(UserInboxRow.preview(conversation) == "Status: build green", "a message's lines, on one line")
 		conversation.senderKind = .subscription
 		conversation.preview = "* 3 _failed_\n# done"
 		#expect(UserInboxRow.preview(conversation) == "* 3 _failed_ # done", "a program's output, as it came, on one line")
@@ -162,6 +164,19 @@ struct UserInboxNewConversationTests {
 		#expect(UserInboxRecipient.suggestions(agents, typed: "bravo", profile: nil).isEmpty, "a chosen agent's completion")
 		#expect(UserInboxRecipient.suggestions(agents, typed: "Ada", profile: nil).count == 2, "a shared name still to choose")
 		#expect(UserInboxRecipient.suggestions(agents, typed: "Ada (Work)", profile: nil).isEmpty)
+	}
+
+	@Test func tabInToFillsInTheTopSuggestionUnlessNoneShowsOrTheArrowsMovedThroughThem() {
+		let tab = { (typed: String, profile: String?, arrowed: Bool) in
+			UserInboxRecipient.tabCompletion(agents, typed: typed, profile: profile, arrowed: arrowed)
+		}
+		#expect(tab("v", nil, false) == "Vitus")
+		#expect(tab("v", "/real/Work", false) == "Vera", "the filtered profile's first")
+		#expect(tab("ada", "/real/Devora", false) == "Ada (Devora)", "with its profile, when its name is shared")
+		#expect(tab("v", nil, true) == nil, "a row the arrows highlighted isn't known: Return takes it")
+		#expect(tab("", nil, false) == nil, "no suggestions: Tab moves on")
+		#expect(tab("x", nil, false) == nil)
+		#expect(tab("Bravo", nil, false) == nil, "already chosen")
 	}
 
 	@Test func aKeptNewMessageToAnAgentSinceDeletedIsRefusedAsATypedNameWouldBe() {

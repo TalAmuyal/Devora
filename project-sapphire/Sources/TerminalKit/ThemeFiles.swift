@@ -3,7 +3,7 @@ import Foundation
 
 /// The two files the config's theme names (`theme = light:…,dark:…`), both holding the active palette: libghostty tells a
 /// program of the scheme (mode 2031) only through a conditional theme, which needs two names, while Sapphire picks the
-/// variant itself, so neither scheme may draw other colors (TerminalKit's CLAUDE.md).
+/// variant itself, so neither scheme may draw other colors (see `TerminalRuntime.makeConfig`).
 ///
 /// libghostty reads them again whenever it replays a surface's config, so they live as long as the app: in a directory
 /// of this process's own, removed at quit; one left by a process that is gone (a crash) is removed at the next launch.

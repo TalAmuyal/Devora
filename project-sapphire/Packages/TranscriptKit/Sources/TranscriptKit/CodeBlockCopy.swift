@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Where a Copy in the transcript puts its text, and how long a code block's button says it did.
+/// Every Copy goes through it, never the pasteboard directly, so that a test can redirect it.
 struct CodeCopy {
 	/// How long the button is a checkmark after a click.
 	static let feedback: Duration = .milliseconds(1500)
