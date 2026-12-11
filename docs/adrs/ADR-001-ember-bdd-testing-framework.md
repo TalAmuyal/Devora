@@ -1,9 +1,5 @@
 # ADR-001: Ember Acceptance Testing Framework
 
-## Status
-
-Accepted
-
 ## Context
 
 Devora-Ember is a Tauri 2 desktop app (Rust + TypeScript + xterm.js) running on macOS. We needed a testing framework that:
@@ -23,7 +19,7 @@ Key constraints discovered during research:
 We implement a three-part testing architecture:
 
 ### 1. Eval Bridge (Test Harness HTTP Server)
-A Rust HTTP server inside the Tauri app (gated behind `DEVORA_TEST_MODE=1`) that evaluates JavaScript in the real WKWebView and returns results via a oneshot channel. This gives Playwright-like capabilities without a browser protocol.
+A Rust HTTP server inside the Tauri app (gated behind `DEVORA_TEST_MODE=1`) that evaluates JavaScript in the real WKWebView and returns the results. This gives Playwright-like capabilities without a browser protocol.
 
 ### 2. Gherkin BDD with Cucumber.js
 Feature files document system behavior in Given/When/Then format. Step definitions use the eval bridge to drive the real app.
@@ -35,9 +31,9 @@ A Node.js HTTP server that replays pre-recorded SSE responses for Claude Code. `
 
 A TypeScript helper stack layered on top of the eval bridge for DOM-level testing:
 
-- **`UIDriver`** (`tests/support/ui-driver.ts`): Generic DOM interaction -- dispatches keyboard events, clicks elements, types into inputs, queries elements. All operations go through the eval bridge.
-- **`ws-hub-helper`** (`tests/support/ws-hub-helper.ts`): Domain-specific helpers for the Workspace Hub -- open/close/reload the panel, navigate items, filter, switch categories.
-- **`fixture-helper`** (`tests/support/fixture-helper.ts`): Creates test profiles, workspaces, and git repos on disk in a temp directory. Combined with the `DEVORA_CONFIG_PATH` env var (which overrides the config file path in `workspace.rs`), this lets tests point the Rust backend at fixture data.
+- **`UIDriver`**: Generic DOM interaction. All operations go through the eval bridge.
+- **`ws-hub-helper`**: Domain-specific helpers for the Workspace Hub.
+- **`fixture-helper`**: Creates test profiles, workspaces, and git repos on disk in a temp directory. Combined with the `DEVORA_CONFIG_PATH` env var, this lets tests point the Rust backend at fixture data.
 
 ## Testing Principles
 
@@ -51,5 +47,5 @@ A TypeScript helper stack layered on top of the eval bridge for DOM-level testin
 - Claude Code integration tests are deterministic via pre-recorded cassettes
 - CI requires macOS runners (for Tauri app launch)
 - Cassettes must be re-recorded when Claude Code's behavior changes
-- The eval bridge adds ~280 lines of Rust code to the app (behind an env var gate)
+- The eval bridge adds Rust code to the app (behind an env var gate)
 - UI interaction tests use real DOM events and real rendering -- no mocking of the UI layer

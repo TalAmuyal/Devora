@@ -1,14 +1,10 @@
 # ADR-004: Vim/Neovim-Inspired Keyboard Navigation
 
-## Status
-
-Accepted
-
 ## Context
 
 Devora is a keyboard-friendly IDE that sprinkled a bit of Vim key-bindings, as they are very useful.
 Because the convention is implicit, motions are accreted per surface and inconsistently:
-- List `j`/`k` is hand-rolled in the Workspace Hub and Settings Hub but shared through `createListCursor` (`src/ui/components/listCursor.ts`) in the Command Palette and Repo List.
+- List `j`/`k` is hand-rolled in the Workspace Hub and Settings Hub but shared in the Command Palette and Repo List.
 - The read-only scrollable surfaces — the Workspace Hub cheatsheet, the User Guide, and the Health Hub — have **no** keyboard scrolling at all (mouse/trackpad only).
 - There is no shared primitive for scrolling a viewport by key, and no half-page (`Ctrl+D`/`Ctrl+U`) or jump-to-edge (`gg`/`G`) support anywhere.
 

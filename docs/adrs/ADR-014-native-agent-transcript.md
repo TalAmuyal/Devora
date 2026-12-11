@@ -1,9 +1,5 @@
 # ADR-014: Native Agent Transcript
 
-## Status
-
-Accepted.
-
 ## Context
 
 ADR-012 rendered an Agent Space's chat transcript through the shared web renderer (a `WKWebView` that previews and the User Guide also use), with a native renderer as the fallback if that proved better.
@@ -21,14 +17,12 @@ A time-boxed spike built a throwaway native transcript in Sapphire and measured 
 
 The transcript becomes native: an `NSTableView` whose rows host SwiftUI views, fed `AgentChat`'s items.
 
-- Row heights are estimated until measured: the visible rows are measured at once, and the rest a little at a time on idle frames, nearest first, until every row is exact; then nothing runs.
-	A measurement that changes a height keeps what the reader sees in place: the bottom while following it, otherwise the top visible row.
-- Markdown is parsed by `swift-markdown` (Apache 2.0, over `swift-cmark`, BSD 2-clause), Sapphire's first external package, into plain values that the rows draw.
+- Row heights are estimated until measured.
+- Markdown is parsed by `swift-markdown` (over `swift-cmark`), Sapphire's first external package, into plain values that the rows draw.
 - Selection and Copy are per row; selecting across rows is shelved.
 - Mermaid diagrams are drawn by one shared, offscreen web renderer into images.
 - The test bridge observes the transcript from its view and model rather than from a web page.
 
-It lands in three steps: the table behind a hidden switch, with the web transcript still the default; parity for every row kind, the permission cards, Mermaid and the bridge; then the native transcript as the only one, removing the web transcript's code.
 The web renderer stays for previews and the User Guide.
 
 ### Alternatives
