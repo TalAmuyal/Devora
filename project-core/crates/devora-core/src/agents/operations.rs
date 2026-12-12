@@ -23,7 +23,6 @@ impl Agents {
         &self,
         profile: PathBuf,
         form: CreationForm,
-        launch_inputs: BTreeMap<String, String>,
         global_config: PathBuf,
     ) -> Result<Creation, String> {
         let (feed, events) = feed();
@@ -56,7 +55,6 @@ impl Agents {
             let ending = Space::create(
                 &profile,
                 form,
-                launch_inputs,
                 &global_config,
                 &operation.handle,
                 &sink,

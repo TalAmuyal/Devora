@@ -18,7 +18,10 @@ struct AppStateTests {
 		for command in [shell, creating, shell] { try core.dispatch(command: command) }
 		let ids = try core.snapshot().window.tabs.map(\.id)
 		for command: StateCommand in [
-			.moveTab(tab: ids[0], index: 3),
+			.activateTab(tab: ids[0]),
+			.moveActiveTabForward,
+			.moveActiveTabForward,
+			.moveActiveTabForward,
 			.setTitle(tab: ids[1], title: "zsh"),
 			.workspaceCreated(tab: ids[2], path: "/ws/1"),
 			.closeSession(tab: ids[3]),

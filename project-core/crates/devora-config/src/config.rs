@@ -583,7 +583,37 @@ const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
         user_defaults_only: false,
     },
     ConfigFieldSpec {
-        key: WORKTREE_TOOLS,
+        key: "agent.worktree-tools",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.scheduled-prompts",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.other-sessions",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.remote-triggers",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.workflows",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.review-findings",
         kind: ConfigFieldKind::Bool,
         builtin_default: BuiltinDefault::Bool(false),
         user_defaults_only: false,
@@ -749,19 +779,27 @@ pub fn read_config_settings_in(
     Ok(ConfigSettingsResponse { stored, resolved })
 }
 
-/// Whether a profile's agents may use Claude Code's worktree tools, which leave their helpers' worktrees in the repo.
-const WORKTREE_TOOLS: &str = "agent.worktree-tools";
-
-/// `WORKTREE_TOOLS` as it resolves for `profile_path`, against the global config at `global_config`.
-pub fn worktree_tools_in(global_config: &Path, profile_path: &str) -> Result<bool, String> {
+/// The bool settings `keys` as they resolve for `profile_path`, against the global config at `global_config`.
+/// A key that isn't a bool setting is an error.
+pub fn bool_settings_in(
+    global_config: &Path,
+    profile_path: &str,
+    keys: &[&str],
+) -> Result<Vec<bool>, String> {
     let profile_cfg = read_config_opt(&profile_config_path(profile_path))?;
     let user_cfg = read_config_opt(global_config)?;
-    let spec = config_field(WORKTREE_TOOLS).expect("a config field");
-    Ok(
-        resolve_config(profile_cfg.as_ref(), user_cfg.as_ref(), spec)
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false),
-    )
+    keys.iter()
+        .map(|key| {
+            config_field(key)
+                .filter(|spec| matches!(spec.kind, ConfigFieldKind::Bool))
+                .ok_or_else(|| format!("{key} is not a bool setting"))
+                .map(|spec| {
+                    resolve_config(profile_cfg.as_ref(), user_cfg.as_ref(), spec)
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false)
+                })
+        })
+        .collect()
 }
 
 /// Coerces a UI-supplied string into the field's JSON value, validating the field kind.

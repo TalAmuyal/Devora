@@ -259,7 +259,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     startTaskCreation,
     (view) => openSettingsHub(view),
     cloneRepoIntoProfile,
-    () => openHealthHub(),
     () => openWsHubCheatsheet(),
   );
 

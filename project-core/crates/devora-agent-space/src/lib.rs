@@ -48,7 +48,7 @@ pub use running::{
 };
 
 use db::{storage, Db};
-use devora_agent::session::{Instructions, Plugin, Resume, SessionOptions};
+use devora_agent::session::{Instructions, Plugin, Resume, SessionOptions, ToolGroup};
 use devora_app::log::Log;
 use devora_config::config;
 use devora_platform::lock::FileLock;
@@ -59,7 +59,7 @@ use devora_workspace::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -321,7 +321,6 @@ impl Space {
     pub fn create(
         profile: &Path,
         form: CreationForm,
-        launch_inputs: BTreeMap<String, String>,
         global_config: &Path,
         handle: &CreationHandle,
         events: &EventSink,
@@ -370,15 +369,7 @@ impl Space {
                     return Err(format!("duplicate or reserved repo name: {name}"));
                 }
             }
-            // A launch input the profile's config doesn't override is the agent's own, as a typed one is, since a
-            // re-render reads the profile alone.
-            let launched = inputs::prefilled(&profile, global_config, launch_inputs)?;
-            for (key, (value, source)) in launched.values {
-                if source == inputs::Source::Launch {
-                    form.inputs.entry(key).or_insert(value);
-                }
-            }
-            let prefilled = inputs::prefilled(&profile, global_config, BTreeMap::new())?;
+            let prefilled = inputs::prefilled(&profile, global_config)?;
             let form = inputs::own(&prefilled, form)?;
             let linked = (form.sections.version >= sections::VERSION)
                 .then(|| {
@@ -505,7 +496,7 @@ impl Space {
         let rendered = sections::render(&form.sections, &profile, global_config, &|scope, key| {
             sections::kept(&db, scope, key)
         })?;
-        let prefilled = inputs::prefilled(&profile, global_config, BTreeMap::new())?;
+        let prefilled = inputs::prefilled(&profile, global_config)?;
         inputs::render(prefilled, &rendered.fill(&form), &path).map(|(_, text)| text)
     }
 
@@ -698,7 +689,7 @@ impl Space {
         global_config: &Path,
         log: &Log,
     ) -> Result<(String, String), String> {
-        let prefilled = inputs::prefilled(&self.profile, global_config, BTreeMap::new())?;
+        let prefilled = inputs::prefilled(&self.profile, global_config)?;
         self.keep_own_inputs(&prefilled, log)?;
         if self.form.sections.version < sections::VERSION {
             self.section_problems.clear();
@@ -752,7 +743,7 @@ impl Space {
         if let sections::Change::Migrate { global_config, .. } = change {
             // What is the agent's own is known only once its form keeps nothing else, which needs the config's intro
             // and custom sections, still there while this migration runs.
-            let prefilled = inputs::prefilled(&self.profile, global_config, BTreeMap::new())?;
+            let prefilled = inputs::prefilled(&self.profile, global_config)?;
             self.keep_own_inputs(&prefilled, log)?;
         }
         let mut form = self.form.clone();
@@ -901,10 +892,7 @@ impl Space {
                 vec![session_refresh::tool()],
             ]
             .concat(),
-            worktree_tools: config::worktree_tools_in(
-                &context.global_config,
-                self.profile.to_str().ok_or("profile path is not UTF-8")?,
-            )?,
+            tool_groups: tool_groups(&context.global_config, &self.profile)?,
         })
     }
 
@@ -1091,6 +1079,32 @@ impl Space {
     }
 }
 
+/// The setting that turns `group` of Claude Code's built-in tools on for a profile's agents.
+fn tool_switch(group: ToolGroup) -> &'static str {
+    match group {
+        ToolGroup::Worktrees => "agent.worktree-tools",
+        ToolGroup::ScheduledPrompts => "agent.scheduled-prompts",
+        ToolGroup::OtherSessions => "agent.other-sessions",
+        ToolGroup::RemoteTriggers => "agent.remote-triggers",
+        ToolGroup::Workflows => "agent.workflows",
+        ToolGroup::ReviewFindings => "agent.review-findings",
+    }
+}
+
+/// The groups of Claude Code's built-in tools `profile`'s settings turn on.
+fn tool_groups(global_config: &Path, profile: &Path) -> Result<BTreeSet<ToolGroup>, String> {
+    let on = config::bool_settings_in(
+        global_config,
+        profile.to_str().ok_or("profile path is not UTF-8")?,
+        &ToolGroup::ALL.map(tool_switch),
+    )?;
+    Ok(ToolGroup::ALL
+        .into_iter()
+        .zip(on)
+        .filter_map(|(group, on)| on.then_some(group))
+        .collect())
+}
+
 fn probe_options(
     context: &LaunchContext,
     profile: &Path,
@@ -1113,7 +1127,7 @@ fn probe_options(
         resume: None,
         tools: vec![],
         // A probe runs no tool.
-        worktree_tools: false,
+        tool_groups: BTreeSet::new(),
     })
 }
 

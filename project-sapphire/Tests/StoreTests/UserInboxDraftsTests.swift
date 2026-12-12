@@ -27,8 +27,7 @@ final class UserInboxDraftsTests {
 		let core = try DevoraCore(configPath: fixture.configPath, statePath: nil, log: fixture.log())
 		let creation = try core.createAgentSpace(
 			profilePath: profile,
-			form: AgentCreationForm(name: "Echo", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: []),
-			launchInputs: [:])
+			form: AgentCreationForm(name: "Echo", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: []))
 		while !(try await creation.events.nextBatch(max: 100)).contains(where: { if case .done = $0 { true } else { false } }) {}
 		try creation.events.close()
 		try await core.shutdownAgents()

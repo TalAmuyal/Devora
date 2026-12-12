@@ -20,6 +20,7 @@ Types of changes:
 
 ### Added
 
+- Devora Sapphire's Workspace Hub shows each open agent's status beside its name, with the emoji its tab shows (working, waiting for you, idle, paused, failed)
 - Devora Sapphire switches an agent to a Claude Code command that doesn't offer its model: the command card's Apply opens a sheet listing the models the command offers, and picking one switches the agent to both, restarting a running agent (its turn ends first); the sheet says when the pick doesn't take the agent's effort level, and going back to the previous command after a conversation couldn't be resumed takes the previous model back too
 - Devora Sapphire's agents follow their profile: when its template, settings or knowledge bases change, each agent's instructions are rendered again (keeping the values you gave that agent), and the agent is asked to refresh its session so that it runs on them; the chat shows a change waiting, and a render that fails, above the prompt
 - Devora Sapphire's agents can refresh their session (`refresh_session`): the agent writes a handoff, and a new session starts from it on its current instructions; Ask Session Refresh, in the Context popover, asks it to, and a green divider marks the cut in the transcript
@@ -99,7 +100,8 @@ Types of changes:
 
 ### Changed
 
-- Devora Sapphire's agents no longer use Claude Code's worktree tools by default (helpers in their own git worktrees, and entering or leaving one), since a helper's worktree with changes was left in the repo's `.claude/worktrees` and nothing removed it; an agent that asks for one is told to run the helper without it, and Worktree tools, in Settings' Agent card (global or per profile), turns them back on from an agent's next session
+- Devora Sapphire's agents no longer use Claude Code's worktree tools by default (helpers in their own git worktrees, and entering or leaving one), since a helper's worktree with changes was left in the repo's `.claude/worktrees` and nothing removed it; an agent that asks for one is told to run the helper without it, and Worktree tools, in Settings' Claude Code Tools card (global or per profile), turns them back on from an agent's next session
+- Devora Sapphire's agents no longer use the Claude Code tools that work around Devora or whose output it doesn't show: scheduled prompts (CronCreate, CronDelete, CronList, ScheduleWakeup), which a relaunch, refresh or pause loses; listing other Claude sessions (ListAgents); remote triggers (RemoteTrigger); workflows (Workflow); and review findings (ReportFindings). The Claude Code Tools card in Settings (global or per profile) turns each back on from an agent's next session. AskUserQuestion is off with no switch, since Devora can't answer it and the agent was always told that you didn't
 - The intro and custom sections set in Settings become prompt sections, linked from every agent that used them, at the first start after the upgrade, so no agent's instructions change; an older build no longer finds them, and a new agent starts with no intro and no sections
 - Sapphire is now the Devora that nightly and stable releases ship (`Devora-Sapphire.dmg`)
 - `install.sh` installs Devora Sapphire: the latest stable release, or the nightly with `--nightly`; until a stable release carries Sapphire, the stable install says so and points to `--nightly`; `--app sapphire` is still accepted
@@ -158,6 +160,7 @@ Types of changes:
 
 ### Removed
 
+- The Workspace Hub's `P` and `H` keys, the profile dropdown's "Manage Profiles…" and the burger menu's "Health", and `Ctrl+=` as the font size reset: the Settings Hub opens from the burger menu's "Settings" or the Command Palette, the Health Hub from the Command Palette, and `Ctrl+2` resets the font size
 - `install.sh`'s `--app ember` and `--ember`, which now fail saying Ember is no longer published
 - `mise mac-install --dev` (use `--suffix dev` instead)
 - `uv` is no longer bundled with Devora or required by `debi health`
@@ -169,6 +172,7 @@ Types of changes:
 
 ### Fixed
 
+- An agent tab's status emoji no longer keeps spinning once the agent stops working: only the working cog turns, and the waiting, idle, paused and failed emoji stand still
 - A conversation you open in Devora Sapphire's inbox now always scrolls to its "New" divider, or to its last message without one; now and then, mostly on a busy Mac, it opened at the top instead
 - Devora Sapphire's agent chat no longer shows a compaction as your messages: the step Devora sends, `/compact`, the summary Claude Code writes and its "Compacted" note are system messages, hidden while system messages are; a conversation's earlier compactions stay as they were shown
 - `debi pr close` with no input to answer its prompt for an open pull request (as in a script or an agent's shell) no longer reports a crash: it takes that as "no", says that `-y` (`--force`) closes without asking, and aborts

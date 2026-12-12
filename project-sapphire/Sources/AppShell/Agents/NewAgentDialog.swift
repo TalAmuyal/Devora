@@ -549,7 +549,6 @@ struct NewAgentDialogView: View {
 	private func sourceLabel(_ source: AgentFieldSource?) -> String {
 		switch source {
 		case nil: "required"
-		case .launch: "from the launch spec"
 		case .default: "Devora default"
 		case .global: "from global config"
 		case .profile: "from profile config"

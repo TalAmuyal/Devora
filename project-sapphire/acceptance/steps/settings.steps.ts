@@ -84,13 +84,6 @@ Then('the profile dropdown should list profile {string}', async function (this: 
   assert.ok(items.some((item) => item.kind === 'option' && item.label === name), JSON.stringify(items));
 });
 
-Then('the profile dropdown should offer {string} and {string}', async function (this: SapphireWorld, first: string, second: string) {
-  const actions = ((await this.bridge.state()).hub?.menu?.items ?? []).filter((item) => item.kind === 'action');
-  for (const label of [first, second]) {
-    assert.ok(actions.some((item) => item.label === label && item.enabled), `"${label}" should be offered: ${JSON.stringify(actions)}`);
-  }
-});
-
 // The settings cards.
 
 When('the user sets {string} to {string}', async function (this: SapphireWorld, key: string, value: string) {

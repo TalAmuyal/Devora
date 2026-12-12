@@ -910,8 +910,6 @@ final class TranscriptCell: NSTableCellView {
 
 	required init?(coder: NSCoder) { fatalError("not used") }
 
-	/// Whether the cell shows a row (rather than waiting for reuse).
-	var isShowing: Bool { host.rootView != nil }
 	/// The row it shows, if any.
 	var entry: TranscriptEntryView? { host.rootView }
 

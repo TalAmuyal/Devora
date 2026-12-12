@@ -290,7 +290,6 @@ final class TestBridge {
 				case "restart": await panel.chat.restart()
 				case "revertCommand": await panel.chat.revertCommand()
 				case "clearConversation": await panel.chat.clearConversation()
-				case "older": await panel.chat.older()
 				case "toggleThinking": panel.transcript?.toggleFirst(.thinking)
 				case "toggleTool": panel.transcript?.toggleFirst(.tool)
 				case "scrollTop": panel.transcript?.scrollToTop()
@@ -423,14 +422,10 @@ final class TestBridge {
 	private func dispatch(_ body: [String: Any]) async throws {
 		let command: Command
 		switch body["command"] as? String {
-		case "load": command = .load
 		case "setGlobalPaused":
 			guard let paused = body["paused"] as? Bool else { throw BridgeError(status: 400, "missing paused boolean") }
 			command = .setGlobalPaused(paused)
 		case "openShell": command = .openShell
-		case "selectProfile":
-			guard let path = body["path"] as? String else { throw BridgeError(status: 400, "missing path") }
-			command = .selectProfile(path: path)
 		case "openWorkspace":
 			let id = body["id"] as? String
 			guard let workspace = store.workspaces.first(where: { $0.id == id }) else {
@@ -598,7 +593,6 @@ final class TestBridge {
 			}
 			dialog.picker.click(repo)
 		case "create": dialog.create()
-		case "cancel": dialog.cancel()
 		case "cloneRepo": dialog.cloneRepo()
 		default: throw BridgeError(status: 400, "unknown New Task action \(String(describing: body["action"]))")
 		}
@@ -615,7 +609,6 @@ final class TestBridge {
 			}
 			dialog.picker.click(repo)
 		case "submit": dialog.submit()
-		case "cancel": dialog.cancel()
 		case "progressAction":
 			guard let operation = dialog.operation else { throw BridgeError(status: 409, "the add hasn't started") }
 			operation.closeOrCancel()
@@ -623,7 +616,7 @@ final class TestBridge {
 		}
 	}
 
-	/// Fills in the open Clone Repo dialog's URL, as typing it does (`setUrl` with a `value`), or clicks its buttons, the progress's included (`progressAction`).
+	/// Fills in the open Clone Repo dialog's URL, as typing it does (`setUrl` with a `value`), or clicks its Clone button.
 	private func cloneRepoAction(_ body: [String: Any]) throws {
 		guard let dialog = surfaces.cloneRepo else { throw BridgeError(status: 409, "the Clone Repo dialog isn't open") }
 		switch body["action"] as? String {
@@ -631,10 +624,6 @@ final class TestBridge {
 			guard let value = body["value"] as? String else { throw BridgeError(status: 400, "missing value") }
 			dialog.url = value
 		case "submit": dialog.submit()
-		case "cancel": dialog.cancel()
-		case "progressAction":
-			guard let operation = dialog.operation else { throw BridgeError(status: 409, "the clone hasn't started") }
-			operation.closeOrCancel()
 		default: throw BridgeError(status: 400, "unknown Clone Repo action \(String(describing: body["action"]))")
 		}
 	}
@@ -689,14 +678,6 @@ final class TestBridge {
 				throw BridgeError(status: 404, "no row \(label ?? "nil") in the Settings Hub")
 			}
 			settings.select(row)
-			return
-		case "setActive", "cloneRepo", "delete":
-			guard case .profile(let profile) = settings.focusedRow else { throw BridgeError(status: 409, "no profile is focused") }
-			switch action {
-			case "setActive": settings.setActive(profile)
-			case "cloneRepo": settings.cloneRepo(into: profile)
-			default: settings.delete(profile)
-			}
 			return
 		default:
 			break
@@ -872,9 +853,6 @@ final class TestBridge {
 			try sheet()
 			models.addAnswersAs()
 			models.typeAnswersAs(value, at: (models.editor?.draft.answersAs.count ?? 1) - 1)
-		case "removeAnswersAs":
-			try sheet()
-			models.removeAnswersAs(at: body["index"] as? Int ?? 0)
 		case "save":
 			try sheet()
 			guard models.canSave else { throw BridgeError(status: 409, "Save is disabled") }
@@ -1130,9 +1108,6 @@ final class TestBridge {
 		case "submit":
 			guard form.canSubmit else { throw BridgeError(status: 409, "the submit button is disabled") }
 			form.submit()
-		case "cancel":
-			guard form.hasCancel else { throw BridgeError(status: 409, "the form has no Cancel button") }
-			form.cancel()
 		default:
 			throw BridgeError(status: 400, "unknown profile form action \(String(describing: body["action"]))")
 		}
@@ -1168,10 +1143,13 @@ final class TestBridge {
 
 	/// What the Workspace Hub draws of its agents: the agents under the filter, the focused one, and whether this opening has listed them.
 	private func hubAgentsState(_ agents: AgentsSection) -> [String: Any] {
-		[
+		let statuses = agents.statuses()
+		return [
 			"loaded": agents.loaded,
 			"focused": agents.focused?.name ?? NSNull(),
-			"items": agents.items.map { ["name": $0.name, "role": $0.role ?? NSNull(), "error": $0.error ?? NSNull()] as [String: Any] },
+			"items": agents.items.map {
+				["name": $0.name, "role": $0.role ?? NSNull(), "error": $0.error ?? NSNull(), "status": statuses[$0.name].map { "\($0)" } ?? NSNull()] as [String: Any]
+			},
 		]
 	}
 
@@ -1442,7 +1420,6 @@ final class TestBridge {
 		case "create":
 			guard dialog.canCreate else { throw BridgeError(status: 409, "Create is disabled") }
 			dialog.create()
-		case "cancel": dialog.cancel()
 		case "intro", "ownIntro", "addSection", "moveSection", "removeSection":
 			guard let picker = dialog.sections else { throw BridgeError(status: 409, "the dialog has no section picker") }
 			try sectionPickerAction(body, picker: picker)

@@ -166,9 +166,17 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
     })
 }
 
-/// The Agent card's on/off settings: generic config fields (`agent.<key>`), listed here too so that the card shows
-/// each with its source.
-const SWITCHES: [&str; 2] = ["enter-sends", "worktree-tools"];
+/// The on/off settings of the Agent and Claude Code Tools cards: generic config fields (`agent.<key>`), listed here too so
+/// that the cards show each with its source.
+const SWITCHES: [&str; 7] = [
+    "enter-sends",
+    "worktree-tools",
+    "scheduled-prompts",
+    "other-sessions",
+    "remote-triggers",
+    "workflows",
+    "review-findings",
+];
 
 pub fn write_setting(
     global: &Path,

@@ -10,7 +10,6 @@ fn main() {
             "unregister_profile",
             "validate_profile_path",
             "list_workspaces",
-            "get_workspace_status",
             "get_all_workspace_statuses",
             "get_registered_repos",
             "get_claude_settings",

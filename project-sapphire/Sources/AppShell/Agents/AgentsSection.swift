@@ -39,6 +39,11 @@ final class AgentsSection: HubSection {
 		return cursor.position(in: items.count).map { items[$0] }
 	}
 
+	/// The statuses the open agents' tabs show, by name; a closed agent has none. Read once per render of the list, not per row.
+	func statuses() -> [String: AgentStatus] {
+		store.openAgentTabs().compactMapValues { store.agentStatuses[$0.id] }
+	}
+
 	func list(selecting profile: String?, fresh: Bool) async -> Bool {
 		let profilesLoaded = await store.loadProfiles(selecting: profile)
 		let listed = await store.listAgentSpaces()

@@ -7,7 +7,7 @@ Feature: The models the config describes, in the Settings Hub
     Given a profile "Work" with 1 active workspaces
     And Claude Code also offers the models "example.zeta-2[1m]" and "example.eta-1"
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
 
   Scenario: A described model is added, goes by its name in the model lists, is edited, replaced for a profile, and removed

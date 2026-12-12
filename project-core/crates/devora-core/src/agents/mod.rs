@@ -778,22 +778,6 @@ impl Agents {
             .map_err(|e| e.to_string())?
     }
 
-    pub async fn history(
-        &self,
-        profile: &Path,
-        name: &str,
-        after: u64,
-        limit: u32,
-    ) -> Result<Vec<devora_agent::transcript::TranscriptItem>, String> {
-        let profile = profile.to_path_buf();
-        let name = name.to_owned();
-        let (sent, received) = oneshot::channel();
-        self.runtime.spawn_blocking(move || {
-            let _ = sent.send(Space::read_history(&profile, &name, after, limit));
-        });
-        received.await.map_err(|e| e.to_string())?
-    }
-
     pub async fn history_before(
         &self,
         profile: &Path,
@@ -833,10 +817,9 @@ impl Agents {
         &self,
         profile: &Path,
         global_config: &Path,
-        launch_inputs: BTreeMap<String, String>,
         form: &CreationForm,
     ) -> Result<Vec<Field>, String> {
-        devora_agent_space::fields(profile, global_config, launch_inputs, form)
+        devora_agent_space::fields(profile, global_config, form)
     }
 
     /// The instructions `form` would create, as creation renders them.
@@ -844,10 +827,9 @@ impl Agents {
         &self,
         profile: &Path,
         global_config: &Path,
-        launch_inputs: BTreeMap<String, String>,
         form: &CreationForm,
     ) -> Result<String, String> {
-        devora_agent_space::preview(profile, global_config, launch_inputs, form)
+        devora_agent_space::preview(profile, global_config, form)
     }
 
     /// The model and effort the New Agent form starts with.

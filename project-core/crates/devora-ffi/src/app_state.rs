@@ -141,10 +141,6 @@ pub enum Command {
     ActivatePrevious,
     MoveActiveTabBackward,
     MoveActiveTabForward,
-    MoveTab {
-        tab: u64,
-        index: u32,
-    },
     SetTitle {
         tab: u64,
         title: String,

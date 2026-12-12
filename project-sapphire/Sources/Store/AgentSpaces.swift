@@ -51,7 +51,7 @@ extension Store {
 	public func agentCreationFields(_ form: AgentCreationForm) async -> [AgentField]? {
 		guard let core, let profile = selectedProfilePath else { return nil }
 		return try? await call("agent_creation_fields", {
-			try core.agentCreationFields(profilePath: profile, form: form, launchInputs: [:])
+			try core.agentCreationFields(profilePath: profile, form: form)
 		})
 	}
 
@@ -65,7 +65,7 @@ extension Store {
 	public func agentCreationPreview(_ form: AgentCreationForm, profilePath: String? = nil) async -> AgentPreview? {
 		guard let core, let profile = profilePath ?? selectedProfilePath else { return nil }
 		do {
-			return .text(try await Task.detached { try core.agentCreationPreview(profilePath: profile, form: form, launchInputs: [:]) }.value)
+			return .text(try await Task.detached { try core.agentCreationPreview(profilePath: profile, form: form) }.value)
 		} catch {
 			return .failure(Self.describe(error))
 		}
@@ -94,7 +94,7 @@ extension Store {
 	private func drive(_ run: AgentCreationRun, _ form: AgentCreationForm) async {
 		guard let core, let profile = selectedProfilePath,
 		      let creation = try? await call("create_agent_space", {
-		      	try core.createAgentSpace(profilePath: profile, form: form, launchInputs: [:])
+		      	try core.createAgentSpace(profilePath: profile, form: form)
 		      })
 		else {
 			run.end(.failed("the creation didn't start"))
@@ -119,15 +119,25 @@ extension Store {
 		try? call("cancel_agent_creation") { try core.cancelAgentCreation(id: id) }
 	}
 
+	/// The open tabs of the selected profile's agents, by name, each path resolved once per call, so a list reads it once rather than per row.
+	/// The core records the profile's canonical path, which may differ from the configured one (/var and /private/var).
+	public func openAgentTabs() -> [String: AppTab] {
+		guard let profile = selectedProfilePath else { return [:] }
+		let canonical = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+		let selected = canonical(profile)
+		var tabs: [String: AppTab] = [:]
+		for tab in app.window.tabs {
+			guard case let .agentSpace(name) = tab.session.kind, tabs[name] == nil, tab.session.profilePath.map(canonical) == selected else { continue }
+			tabs[name] = tab
+		}
+		return tabs
+	}
+
 	/// Deletes an agent's space, its draft kept first; the core pauses an open agent at once and closes its tab before deleting.
 	public func deleteAgentSpace(_ name: String) async -> Bool {
 		guard let core, let profile = selectedProfilePath else { return false }
 		do {
-			// The core records the profile's canonical path, which may differ from the configured one (/var and /private/var).
-			let canonical = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
-			if let tab = app.window.tabs.first(where: {
-				$0.session.kind == .agentSpace(name: name) && $0.session.profilePath.map(canonical) == canonical(profile)
-			}) {
+			if let tab = openAgentTabs()[name] {
 				guard agentModels[tab.id]?.value?.flushDraft() != false else { return false }
 			}
 			try await core.deleteAgentSpace(profilePath: profile, name: name)
@@ -285,6 +295,10 @@ extension Store {
 					}
 					let statuses = chats.mapValues { pauseView(pause: $0.pause, phase: $0.phase).pauseRequested ? .pausing : AgentStatus(phase: $0.phase, turnRunning: $0.turn, questions: $0.questions.count) }
 					guard statuses != published else { continue }
+					// Logged as each tab's status changes, so a tab's emoji seen flickering can be told from its status flickering.
+					for (tab, status) in statuses.sorted(by: { $0.key < $1.key }) where published[tab] != status {
+						try? log.write(level: .info, message: "Agent status of tab \(tab): \(status)")
+					}
 					published = statuses
 					await MainActor.run { [weak self] in self?.agentStatuses = statuses }
 				}

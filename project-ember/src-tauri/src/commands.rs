@@ -137,14 +137,6 @@ pub fn list_workspaces(
 }
 
 #[tauri::command]
-pub fn get_workspace_status(
-    workspace_path: String,
-    repo_names: Vec<String>,
-) -> Result<workspace::WorkspaceStatusResult, String> {
-    workspace::get_workspace_status(&workspace_path, repo_names)
-}
-
-#[tauri::command]
 pub fn get_all_workspace_statuses(
     app: tauri::AppHandle,
     workspaces: Vec<workspace::WorkspaceStatusInput>,

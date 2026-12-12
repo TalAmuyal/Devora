@@ -14,7 +14,7 @@ type SurfaceShortcut =
   | 'move-tab-forward';
 
 /**
- * The font-size shortcuts (Ctrl+1/2/3, Ctrl+=, Ctrl+Shift+±) mapped to their size change, or null.
+ * The font-size shortcuts (Ctrl+1/2/3, Ctrl+Shift+±) mapped to their size change, or null.
  * Matches on `e.code` (physical key) because macOS WKWebView transforms `e.key` into control characters when Ctrl is held.
  */
 function matchFontSizeShortcut(e: KeyboardEvent): FontSizeAction | null {
@@ -23,7 +23,7 @@ function matchFontSizeShortcut(e: KeyboardEvent): FontSizeAction | null {
   if (shift && (code === 'Equal' || code === 'NumpadAdd')) return { kind: 'delta', px: 2 };
   if (shift && (code === 'Minus' || code === 'NumpadSubtract')) return { kind: 'delta', px: -2 };
   if (shift) return null;
-  if (code === 'Equal' || code === 'Digit2') return { kind: 'set', px: 15 };
+  if (code === 'Digit2') return { kind: 'set', px: 15 };
   if (code === 'Digit1') return { kind: 'set', px: 12 };
   if (code === 'Digit3') return { kind: 'set', px: 26 };
   return null;

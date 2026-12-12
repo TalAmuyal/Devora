@@ -77,7 +77,7 @@ impl Fixture {
             ]),
             resume: None,
             tools: vec![],
-            worktree_tools: false,
+            tool_groups: std::collections::BTreeSet::new(),
         }
     }
 

@@ -150,8 +150,7 @@ export interface ProfileFormState {
 export type ProfileFormAction =
   | { action: 'setName'; value: string }
   | { action: 'setPath'; value: string }
-  | { action: 'submit' }
-  | { action: 'cancel' };
+  | { action: 'submit' };
 
 /** A setting of the focused row's scope as its card shows it; `input` is the revealed input's text, null while the setting is on Default. */
 export interface SettingState {
@@ -199,19 +198,15 @@ export interface SettingsState {
 
 export type ModelEntryFieldName = 'id' | 'name' | 'family' | 'version';
 
-/** A click on what the open Settings Hub draws: a master row, a profile detail's button, or a settings card's control. */
+/** A click on what the open Settings Hub draws: a master row, or a settings card's control. */
 export type SettingsAction =
   | { action: 'modelEntry'; do: 'add' | 'save' | 'cancel' | 'remove' }
   | { action: 'modelEntry'; do: 'select' | 'edit'; id: string }
   | { action: 'modelEntry'; do: 'type'; field: ModelEntryFieldName; value: string }
   | { action: 'modelEntry'; do: 'addAnswersAs'; value: string }
-  | { action: 'modelEntry'; do: 'removeAnswersAs'; index: number }
   | { action: 'knowledgeBase'; do: 'add' | 'save' | 'cancel' | 'remove' }
   | { action: 'knowledgeBase'; do: 'select' | 'edit' | 'kind' | 'repo' | 'folder' | 'purpose' | 'contribute'; value: string }
   | { action: 'selectRow'; label: string }
-  | { action: 'setActive' }
-  | { action: 'cloneRepo' }
-  | { action: 'delete' }
   | { action: 'selectSegment'; key: string; label: string }
   | { action: 'type'; key: string; value: string }
   | { action: 'commit'; key: string }
@@ -226,22 +221,18 @@ export type SettingsAction =
 export type NewTaskAction =
   | { action: 'toggleRepo'; name: string }
   | { action: 'create' }
-  | { action: 'cancel' }
   | { action: 'cloneRepo' };
 
 /** A click on what the open Add Repo dialog draws; `progressAction` is its progress's Cancel, or Close once the add has failed. */
 export type AddRepoAction =
   | { action: 'selectRepo'; name: string }
   | { action: 'submit' }
-  | { action: 'cancel' }
   | { action: 'progressAction' };
 
 /** Typing the open Clone Repo dialog's URL (`setUrl`), or a click on what it draws. */
 export type CloneRepoAction =
   | { action: 'setUrl'; value: string }
-  | { action: 'submit' }
-  | { action: 'cancel' }
-  | { action: 'progressAction' };
+  | { action: 'submit' };
 
 /** The open Workspace Hub; `items` is the list as it shows, filters applied. */
 export interface HubState {
@@ -311,7 +302,8 @@ export interface HealthState {
 export interface HubAgentsState {
   loaded: boolean;
   focused: string | null;
-  items: { name: string; role: string | null; error: string | null }[];
+  /** `status` is what the agent's tab shows, while it is open: `working`, `waiting`, `idle`, `pausing`, `paused` or `failed`. */
+  items: { name: string; role: string | null; error: string | null; status: string | null }[];
 }
 
 /** A row of a model field's suggestions menu, in the menu's order: what it shows, and what picking it puts in the field. */
@@ -387,7 +379,7 @@ export type NewAgentAction =
   | { action: 'toggleRepo'; name: string }
   | { action: 'save'; key: string }
   | { action: 'setGitHubIdentity' }
-  | { action: 'create' | 'cancel' }
+  | { action: 'create' }
   | { action: 'intro'; scope?: 'global' | 'profile'; name?: string }
   | { action: 'ownIntro'; value: string }
   | { action: 'addSection'; scope: 'global' | 'profile'; name: string }
@@ -476,9 +468,7 @@ export interface AppState {
 export type Modifier = 'shift' | 'control' | 'option' | 'command';
 
 export type Command =
-  | { command: 'load' }
   | { command: 'openShell' }
-  | { command: 'selectProfile'; path: string }
   | { command: 'openWorkspace'; id: string }
   | { command: 'activateTab'; id: number }
   | { command: 'closeTab'; id: number }

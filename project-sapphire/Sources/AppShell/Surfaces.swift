@@ -284,10 +284,6 @@ final class Surfaces {
 			closeHubMenu()
 			openSettingsHub(opening)
 		}
-		model.openHealth = { [unowned self] in
-			closeHubMenu()
-			openHealthHub()
-		}
 		workspaces.addRepo = { [unowned self, unowned workspaces] workspace in
 			closeHubMenu()
 			openAddRepoDialog(for: AddRepoTarget(workspace)) { [weak workspaces] in workspaces?.repoAdded() }

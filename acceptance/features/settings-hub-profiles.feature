@@ -1,34 +1,33 @@
 Feature: Settings Hub profiles
-  The Settings Hub is a page over the Workspace Hub (P, the profile dropdown or the burger menu) for listing the profiles, switching the active one, creating or registering one (the inline form behind the pinned "New Profile…" row), and deleting one from the registry.
+  The Settings Hub is a page over the Workspace Hub (the burger menu's "Settings", or the Command Palette) for listing the profiles, switching the active one, creating or registering one (the inline form behind the pinned "New Profile…" row), and deleting one from the registry.
 
-  Scenario: Opening the Settings Hub with P and returning with q
+  Scenario: Opening the Settings Hub from the Workspace Hub menu and returning with q
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
     And the Settings Hub should list 1 profile and a New Profile row
     When the user presses "q"
     Then the Workspace Hub overlay should be present
 
-  Scenario: Hub profile dropdown offers New Profile and Manage Profiles
+  Scenario: Opening the Settings Hub from the Command Palette
+    Given a profile "Work" with 1 active workspaces
+    And the Command Palette is open
+    When the user filters commands by "Settings / Manage Profiles"
+    And the user presses "Enter"
+    Then the Settings Hub should be visible
+    And the Settings Hub should list 1 profile and a New Profile row
+
+  Scenario: Hub profile dropdown lists the profiles
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
     When the user clicks the profile dropdown
     Then the profile dropdown should list profile "Work"
-    And the profile dropdown should offer "New Profile…" and "Manage Profiles…"
-    When the user clicks the "Manage Profiles…" dropdown action
-    Then the Settings Hub should be visible
-
-  Scenario: Hub burger menu opens the Settings Hub
-    Given a profile "Work" with 1 active workspaces
-    And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
-    Then the Settings Hub should be visible
 
   Scenario: Creating a new profile from the Settings Hub
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 1 profile and a New Profile row
     When the user presses "n"
     And the user enters profile name "Personal" and path "personal" under the fixture root
@@ -42,7 +41,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspaces
     And an unregistered initialized profile directory "Legacy"
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 1 profile and a New Profile row
     When the user presses "n"
     And the user enters path "Legacy" under the fixture root in the profile form
@@ -57,7 +56,7 @@ Feature: Settings Hub profiles
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
     Then the Workspace Hub should show 2 workspace items
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user presses "j"
     Then the focused profile should be "Personal"
@@ -70,7 +69,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user presses "j"
     And the user presses "d"
@@ -86,7 +85,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user presses "j"
     And the user presses "d"
@@ -101,7 +100,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user presses "j"
     And the user presses "d"
@@ -115,7 +114,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user presses "j"
     And the user presses "d"
@@ -129,7 +128,7 @@ Feature: Settings Hub profiles
     When the user presses "Enter"
     Then a workspace session should be open
     When the Workspace Hub is open
-    And the user presses "P"
+    And the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 1 profile and a New Profile row
     When the user presses "d"
     Then a notice dialog titled "Cannot delete profile" should be visible
@@ -141,7 +140,7 @@ Feature: Settings Hub profiles
   Scenario: Deleting the last profile returns to the first-run welcome
     Given a profile "Work" with 0 active workspaces
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 1 profile and a New Profile row
     When the user presses "d"
     And the user confirms the dialog

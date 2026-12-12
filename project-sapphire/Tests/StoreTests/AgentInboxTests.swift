@@ -13,8 +13,7 @@ import TestSupport
 	let core = try DevoraCore(configPath: fixture.configPath, statePath: nil, log: fixture.log())
 	let creation = try core.createAgentSpace(
 		profilePath: profile,
-		form: AgentCreationForm(name: "Delta", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: []),
-		launchInputs: [:])
+		form: AgentCreationForm(name: "Delta", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: []))
 	while !(try await creation.events.nextBatch(max: 100)).contains(where: { if case .done = $0 { true } else { false } }) {}
 	try creation.events.close()
 	// Queued from outside, as a source would: the agent isn't running, so it waits in its space.
