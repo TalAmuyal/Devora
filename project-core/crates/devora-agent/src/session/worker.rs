@@ -859,11 +859,13 @@ impl Worker {
         message: Message,
         resumed: bool,
     ) -> Result<(), String> {
-        if let Some(kind) = drift_kind(&message) {
-            if self.warned.insert(kind.clone()) {
-                self.warn(format!(
-                    "Claude protocol drift: known kind {kind} decoded as Raw"
-                ));
+        if let Some((key, text)) = drift(&message) {
+            if self.warned.insert(key) {
+                self.log.write(Level::Warn, &text);
+                self.emit(SessionEvent::ProtocolDrift {
+                    text,
+                    message: json!(message),
+                });
             }
         }
         match &message {
@@ -1074,23 +1076,48 @@ impl Worker {
     }
 }
 
+/// A message of a known kind that went `Raw`, as the key it warns once by and the warning's text.
+fn drift(message: &Message) -> Option<(String, String)> {
+    if let Message::Raw(value) = message {
+        let kind = value.get("type")?.as_str()?;
+        if !matches!(
+            kind,
+            "user"
+                | "assistant"
+                | "system"
+                | "result"
+                | "stream_event"
+                | "control_request"
+                | "control_response"
+                | "control_cancel_request"
+        ) {
+            return None;
+        }
+        let subtype = value.get("subtype").and_then(Value::as_str);
+        let mut text = format!("Claude protocol drift: known kind {kind}");
+        if let Some(subtype) = subtype {
+            text += &format!(", subtype {subtype}");
+        }
+        text += ", decoded as Raw";
+        // A subtype Devora doesn't know needs no reason; a known one that didn't decode says what didn't fit.
+        if let Err(error) = serde_json::from_value::<KnownMessage>(value.clone()) {
+            let error = error.to_string();
+            if !error.starts_with("unknown variant") {
+                text += &format!(": {error}");
+            }
+        }
+        let key = subtype.map_or_else(|| kind.to_owned(), |subtype| format!("{kind}.{subtype}"));
+        return Some((key, text));
+    }
+    let kind = drift_kind(message)?;
+    Some((
+        kind.clone(),
+        format!("Claude protocol drift: known kind {kind} decoded as Raw"),
+    ))
+}
+
 fn drift_kind(message: &Message) -> Option<String> {
     match message {
-        Message::Raw(value) => {
-            let kind = value.get("type")?.as_str()?;
-            matches!(
-                kind,
-                "user"
-                    | "assistant"
-                    | "system"
-                    | "result"
-                    | "stream_event"
-                    | "control_request"
-                    | "control_response"
-                    | "control_cancel_request"
-            )
-            .then(|| kind.into())
-        }
         Message::Known(KnownMessage::ControlRequest {
             request: Extensible::Raw(value),
             ..

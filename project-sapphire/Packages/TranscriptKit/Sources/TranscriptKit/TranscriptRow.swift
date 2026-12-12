@@ -11,6 +11,10 @@ public struct TranscriptRowModel: Equatable {
 	/// What a refreshed session started from (its first turn's whole prompt: the handoff and what Devora added), for
 	/// that turn's row (read once from its detail).
 	let startedFrom: String?
+	/// A usage row's windows, each with its share and its reset time in the user's clock, for the row's body.
+	let usage: String?
+	/// The message a protocol drift warning is about, as pretty JSON, for the row's body and its copy.
+	let driftMessage: String?
 	let expanded: Bool
 	let diagrams: [String: DiagramOutcome]?
 	let time: TranscriptTime?
@@ -23,6 +27,8 @@ public struct TranscriptRowModel: Equatable {
 		self.document = document
 		notifications = NotificationsBatch(item.content)
 		startedFrom = Self.startedFrom(item.content)
+		usage = Self.usage(item.content, now: now, calendar: calendar)
+		driftMessage = Self.driftMessage(item.content)
 		self.expanded = expanded
 		self.diagrams = diagrams
 		time = item.createdAt.map { TranscriptTime($0, now: now, calendar: calendar) }
@@ -42,13 +48,40 @@ public struct TranscriptRowModel: Equatable {
 		}
 	}
 
-	/// Thinking and tool rows, a batch of notifications and a refreshed session's first turn show a summary, and
-	/// their body only when expanded.
-	var collapsible: Bool { kind == .thinking || kind == .tool || notifications != nil || startedFrom != nil }
+	/// Thinking and tool rows, a batch of notifications, a refreshed session's first turn, a usage row and a drift
+	/// warning show a summary, and their body only when expanded.
+	var collapsible: Bool {
+		kind == .thinking || kind == .tool || notifications != nil || opensTo != nil || driftMessage != nil
+	}
+
+	/// The plain text a collapsible system row opens to.
+	var opensTo: String? { startedFrom ?? usage }
 
 	static func startedFrom(_ content: TranscriptContent) -> String? {
 		guard case .system(.sessionRefresh, _, let detailJson) = content else { return nil }
-		return (try? JSONSerialization.jsonObject(with: Data(detailJson.utf8)) as? [String: Any])?["prompt"] as? String
+		return detail(detailJson)?["prompt"] as? String
+	}
+
+	static func usage(_ content: TranscriptContent, now: Date, calendar: Calendar) -> String? {
+		guard case .system(.rateLimit, _, let detailJson) = content,
+			let windows = detail(detailJson)?["windows"] as? [[String: Any]], !windows.isEmpty
+		else { return nil }
+		return windows.map { window in
+			let line = "\(window["label"] as? String ?? "?"): \(window["percent"] as? Int ?? 0)%"
+			guard let resets = window["resets_at"] as? Double else { return line }
+			return line + ", resets \(TranscriptTime(Date(timeIntervalSince1970: resets), now: now, calendar: calendar).shown)"
+		}.joined(separator: "\n")
+	}
+
+	static func driftMessage(_ content: TranscriptContent) -> String? {
+		guard case .system(.warning, _, let detailJson) = content, let message = detail(detailJson)?["message"],
+			let data = try? JSONSerialization.data(withJSONObject: message, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed])
+		else { return nil }
+		return String(decoding: data, as: UTF8.self)
+	}
+
+	private static func detail(_ json: String) -> [String: Any]? {
+		(try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
 	}
 
 	/// The Markdown a row renders: a user's prompt, a reply or a thought. None for the rest.
@@ -79,6 +112,8 @@ public struct TranscriptRowModel: Equatable {
 		switch item.content {
 		case .user(let text, _, _), .assistant(let text, _), .thinking(let text, _): text
 		case .tool(_, let name, let input, _, let result): [name, prettyJSON(input), result?.text].compactMap { $0 }.joined(separator: "\n\n")
+		case .system(_, let text, _) where driftMessage != nil: "\(text)\n\n\(driftMessage!)"
+		case .system(_, let text, _) where usage != nil: "\(text)\n\(usage!)"
 		case .system, .unknown: plainText
 		}
 	}
@@ -125,7 +160,8 @@ public struct TranscriptRowModel: Equatable {
 		case .thinking(let text, _): expanded ? text : ""
 		// Collapsed, what the batch is about; open, its events.
 		case .system(.notifications, _, _) where notifications != nil: expanded ? notifications!.spoken : notifications!.subjects
-		case .system(_, let text, _) where startedFrom != nil: expanded ? "\(text)\n\(startedFrom!)" : text
+		case .system(_, let text, _) where opensTo != nil: expanded ? "\(text)\n\(opensTo!)" : text
+		case .system(_, let text, _) where driftMessage != nil: expanded ? "\(text)\n\(driftMessage!)" : text
 		case .tool(_, _, let input, _, let result): expanded ? [prettyJSON(input), result?.text ?? "Awaiting result…"].joined(separator: "\n") : ""
 		default: plainText
 		}
@@ -173,6 +209,7 @@ struct TranscriptRow: View {
 				ForEach(Array(links.enumerated()), id: \.offset) { _, link in
 					Button("Open \(link.text)") { linkOpening.openIfAllowed(link.url) }
 				}
+				if let message = model.driftMessage { Button("Copy message") { copy.copy(message) } }
 				// The row is one element, so its code blocks' buttons aren't reachable here: the same copy, as actions.
 				ForEach(Array((model.document?.codeBlocks ?? []).enumerated()), id: \.offset) { index, code in
 					Button("Copy code block \(index + 1)") { copy.copy(code) }
@@ -321,10 +358,16 @@ struct TranscriptRow: View {
 					.font(.system(.callout, design: .monospaced))
 				}
 			}
-		case .system(_, let text, _) where model.startedFrom != nil:
+		case .system(_, let text, _) where model.opensTo != nil:
 			VStack(alignment: .leading, spacing: 4) {
 				summary { Text(text).font(.callout) }
-				if model.expanded { Text(model.startedFrom!).font(.callout).foregroundStyle(theme.text) }
+				if model.expanded { Text(model.opensTo!).font(.callout).foregroundStyle(theme.text) }
+			}
+		// What didn't decode, as a code block with its copy button, so the user can send it on as it came.
+		case .system(_, let text, _) where model.driftMessage != nil:
+			VStack(alignment: .leading, spacing: 4) {
+				summary { Text(text).font(.callout).foregroundStyle(theme.text) }
+				if model.expanded { CodeBlockView(text: model.driftMessage!) }
 			}
 		case .system, .unknown:
 			Text(model.plainText).font(.callout).foregroundStyle(model.item.isError ? theme.text : theme.secondary)

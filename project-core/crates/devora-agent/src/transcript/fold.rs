@@ -35,6 +35,8 @@ pub struct Transcript {
     /// Devora asked the CLI to interrupt the running turn (the user's Stop, a pause), so the result ending it is a stop,
     /// which Claude Code reports as an error (`error_during_execution`), not a failure. The next result consumes it.
     stop_requested: bool,
+    /// The latest usage row's text and limit type, so that a rate-limit event that changes neither adds no row.
+    rate_limit: Option<(String, Option<String>)>,
 }
 
 impl Transcript {
@@ -54,14 +56,17 @@ impl Transcript {
                 )
         });
         let latest_model = latest_model(&items);
-        Self::restore(
+        let rate_limit = latest_rate_limit(&items);
+        let mut transcript = Self::restore(
             items,
             session,
             next_sequence,
             has_prompt,
             marked_first_prompt,
             latest_model,
-        )
+        );
+        transcript.rate_limit = rate_limit;
+        transcript
     }
 
     pub fn restore(
@@ -84,6 +89,7 @@ impl Transcript {
             fallback: None,
             stop_requested: false,
             fallback_note: None,
+            rate_limit: None,
         }
     }
 
@@ -420,6 +426,9 @@ impl Transcript {
                 json!(metadata),
             )],
             SessionEvent::Warning(text) => vec![self.system(SystemKind::Warning, text, json!({}))],
+            SessionEvent::ProtocolDrift { text, message } => {
+                vec![self.system(SystemKind::Warning, text, json!({"message": message}))]
+            }
             SessionEvent::Exited { code, restarting } => vec![self.system(
                 SystemKind::Exit,
                 "Agent process exited",
@@ -492,6 +501,17 @@ impl Transcript {
             })) => {
                 self.fallback = Some((fallback_model.clone(), content.clone()));
                 vec![]
+            }
+            Message::Known(KnownMessage::RateLimitEvent {
+                rate_limit_info, ..
+            }) => {
+                let shown = (usage_text(rate_limit_info), rate_limit_info.rate_limit_type.clone());
+                if self.rate_limit.as_ref() == Some(&shown) {
+                    return vec![];
+                }
+                let text = shown.0.clone();
+                self.rate_limit = Some(shown);
+                vec![self.system(SystemKind::RateLimit, text, usage_detail(rate_limit_info))]
             }
             Message::Known(KnownMessage::Result(result)) => {
                 self.fallback = None;
@@ -892,4 +912,76 @@ fn cli_text(text: &str) -> String {
         Some(inner) if !inner.contains(OPEN) && !inner.contains(CLOSE) => inner.trim().to_owned(),
         _ => text.to_owned(),
     }
+}
+
+/// A usage window's name as a row shows it ("5-hour", "7-day", "seven day overage included").
+fn window_label(name: &str) -> String {
+    match name {
+        "five_hour" => "5-hour".to_owned(),
+        "seven_day" => "7-day".to_owned(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn window_percent(window: &crate::protocol::RateLimitWindow) -> u64 {
+    (window.utilization * 100.0).round() as u64
+}
+
+/// A usage row's text: each window's share used, in whole percent ("Usage: 15% of the 5-hour limit, 7% of the 7-day
+/// limit"), led by the status when requests aren't simply allowed.
+fn usage_text(info: &crate::protocol::RateLimitInfo) -> String {
+    let windows: Vec<String> = info
+        .unified_windows
+        .iter()
+        .map(|(name, window)| {
+            format!(
+                "{}% of the {} limit",
+                window_percent(window),
+                window_label(name)
+            )
+        })
+        .collect();
+    let status = if info.status == "allowed" {
+        String::new()
+    } else {
+        format!(" ({})", info.status.replace('_', " "))
+    };
+    if windows.is_empty() {
+        format!("Usage{status}")
+    } else {
+        format!("Usage{status}: {}", windows.join(", "))
+    }
+}
+
+/// A usage row's detail: the CLI's `rate_limit_info` as it came (`info`), and each window as the row shows it
+/// (`windows`: its label, its whole percent and its reset time in Unix seconds), for the UI to add the reset times in
+/// the user's clock.
+fn usage_detail(info: &crate::protocol::RateLimitInfo) -> Value {
+    let windows: Vec<Value> = info
+        .unified_windows
+        .iter()
+        .map(|(name, window)| {
+            json!({"label": window_label(name), "percent": window_percent(window), "resets_at": window.resets_at})
+        })
+        .collect();
+    json!({"info": info, "windows": windows})
+}
+
+/// The text and limit type of the latest usage row in `items`.
+fn latest_rate_limit(items: &[TranscriptItem]) -> Option<(String, Option<String>)> {
+    items.iter().rev().find_map(|item| match &item.content {
+        TranscriptContent::System {
+            kind: SystemKind::RateLimit,
+            text,
+            detail_json,
+        } => {
+            let detail: Value = serde_json::from_str(detail_json).ok()?;
+            let limit_type = detail["info"]
+                .get("rateLimitType")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            Some((text.clone(), limit_type))
+        }
+        _ => None,
+    })
 }

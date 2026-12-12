@@ -86,6 +86,12 @@ pub enum SessionEvent {
     },
     Compacted(CompactMetadata),
     Warning(String),
+    /// A message of a kind Devora knows that didn't decode (`text` names its kind, subtype and why), with the message as
+    /// it came, so that the user can copy it; once per kind and subtype in a session.
+    ProtocolDrift {
+        text: String,
+        message: Value,
+    },
     Exited {
         code: Option<i32>,
         restarting: bool,

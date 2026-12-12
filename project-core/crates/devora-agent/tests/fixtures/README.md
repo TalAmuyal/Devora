@@ -20,7 +20,7 @@ Each envelope has `t` (elapsed milliseconds), `dir` and `msg`. `out` means host 
 
 `claude-2.1.328/models-*.json` are the `models` list of an initialize reply, trimmed to each entry's value, what it resolves to and its name: Claude Code 2.1.328 on a Claude.ai subscription login (no API key), launched as `models::discover` launches it. `models-plain-login.json` has no tier variable set; `models-variants.json` has `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` set to `example.models.<tier>-5-5[1m]`. They are how Claude Code lists a model's variant with a bracketed suffix, which the pinned CLI lists to the pinned suite's API-key login only in what an alias resolves to (that suite asserts so); `models.rs`'s tests read them.
 
-The recordings do not contain `set_model`, `mcp_message` or error control responses. Supplemental constructed contracts in `protocol_contract.rs` cover those shapes separately. MCP and control-response spelling follows the official Python Agent SDK control types. New envelope kinds such as the recordings' `rate_limit_event` deliberately remain Raw.
+The recordings do not contain `set_model`, `mcp_message` or error control responses. Supplemental constructed contracts in `protocol_contract.rs` cover those shapes separately. MCP and control-response spelling follows the official Python Agent SDK control types. Every envelope in the recordings decodes to a known kind (`protocol_contract.rs` fails on a Raw one).
 
 ## Re-recording for a CLI upgrade
 

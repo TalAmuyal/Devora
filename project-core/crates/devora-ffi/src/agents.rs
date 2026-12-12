@@ -411,6 +411,7 @@ pub enum SystemKind {
     CliText,
     SessionRefresh,
     SessionRestarted,
+    RateLimit,
 }
 #[uniffi::remote(Record)]
 pub struct ToolVerdict {

@@ -497,6 +497,9 @@ for line in sys.stdin:
             emit({"type":"assistant","message":7})
             emit({"type":"assistant","message":8})
             emit({"type":"future_message","data":9})
+            emit({"type":"system","subtype":"future_subtype","data":10})
+            emit({"type":"system","subtype":"other_future_subtype"})
+            emit({"type":"system","subtype":"init","model":"m","tools":[]})
             result()
         elif text.startswith("model:"):
             # A whole reply (no stream) from the model named after the colon, as the API names the model that answered.
