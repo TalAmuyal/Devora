@@ -80,21 +80,34 @@ public struct LinkedText: View {
 			.environment(\.openURL, linkOpening.action)
 	}
 
-	/// `source` with each URL that is written with its `http://` or `https://` scheme as a link; a bare domain stays text.
+	/// `source` with each of its web addresses (`WebLinks`) as a link.
 	static func linked(_ source: String) -> AttributedString {
 		var result = AttributedString(source)
-		guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
-		let whole = NSRange(source.startIndex..., in: source)
-		for match in detector.matches(in: source, range: whole) {
-			guard let url = match.url, TranscriptRow.opensLink(url), let range = Range(match.range, in: source) else { continue }
-			let written = source[range].lowercased()
-			guard written.hasPrefix("http://") || written.hasPrefix("https://"),
-				let start = AttributedString.Index(range.lowerBound, within: result),
+		for (range, url) in WebLinks.find(in: source) {
+			guard let start = AttributedString.Index(range.lowerBound, within: result),
 				let end = AttributedString.Index(range.upperBound, within: result)
 			else { continue }
 			result[start..<end].link = url
 		}
 		return result
+	}
+}
+
+/// The web addresses in plain text that Devora makes links, in a subscription's output and in Markdown's text alike:
+/// each URL written with its `http://` or `https://` scheme, as `NSDataDetector` finds it (which leaves a sentence's
+/// final period and an unmatched closing parenthesis out). A bare domain or an email address stays text.
+enum WebLinks {
+	/// One detector for every call: a chat reply is parsed again with each part that streams in.
+	private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+	static func find(in text: String) -> [(Range<String.Index>, URL)] {
+		// Most text has no address: the detector isn't asked.
+		guard text.localizedCaseInsensitiveContains("http"), let detector else { return [] }
+		return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+			guard let url = match.url, let range = Range(match.range, in: text) else { return nil }
+			let written = text[range].lowercased()
+			return written.hasPrefix("http://") || written.hasPrefix("https://") ? (range, url) : nil
+		}
 	}
 }
 
