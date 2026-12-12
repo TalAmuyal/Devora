@@ -1,5 +1,7 @@
 //! What Devora's agents spent, by Claude Code's own count of each session's cost: a ledger the app keeps, since the CLI counts only the session it runs.
 //! It lives in the app's state database, so a deleted agent's spend stays in its profile's.
+//! Rows are keyed by the agent's name, so an agent created under a deleted one's name starts with its spend for the month; the profile's sums are right either way.
+//! `spend_sessions` keeps a row per session and never drops one, by design: the rows are tiny.
 
 use rusqlite::{params, Connection, OptionalExtension};
 

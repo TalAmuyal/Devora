@@ -2121,6 +2121,7 @@ fn spent(
     let (Some(total_usd), Some(day)) = (result.total_cost_usd(), today()) else {
         return;
     };
+    // The write and the reads stay under the registry's lock, deliberately: a result racing a restart must not count against the next run, and the sums presented must include this one.
     let mut inner = lock(inner);
     let Some(owner) = inner.owners.get(key).filter(|o| o.run_id == run_id) else {
         return;
