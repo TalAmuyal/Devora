@@ -13,3 +13,4 @@
 	Keep what a test shows small (fixtures in `build/ui-test-fixtures`, which `scripts/test-ui.sh` makes, rather than the runner's container), since an open panel listing a big directory has thousands of elements.
 	Each read also holds the app's main thread for as long as the snapshot takes, so a test never polls a big tree while the app has to draw (reads in a loop took a transcript from 120 frames a second to 4).
 - XCUITest's own idle wait after each action is short (milliseconds), so a second lost after an action is a test's wait.
+- An uppercase key is typed as its lowercase letter with Shift (`typeKey("p", modifierFlags: .shift)`), so a search for a key's uses must include that spelling: a search for `"P"` missed eight tests that still opened the hubs with removed keys.
