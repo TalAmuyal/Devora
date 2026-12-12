@@ -1,7 +1,7 @@
 #!/bin/sh
 # On PATH for launch-failures.test.sh. With STAND_IN_SAMPLE=windowserver, whatever it's asked to sample, it gives a CI
-# runner's sample of the app's launch waiting on WindowServer (windowserver-wait.sample.txt), on stdout or, with `-file`,
-# in the file, as `sample` does; otherwise it's `sample`.
+# runner's sample of the app's launch waiting on WindowServer (scripts/fixtures/waits-on-windowserver/), on stdout or,
+# with `-file`, in the file, as `sample` does; otherwise it's `sample`.
 [ "${STAND_IN_SAMPLE:-}" = windowserver ] || exec /usr/bin/sample "$@"
-fixture="$(dirname "$0")/../windowserver-wait.sample.txt"
+fixture="$(dirname "$0")/../../../../scripts/fixtures/waits-on-windowserver/ci-launch-waiting.sample.txt"
 if [ "${3:-}" = -file ]; then cp "$fixture" "$4"; else cat "$fixture"; fi
