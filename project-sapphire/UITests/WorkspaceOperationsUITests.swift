@@ -51,11 +51,11 @@ final class WorkspaceOperationsUITests: XCTestCase {
 		let profile = try makeProfile("Work", title: "Fix alpha")
 		let task = profile.appending(path: "workspaces/ws-1/task.json")
 		try launch(profiles: [profile])
-		XCTAssertTrue(app.staticTexts["+1 untracked"].waitForExistence(timeout: 10), "the repo's status loads")
+		XCTAssertTrue(app.staticTexts["+1 untracked"].waitToExist(timeout: 10), "the repo's status loads")
 
 		app.buttons["Remove Task"].click()
 		let dialog = element("confirmation-dialog")
-		XCTAssertTrue(dialog.waitForExistence(timeout: 5))
+		XCTAssertTrue(dialog.waitToExist(timeout: 5))
 		let confirm = dialog.buttons["Remove Task"]
 		let cancel = dialog.buttons["Cancel"]
 		XCTAssertEqual(confirm.value as? String, "focused")
@@ -70,16 +70,16 @@ final class WorkspaceOperationsUITests: XCTestCase {
 		XCTAssertEqual(element("hub-filter").value as? String ?? "", "", "no key reaches the hub beneath")
 
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
 		XCTAssertTrue(app.hubHeader.exists, "Escape closes only the dialog")
 		XCTAssertTrue(FileManager.default.fileExists(atPath: task.path))
 
 		app.buttons["Remove Task"].click()
-		XCTAssertTrue(dialog.waitForExistence(timeout: 5))
+		XCTAssertTrue(dialog.waitToExist(timeout: 5))
 		app.typeKey(.tab, modifierFlags: [])
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
-		XCTAssertTrue(app.staticTexts["No workspaces found"].waitForExistence(timeout: 10), "Enter confirms, whichever button has the focus")
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
+		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 10), "Enter confirms, whichever button has the focus")
 		XCTAssertFalse(FileManager.default.fileExists(atPath: task.path))
 	}
 
@@ -88,23 +88,23 @@ final class WorkspaceOperationsUITests: XCTestCase {
 		let work = try makeProfile("Work", title: "Fix alpha")
 		let home = try makeProfile("Home", title: "Fix the porch")
 		try launch(profiles: [work, home])
-		XCTAssertTrue(app.staticTexts["Fix alpha"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.staticTexts["Fix alpha"].waitToExist(timeout: 10))
 
 		element("hub-profile-dropdown").click()
 		let profiles = element("hub-dropdown-profiles")
-		XCTAssertTrue(profiles.waitForExistence(timeout: 5))
+		XCTAssertTrue(profiles.waitToExist(timeout: 5))
 		XCTAssertTrue(profiles.buttons["New Profile…"].isEnabled, "New Profile… opens the profile form")
 		XCTAssertTrue(profiles.buttons["Work"].isSelected, "the selected profile is checked")
 		profiles.buttons["Home"].click()
-		XCTAssertTrue(profiles.waitForNonExistence(timeout: 5))
-		XCTAssertTrue(app.staticTexts["Fix the porch"].waitForExistence(timeout: 10))
+		XCTAssertTrue(profiles.waitToDisappear(timeout: 5))
+		XCTAssertTrue(app.staticTexts["Fix the porch"].waitToExist(timeout: 10))
 
 		element("hub-menu").click()
 		let menu = element("hub-dropdown-main")
-		XCTAssertTrue(menu.waitForExistence(timeout: 5))
+		XCTAssertTrue(menu.waitToExist(timeout: 5))
 		XCTAssertTrue(menu.buttons["Settings"].isEnabled, "Settings opens the Settings Hub")
 		menu.buttons["Save loading latencies"].click()
-		XCTAssertTrue(element("hub-toast").waitForExistence(timeout: 5))
+		XCTAssertTrue(element("hub-toast").waitToExist(timeout: 5))
 		let diagnostics = try FileManager.default.contentsOfDirectory(atPath: home.appending(path: "diagnostics").path)
 		XCTAssertEqual(diagnostics.filter { $0.hasPrefix("hub-profile-") }.count, 1)
 	}

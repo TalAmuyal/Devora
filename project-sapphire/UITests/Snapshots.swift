@@ -27,7 +27,7 @@ extension XCUIElement {
 		return false
 	}
 
-	/// Waits, as `waitForExistence` does for an element, until this element's accessibility tree shows `text`, and records a failure listing the texts it did show when it doesn't.
+	/// Waits, as `waitToExist` does for an element, until this element's accessibility tree shows `text`, and records a failure listing the texts it did show when it doesn't.
 	///
 	/// A web view's text isn't in the same attribute on every macOS: a heading's text is its `value` on older ones, while newer ones give it its level as a number in `value` and its text in `title`, which makes a `value CONTAINS` predicate throw.
 	/// So this matches a string `value`, the `title` or the `label`.

@@ -19,17 +19,17 @@ final class AgentSettingsUITests: XCTestCase {
 			app.terminate()
 			try? FileManager.default.removeItem(at: scratch)
 		}
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10), "The initial hub must load")
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The initial hub must load")
 		app.openSettingsFromHubMenu()
 		let roleMode = app.descendants(matching: .any)["agent-mode-role"].firstMatch
-		XCTAssertTrue(roleMode.waitForExistence(timeout: 10), "The profile Agent card must load")
+		XCTAssertTrue(roleMode.waitToExist(timeout: 10), "The profile Agent card must load")
 		let preview = app.descendants(matching: .any)["agent-settings-preview-text"].firstMatch
-		XCTAssertTrue(preview.waitForExistence(timeout: 10), "The profile card draws its saved prompt preview")
+		XCTAssertTrue(preview.waitToExist(timeout: 10), "The profile card draws its saved prompt preview")
 		XCTAssertTrue((preview.value as? String ?? preview.label).contains("/Work/agent-spaces/<name>"), "The preview uses this profile's space path")
 		app.scrollSettingsDetail(to: roleMode)
 		roleMode.radioButtons["Set"].click()
 		let role = app.textViews["agent-input-role"]
-		XCTAssertTrue(role.waitForExistence(timeout: 5), "Set reveals the multiline editor")
+		XCTAssertTrue(role.waitToExist(timeout: 5), "Set reveals the multiline editor")
 		role.click()
 		app.typeKey("a", modifierFlags: .command)
 		app.typeText("jdk")
@@ -52,15 +52,15 @@ final class AgentSettingsUITests: XCTestCase {
 		app.scrollSettingsDetail(to: templateMode)
 		templateMode.radioButtons["Set"].click()
 		let pathInput = app.textFields["agent-input-template-file"]
-		XCTAssertTrue(pathInput.waitForExistence(timeout: 5))
+		XCTAssertTrue(pathInput.waitToExist(timeout: 5))
 		app.buttons["agent-template-browse"].click()
 		let picker = app.sheets.firstMatch
-		XCTAssertTrue(picker.waitForExistence(timeout: 5), "Browse opens the file picker")
+		XCTAssertTrue(picker.waitToExist(timeout: 5), "Browse opens the file picker")
 		picker.buttons["Cancel"].click()
-		XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(picker.waitToDisappear(timeout: 5))
 		XCTAssertEqual(pathInput.value as? String, "", "Cancel preserves the path draft")
 		app.buttons["agent-template-browse"].click()
-		XCTAssertTrue(picker.waitForExistence(timeout: 5))
+		XCTAssertTrue(picker.waitToExist(timeout: 5))
 		app.typeKey("g", modifierFlags: [.command, .shift])
 		app.typeText(template.path)
 		app.typeKey(.return, modifierFlags: [])
@@ -72,7 +72,7 @@ final class AgentSettingsUITests: XCTestCase {
 				&& panel.chooseTemplate?.isEnabled == true
 		}
 		picker.buttons["Choose Template"].click()
-		XCTAssertTrue(picker.waitForNonExistence(timeout: 5), "Choosing the ready file closes the picker")
+		XCTAssertTrue(picker.waitToDisappear(timeout: 5), "Choosing the ready file closes the picker")
 		waitUntil("The chosen path becomes an unsaved draft", timeout: 5) {
 			app.textFields["agent-input-template-file"].value as? String == template.path
 		}

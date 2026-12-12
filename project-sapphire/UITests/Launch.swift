@@ -39,17 +39,17 @@ func launchWithANewAgent(
 		}
 		if app.state == .notRunning { try? FileManager.default.removeItem(at: scratch) }
 	}
-	XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10), "The launch hub must appear")
+	XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The launch hub must appear")
 	app.typeKey("s", modifierFlags: .control)
-	XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10), "The Workspace Hub must show the agents")
+	XCTAssertTrue(app.buttons["+ New Agent"].waitToExist(timeout: 10), "The Workspace Hub must show the agents")
 	app.typeKey("n", modifierFlags: [])
 	let name = app.textFields["new-agent-name"]
-	XCTAssertTrue(name.waitForExistence(timeout: 10), "The New Agent dialog must open")
+	XCTAssertTrue(name.waitToExist(timeout: 10), "The New Agent dialog must open")
 	name.click()
 	name.typeText("Echo")
 	app.buttons["Create"].click()
 	let editor = app.textViews["agent-prompt"]
-	XCTAssertTrue(editor.waitForExistence(timeout: 15), "Creating an agent must open its editor")
+	XCTAssertTrue(editor.waitToExist(timeout: 15), "Creating an agent must open its editor")
 	return (app, editor, scratch)
 }
 
@@ -93,16 +93,16 @@ extension XCUIApplication {
 	func openSettingsFromHubMenu(file: StaticString = #filePath, line: UInt = #line) {
 		descendants(matching: .any)["hub-menu"].firstMatch.click()
 		let settings = descendants(matching: .any)["hub-dropdown-main"].firstMatch.buttons["Settings"].firstMatch
-		XCTAssertTrue(settings.waitForExistence(timeout: 5), "the hub's menu offers Settings", file: file, line: line)
+		XCTAssertTrue(settings.waitToExist(timeout: 5), "the hub's menu offers Settings", file: file, line: line)
 		settings.click()
 	}
 
 	/// From a launch on a fresh app state, which opens the Workspace Hub: closes it with Escape and opens a shell tab with `+`, as a user would.
 	@MainActor
 	func openFirstShell() {
-		XCTAssertTrue(hubHeader.waitForExistence(timeout: 10), "a launch with no tabs to restore opens the Workspace Hub")
+		XCTAssertTrue(hubHeader.waitToExist(timeout: 10), "a launch with no tabs to restore opens the Workspace Hub")
 		typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(hubHeader.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(hubHeader.waitToDisappear(timeout: 5))
 		openShell()
 	}
 
@@ -112,7 +112,7 @@ extension XCUIApplication {
 		let shellTabs = staticTexts.matching(identifier: "Shell")
 		let count = shellTabs.count
 		buttons["New Shell"].click()
-		XCTAssertTrue(shellTabs.element(boundBy: count).waitForExistence(timeout: 10), "+ opens a shell tab")
+		XCTAssertTrue(shellTabs.element(boundBy: count).waitToExist(timeout: 10), "+ opens a shell tab")
 	}
 }
 

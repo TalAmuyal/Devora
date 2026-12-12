@@ -22,7 +22,7 @@ final class NativeTranscriptUITests: XCTestCase {
 		// Mac this runs on.
 		send("small-code", from: editor, in: app)
 		let small = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Small code:")).firstMatch
-		XCTAssertTrue(small.waitForExistence(timeout: 10), "The small code block must be in the transcript")
+		XCTAssertTrue(small.waitToExist(timeout: 10), "The small code block must be in the transcript")
 		let smallTop = try settledTop(after: ProcessInfo.processInfo.systemUptime, "the small code block's row")
 		let corner = small.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: small.frame.width - 15, dy: 37))
 		corner.hover()
@@ -51,7 +51,7 @@ final class NativeTranscriptUITests: XCTestCase {
 		send("wide-code", from: editor, in: app)
 		// A row is one accessibility element (its kind, then its text), so the code block is found by its row's text.
 		let code = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Wide code:")).firstMatch
-		XCTAssertTrue(code.waitForExistence(timeout: 10), "The wide code block must be in the transcript")
+		XCTAssertTrue(code.waitToExist(timeout: 10), "The wide code block must be in the transcript")
 		// The new rows are still being measured after the turn ends, and their corrections move the transcript.
 		let bottom = try settledTop(after: wideSent, "the wide code block's row")
 		// At an explicit point: scrolling the element itself, XCUITest picks its own point of the row, which is the row's
@@ -104,7 +104,7 @@ final class NativeTranscriptUITests: XCTestCase {
 		// The fake agent answers `permission` by asking to run Bash, with a suggested rule, and waits for the answer.
 		submit("permission", from: editor, in: app)
 		let card = transcript.groups["Permission request"]
-		XCTAssertTrue(card.waitForExistence(timeout: 15), "The question must show as a card")
+		XCTAssertTrue(card.waitToExist(timeout: 15), "The question must show as a card")
 		let rule = "Allow Bash(custom-tool), saved to localSettings"
 		XCTAssertTrue(
 			card.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", rule, rule)).firstMatch.exists,
@@ -123,7 +123,7 @@ final class NativeTranscriptUITests: XCTestCase {
 		let (app, editor, transcript) = try openAgent(permissionClickDelay: 60)
 		submit("permission", from: editor, in: app)
 		let card = transcript.groups["Permission request"]
-		XCTAssertTrue(card.waitForExistence(timeout: 15), "The question must show as a card")
+		XCTAssertTrue(card.waitToExist(timeout: 15), "The question must show as a card")
 		card.buttons["Allow ⌘Y"].click()
 		card.buttons["Deny ⌘N"].click()
 		// An answer takes the card away within milliseconds; three seconds on, it is still there and the turn still waits.
@@ -160,21 +160,21 @@ final class NativeTranscriptUITests: XCTestCase {
 			}
 			if app.state == .notRunning { try? FileManager.default.removeItem(at: scratch) }
 		}
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10), "The launch hub must appear")
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The launch hub must appear")
 		app.typeKey("s", modifierFlags: .control)
-		XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10), "The Workspace Hub must show the agents")
+		XCTAssertTrue(app.buttons["+ New Agent"].waitToExist(timeout: 10), "The Workspace Hub must show the agents")
 		app.typeKey("n", modifierFlags: [])
 		let name = app.textFields["new-agent-name"]
-		XCTAssertTrue(name.waitForExistence(timeout: 10), "The New Agent dialog must open")
+		XCTAssertTrue(name.waitToExist(timeout: 10), "The New Agent dialog must open")
 		name.click()
 		name.typeText("Echo")
 		app.buttons["Create"].click()
 		let editor = app.textViews["agent-prompt"]
-		XCTAssertTrue(editor.waitForExistence(timeout: 15), "Creating an agent must open its editor")
+		XCTAssertTrue(editor.waitToExist(timeout: 15), "Creating an agent must open its editor")
 		// `firstMatch`: the transcript is read dozens of times, and a query without it first checks the whole tree for a
 		// second match (0.6 s a read here, against 0.05 s).
 		let transcript = app.scrollViews["agent-transcript-scroll"].firstMatch
-		XCTAssertTrue(transcript.waitForExistence(timeout: 15), "The agent tab must show its transcript")
+		XCTAssertTrue(transcript.waitToExist(timeout: 15), "The agent tab must show its transcript")
 		editor.click()
 		return (app, editor, transcript)
 	}

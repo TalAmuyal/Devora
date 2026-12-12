@@ -24,12 +24,12 @@ final class ErrorBannerUITests: XCTestCase {
 
 		app.launch()
 		let banner = app.descendants(matching: .any).matching(identifier: "error-banner").firstMatch
-		XCTAssertTrue(banner.waitForExistence(timeout: 10), "the launch's list_profiles should fail on the config")
+		XCTAssertTrue(banner.waitToExist(timeout: 10), "the launch's list_profiles should fail on the config")
 		let failure = NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", "list_profiles failed", "list_profiles failed")
 		XCTAssertTrue(banner.descendants(matching: .any).matching(failure).firstMatch.exists, banner.debugDescription)
 
 		banner.buttons["Dismiss error"].click()
-		XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(banner.waitToDisappear(timeout: 5))
 		app.terminate()
 	}
 }

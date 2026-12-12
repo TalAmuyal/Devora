@@ -16,7 +16,7 @@ final class AgentModelUITests: XCTestCase {
 		let widget = app.descendants(matching: .any)["agent-model"]
 		widget.click()
 		let popover = app.popovers.firstMatch
-		XCTAssertTrue(popover.waitForExistence(timeout: 10), "Clicking the widget must open its popover")
+		XCTAssertTrue(popover.waitToExist(timeout: 10), "Clicking the widget must open its popover")
 		let search = app.textFields["agent-model-search"]
 		waitUntil("The search field has the focus when the popover opens", timeout: 15) {
 			NSPredicate(format: "hasKeyboardFocus == true").evaluate(with: search)
@@ -33,7 +33,7 @@ final class AgentModelUITests: XCTestCase {
 		app.typeKey(.downArrow, modifierFlags: [])
 		app.typeKey(.upArrow, modifierFlags: [])
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(popover.waitForNonExistence(timeout: 10), "Return must pick the highlighted model and close the popover")
+		XCTAssertTrue(popover.waitToDisappear(timeout: 10), "Return must pick the highlighted model and close the popover")
 
 		let report = scratch.appending(path: "fake-report.jsonl")
 		/// The models the fake CLI was told to switch to, in order.
@@ -50,19 +50,19 @@ final class AgentModelUITests: XCTestCase {
 		}
 
 		widget.click()
-		XCTAssertTrue(popover.waitForExistence(timeout: 10), "The popover opens again")
+		XCTAssertTrue(popover.waitToExist(timeout: 10), "The popover opens again")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(popover.waitForNonExistence(timeout: 10), "Escape must close the popover")
+		XCTAssertTrue(popover.waitToDisappear(timeout: 10), "Escape must close the popover")
 
 		// A model's full ID typed exactly shows every row (as a model field does for the value it holds): Return picks the typed model, not the first row.
 		widget.click()
-		XCTAssertTrue(popover.waitForExistence(timeout: 10), "The popover opens again")
+		XCTAssertTrue(popover.waitToExist(timeout: 10), "The popover opens again")
 		waitUntil("The search field has the focus when the popover opens", timeout: 15) {
 			NSPredicate(format: "hasKeyboardFocus == true").evaluate(with: search)
 		}
 		app.typeText("claude-sonnet-4-6")
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(popover.waitForNonExistence(timeout: 10), "Return must pick the typed model and close the popover")
+		XCTAssertTrue(popover.waitToDisappear(timeout: 10), "Return must pick the typed model and close the popover")
 		waitUntil("A second pick must reach the CLI", timeout: 15) { told()?.count == 2 }
 		XCTAssertEqual(told(), ["claude-sonnet-5-5", "claude-sonnet-4-6"], "Return must pick the model whose ID was typed")
 	}

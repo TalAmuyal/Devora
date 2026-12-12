@@ -29,7 +29,7 @@ final class WindowCloseUITests: XCTestCase {
 		XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "closing the window should quit")
 
 		app.launch()
-		XCTAssertTrue(shellTabs.element(boundBy: 1).waitForExistence(timeout: 10), "both tabs should be back")
+		XCTAssertTrue(shellTabs.element(boundBy: 1).waitToExist(timeout: 10), "both tabs should be back")
 		XCTAssertEqual(shellTabs.count, 2)
 		XCTAssertFalse(app.hubHeader.exists, "restored tabs show without the Workspace Hub")
 	}

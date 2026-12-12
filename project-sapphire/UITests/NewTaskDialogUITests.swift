@@ -40,11 +40,11 @@ final class NewTaskDialogUITests: XCTestCase {
 	@MainActor
 	func testTypingStaysInTheDialogEnterTogglesInTheFilterAndCreatesFromTheTitle() throws {
 		try launchWithProfile()
-		XCTAssertTrue(app.staticTexts["No workspaces found"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 10))
 
 		app.typeText("n")
 		let dialog = element("new-task-dialog")
-		XCTAssertTrue(dialog.waitForExistence(timeout: 5))
+		XCTAssertTrue(dialog.waitToExist(timeout: 5))
 		let title = element("new-task-title")
 		// The hub's keys: `n` would open another dialog, `q` close, `?` the cheatsheet, `f` focus its filter.
 		app.typeText("nq?f")
@@ -71,9 +71,9 @@ final class NewTaskDialogUITests: XCTestCase {
 		XCTAssertEqual(element("hub-filter").value as? String ?? "", "", "no key reached the hub beneath")
 
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
-		XCTAssertTrue(app.hubHeader.waitForNonExistence(timeout: 5), "creating the task closes the hub")
-		XCTAssertTrue(app.staticTexts["Ship it"].waitForExistence(timeout: 10), "the task's tab opens, named after it")
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
+		XCTAssertTrue(app.hubHeader.waitToDisappear(timeout: 5), "creating the task closes the hub")
+		XCTAssertTrue(app.staticTexts["Ship it"].waitToExist(timeout: 10), "the task's tab opens, named after it")
 		XCTAssertTrue(
 			FileManager.default.fileExists(atPath: scratch.appending(path: "Work/workspaces/ws-1/task.json").path),
 			"the task's workspace is created")
@@ -82,14 +82,14 @@ final class NewTaskDialogUITests: XCTestCase {
 	@MainActor
 	func testEscapeClosesTheDialogButNotTheHub() throws {
 		try launchWithProfile()
-		XCTAssertTrue(app.staticTexts["No workspaces found"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 10))
 
 		app.buttons["+ New Task"].click()
 		let dialog = element("new-task-dialog")
-		XCTAssertTrue(dialog.waitForExistence(timeout: 5))
+		XCTAssertTrue(dialog.waitToExist(timeout: 5))
 		app.typeKey(.escape, modifierFlags: [])
 
-		XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
 		XCTAssertTrue(app.hubHeader.exists)
 	}
 
@@ -97,35 +97,35 @@ final class NewTaskDialogUITests: XCTestCase {
 	@MainActor
 	func testCloneRepoTakesTheKeysAndItsCloneJoinsTheNewTaskList() throws {
 		try launchWithProfile()
-		XCTAssertTrue(app.staticTexts["No workspaces found"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 10))
 		app.typeText("n")
 		let newTask = element("new-task-dialog")
-		XCTAssertTrue(newTask.waitForExistence(timeout: 5))
+		XCTAssertTrue(newTask.waitToExist(timeout: 5))
 
 		// The title, then "+ Clone Repo", which Space presses.
 		app.typeKey(.tab, modifierFlags: [])
 		app.typeKey(.space, modifierFlags: [])
 		let clone = element("clone-repo-dialog")
-		XCTAssertTrue(clone.waitForExistence(timeout: 5))
+		XCTAssertTrue(clone.waitToExist(timeout: 5))
 		let url = element("clone-repo-url")
 		app.typeText("q")
 		XCTAssertEqual(url.value as? String, "q", "the URL field has the keyboard as the dialog opens, and q types")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(clone.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(clone.waitToDisappear(timeout: 5))
 		XCTAssertTrue(newTask.exists, "Escape closes the Clone Repo dialog alone")
 
 		element("new-task-clone-repo").click()
-		XCTAssertTrue(clone.waitForExistence(timeout: 5))
+		XCTAssertTrue(clone.waitToExist(timeout: 5))
 		let template = try XCTUnwrap(ProcessInfo.processInfo.environment["SAPPHIRE_GIT_REPO"])
 		app.typeText("file://\(template)")
 		let hint = element("clone-repo-hint")
-		XCTAssertTrue(hint.waitForExistence(timeout: 5))
+		XCTAssertTrue(hint.waitToExist(timeout: 5))
 		XCTAssertEqual(hint.value as? String, "Clones to:  \(scratch.appending(path: "Work/repos/repo").path)")
 
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(clone.waitForNonExistence(timeout: 30), "the clone closes its dialog once done")
+		XCTAssertTrue(clone.waitToDisappear(timeout: 30), "the clone closes its dialog once done")
 		let cloned = element("new-task-repo-repo")
-		XCTAssertTrue(cloned.waitForExistence(timeout: 5))
+		XCTAssertTrue(cloned.waitToExist(timeout: 5))
 		XCTAssertEqual(cloned.value as? Int, 1, "the clone is checked")
 		XCTAssertTrue(FileManager.default.fileExists(atPath: scratch.appending(path: "Work/repos/repo/.git").path))
 	}

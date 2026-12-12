@@ -19,7 +19,7 @@ final class AgentEffortUITests: XCTestCase {
 		}
 		widget.click()
 		let max = app.menuItems["max"]
-		XCTAssertTrue(max.waitForExistence(timeout: 10), "Clicking the widget must open its menu, with the model's levels")
+		XCTAssertTrue(max.waitToExist(timeout: 10), "Clicking the widget must open its menu, with the model's levels")
 		XCTAssertTrue(app.menuItems["Claude Code default"].exists)
 		max.click()
 

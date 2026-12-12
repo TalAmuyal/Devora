@@ -32,7 +32,7 @@ final class WorkspaceHubAgentsUITests: XCTestCase {
 		app.typeKey("s", modifierFlags: .control)
 		let list = app.scrollViews["hub-agent-list"]
 		let first = list.staticTexts[names[0]]
-		XCTAssertTrue(first.waitForExistence(timeout: 10), "The Workspace Hub must list the agents")
+		XCTAssertTrue(first.waitToExist(timeout: 10), "The Workspace Hub must list the agents")
 		let last = list.staticTexts[names[names.count - 1]]
 		XCTAssertFalse(
 			last.exists && list.frame.contains(last.frame), "The window must be short enough that the list scrolls")

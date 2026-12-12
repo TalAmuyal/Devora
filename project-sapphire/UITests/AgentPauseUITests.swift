@@ -20,17 +20,17 @@ final class AgentPauseUITests: XCTestCase {
 			}
 			if app.state == .notRunning { try? FileManager.default.removeItem(at: scratch) }
 		}
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 		app.typeKey("s", modifierFlags: .control)
-		XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.buttons["+ New Agent"].waitToExist(timeout: 10))
 		app.typeKey("n", modifierFlags: [])
 		let name = app.textFields["new-agent-name"]
-		XCTAssertTrue(name.waitForExistence(timeout: 10))
+		XCTAssertTrue(name.waitToExist(timeout: 10))
 		name.click()
 		name.typeText("Echo")
 		app.buttons["Create"].click()
 		let editor = app.textViews["agent-prompt"]
-		XCTAssertTrue(editor.waitForExistence(timeout: 15))
+		XCTAssertTrue(editor.waitToExist(timeout: 15))
 		let pause = app.buttons["agent-pause-control"]
 		waitUntil("The running agent exposes Pause", timeout: 15) { pause.exists && pause.isEnabled && pause.label == "Pause agent" }
 
@@ -39,7 +39,7 @@ final class AgentPauseUITests: XCTestCase {
 			editor.typeText("permission")
 			waitUntil("The draft is ready", timeout: 15) { app.buttons["Send"].isEnabled }
 			app.buttons["Send"].click()
-			XCTAssertTrue(app.buttons["Allow ⌘Y"].waitForExistence(timeout: 10))
+			XCTAssertTrue(app.buttons["Allow ⌘Y"].waitToExist(timeout: 10))
 			XCTAssertTrue(app.buttons["agent-stop"].exists)
 			XCTAssertFalse(app.buttons["Send"].exists)
 		}
@@ -58,11 +58,11 @@ final class AgentPauseUITests: XCTestCase {
 		editor.typeText("stream")
 		waitUntil("The streaming draft is ready", timeout: 15) { app.buttons["Send"].isEnabled }
 		app.buttons["Send"].click()
-		XCTAssertTrue(app.buttons["agent-stop"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.buttons["agent-stop"].waitToExist(timeout: 10))
 		app.buttons["agent-stop"].click()
-		XCTAssertTrue(app.buttons["agent-stop"].waitForNonExistence(timeout: 10))
+		XCTAssertTrue(app.buttons["agent-stop"].waitToDisappear(timeout: 10))
 		XCTAssertTrue(app.buttons["Send"].exists)
-		XCTAssertTrue(app.buttons["Allow ⌘Y"].waitForNonExistence(timeout: 10))
+		XCTAssertTrue(app.buttons["Allow ⌘Y"].waitToDisappear(timeout: 10))
 
 		sendPermissionTurn()
 		let window = app.windows.firstMatch
@@ -89,7 +89,7 @@ final class AgentPauseUITests: XCTestCase {
 		waitUntil("Keep paused can be selected again", timeout: 15) { keepValue() == 1 }
 		XCTAssertEqual(global.value as? String, "Pausing after this turn")
 		app.buttons["Allow ⌘Y"].click()
-		XCTAssertTrue(app.buttons["agent-stop"].waitForNonExistence(timeout: 10))
+		XCTAssertTrue(app.buttons["agent-stop"].waitToDisappear(timeout: 10))
 		XCTAssertFalse(pause.exists, "An individual Resume action is unavailable while globally held")
 		app.buttons["global-pause-toggle"].click()
 		waitUntil("Releasing Devora leaves this agent individually paused", timeout: 15) {

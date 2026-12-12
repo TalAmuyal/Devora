@@ -12,3 +12,4 @@
 - A PR that adds or changes an XCUITest, or an acceptance scenario or step, runs those tests 10 times under load first (`mise run stress-ui`, `mise run stress-acceptance`), and its description reports the tally ("10 of 10 passed under load"), or says why it couldn't: flakes are cheapest to catch when they're written.
 	`stress-acceptance` holds the whole Mac near 90 % CPU at normal priority while it runs, so others' work, a `taskpolicy -c background` test run above all, slows down meanwhile: expect it, and don't read a slow run of your own then as a regression.
 	For a changed shared step, run the scenarios that use it, up to its feature file, not the whole suite.
+	A change to every XCUITest can't take 10 runs of the whole suite: under load it took about an hour per run, so 10 would hold the host-wide UI-test lock for most of a day, blocking everyone's stress runs (one did); agree on which tests to run with the reviewer first.
