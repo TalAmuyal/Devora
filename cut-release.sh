@@ -5,7 +5,9 @@ set -e
 REPO_ROOT=$(cd "$(dirname "$0")" && pwd)
 
 VERSION_FILE="$REPO_ROOT/VERSION"
-CHANGELOG_FILE="$REPO_ROOT/CHANGELOG.md"
+CHANGELOG_DIR="$REPO_ROOT/changelog"
+ENTRIES_DIR="$CHANGELOG_DIR/unreleased"
+ENTRIES_SCRIPT="$REPO_ROOT/scripts/changelog/entries.sh"
 
 cd "$REPO_ROOT"
 
@@ -132,40 +134,29 @@ fi
 # Check that tag doesn't already exist
 git tag -l "v${NEW_VERSION}" | grep -q . && die "Tag v${NEW_VERSION} already exists"
 
-# Validate CHANGELOG.md exists
-[ -f "$CHANGELOG_FILE" ] || die "CHANGELOG.md not found at $CHANGELOG_FILE"
+# CHANGELOG.md is being split into changelog/; a release can't be cut while it exists.
+[ ! -e "$REPO_ROOT/CHANGELOG.md" ] || die "The changelog is being split into changelog/. A release can be cut once CHANGELOG.md is gone (its remaining entries move to changelog/unreleased/ first)."
 
-# Validate that the Unreleased section has at least one non-empty content line.
-# Extract lines between "## Unreleased" and the next "##" heading (or EOF),
-# excluding the heading lines themselves.
-HAS_CONTENT=$(awk '
-	/^## Unreleased$/ { in_unreleased = 1; next }
-	in_unreleased && /^## / { exit }
-	in_unreleased && /[^ \t]/ { print "true"; exit }
-' "$CHANGELOG_FILE")
+# Collect the entry files, oldest first (by the date each was added to git, ties by name).
+ENTRY_FILES=()
+while IFS= read -r file; do
+	ENTRY_FILES+=("$file")
+done < <(
+	for file in "$ENTRIES_DIR"/*.md; do
+		[ -f "$file" ] || continue
+		printf '%s\t%s\n' "$(git log --diff-filter=A --format=%ct -1 -- "$file")" "$file"
+	done | sort -t "$(printf '\t')" -k1,1n -k2,2 | cut -f2
+)
+[ "${#ENTRY_FILES[@]}" -gt 0 ] || die "No entry files in changelog/unreleased/"
 
-if [ "$HAS_CONTENT" != "true" ]; then
-	die "The '## Unreleased' section in CHANGELOG.md has no content"
-fi
-
-# Transform CHANGELOG.md:
-# Move content from under "## Unreleased" to under a new "## <version>" header.
-# The "## Unreleased" line stays, followed by an empty section, then the new version header
-# with the previous unreleased content.
-awk -v version="$NEW_VERSION" '
-	/^## Unreleased$/ {
-		print $0
-		print ""
-		print "## " version
-		in_unreleased = 1
-		next
-	}
-	in_unreleased && /^## / {
-		in_unreleased = 0
-	}
-	{ print }
-' "$CHANGELOG_FILE" > "${CHANGELOG_FILE}.tmp"
-mv "${CHANGELOG_FILE}.tmp" "$CHANGELOG_FILE"
+# Merge the entries into changelog/<version>.md and remove them.
+VERSION_CHANGELOG="$CHANGELOG_DIR/${NEW_VERSION}.md"
+{
+	echo "# ${NEW_VERSION}"
+	echo
+	"$ENTRIES_SCRIPT" merge "${ENTRY_FILES[@]}"
+} > "$VERSION_CHANGELOG" || { rm -f "$VERSION_CHANGELOG"; die "Could not merge the changelog entries"; }
+rm -f "${ENTRY_FILES[@]}"
 
 # Write new version to VERSION file
 echo -n "$NEW_VERSION" > "$VERSION_FILE"
@@ -177,7 +168,7 @@ if [ "$NO_AI" != "true" ]; then
 	mise -C "$REPO_ROOT/project-core" exec -- cargo run --quiet --release -p debi -- ccc \
 		-p \
 		--permission-mode acceptEdits \
-		"We are cutting release ${NEW_VERSION} now, use the rules for cutting a release (@docs/changlog-edits.md) to update the \`## ${NEW_VERSION}\` section of ./CHANGELOG.md"
+		"We are cutting release ${NEW_VERSION} now, use the rules for cutting a release (@docs/changlog-edits.md) to update \`./changelog/${NEW_VERSION}.md\`"
 fi
 
 # ── Pause for review ─────────────────────────────────────────────
@@ -185,11 +176,11 @@ fi
 echo ""
 echo "════════════════════════════════════════════════════════════"
 echo "  Version: $NEW_VERSION"
-echo "  CHANGELOG.md and VERSION have been updated."
+echo "  changelog/${NEW_VERSION}.md and VERSION have been updated."
 echo ""
 echo "  Please review the changes now (e.g., git diff)."
 echo "  Press ENTER to continue to PR creation."
-echo "  Press Ctrl-C to abort (revert with: git checkout -- VERSION CHANGELOG.md)"
+echo "  Press Ctrl-C to abort (revert with: git restore VERSION changelog && git clean -f changelog)"
 echo "════════════════════════════════════════════════════════════"
 read -r
 
@@ -200,16 +191,14 @@ BRANCH="release/${NEW_VERSION}"
 git checkout -b "$BRANCH"
 
 # Stage and commit
-git add VERSION CHANGELOG.md
+git add VERSION changelog
 git commit -m "Release ${NEW_VERSION}"
 
 # Push
 git push -u origin "$BRANCH"
 
-# Extract release notes (content between ## <version> and the next ## header)
-RELEASE_NOTES=$(awk -v ver="## ${NEW_VERSION}" \
-	'$0 == ver { found=1; next } /^## / { found=0 } found { print }' \
-	CHANGELOG.md)
+# Release notes: the new changelog file without its title line and the blank line after it
+RELEASE_NOTES=$(tail -n +3 "$VERSION_CHANGELOG")
 
 # Create PR
 PR_URL=$(gh pr create \

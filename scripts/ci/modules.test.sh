@@ -166,6 +166,7 @@ check sapphire true
 check sapphire false project-ember/src/main.ts
 check sapphire false project-ember/src-tauri/src/lib.rs project-ember/tests/steps/session.steps.ts
 check sapphire true project-judgess/src/lib.rs
+check sapphire false changelog/unreleased/x.md
 check sapphire false AGENTS.md CHANGELOG.md docs/adrs/ADR-010-sapphire-ui-stack.md project-core/CLAUDE.md
 check sapphire true bundler/macos-ember/bundle-fingerprint.sh
 check sapphire true bundler/macos-sapphire/bundle-sapphire.sh

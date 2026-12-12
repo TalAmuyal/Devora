@@ -16,6 +16,7 @@ bash project-sapphire/scripts/explain-ui-test-kill.test.sh
 bash project-sapphire/scripts/ui-test-watchdog.test.sh
 bash acceptance/no-ssh.test.sh
 bash scripts/ci/modules.test.sh
+bash scripts/changelog/entries.test.sh
 mise run -C project-core test
 mise run -C project-debi test
 mise run -C project-judgess test

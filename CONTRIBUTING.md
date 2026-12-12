@@ -10,7 +10,7 @@ Use [GitHub Issues](https://github.com/TalAmuyal/Devora/issues) for bug reports 
 ## Pull request process
 
 1. Make your changes
-2. Update `CHANGELOG.md` - add a brief description under the `## Unreleased` section, under the appropriate category (Added, Changed, Fixed, Removed)
+2. Add a changelog entry - a file named after your branch under `changelog/unreleased/`, with a brief description under the appropriate `### Category` heading (see `changelog/README.md`)
 3. Ensure tests pass
 4. Submit the pull request
 
