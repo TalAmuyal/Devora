@@ -16,6 +16,7 @@ paths = [
 	".github/workflows/cd.yml",
 	".github/workflows/changelog.yml",
 	".github/workflows/auto-tag.yml",
+	".github/workflows/rerun-runner-stalls.yml",
 	"AGENTS.md",
 	# Bundled, but neither app reads it at runtime or in a test, and nearly every pull request touches it.
 	"CHANGELOG.md",

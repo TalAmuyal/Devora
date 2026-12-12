@@ -1,0 +1,45 @@
+name: Re-run runner stalls
+
+# A CI job whose runner's WindowServer froze (its hang watchdog's `runner` verdict) failed for the runner, not for a test,
+# and a re-run on another runner passes: this re-runs such a job once, when its run's first attempt fails, so that nobody
+# has to judge and re-run it by hand. The decision is scripts/ci/rerun-runner-stalls.sh's. Run it by hand on a past run
+# (dry run by default) to see what it would decide.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The CI run's id
+        required: true
+      attempt:
+        description: Its attempt to judge
+        default: '1'
+      dry_run:
+        description: Only say what it would re-run
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To read the run's artifacts and re-run its jobs.
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Re-run the jobs that stalled on the runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          ATTEMPT: ${{ inputs.attempt || github.event.workflow_run.run_attempt }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: scripts/ci/rerun-runner-stalls.sh "$RUN_ID" "$ATTEMPT" ${DRY_RUN:+"$DRY_RUN"}

@@ -4,6 +4,7 @@
       ".github/workflows/auto-tag.yml",
       ".github/workflows/cd.yml",
       ".github/workflows/changelog.yml",
+      ".github/workflows/rerun-runner-stalls.yml",
       "AGENTS.md",
       "CHANGELOG.md",
       "CONTRIBUTING.md",
