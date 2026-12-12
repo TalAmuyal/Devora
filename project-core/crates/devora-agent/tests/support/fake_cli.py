@@ -496,6 +496,7 @@ for line in sys.stdin:
         elif text == "drift":
             emit({"type":"assistant","message":7})
             emit({"type":"assistant","message":8})
+            emit({"type":"assistant"})
             emit({"type":"future_message","data":9})
             emit({"type":"system","subtype":"future_subtype","data":10})
             emit({"type":"system","subtype":"other_future_subtype"})

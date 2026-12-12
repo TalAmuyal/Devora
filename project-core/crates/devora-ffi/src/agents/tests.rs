@@ -3603,14 +3603,14 @@ fn a_protocol_drift_asks_the_user_once_per_problem_to_report_it() {
             c.tab == tab && c.phase == ChatPhase::Running && !c.turn_running
         });
         block_on(f.core.send_agent_turn(tab, chat.generation, "drift".into())).unwrap();
-        // The fake's drift turn: an assistant message that doesn't fit, two subtypes Devora doesn't know, and an init
-        // without its session.
+        // The fake's drift turn: assistant messages that don't fit in two ways, two subtypes Devora doesn't know, and an
+        // init without its session.
         // The turn's end comes after its messages, so by then each report has gone out.
         f.wait(&events, |c| {
-            c.tab == tab && drift_rows(c) == 4 && !c.turn_running
+            c.tab == tab && drift_rows(c) == 5 && !c.turn_running
         });
         let rows = f.core.user_inbox_list(page.clone()).unwrap();
-        assert_eq!(rows.len(), 4, "{name}: {rows:?}");
+        assert_eq!(rows.len(), 5, "{name}: {rows:?}");
         for row in &rows {
             assert_eq!(row.sender_kind, devora_core::user_inbox::SenderKind::Devora);
             assert_eq!(row.sender, "Devora");

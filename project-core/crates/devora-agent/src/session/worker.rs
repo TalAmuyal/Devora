@@ -262,7 +262,8 @@ struct Worker {
     controls: HashMap<String, Pending>,
     questions: HashMap<String, PermissionRequest>,
     mcp: HashSet<String>,
-    warned: HashSet<String>,
+    /// The protocol drifts this session has shown (`Drift::key`).
+    warned: HashSet<(String, Option<String>, String)>,
     stopping: Option<Stopping>,
     crash_restarts: usize,
     /// The last non-blank line the CLI wrote to stderr.
@@ -860,11 +861,7 @@ impl Worker {
         resumed: bool,
     ) -> Result<(), String> {
         if let Some(drift) = drift(&message) {
-            let key = match &drift.subtype {
-                Some(subtype) => format!("{}.{subtype}", drift.kind),
-                None => drift.kind.clone(),
-            };
-            if self.warned.insert(key) {
+            if self.warned.insert(drift.key()) {
                 self.log.write(Level::Warn, &drift.text());
                 self.emit(SessionEvent::ProtocolDrift(drift));
             }

@@ -1,7 +1,7 @@
 //! The bug report Devora sends the user when an agent's Claude Code sends a message of a kind Devora knows that doesn't
 //! decode (`devora_agent::session::Drift`): a title and a body to copy into a new issue, and the message as it came,
-//! for the user alone. Sent once per app run for each problem ([`key`]), kept in memory only, so a restart may send one
-//! again.
+//! for the user alone. Sent once per app run for each problem (`Drift::key`), kept in memory only, so a restart may send
+//! one again.
 
 use devora_agent::session::Drift;
 use serde_json::Value;
@@ -9,26 +9,22 @@ use serde_json::Value;
 pub const SUBJECT: &str = "Claude Code sent a message Devora couldn't read: please report it";
 const NEW_ISSUE: &str = "https://github.com/TalAmuyal/Devora/issues/new";
 /// The most characters of the body's copy of the message and of the copy as it came, so that the whole report stays
-/// within an inbox message's limit (`devora_user_inbox::BODY_LIMIT`) however large the message.
+/// within an inbox message's limit (`devora_user_inbox::BODY_LIMIT`) however large the message; the copy as it came
+/// takes less when the rest leaves less room.
 const SHAPE_LIMIT: usize = 1200;
 const MESSAGE_LIMIT: usize = 1500;
-/// The keys whose text values name the message's shape rather than carry its content, kept in the body's copy.
+/// The most characters of the subtype and the class of error, which the report repeats, for the same reason.
+const NAME_LIMIT: usize = 120;
+/// The keys whose text values name the message's shape rather than carry its content, kept in the body's copy where
+/// the protocol has them (`shape`).
 const SHAPE_KEYS: [&str; 3] = ["type", "subtype", "role"];
-
-/// What makes two drifts the same problem: their kind, subtype and class of error.
-pub fn key(drift: &Drift) -> (String, Option<String>, String) {
-    (
-        drift.kind.clone(),
-        drift.subtype.clone(),
-        drift.error_class(),
-    )
-}
 
 /// The report's body, in Markdown.
 pub fn body(drift: &Drift, devora_version: &str, cli_version: Option<&str>) -> String {
-    let class = drift.error_class();
+    let class = short(&drift.error_class());
     let kind = &drift.kind;
-    let what = match (&drift.subtype, drift.error.is_none()) {
+    let subtype = drift.subtype.as_deref().map(short);
+    let what = match (&subtype, drift.error.is_none()) {
         (Some(subtype), true) => {
             format!("a `{kind}` message of a subtype it doesn't know (`{subtype}`)")
         }
@@ -37,7 +33,7 @@ pub fn body(drift: &Drift, devora_version: &str, cli_version: Option<&str>) -> S
         }
         (None, _) => format!("a `{kind}` message that didn't fit what Devora expects ({class})"),
     };
-    let title = match &drift.subtype {
+    let title = match &subtype {
         Some(subtype) => {
             format!("Claude Code protocol drift: {kind} message, subtype {subtype} ({class})")
         }
@@ -52,34 +48,54 @@ pub fn body(drift: &Drift, devora_version: &str, cli_version: Option<&str>) -> S
          - Decoder error: {class}\n\n\
          The message, with its text values replaced by their length:\n{}",
         cli_version.unwrap_or("unknown"),
-        drift.subtype.as_deref().unwrap_or("none"),
-        cut(&pretty(&shape(&drift.message)), SHAPE_LIMIT),
+        subtype.as_deref().unwrap_or("none"),
+        cut(&pretty(&shape(&drift.message, true)), SHAPE_LIMIT),
     );
-    format!(
+    let head = format!(
         "Devora couldn't read a message from Claude Code: {what}. Please file a bug report at {NEW_ISSUE} with the \
          title and body below. Look the body over before you post it: it's meant to hold nothing private.\n\n\
          **Title**\n\n{}\n\n**Body**\n\n{}\n\n\
-         **The message as it came** (it may hold a session ID, paths or conversation text: don't post it publicly)\n\n{}",
+         **The message as it came** (it may hold a session ID, paths or conversation text: don't post it publicly)\n\n",
         fenced(&title),
         fenced(&report),
-        fenced(&cut(&pretty(&drift.message), MESSAGE_LIMIT)),
-    )
+    );
+    // The copy as it came takes what room is left, so the report always fits; the margin is for its fences and its
+    // "… N more characters" line.
+    let room = devora_user_inbox::BODY_LIMIT.saturating_sub(head.chars().count() + 60);
+    let message = cut(&pretty(&drift.message), MESSAGE_LIMIT.min(room));
+    head + &fenced(&message)
 }
 
-/// The message with every text value replaced by its length, except those that name its shape.
-fn shape(value: &Value) -> Value {
+/// The message with every text value replaced by its length, except those that name its shape: the `SHAPE_KEYS` of a
+/// `protocol` object, which are the message, its `message` and the items of their `content`. Anywhere else (a tool's
+/// input, a tool result) such a key is data like any other.
+fn shape(value: &Value, protocol: bool) -> Value {
     match value {
         Value::String(text) => Value::String(format!("<{} chars>", text.chars().count())),
-        Value::Array(items) => Value::Array(items.iter().map(shape).collect()),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| shape(item, protocol)).collect())
+        }
         Value::Object(map) => Value::Object(
             map.iter()
                 .map(|(key, value)| {
-                    let kept = SHAPE_KEYS.contains(&key.as_str()) && value.is_string();
-                    (key.clone(), if kept { value.clone() } else { shape(value) })
+                    let key = key.as_str();
+                    let shaped = match value {
+                        Value::String(_) if protocol && SHAPE_KEYS.contains(&key) => value.clone(),
+                        _ => shape(value, protocol && matches!(key, "message" | "content")),
+                    };
+                    (key.to_owned(), shaped)
                 })
                 .collect(),
         ),
         other => other.clone(),
+    }
+}
+
+/// A name the report repeats, cut to `NAME_LIMIT` characters.
+fn short(name: &str) -> String {
+    match name.char_indices().nth(NAME_LIMIT) {
+        Some((at, _)) => format!("{}…", &name[..at]),
+        None => name.to_owned(),
     }
 }
 
@@ -122,7 +138,10 @@ mod tests {
     fn the_body_keeps_the_shape_and_only_the_full_copy_has_the_text() {
         let message = json!({
             "type": "user",
-            "message": {"role": "user", "content": [{"type": "text", "text": "my secret plan"}]},
+            "message": {"role": "user", "content": [
+                {"type": "text", "text": "my secret plan"},
+                {"type": "tool_use", "input": {"type": "my secret type", "role": "admin"}},
+            ]},
             "session_id": "e384f9bd",
             "n": 3,
         });
@@ -146,7 +165,11 @@ mod tests {
             assert!(public.contains(shown), "{shown} in {public}");
         }
         assert!(
-            !public.contains("secret") && !public.contains("e384f9bd"),
+            public.contains("\"type\": \"<14 chars>\""),
+            "a tool's input is data: {public}"
+        );
+        assert!(
+            !public.contains("secret") && !public.contains("e384f9bd") && !public.contains("admin"),
             "{public}"
         );
         assert!(private.contains("\"text\": \"my secret plan\""));
@@ -172,6 +195,30 @@ mod tests {
     }
 
     #[test]
+    fn a_long_subtype_and_error_still_fit_in_the_inbox() {
+        let subtype = "s".repeat(5000);
+        let message =
+            json!({"type": "system", "subtype": subtype, "items": vec!["x".repeat(50); 400]});
+        let unknown = format!(
+            "unknown variant `v`, expected one of {}",
+            "`a`, ".repeat(2000)
+        );
+        let missing = format!("missing field `{}`", "f".repeat(3000));
+        for error in [unknown, missing] {
+            let report = body(
+                &drift(Some(&subtype), Some(&error), message.clone()),
+                "1.2.3",
+                Some("2.1.330"),
+            );
+            assert!(
+                report.chars().count() <= devora_user_inbox::BODY_LIMIT,
+                "{}",
+                report.chars().count()
+            );
+        }
+    }
+
+    #[test]
     fn backticks_in_the_message_dont_close_its_block() {
         let message = json!({"type": "assistant", "text": "```rust\nfn main() {}\n```"});
         let report = body(
@@ -192,12 +239,12 @@ mod tests {
                 message.clone(),
             )
         };
-        assert_eq!(key(&missing("")), key(&missing(" at line 1 column 40")));
+        assert_eq!(missing("").key(), missing(" at line 1 column 40").key());
         let other = drift(Some("init"), Some("missing field `model`"), message.clone());
-        assert_ne!(key(&missing("")), key(&other));
+        assert_ne!(missing("").key(), other.key());
         assert_ne!(
-            key(&drift(Some("a"), None, message.clone())),
-            key(&drift(Some("b"), None, message))
+            drift(Some("a"), None, message.clone()).key(),
+            drift(Some("b"), None, message).key()
         );
     }
 }

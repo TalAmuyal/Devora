@@ -86,7 +86,7 @@ pub enum SessionEvent {
     },
     Compacted(CompactMetadata),
     Warning(String),
-    /// A message of a kind Devora knows that didn't decode; once per kind and subtype in a session.
+    /// A message of a kind Devora knows that didn't decode; once per problem (`Drift::key`) in a session.
     ProtocolDrift(Drift),
     Exited {
         code: Option<i32>,
@@ -120,6 +120,11 @@ impl Drift {
         text
     }
 
+    /// What makes two drifts the same problem: their kind, subtype and class of error.
+    pub fn key(&self) -> (String, Option<String>, String) {
+        (self.kind.clone(), self.subtype.clone(), self.error_class())
+    }
+
     /// The decoder's error without what it quotes from the message, which can be private, and without where in the
     /// message it was: "unknown subtype", "missing field `x`", "invalid type: string, expected u64". Drifts of one
     /// kind and subtype with the same class are the same problem.
@@ -139,6 +144,8 @@ impl Drift {
                 return format!("{prefix}{found}, expected {expected}");
             }
         }
+        // Anything else passes through whole: serde_json's other errors name a field or a count, not a value; a decoder
+        // with messages of its own needs its own branch here.
         error.to_owned()
     }
 }

@@ -216,7 +216,7 @@ struct Inner {
     ipc_port: Option<u16>,
     /// Why each profile's agents' instructions couldn't be rendered, as the user was last told (`instructions`).
     instruction_failures: BTreeMap<PathBuf, String>,
-    /// The protocol drifts the user was asked to report in this app run (`drift_report::key`).
+    /// The protocol drifts the user was asked to report in this app run (`Drift::key`).
     drift_reports: HashSet<(String, Option<String>, String)>,
 }
 
@@ -2012,7 +2012,7 @@ fn report_drift(
 ) {
     let cli_version = {
         let mut inner = lock(inner);
-        if !inner.drift_reports.insert(drift_report::key(drift)) {
+        if !inner.drift_reports.insert(drift.key()) {
             return;
         }
         inner

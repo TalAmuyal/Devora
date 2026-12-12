@@ -407,7 +407,7 @@ async fn crash_recovery_preserves_id_model_effort_and_mode_and_bounds_crash_loop
 }
 
 #[tokio::test]
-async fn usage_compaction_and_once_per_kind_and_subtype_drift_are_visible() {
+async fn usage_compaction_and_once_per_problem_drift_are_visible() {
     let fixture = Fixture::new();
     let log = fixture.log();
     let mut session = Session::start(fixture.options(), log).await.unwrap();
@@ -425,10 +425,10 @@ async fn usage_compaction_and_once_per_kind_and_subtype_drift_are_visible() {
             _ => {}
         }
     }
-    assert_eq!(raw_assistants, 2);
-    // Once per kind and subtype, each with the message as it came; a known shape that didn't fit says why, an unknown
-    // subtype needs no reason.
-    let [assistant, future, other, init] = drifts.as_slice() else {
+    assert_eq!(raw_assistants, 3);
+    // Once per kind, subtype and class of error, each with the message as it came; a known shape that didn't fit says
+    // why, an unknown subtype needs no reason.
+    let [assistant, missing, future, other, init] = drifts.as_slice() else {
         panic!("{drifts:?}");
     };
     assert_eq!(
@@ -437,6 +437,11 @@ async fn usage_compaction_and_once_per_kind_and_subtype_drift_are_visible() {
     );
     assert!(assistant.error.is_some());
     assert_eq!(assistant.message, json!({"type":"assistant","message":7}));
+    assert_eq!(
+        missing.error_class(),
+        "missing field `message`",
+        "another problem of the same kind"
+    );
     assert_eq!(
         future.text(),
         "Claude protocol drift: known kind system, subtype future_subtype, decoded as Raw"
@@ -461,7 +466,7 @@ async fn usage_compaction_and_once_per_kind_and_subtype_drift_are_visible() {
     turn_ended(&mut session).await;
     session.pause().await.unwrap();
     let log = std::fs::read_to_string(fixture.root.path().join("session.log")).unwrap();
-    assert_eq!(log.matches("protocol drift").count(), 4);
+    assert_eq!(log.matches("protocol drift").count(), 5);
 }
 
 #[tokio::test]
