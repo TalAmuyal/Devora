@@ -114,6 +114,10 @@ launched=$(wc -l <"$scratch/windowserver.pids" | tr -d ' ')
 [ "$launched" -eq 1 ] || fail "windowserver: $launched stand-ins were launched, not 1"
 stopped windowserver
 
+# scripts/bundle-smoke.ts launches through support/app.ts outside Cucumber, where registering a hook throws.
+node --import tsx -e "await import('./acceptance/support/app.ts')" >"$scratch/import.out" 2>&1 ||
+	fail "support/app.ts can't be imported outside Cucumber, as scripts/bundle-smoke.ts does: $(cat "$scratch/import.out")"
+
 if [ "$failures" -gt 0 ]; then
 	echo "launch-failures: $failures check(s) failed" >&2
 	exit 1

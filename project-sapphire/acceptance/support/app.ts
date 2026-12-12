@@ -1,6 +1,5 @@
 /** Launching, quitting and killing the app under test. */
 
-import { AfterAll, Before } from '@cucumber/cucumber';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -37,33 +36,18 @@ const LAUNCH_FAILURES_TO_STOP = 3;
 let launchFailuresInARow = 0;
 let launches = 0;
 let lastLaunchedAt: number | undefined;
-/** Why the run is being stopped, once it is: the scenarios left are skipped, and no app is launched. */
 let stoppedFor: string | undefined;
-/** How long the watchdog's evidence of a stop may take (its commands' deadlines, with room), before the run exits without it. */
-const STOP_EVIDENCE_MS = 120_000;
+
+/** Why the run is being stopped, once it is: no app is launched any more, and `stopped-run.ts` skips the scenarios left. */
+export function runStoppedFor(): string | undefined {
+  return stoppedFor;
+}
 
 /** Stops the run for `reason` (`hangWatchdog().stop`), with the verdict when the harness knows it. */
 function stopTheRun(reason: string, verdict?: 'runner' | 'test'): void {
   stoppedFor = reason;
   hangWatchdog().stop(reason, verdict);
 }
-
-// Registered before any other Before hook (support/hooks.ts imports this file before it registers its own), so that a
-// stopped run launches nothing: once a hook skips, Cucumber skips the Before hooks after it.
-Before(function () {
-  return stoppedFor === undefined ? undefined : 'skipped';
-});
-
-// Without it, the run would exit before the watchdog's evidence and verdict are written (its worker doesn't keep the run alive).
-AfterAll({ timeout: STOP_EVIDENCE_MS + 10_000 }, async function () {
-  if (stoppedFor === undefined) return;
-  let timer: NodeJS.Timeout | undefined;
-  const timedOut = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), STOP_EVIDENCE_MS); });
-  if (await Promise.race([hangWatchdog().stopped().then(() => false), timedOut])) {
-    fs.writeSync(2, `\nacceptance: the run's stop gathered no complete evidence within ${STOP_EVIDENCE_MS / 1000} s; exiting without it\n`);
-  }
-  clearTimeout(timer);
-});
 
 export interface LaunchedApp {
   app: ChildProcess;
