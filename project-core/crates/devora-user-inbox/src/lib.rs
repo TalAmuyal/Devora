@@ -40,12 +40,16 @@ pub const DRAFT_LIMIT: usize = 262_144;
 pub const PREVIEW_CHARS: usize = 200;
 /// The most rows one page of the list holds.
 pub const PAGE_LIMIT: u32 = 200;
+/// The sender name of Devora's own messages (`SenderKind::Devora`).
+pub const DEVORA_SENDER: &str = "Devora";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SenderKind {
     Agent,
     Subscription,
     User,
+    /// Devora itself, as in a bug report it asks the user to file: a conversation that is no agent's.
+    Devora,
 }
 
 /// What a message asks of the user: an answer (`Question`), nothing (`Fyi`), or nothing, being what misled an agent
@@ -93,13 +97,13 @@ pub struct Message {
 
 impl Message {
     /// Whose conversation this is, when it is a thread's first message: the agent that started it, or the one the user
-    /// started it with, in `profile`; a subscription's is no agent's. The one rule for which agent a conversation is
+    /// started it with, in `profile`; a subscription's or Devora's is no agent's. The one rule for which agent a conversation is
     /// with, for what it may read and answer and for who a reply goes to.
     pub fn conversation_agent(&self) -> Option<&str> {
         match self.sender_kind {
             SenderKind::Agent => Some(&self.sender),
             SenderKind::User => self.recipient.as_deref(),
-            SenderKind::Subscription => None,
+            SenderKind::Subscription | SenderKind::Devora => None,
         }
     }
 }

@@ -62,6 +62,8 @@ pub trait UserMessages: Send + Sync {
     fn post(&self, agent: &Agent, message: Outgoing) -> Result<i64, String>;
     /// One of the agent's conversations, oldest first.
     fn read(&self, agent: &Agent, thread: i64) -> Result<Vec<Read>, String>;
+    /// Stores an FYI from Devora itself, in `profile`, in a conversation that is no agent's, and returns its id.
+    fn post_from_devora(&self, profile: &Path, subject: &str, body: &str) -> Result<i64, String>;
 }
 
 /// For a launch with no user inbox (one whose host has none): every call says so.
@@ -73,6 +75,10 @@ impl UserMessages for Unavailable {
     }
 
     fn read(&self, _: &Agent, _: i64) -> Result<Vec<Read>, String> {
+        Err("Devora's user inbox isn't available to this launch.".into())
+    }
+
+    fn post_from_devora(&self, _: &Path, _: &str, _: &str) -> Result<i64, String> {
         Err("Devora's user inbox isn't available to this launch.".into())
     }
 }

@@ -218,6 +218,13 @@ struct UserInboxNewConversationTests {
 		#expect(UserInboxModel.agent(of: first) == "Bravo")
 	}
 
+	@Test func devorasOwnMessageHasNoAgentToReplyTo() {
+		let report = UserInboxMessage(
+			id: 3, profile: "/p", thread: 3, senderKind: .devora, sender: "Devora", kind: .fyi, subject: "Please report it",
+			body: "Devora couldn't read a message from Claude Code.", createdAtMs: 0, read: false, archived: false, recipient: nil)
+		#expect(UserInboxModel.agent(of: report) == nil, "so the conversation has no reply bar")
+	}
+
 	@Test func aNewMessageIsEmptyUntilSomethingIsWritten() {
 		#expect(UserInboxNewMessage(to: " ", subject: "\n", body: "").isEmpty)
 		#expect(!UserInboxNewMessage(to: "Bra").isEmpty)

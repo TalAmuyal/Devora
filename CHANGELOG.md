@@ -20,6 +20,7 @@ Types of changes:
 
 ### Added
 
+- When Claude Code sends a message Devora doesn't recognize, Devora asks you, in the user inbox, to file a bug report, with a title and body to copy (the message's shape, its text left out) and the message as it came, for you alone; once per kind of problem while the app runs. The agent's chat shows it as a red system message, hidden with Messages only on, that opens to the message with a copy button
 - Devora Sapphire's Workspace Hub shows each open agent's status beside its name, with the emoji its tab shows (working, waiting for you, idle, paused, failed)
 - Devora Sapphire switches an agent to a Claude Code command that doesn't offer its model: the command card's Apply opens a sheet listing the models the command offers, and picking one switches the agent to both, restarting a running agent (its turn ends first); the sheet says when the pick doesn't take the agent's effort level, and going back to the previous command after a conversation couldn't be resumed takes the previous model back too
 - Devora Sapphire's agents follow their profile: when its template, settings or knowledge bases change, each agent's instructions are rendered again (keeping the values you gave that agent), and the agent is asked to refresh its session so that it runs on them; the chat shows a change waiting, and a render that fails, above the prompt

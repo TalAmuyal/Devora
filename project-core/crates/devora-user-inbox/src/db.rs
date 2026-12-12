@@ -107,6 +107,32 @@ pub(crate) const MIGRATOR: Migrator = Migrator {
         // The conversations the user bookmarked (`UserInbox::mark_new_from`): only that they are, since the read flags
         // say where the mark is.
         Step::Sql("CREATE TABLE bookmarks (thread INTEGER PRIMARY KEY);"),
+        // Devora's own sender (`SenderKind::Devora`), made again as the suggestion kind's step made it, for the same
+        // reasons.
+        Step::Sql(
+            "CREATE TABLE messages_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            profile TEXT NOT NULL,
+            thread INTEGER NOT NULL,
+            sender_kind TEXT NOT NULL CHECK (sender_kind IN ('agent', 'subscription', 'user', 'devora')),
+            sender TEXT NOT NULL,
+            kind TEXT CHECK (kind IN ('question', 'fyi', 'suggestion')),
+            subject TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            read INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0,
+            recipient TEXT CHECK (recipient IS NULL OR sender_kind = 'user')
+        );
+        INSERT INTO messages_new (id, profile, thread, sender_kind, sender, kind, subject, body, created_at, read, archived, recipient)
+            SELECT id, profile, thread, sender_kind, sender, kind, subject, body, created_at, read, archived, recipient FROM messages;
+        DELETE FROM sqlite_sequence WHERE name = 'messages_new';
+        INSERT INTO sqlite_sequence (name, seq) SELECT 'messages_new', seq FROM sqlite_sequence WHERE name = 'messages';
+        DROP TABLE messages;
+        ALTER TABLE messages_new RENAME TO messages;
+        CREATE INDEX messages_list ON messages (archived, profile, created_at);
+        CREATE INDEX messages_thread ON messages (thread);",
+        ),
     ],
 };
 
@@ -140,6 +166,7 @@ fn sender_kind_text(kind: SenderKind) -> &'static str {
         SenderKind::Agent => "agent",
         SenderKind::Subscription => "subscription",
         SenderKind::User => "user",
+        SenderKind::Devora => "devora",
     }
 }
 
@@ -148,6 +175,7 @@ fn sender_kind_of(text: &str) -> rusqlite::Result<SenderKind> {
         "agent" => Ok(SenderKind::Agent),
         "subscription" => Ok(SenderKind::Subscription),
         "user" => Ok(SenderKind::User),
+        "devora" => Ok(SenderKind::Devora),
         other => Err(rusqlite::Error::InvalidColumnType(
             0,
             other.into(),
@@ -223,7 +251,7 @@ fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Err
     }
     match (message.sender_kind, message.kind) {
         (SenderKind::Agent, Some(_))
-        | (SenderKind::Subscription, Some(MessageKind::Fyi))
+        | (SenderKind::Subscription | SenderKind::Devora, Some(MessageKind::Fyi))
         | (SenderKind::User, None) => {}
         (SenderKind::Agent, None) => {
             return Err(Error::Invalid(
@@ -233,6 +261,7 @@ fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Err
         (SenderKind::Subscription, _) => {
             return Err(Error::Invalid("a subscription's message is an FYI".into()))
         }
+        (SenderKind::Devora, _) => return Err(Error::Invalid("Devora's message is an FYI".into())),
         (SenderKind::User, Some(_)) => {
             return Err(Error::Invalid("the user's reply has no kind".into()))
         }

@@ -90,6 +90,11 @@ struct RowHeights {
 				guard expanded else { return 32 }
 				text = body + "\n" + (TranscriptRowModel.startedFrom(item.content) ?? detailJson)
 				chrome = 44
+			// A drift row is its one line until the reader opens it.
+			case .system(.protocolDrift, let body, _) where TranscriptRowModel.driftMessage(item.content) != nil:
+				guard expanded else { return 32 }
+				text = body + "\n" + TranscriptRowModel.driftMessage(item.content)!
+				chrome = 60
 			// The divider where the session restarted.
 			case .system(.sessionRestarted, _, _): return 32
 			case .system(_, let body, _): text = body

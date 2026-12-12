@@ -420,6 +420,11 @@ impl Transcript {
                 json!(metadata),
             )],
             SessionEvent::Warning(text) => vec![self.system(SystemKind::Warning, text, json!({}))],
+            SessionEvent::ProtocolDrift(drift) => vec![self.system(
+                SystemKind::ProtocolDrift,
+                drift.text(),
+                json!({"message": drift.message}),
+            )],
             SessionEvent::Exited { code, restarting } => vec![self.system(
                 SystemKind::Exit,
                 "Agent process exited",

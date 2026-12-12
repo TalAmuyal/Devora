@@ -121,7 +121,7 @@ final class UserInboxModel {
 	var selectedConversation: UserInboxConversation? { rows.first { $0.thread == selected } }
 
 	/// The agent the selected conversation is with, whom a reply goes to: the one that started it, or the one the user
-	/// started it with (the core's `conversation_agent`); nil for a subscription's.
+	/// started it with (the core's `conversation_agent`); nil for a subscription's or Devora's own.
 	var replyTo: String? { messages.first.flatMap(Self.agent) }
 
 	/// The agent a conversation is with, from its first message.
@@ -129,7 +129,7 @@ final class UserInboxModel {
 		switch first.senderKind {
 		case .agent: first.sender
 		case .user: first.recipient
-		case .subscription: nil
+		case .subscription, .devora: nil
 		}
 	}
 

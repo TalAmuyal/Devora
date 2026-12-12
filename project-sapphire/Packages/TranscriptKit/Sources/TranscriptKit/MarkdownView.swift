@@ -98,7 +98,7 @@ private struct MarkdownBlockView: View {
 	}
 }
 
-private struct CodeBlockView: View {
+struct CodeBlockView: View {
 	let text: String
 	@Environment(\.transcriptTheme) private var theme
 	@Environment(\.codeBlockAppeared) private var appeared

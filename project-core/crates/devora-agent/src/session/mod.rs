@@ -86,12 +86,68 @@ pub enum SessionEvent {
     },
     Compacted(CompactMetadata),
     Warning(String),
+    /// A message of a kind Devora knows that didn't decode; once per problem (`Drift::key`) in a session.
+    ProtocolDrift(Drift),
     Exited {
         code: Option<i32>,
         restarting: bool,
     },
     Stopped(StopInfo),
     Failed(String),
+}
+
+/// A message of a kind Devora knows that didn't decode (`SessionEvent::ProtocolDrift`), with the message as it came.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drift {
+    pub kind: String,
+    pub subtype: Option<String>,
+    /// Why it didn't decode, as the decoder said it; None when Devora doesn't know its subtype.
+    pub error: Option<String>,
+    pub message: Value,
+}
+
+impl Drift {
+    /// What the chat's warning and the log say: its kind, subtype, and the decoder's error.
+    pub fn text(&self) -> String {
+        let mut text = format!("Claude protocol drift: known kind {}", self.kind);
+        if let Some(subtype) = &self.subtype {
+            text += &format!(", subtype {subtype}");
+        }
+        text += ", decoded as Raw";
+        if let Some(error) = &self.error {
+            text += &format!(": {error}");
+        }
+        text
+    }
+
+    /// What makes two drifts the same problem: their kind, subtype and class of error.
+    pub fn key(&self) -> (String, Option<String>, String) {
+        (self.kind.clone(), self.subtype.clone(), self.error_class())
+    }
+
+    /// The decoder's error without what it quotes from the message, which can be private, and without where in the
+    /// message it was: "unknown subtype", "missing field `x`", "invalid type: string, expected u64". Drifts of one
+    /// kind and subtype with the same class are the same problem.
+    pub fn error_class(&self) -> String {
+        let Some(error) = &self.error else {
+            return "unknown subtype".into();
+        };
+        let error = error.split(" at line ").next().unwrap_or(error);
+        if error.starts_with("unknown variant ") {
+            return error.split(", expected").next().unwrap_or(error).to_owned();
+        }
+        for prefix in ["invalid type: ", "invalid value: "] {
+            if let Some(rest) = error.strip_prefix(prefix) {
+                // serde_json writes "invalid type: string \"secret\", expected u64": keep the found type's name.
+                let (found, expected) = rest.split_once(", expected ").unwrap_or((rest, "?"));
+                let found = found.split_whitespace().next().unwrap_or(found);
+                return format!("{prefix}{found}, expected {expected}");
+            }
+        }
+        // Anything else passes through whole: serde_json's other errors name a field or a count, not a value; a decoder
+        // with messages of its own needs its own branch here.
+        error.to_owned()
+    }
 }
 
 /// Whether the CLI completed clean shutdown or required forced termination.

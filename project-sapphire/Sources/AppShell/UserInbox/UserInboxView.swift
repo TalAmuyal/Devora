@@ -201,7 +201,7 @@ private struct UserInboxList: View {
 	}
 }
 
-/// What a sender is, as a glyph: an agent, a subscription, or the user.
+/// What a sender is, as a glyph: an agent, a subscription, the user, or Devora itself.
 private struct SenderGlyph: View {
 	let kind: UserInboxSenderKind
 	private var symbol: String {
@@ -209,6 +209,7 @@ private struct SenderGlyph: View {
 		case .agent: "bubble.left"
 		case .subscription: "dot.radiowaves.up.forward"
 		case .user: "person.crop.circle"
+		case .devora: "info.circle"
 		}
 	}
 	var body: some View {
@@ -387,6 +388,9 @@ private struct UserInboxConversationView: View {
 		return model.subscriptions.subscription(sentAs: first.sender)
 	}
 
+	/// What the header calls a sender besides its name; Devora's name says it all.
+	private static let senderLabel: [UserInboxSenderKind: String] = [.agent: "agent", .subscription: "your subscription"]
+
 	@ViewBuilder private var header: some View {
 		if let conversation = model.selectedConversation {
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -401,7 +405,7 @@ private struct UserInboxConversationView: View {
 				} else if let first = model.messages.first(where: { $0.senderKind != .user }) {
 					SenderGlyph(kind: first.senderKind)
 					Text(first.sender).fontWeight(.semibold)
-					Text(first.senderKind == .agent ? "agent" : "your subscription").font(.callout).foregroundStyle(.secondary)
+					if let label = Self.senderLabel[first.senderKind] { Text(label).font(.callout).foregroundStyle(.secondary) }
 				}
 				Spacer()
 				Text(model.messages.count == 1 ? "1 message" : "\(model.messages.count) messages").font(.callout).foregroundStyle(.secondary)

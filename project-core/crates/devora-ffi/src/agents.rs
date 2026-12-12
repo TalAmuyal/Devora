@@ -137,6 +137,8 @@ pub struct AgentLaunch {
     pub plugins: Vec<AgentPlugin>,
     pub settings_json: String,
     pub environment: HashMap<String, String>,
+    /// The app's version (its bundle's `VERSION`), for what Devora reports of itself.
+    pub app_version: String,
 }
 
 impl AgentCreationForm {
@@ -305,6 +307,7 @@ impl AgentLaunch {
             global_config,
             keychain,
             user_messages,
+            app_version: self.app_version,
             settings,
             plugins: self
                 .plugins
@@ -411,6 +414,7 @@ pub enum SystemKind {
     CliText,
     SessionRefresh,
     SessionRestarted,
+    ProtocolDrift,
 }
 #[uniffi::remote(Record)]
 pub struct ToolVerdict {
@@ -787,6 +791,11 @@ impl DevoraCore {
         &self,
         resources_dir: Option<String>,
     ) -> Result<AgentLaunch, CoreError> {
+        let app_version = devora_core::bundle::AppVersion::read(
+            resources_dir.as_deref().map(Path::new),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .version;
         let context = self
             .agents
             .resolve_launch(self.config_path.clone(), resources_dir.map(PathBuf::from))
@@ -802,6 +811,7 @@ impl DevoraCore {
                 .collect(),
             settings_json: context.settings.to_string(),
             environment: context.environment.into_iter().collect(),
+            app_version,
         })
     }
     pub async fn open_agent_space(

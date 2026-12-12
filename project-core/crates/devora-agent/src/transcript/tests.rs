@@ -700,3 +700,31 @@ fn a_subagents_prompt_stays_a_user_row_of_its_thread() {
         (vec!["Find the flake".to_string()], vec![])
     );
 }
+
+#[test]
+fn a_drift_row_keeps_the_message_it_is_about() {
+    let mut t = Transcript::new(vec![], "cli".into());
+    let raw = json!({"type":"system","subtype":"future_subtype"});
+    t.event(&SessionEvent::ProtocolDrift(crate::session::Drift {
+        kind: "system".into(),
+        subtype: Some("future_subtype".into()),
+        error: None,
+        message: raw.clone(),
+    }));
+    let TranscriptContent::System {
+        kind: SystemKind::ProtocolDrift,
+        text,
+        detail_json,
+    } = &t.items()[0].content
+    else {
+        panic!("{:?}", t.items());
+    };
+    assert_eq!(
+        text,
+        "Claude protocol drift: known kind system, subtype future_subtype, decoded as Raw"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(detail_json).unwrap(),
+        json!({ "message": raw })
+    );
+}

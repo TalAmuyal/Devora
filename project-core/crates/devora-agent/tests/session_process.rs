@@ -407,17 +407,17 @@ async fn crash_recovery_preserves_id_model_effort_and_mode_and_bounds_crash_loop
 }
 
 #[tokio::test]
-async fn usage_compaction_and_once_per_kind_drift_are_visible() {
+async fn usage_compaction_and_once_per_problem_drift_are_visible() {
     let fixture = Fixture::new();
     let log = fixture.log();
     let mut session = Session::start(fixture.options(), log).await.unwrap();
     let handle = session.handle();
     handle.send_turn(turn_id(), "drift".into()).await.unwrap();
-    let mut warnings = 0;
+    let mut drifts = vec![];
     let mut raw_assistants = 0;
     loop {
         match session.next_event().await.unwrap() {
-            SessionEvent::Warning(message) if message.contains("protocol drift") => warnings += 1,
+            SessionEvent::ProtocolDrift(drift) => drifts.push(drift),
             SessionEvent::Message(Message::Raw(value)) if value["type"] == "assistant" => {
                 raw_assistants += 1
             }
@@ -425,7 +425,35 @@ async fn usage_compaction_and_once_per_kind_drift_are_visible() {
             _ => {}
         }
     }
-    assert_eq!((warnings, raw_assistants), (1, 2));
+    assert_eq!(raw_assistants, 3);
+    // Once per kind, subtype and class of error, each with the message as it came; a known shape that didn't fit says
+    // why, an unknown subtype needs no reason.
+    let [assistant, missing, future, other, init] = drifts.as_slice() else {
+        panic!("{drifts:?}");
+    };
+    assert_eq!(
+        (assistant.kind.as_str(), &assistant.subtype),
+        ("assistant", &None)
+    );
+    assert!(assistant.error.is_some());
+    assert_eq!(assistant.message, json!({"type":"assistant","message":7}));
+    assert_eq!(
+        missing.error_class(),
+        "missing field `message`",
+        "another problem of the same kind"
+    );
+    assert_eq!(
+        future.text(),
+        "Claude protocol drift: known kind system, subtype future_subtype, decoded as Raw"
+    );
+    assert_eq!(
+        future.message,
+        json!({"type":"system","subtype":"future_subtype","data":10})
+    );
+    assert_eq!(future.error_class(), "unknown subtype");
+    assert_eq!(other.subtype.as_deref(), Some("other_future_subtype"));
+    assert_eq!(init.subtype.as_deref(), Some("init"));
+    assert_eq!(init.error_class(), "missing field `session_id`");
     handle.send_turn(turn_id(), "compact".into()).await.unwrap();
     let SessionEvent::Compacted(metadata) = event(&mut session, |event| {
         matches!(event, SessionEvent::Compacted(_))
@@ -438,7 +466,7 @@ async fn usage_compaction_and_once_per_kind_drift_are_visible() {
     turn_ended(&mut session).await;
     session.pause().await.unwrap();
     let log = std::fs::read_to_string(fixture.root.path().join("session.log")).unwrap();
-    assert_eq!(log.matches("protocol drift").count(), 1);
+    assert_eq!(log.matches("protocol drift").count(), 5);
 }
 
 #[tokio::test]

@@ -48,6 +48,9 @@ pub enum SystemKind {
     /// Where the agent's session ended for a new one it started with `refresh_session`: what's above is no longer in
     /// its context. Its text says so, for the row's details.
     SessionRestarted,
+    /// A message of a kind Devora knows that didn't decode (`text`: its kind, subtype and the decoder's error);
+    /// `detail_json` is `{"message"}`, the message as it came.
+    ProtocolDrift,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

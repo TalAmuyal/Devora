@@ -99,7 +99,7 @@ fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
 }
 
 #[test]
@@ -109,14 +109,14 @@ fn a_database_from_a_newer_build_is_refused() {
     drop(UserInbox::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 8)
+        .pragma_update(None, "user_version", 9)
         .unwrap();
 
     let error = UserInbox::open(&path)
         .err()
         .expect("a newer schema can't be read");
 
-    assert!(error.to_string().contains("schema version 8"), "{error}");
+    assert!(error.to_string().contains("schema version 9"), "{error}");
 }
 
 #[test]
@@ -1190,6 +1190,25 @@ fn an_inbox_from_before_drafts_keeps_its_messages_and_gains_them() {
     assert!(inbox.drafts().unwrap().is_empty());
     inbox.set_draft(1, "Soon").unwrap();
     assert_eq!(inbox.drafts().unwrap(), [(1, "Soon".to_string())]);
+}
+
+#[test]
+fn devoras_own_message_is_an_fyi_in_no_agents_conversation() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let from_devora = |kind| NewMessage {
+        sender_kind: SenderKind::Devora,
+        sender: "Devora".into(),
+        ..from_agent(WORK, "-", "Please report it", kind)
+    };
+    let thread = inbox.post(from_devora(MessageKind::Fyi)).unwrap();
+    let first = &inbox.thread(thread).unwrap()[0];
+    assert_eq!(first.sender_kind, SenderKind::Devora);
+    assert_eq!(
+        first.conversation_agent(),
+        None,
+        "no agent may read it, nor is told of a reply"
+    );
+    assert!(inbox.post(from_devora(MessageKind::Question)).is_err());
 }
 
 #[test]

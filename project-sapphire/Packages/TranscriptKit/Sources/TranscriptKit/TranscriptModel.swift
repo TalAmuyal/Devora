@@ -113,6 +113,8 @@ public enum SystemKind: Equatable, Hashable, Sendable {
 	case sessionRefresh
 	/// Where the agent's session ended for a new one: drawn as a divider, its text the details on hover.
 	case sessionRestarted
+	/// A message of a kind Devora knows that didn't decode, which opens to the message as it came.
+	case protocolDrift
 }
 
 /// A tool call waiting for the user's answer, shown as a card.

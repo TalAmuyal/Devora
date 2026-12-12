@@ -135,6 +135,7 @@ impl Fixture {
         AgentLaunch {
             plugins: vec![],
             settings_json: r#"{"env":{"HOST_ONLY":"kept"}}"#.into(),
+            app_version: env!("CARGO_PKG_VERSION").into(),
             environment: HashMap::from([
                 (
                     "PATH".into(),
@@ -3566,6 +3567,71 @@ fn call_tool(
             && answered(&fs::read(&report).unwrap_or_default()).len() > before
     });
     answered(&fs::read(&report).unwrap())[before].clone()
+}
+
+// Claude Code messages of known kinds that don't decode: each agent's chat shows each one, once per kind and subtype,
+// and the user is asked to report each problem once in the app's run, whichever agent hit it, by Devora itself.
+#[test]
+fn a_protocol_drift_asks_the_user_once_per_problem_to_report_it() {
+    let f = Fixture::new(true);
+    f.create("Vitus");
+    f.create("Echo");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let drift_rows = |chat: &Chat| {
+        chat.items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.content,
+                    TranscriptContent::System {
+                        kind: SystemKind::ProtocolDrift,
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    let page = devora_core::user_inbox::List {
+        profile: None,
+        filter: devora_core::user_inbox::Filter::Inbox,
+        before: None,
+        limit: 10,
+    };
+    for name in ["Vitus", "Echo"] {
+        let tab = f.open(name);
+        let chat = f.wait(&events, |c| {
+            c.tab == tab && c.phase == ChatPhase::Running && !c.turn_running
+        });
+        block_on(f.core.send_agent_turn(tab, chat.generation, "drift".into())).unwrap();
+        // The fake's drift turn: assistant messages that don't fit in two ways, two subtypes Devora doesn't know, and an
+        // init without its session.
+        // The turn's end comes after its messages, so by then each report has gone out.
+        f.wait(&events, |c| {
+            c.tab == tab && drift_rows(c) == 5 && !c.turn_running
+        });
+        let rows = f.core.user_inbox_list(page.clone()).unwrap();
+        assert_eq!(rows.len(), 5, "{name}: {rows:?}");
+        for row in &rows {
+            assert_eq!(row.sender_kind, devora_core::user_inbox::SenderKind::Devora);
+            assert_eq!(row.sender, "Devora");
+            assert_eq!(row.kind, Some(devora_core::user_inbox::MessageKind::Fyi));
+        }
+    }
+    let rows = f.core.user_inbox_list(page).unwrap();
+    let thread = rows
+        .iter()
+        .find(|row| row.preview.contains("(`future_subtype`)"))
+        .unwrap()
+        .thread;
+    let body = &f.core.user_inbox_thread(thread).unwrap()[0].body;
+    assert!(
+        body.contains(&format!("- Devora: {}", env!("CARGO_PKG_VERSION"))),
+        "{body}"
+    );
+    assert!(
+        block_on(f.core.user_inbox_reply(thread, "Filed.".into())).is_err(),
+        "a report is no agent's conversation"
+    );
 }
 
 // The user inbox end to end: an agent asks its user through `message_user`, the reply goes into the conversation and

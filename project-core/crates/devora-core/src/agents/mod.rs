@@ -2,6 +2,7 @@
 //! it immediately and signals pause. Its entry remains reserved until the process
 //! is reaped and C's StopInfo persistence completes. Reopen waits for that barrier.
 mod command;
+mod drift_report;
 mod events;
 mod global_pause;
 mod instructions;
@@ -44,7 +45,7 @@ use devora_workspace::operation::Operations;
 pub use models::{ModelOptions, MODEL_LOOKUP_GRACE};
 pub use operations::{Creation, CreationEvent};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -215,6 +216,8 @@ struct Inner {
     ipc_port: Option<u16>,
     /// Why each profile's agents' instructions couldn't be rendered, as the user was last told (`instructions`).
     instruction_failures: BTreeMap<PathBuf, String>,
+    /// The protocol drifts the user was asked to report in this app run (`Drift::key`).
+    drift_reports: HashSet<(String, Option<String>, String)>,
 }
 
 /// What a setter needs of the agent it acts on, besides being on its tab, of the generation the caller saw, while the
@@ -343,6 +346,7 @@ impl Agents {
             run: AppRun::new(),
             ipc_port: None,
             instruction_failures: BTreeMap::new(),
+            drift_reports: HashSet::new(),
         }));
         let (stop, stopped) = oneshot::channel();
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
@@ -1882,6 +1886,10 @@ async fn run_session(
                         publish(inner, state, key, generation, SpaceEvent::Instructions(shown));
                     }
                     SpaceEvent::Relaunching => relaunch = true,
+                    SpaceEvent::Session(SessionEvent::ProtocolDrift(drift)) => {
+                        report_drift(inner, log, key, generation, &context, &drift);
+                        publish(inner, state, key, generation, SpaceEvent::Session(SessionEvent::ProtocolDrift(drift)));
+                    }
                     SpaceEvent::MemoryBudget(budget) => {
                         if let Some((_, known)) = lock(inner).owners.get_mut(key).and_then(|owner| owner.memory.as_mut()) {
                             *known = budget;
@@ -1991,6 +1999,47 @@ fn set_paused(state: &Store, key: &Key, paused: bool) -> Result<(), String> {
         })
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Asks the user, in the inbox, to report a protocol drift: once per problem in this app run, whichever agent hit it.
+fn report_drift(
+    inner: &Mutex<Inner>,
+    log: &Log,
+    key: &Key,
+    run_id: u64,
+    context: &LaunchContext,
+    drift: &devora_agent::session::Drift,
+) {
+    let cli_version = {
+        let mut inner = lock(inner);
+        if !inner.drift_reports.insert(drift.key()) {
+            return;
+        }
+        inner
+            .owners
+            .get(key)
+            .filter(|owner| owner.run_id == run_id)
+            .and_then(|owner| owner.offered.as_ref()?.cli_version.clone())
+    };
+    let version = if context.app_version.is_empty() {
+        "unknown"
+    } else {
+        &context.app_version
+    };
+    let body = drift_report::body(drift, version, cli_version.as_deref());
+    if let Err(error) =
+        context
+            .user_messages
+            .post_from_devora(&key.profile, drift_report::SUBJECT, &body)
+    {
+        log.write(
+            Level::Warn,
+            &format!(
+                "{}: couldn't ask the user to report a protocol drift: {error}",
+                key.name
+            ),
+        );
+    }
 }
 
 /// A stop that had to kill Claude during shutdown is one of the shutdown's problems.
