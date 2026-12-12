@@ -35,7 +35,6 @@ final class WorkspaceHubModel {
 	@ObservationIgnored var closeMenu: () -> Void = {}
 	/// Opens the Settings Hub, on the active profile or on the New Profile form.
 	@ObservationIgnored var openSettings: (SettingsHubModel.Opening) -> Void = { _ in }
-	/// Opens the Health Hub.
 	@ObservationIgnored private let isEditingText: () -> Bool
 	@ObservationIgnored private let clearFocus: () -> Void
 	/// Each kind's latest listing; a later listing of a kind wins over an earlier one.
