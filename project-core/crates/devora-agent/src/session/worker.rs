@@ -1,7 +1,7 @@
 use super::tree::{stop_tree, CliProcess};
 use super::{
-    judging, tools, worktrees, Command, PermissionAnswer, Reply, SessionEvent, SessionOptions,
-    StopInfo, ToolGroup, UsageSource,
+    judging, tools, worktrees, Command, Drift, PermissionAnswer, Reply, SessionEvent,
+    SessionOptions, StopInfo, ToolGroup, UsageSource,
 };
 use crate::protocol::*;
 use devora_app::log::{Level, Log};
@@ -859,13 +859,14 @@ impl Worker {
         message: Message,
         resumed: bool,
     ) -> Result<(), String> {
-        if let Some((key, text)) = drift(&message) {
+        if let Some(drift) = drift(&message) {
+            let key = match &drift.subtype {
+                Some(subtype) => format!("{}.{subtype}", drift.kind),
+                None => drift.kind.clone(),
+            };
             if self.warned.insert(key) {
-                self.log.write(Level::Warn, &text);
-                self.emit(SessionEvent::ProtocolDrift {
-                    text,
-                    message: json!(message),
-                });
+                self.log.write(Level::Warn, &drift.text());
+                self.emit(SessionEvent::ProtocolDrift(drift));
             }
         }
         match &message {
@@ -1076,55 +1077,44 @@ impl Worker {
     }
 }
 
-/// A message of a known kind that went `Raw`, as the key it warns once by and the warning's text.
-fn drift(message: &Message) -> Option<(String, String)> {
-    if let Message::Raw(value) = message {
-        let kind = value.get("type")?.as_str()?;
-        if !matches!(
-            kind,
-            "user"
-                | "assistant"
-                | "system"
-                | "result"
-                | "stream_event"
-                | "control_request"
-                | "control_response"
-                | "control_cancel_request"
-        ) {
-            return None;
-        }
-        let subtype = value.get("subtype").and_then(Value::as_str);
-        let mut text = format!("Claude protocol drift: known kind {kind}");
-        if let Some(subtype) = subtype {
-            text += &format!(", subtype {subtype}");
-        }
-        text += ", decoded as Raw";
-        // A subtype Devora doesn't know needs no reason; a known one that didn't decode says what didn't fit.
-        if let Err(error) = serde_json::from_value::<KnownMessage>(value.clone()) {
-            let error = error.to_string();
-            if !error.starts_with("unknown variant") {
-                text += &format!(": {error}");
+/// The drift a message is, when it is of a known kind that went `Raw`.
+fn drift(message: &Message) -> Option<Drift> {
+    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    let (kind, subtype, error) = match message {
+        Message::Raw(value) => {
+            let kind = text(value, "type")?;
+            if !matches!(
+                kind.as_str(),
+                "user"
+                    | "assistant"
+                    | "system"
+                    | "result"
+                    | "stream_event"
+                    | "control_request"
+                    | "control_response"
+                    | "control_cancel_request"
+            ) {
+                return None;
             }
+            let subtype = text(value, "subtype");
+            // A subtype Devora doesn't know needs no reason; a known one that didn't decode says what didn't fit.
+            let error = serde_json::from_value::<KnownMessage>(value.clone())
+                .err()
+                .map(|error| error.to_string())
+                .filter(|error| {
+                    subtype.as_ref().is_none_or(|subtype| {
+                        !error.starts_with(&format!("unknown variant `{subtype}`"))
+                    })
+                });
+            (kind, subtype, error)
         }
-        let key = subtype.map_or_else(|| kind.to_owned(), |subtype| format!("{kind}.{subtype}"));
-        return Some((key, text));
-    }
-    let kind = drift_kind(message)?;
-    Some((
-        kind.clone(),
-        format!("Claude protocol drift: known kind {kind} decoded as Raw"),
-    ))
-}
-
-fn drift_kind(message: &Message) -> Option<String> {
-    match message {
         Message::Known(KnownMessage::ControlRequest {
             request: Extensible::Raw(value),
             ..
         }) => {
-            let kind = value.get("subtype")?.as_str()?;
-            matches!(
-                kind,
+            let subtype = text(value, "subtype")?;
+            if !matches!(
+                subtype.as_str(),
                 "initialize"
                     | "interrupt"
                     | "set_permission_mode"
@@ -1133,17 +1123,31 @@ fn drift_kind(message: &Message) -> Option<String> {
                     | "can_use_tool"
                     | "hook_callback"
                     | "mcp_message"
+            ) {
+                return None;
+            }
+            (
+                "control_request".into(),
+                Some(subtype),
+                Some("its request didn't decode".into()),
             )
-            .then(|| format!("control_request.{kind}"))
         }
         Message::Known(KnownMessage::ControlResponse {
             response: Extensible::Raw(_),
             ..
-        }) => Some("control_response".into()),
+        }) => (
+            "control_response".into(),
+            None,
+            Some("its response didn't decode".into()),
+        ),
         Message::Known(KnownMessage::StreamEvent {
             event: Extensible::Raw(_),
             ..
-        }) => Some("stream_event".into()),
+        }) => (
+            "stream_event".into(),
+            None,
+            Some("its event didn't decode".into()),
+        ),
         Message::Known(KnownMessage::StreamEvent {
             event:
                 Extensible::Known(StreamEvent::ContentBlockDelta {
@@ -1151,9 +1155,19 @@ fn drift_kind(message: &Message) -> Option<String> {
                     ..
                 }),
             ..
-        }) => Some("stream_event.content_block_delta".into()),
-        _ => None,
-    }
+        }) => (
+            "stream_event".into(),
+            Some("content_block_delta".into()),
+            Some("its delta didn't decode".into()),
+        ),
+        _ => return None,
+    };
+    Some(Drift {
+        kind,
+        subtype,
+        error,
+        message: json!(message),
+    })
 }
 
 #[cfg(test)]

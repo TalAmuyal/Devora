@@ -167,6 +167,8 @@ pub struct LaunchContext {
     pub keychain: Arc<dyn devora_platform::credentials::Keychain>,
     /// Where the agent's messages to the user go (`message_user`, `read_message`): the host's user inbox.
     pub user_messages: Arc<dyn user_messages::UserMessages>,
+    /// The app's version, for what Devora reports of itself.
+    pub app_version: String,
 }
 
 #[derive(Debug)]

@@ -16,6 +16,7 @@ pub enum SenderKind {
     Agent,
     Subscription,
     User,
+    Devora,
 }
 
 #[uniffi::remote(Enum)]

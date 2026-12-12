@@ -13,7 +13,6 @@ pub use control::*;
 pub use conversation::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
 
 /// A known wire shape or the entire JSON value of an unknown shape.
 ///
@@ -88,42 +87,6 @@ pub enum KnownMessage {
         #[serde(flatten)]
         extra: Map<String, Value>,
     },
-    /// Where the account stands against its usage limits, sent with each turn (the fixtures' `claude-2.1.312`).
-    RateLimitEvent {
-        rate_limit_info: RateLimitInfo,
-        #[serde(flatten)]
-        extra: Map<String, Value>,
-    },
-}
-
-/// The account's standing in `KnownMessage::RateLimitEvent`: whether requests are allowed, which limit applies, and
-/// how much of each window (`five_hour`, `seven_day`, …) is used.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RateLimitInfo {
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rate_limit_type: Option<String>,
-    /// Unix seconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resets_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub unified_windows: BTreeMap<String, RateLimitWindow>,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// One usage window of `RateLimitInfo`: the share used, from 0 to 1, and when it resets (Unix seconds).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RateLimitWindow {
-    pub utilization: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resets_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
 }
 
 /// A prompt's state in `KnownMessage::CommandLifecycle`.

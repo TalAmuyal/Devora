@@ -38,10 +38,12 @@ fn every_recorded_envelope_roundtrips_and_known_shapes_are_typed() {
             *directions.entry(direction.to_owned()).or_default() += 1;
             envelopes += 1;
             match &message {
-                Message::Raw(_) => panic!("unexpected Raw at {file:?}:{}", index + 1),
-                Message::Known(KnownMessage::RateLimitEvent {
-                    rate_limit_info, ..
-                }) => assert!(!rate_limit_info.unified_windows.is_empty()),
+                Message::Raw(_) => assert_eq!(
+                    kind,
+                    "rate_limit_event",
+                    "unexpected Raw at {file:?}:{}",
+                    index + 1
+                ),
                 Message::Known(KnownMessage::ControlRequest { request, .. }) => {
                     assert!(matches!(request, Extensible::Known(_)));
                 }

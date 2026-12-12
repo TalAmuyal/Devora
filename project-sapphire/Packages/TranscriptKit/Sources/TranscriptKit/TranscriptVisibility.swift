@@ -23,7 +23,7 @@ extension TranscriptItem {
 			case .modelChanged, .notifications, .unfinishedFirstPrompt, .failure, .warning, .sessionRefresh, .sessionRestarted: return .always
 			case .result: return resultDetail?["stopped"] as? Bool == true ? .system : .never
 			case .resume, .compaction, .interruption, .exit, .permissionRequested, .permissionAnswer, .permissionCancelled,
-				.judgement, .restartNotice, .cliText, .rateLimit:
+				.judgement, .restartNotice, .cliText, .protocolDrift:
 				return .system
 			}
 		}
@@ -40,6 +40,13 @@ extension TranscriptItem {
 		case .result: return resultDetail?["is_error"] as? Bool == true && resultDetail?["stopped"] as? Bool != true
 		default: return false
 		}
+	}
+
+	/// Drawn red: what went wrong, and a protocol drift, which is Devora's problem rather than the agent's work, so it
+	/// shows only with system messages on.
+	var drawnRed: Bool {
+		if case .system(.protocolDrift, _, _) = content { return true }
+		return isError
 	}
 
 	/// A result row's detail: the CLI's result, with `stopped` when Devora stopped the turn.

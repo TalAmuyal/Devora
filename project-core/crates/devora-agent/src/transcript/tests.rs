@@ -701,88 +701,28 @@ fn a_subagents_prompt_stays_a_user_row_of_its_thread() {
     );
 }
 
-fn rate_limit(
-    t: &mut Transcript,
-    status: &str,
-    five_hour: f64,
-    seven_day: f64,
-) -> Vec<TranscriptChange> {
-    message(
-        t,
-        json!({"type":"rate_limit_event","rate_limit_info":{"status":status,"resetsAt":1796647200,"rateLimitType":"five_hour","unifiedWindows":{
-            "five_hour":{"utilization":five_hour,"resetsAt":1796647200,"status":"allowed"},
-            "seven_day":{"utilization":seven_day,"resetsAt":1797138000,"status":"allowed"}}},"uuid":"u","session_id":"s"}),
-    )
-}
-
-fn usage_rows(t: &Transcript) -> Vec<String> {
-    t.items()
-        .iter()
-        .filter_map(|item| match &item.content {
-            TranscriptContent::System {
-                kind: SystemKind::RateLimit,
-                text,
-                ..
-            } => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
 #[test]
-fn usage_adds_a_row_only_when_what_it_shows_changes() {
-    let mut t = Transcript::new(vec![], "cli".into());
-    rate_limit(&mut t, "allowed", 0.149, 0.07);
-    rate_limit(&mut t, "allowed", 0.151, 0.07);
-    rate_limit(&mut t, "allowed", 0.16, 0.07);
-    rate_limit(&mut t, "allowed_warning", 0.16, 0.07);
-    assert_eq!(
-        usage_rows(&t),
-        [
-            "Usage: 15% of the 5-hour limit, 7% of the 7-day limit",
-            "Usage: 16% of the 5-hour limit, 7% of the 7-day limit",
-            "Usage (allowed warning): 16% of the 5-hour limit, 7% of the 7-day limit",
-        ]
-    );
-    let TranscriptContent::System { detail_json, .. } = &t.items()[0].content else {
-        unreachable!()
-    };
-    let detail: Value = serde_json::from_str(detail_json).unwrap();
-    assert_eq!(
-        detail["windows"][1],
-        json!({"label": "7-day", "percent": 7, "resets_at": 1797138000})
-    );
-    assert_eq!(detail["info"]["rateLimitType"], "five_hour");
-    assert!(
-        t.items()
-            .iter()
-            .all(|item| !matches!(item.content, TranscriptContent::Unknown { .. })),
-        "the event is no longer an unknown row"
-    );
-
-    // A reopened transcript continues from its latest usage row, as from its latest model.
-    let mut reopened = Transcript::new(t.items().to_vec(), "cli".into());
-    assert!(rate_limit(&mut reopened, "allowed_warning", 0.16, 0.07).is_empty());
-}
-
-#[test]
-fn a_drift_warning_keeps_the_message_it_is_about() {
+fn a_drift_row_keeps_the_message_it_is_about() {
     let mut t = Transcript::new(vec![], "cli".into());
     let raw = json!({"type":"system","subtype":"future_subtype"});
-    t.event(&SessionEvent::ProtocolDrift {
-        text: "Claude protocol drift: known kind system, subtype future_subtype, decoded as Raw"
-            .into(),
+    t.event(&SessionEvent::ProtocolDrift(crate::session::Drift {
+        kind: "system".into(),
+        subtype: Some("future_subtype".into()),
+        error: None,
         message: raw.clone(),
-    });
+    }));
     let TranscriptContent::System {
-        kind: SystemKind::Warning,
+        kind: SystemKind::ProtocolDrift,
         text,
         detail_json,
     } = &t.items()[0].content
     else {
         panic!("{:?}", t.items());
     };
-    assert!(text.contains("subtype future_subtype"));
+    assert_eq!(
+        text,
+        "Claude protocol drift: known kind system, subtype future_subtype, decoded as Raw"
+    );
     assert_eq!(
         serde_json::from_str::<Value>(detail_json).unwrap(),
         json!({ "message": raw })

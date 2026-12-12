@@ -108,7 +108,7 @@ extension TranscriptKit.SystemKind {
 		case .cliText: self = .cliText
 		case .sessionRefresh: self = .sessionRefresh
 		case .sessionRestarted: self = .sessionRestarted
-		case .rateLimit: self = .rateLimit
+		case .protocolDrift: self = .protocolDrift
 		}
 	}
 }

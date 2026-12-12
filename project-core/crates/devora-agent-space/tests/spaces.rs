@@ -133,6 +133,7 @@ impl Fixture {
             settings: json!({"env":{"SPACE_CONFIG":"explicit"}}),
             keychain: Arc::new(devora_platform::credentials::MemoryKeychain::default()),
             user_messages: Arc::new(devora_agent_space::user_messages::Unavailable),
+            app_version: "0.0.0-test".into(),
             environment: BTreeMap::from([
                 (
                     "PATH".into(),
@@ -5295,6 +5296,10 @@ impl devora_agent_space::user_messages::UserMessages for PostedToUser {
         _: i64,
     ) -> Result<Vec<devora_agent_space::user_messages::Read>, String> {
         Ok(vec![])
+    }
+
+    fn post_from_devora(&self, _: &std::path::Path, _: &str, _: &str) -> Result<i64, String> {
+        Ok(42)
     }
 }
 

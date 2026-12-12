@@ -48,10 +48,9 @@ pub enum SystemKind {
     /// Where the agent's session ended for a new one it started with `refresh_session`: what's above is no longer in
     /// its context. Its text says so, for the row's details.
     SessionRestarted,
-    /// Where the account stands against its usage limits (`text`: each window's share used); `detail_json` is `{"info",
-    /// "windows"}`, the CLI's `rate_limit_info` and each window's label, percent and reset time (`resets_at`, Unix
-    /// seconds). Added only when its text or limit type changes.
-    RateLimit,
+    /// A message of a kind Devora knows that didn't decode (`text`: its kind, subtype and the decoder's error);
+    /// `detail_json` is `{"message"}`, the message as it came.
+    ProtocolDrift,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

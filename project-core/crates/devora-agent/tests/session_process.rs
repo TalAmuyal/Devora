@@ -417,7 +417,7 @@ async fn usage_compaction_and_once_per_kind_and_subtype_drift_are_visible() {
     let mut raw_assistants = 0;
     loop {
         match session.next_event().await.unwrap() {
-            SessionEvent::ProtocolDrift { text, message } => drifts.push((text, message)),
+            SessionEvent::ProtocolDrift(drift) => drifts.push(drift),
             SessionEvent::Message(Message::Raw(value)) if value["type"] == "assistant" => {
                 raw_assistants += 1
             }
@@ -426,38 +426,29 @@ async fn usage_compaction_and_once_per_kind_and_subtype_drift_are_visible() {
         }
     }
     assert_eq!(raw_assistants, 2);
-    // Once per kind and subtype, each naming them, with the message as it came; a known shape that didn't fit says why,
-    // an unknown subtype needs no reason.
+    // Once per kind and subtype, each with the message as it came; a known shape that didn't fit says why, an unknown
+    // subtype needs no reason.
     let [assistant, future, other, init] = drifts.as_slice() else {
         panic!("{drifts:?}");
     };
-    assert!(
-        assistant
-            .0
-            .starts_with("Claude protocol drift: known kind assistant, decoded as Raw: "),
-        "{}",
-        assistant.0
-    );
-    assert_eq!(assistant.1, json!({"type":"assistant","message":7}));
     assert_eq!(
-        future.0,
+        (assistant.kind.as_str(), &assistant.subtype),
+        ("assistant", &None)
+    );
+    assert!(assistant.error.is_some());
+    assert_eq!(assistant.message, json!({"type":"assistant","message":7}));
+    assert_eq!(
+        future.text(),
         "Claude protocol drift: known kind system, subtype future_subtype, decoded as Raw"
     );
     assert_eq!(
-        future.1,
+        future.message,
         json!({"type":"system","subtype":"future_subtype","data":10})
     );
-    assert_eq!(
-        other.0,
-        "Claude protocol drift: known kind system, subtype other_future_subtype, decoded as Raw"
-    );
-    assert!(
-        init.0.starts_with(
-            "Claude protocol drift: known kind system, subtype init, decoded as Raw: missing field `session_id`"
-        ),
-        "{}",
-        init.0
-    );
+    assert_eq!(future.error_class(), "unknown subtype");
+    assert_eq!(other.subtype.as_deref(), Some("other_future_subtype"));
+    assert_eq!(init.subtype.as_deref(), Some("init"));
+    assert_eq!(init.error_class(), "missing field `session_id`");
     handle.send_turn(turn_id(), "compact".into()).await.unwrap();
     let SessionEvent::Compacted(metadata) = event(&mut session, |event| {
         matches!(event, SessionEvent::Compacted(_))

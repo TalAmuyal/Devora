@@ -86,6 +86,21 @@ impl UserMessages for AgentMessages {
             })
             .collect())
     }
+
+    fn post_from_devora(&self, profile: &Path, subject: &str, body: &str) -> Result<i64, String> {
+        self.inbox()?
+            .post(NewMessage {
+                profile: profile.to_string_lossy().into_owned(),
+                thread: None,
+                sender_kind: SenderKind::Devora,
+                sender: devora_user_inbox::DEVORA_SENDER.into(),
+                kind: Some(MessageKind::Fyi),
+                subject: subject.into(),
+                body: body.into(),
+                recipient: None,
+            })
+            .map_err(|error| error.to_string())
+    }
 }
 
 /// A conversation the user started: its thread, and, when the message is stored but its agent couldn't be told of it,

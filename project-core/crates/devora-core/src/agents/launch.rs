@@ -135,6 +135,8 @@ fn context(
         keychain: devora_platform::credentials::keychain(),
         // The FFI builds the launch the agents use, with the app's user inbox; this one only carries what was resolved.
         user_messages: Arc::new(devora_agent_space::user_messages::Unavailable),
+        // As the user messages: the FFI's launch sets the app's.
+        app_version: String::new(),
     }
 }
 
