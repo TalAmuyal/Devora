@@ -123,17 +123,10 @@ pub const DEFAULT_MODEL: &str = "opus";
 /// (the built-in default doesn't count), leaving the effort to Claude Code.
 pub fn model_defaults(global_config: &Path, profile: &Path) -> Result<ModelChoice, String> {
     let profile = profile.to_str().ok_or("profile path is not UTF-8")?;
-    let mut effort = None;
-    for scope in [Some(profile), None] {
-        let settings = config::read_claude_settings_in(global_config, scope)?;
-        if let Some(stored) = settings.stored.get("effort") {
-            effort = stored.as_str().map(str::to_owned);
-            break;
-        }
-    }
+    let effort = config::claude_launch(global_config, Some(profile))?.effort;
     Ok(ModelChoice {
         model: DEFAULT_MODEL.into(),
-        effort,
+        effort: if effort.stored { effort.value } else { None },
     })
 }
 
@@ -817,35 +810,44 @@ impl Space {
         &self,
         context: &LaunchContext,
     ) -> Result<(String, Option<String>), String> {
+        match &self.form.model {
+            Some(choice) => Ok((choice.model.clone(), choice.effort.clone())),
+            None => self.launch_model_of(&self.claude_launch(context)?),
+        }
+    }
+
+    fn launch_model_of(
+        &self,
+        launch: &config::ClaudeLaunchSettings,
+    ) -> Result<(String, Option<String>), String> {
         if let Some(choice) = &self.form.model {
             return Ok((choice.model.clone(), choice.effort.clone()));
         }
-        let settings = self.claude_settings(context)?;
-        let required = |key: &str| {
-            settings
-                .resolved
-                .get(key)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
+        let required = |value: &Option<String>, key: &str| {
+            value
+                .clone()
                 .ok_or_else(|| format!("agent session requires explicit {key}"))
         };
-        Ok((required("default-model")?, Some(required("effort")?)))
+        Ok((
+            required(&launch.model, "default-model")?,
+            Some(required(&launch.effort.value, "effort")?),
+        ))
     }
 
-    fn claude_settings(
+    fn claude_launch(
         &self,
         context: &LaunchContext,
-    ) -> Result<config::ClaudeSettingsResponse, String> {
-        config::read_claude_settings_in(
+    ) -> Result<config::ClaudeLaunchSettings, String> {
+        config::claude_launch(
             &context.global_config,
             Some(self.profile.to_str().ok_or("profile path is not UTF-8")?),
         )
     }
 
     pub fn session_options(&self, context: &LaunchContext) -> Result<SessionOptions, String> {
-        let (model, effort) = self.launch_model(context)?;
-        let mut behavior = launch_settings(context, &self.claude_settings(context)?)?;
+        let launch = self.claude_launch(context)?;
+        let (model, effort) = self.launch_model_of(&launch)?;
+        let mut behavior = launch_settings(context, &launch)?;
         // Only a launch the app can answer the hook for: one with the app's IPC port and the agent's key.
         if context.environment.contains_key(AGENT_KEY)
             && context.environment.contains_key("DEVORA_IPC_PORT")
@@ -1097,7 +1099,7 @@ fn probe_options(
     profile: &Path,
     command: &str,
 ) -> Result<SessionOptions, String> {
-    let settings = config::read_claude_settings_in(
+    let launch = config::claude_launch(
         &context.global_config,
         Some(profile.to_str().ok_or("profile path is not UTF-8")?),
     )?;
@@ -1109,7 +1111,7 @@ fn probe_options(
         effort: None,
         permission_mode: String::new(),
         plugins: vec![],
-        settings: launch_settings(context, &settings)?,
+        settings: launch_settings(context, &launch)?,
         environment: context.environment.clone(),
         resume: None,
         tools: vec![],
@@ -1181,7 +1183,7 @@ const AUTO_MEMORY_OFF: &str = "CLAUDE_CODE_DISABLE_AUTO_MEMORY";
 /// left where it is, unread.
 fn launch_settings(
     context: &LaunchContext,
-    settings: &config::ClaudeSettingsResponse,
+    launch: &config::ClaudeLaunchSettings,
 ) -> Result<Value, String> {
     let mut behavior = context.settings.clone();
     let env = behavior
@@ -1191,8 +1193,8 @@ fn launch_settings(
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .ok_or("settings.env must be a JSON object")?;
-    for (key, value) in settings.model_alias_env() {
-        env.entry(key).or_insert(Value::String(value));
+    for (key, value) in &launch.model_tiers {
+        env.entry(*key).or_insert(Value::String(value.clone()));
     }
     env.insert(AUTO_MEMORY_OFF.into(), Value::String("1".into()));
     Ok(behavior)

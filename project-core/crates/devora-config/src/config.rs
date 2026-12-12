@@ -155,7 +155,7 @@ pub fn get_git_shortcuts_enabled(profile_path: Option<&str>) -> bool {
 //
 // `ccc` launches Claude Code with various configurations.
 // Each is resolved per key with the precedence profile → user → Devora default, where a level may hold an explicit string (a value), JSON `null` (= "None": impose nothing, so Claude Code falls back to its own default), or omit the key (fall through to the next level).
-// The resolved values are injected as environment variables by the PTY layer (see commands.rs): the `ANTHROPIC_*` vars are read by Claude Code natively, while `DEVORA_CCC_*` vars are turned into CLI flags by `ccc` (`devora-agent`).
+// The resolved values (`ClaudeLaunchSettings`) are read by an agent's launch directly, and injected into a terminal as environment variables: the `ANTHROPIC_*` vars are read by Claude Code natively, while `DEVORA_CCC_*` vars are turned into CLI flags by `ccc` (`devora-agent`).
 
 /// One configurable Claude launch setting: its kebab-case config key (under the top-level `claude` object), the environment variable the PTY exports, and the Devora default value.
 /// The model tiers have no Devora default: unset at every scope, their variable isn't exported, and Claude Code picks the model.
@@ -254,23 +254,6 @@ pub struct ClaudeSettingsResponse {
     pub resolved: serde_json::Map<String, Value>,
 }
 
-impl ClaudeSettingsResponse {
-    /// Resolved model aliases using the same key/environment metadata as CCC.
-    /// Explicit None values are omitted so the CLI can use its own alias.
-    pub fn model_alias_env(&self) -> HashMap<String, String> {
-        CLAUDE_SETTINGS
-            .iter()
-            .filter(|spec| spec.env_var.starts_with("ANTHROPIC_DEFAULT_"))
-            .filter_map(|spec| {
-                self.resolved
-                    .get(spec.key)?
-                    .as_str()
-                    .map(|value| (spec.env_var.to_owned(), value.to_owned()))
-            })
-            .collect()
-    }
-}
-
 /// Reads a config file, returning `Ok(None)` when it does not exist.
 pub(crate) fn read_config_opt(path: &Path) -> Result<Option<Value>, String> {
     if path.exists() {
@@ -294,26 +277,35 @@ pub(crate) fn profile_config_path(profile_path: &str) -> PathBuf {
 }
 
 /// Resolves one setting across profile → user → Devora default.
-/// A present non-empty string wins as a value; a present JSON `null` wins as None and stops the chain; an absent key, an empty/whitespace string, or any other malformed type falls through to the next level.
 fn resolve_one(
     profile_cfg: Option<&Value>,
     user_cfg: Option<&Value>,
     spec: &ClaudeSettingSpec,
 ) -> ResolvedSetting {
+    resolve_stored(profile_cfg, user_cfg, spec).unwrap_or(match spec.default {
+        Some(default) => ResolvedSetting::Value(default.to_string()),
+        None => ResolvedSetting::None,
+    })
+}
+
+/// Resolves one setting across profile → user, or `None` when neither sets it.
+/// A present non-empty string wins as a value; a present JSON `null` wins as None and stops the chain; an absent key, an empty/whitespace string, or any other malformed type falls through to the next level.
+fn resolve_stored(
+    profile_cfg: Option<&Value>,
+    user_cfg: Option<&Value>,
+    spec: &ClaudeSettingSpec,
+) -> Option<ResolvedSetting> {
     let dot_path = format!("claude.{}", spec.key);
     for cfg in [profile_cfg, user_cfg].into_iter().flatten() {
         match get_value_by_dot_path(cfg, &dot_path) {
             Some(Value::String(s)) if !s.trim().is_empty() => {
-                return ResolvedSetting::Value(s.clone());
+                return Some(ResolvedSetting::Value(s.clone()));
             }
-            Some(Value::Null) if spec.none_allowed => return ResolvedSetting::None,
+            Some(Value::Null) if spec.none_allowed => return Some(ResolvedSetting::None),
             _ => {} // absent / empty / malformed → fall through
         }
     }
-    match spec.default {
-        Some(default) => ResolvedSetting::Value(default.to_string()),
-        None => ResolvedSetting::None,
-    }
+    None
 }
 
 /// A Claude Code command is a command name (looked up on the login shell's PATH), an absolute path, or a path in the
@@ -334,14 +326,7 @@ pub fn check_claude_command(command: &str) -> Result<(), String> {
 pub fn claude_command(global_config: &Path, profile: Option<&str>) -> String {
     let user = read_config_lenient(global_config);
     let profile = profile.and_then(|p| read_config_lenient(&profile_config_path(p)));
-    let spec = CLAUDE_SETTINGS
-        .iter()
-        .find(|spec| spec.key == "command")
-        .expect("the command setting");
-    match resolve_one(profile.as_ref(), user.as_ref(), spec) {
-        ResolvedSetting::Value(command) => command,
-        ResolvedSetting::None => DEFAULT_CLAUDE_COMMAND.to_owned(),
-    }
+    ClaudeLaunchSettings::resolve(profile.as_ref(), user.as_ref()).command
 }
 
 /// The name a profile goes by, from its own config; `None` for a directory that isn't a named profile.
@@ -352,23 +337,120 @@ pub fn profile_name(profile: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Resolves the Claude launch settings for a session and returns the environment variables the PTY should export.
-/// Keys resolved to None are omitted (Claude Code uses its default).
+/// A resolved setting, with whether the user set it (in the profile or in User Defaults) rather than it being Devora's
+/// default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved<T> {
+    pub value: T,
+    pub stored: bool,
+}
+
+/// The Claude Code launch settings a terminal's `ccc` and an agent's session share, each resolved profile → User
+/// Defaults → Devora's default, where a stored `null` is None (impose nothing). `ccc` gets them as the environment
+/// variables its terminal exports ([`ClaudeLaunchSettings::env`]); an agent's launch reads them directly.
+///
+/// What each launch adds:
+/// - `ccc` (`devora_agent::ccc`): the user's arguments, whose `--effort` and `--permission-mode` win over these; every
+///   bundled plugin; the environment defaults (`devora_agent::ENV_DEFAULTS`).
+/// - An agent (`devora_agent_space`): the model and effort chosen at its creation, which win over these (and `opus`,
+///   not [`ClaudeLaunchSettings::model`], is the model a new agent starts with); permission mode `auto`, since its
+///   prompts go to Devora; the command stored at its creation; the plugins and settings its host chose; and the
+///   session's own flags (`devora_agent::session`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeLaunchSettings {
+    /// The Claude Code command, as configured ([`claude_command`]).
+    pub command: String,
+    pub effort: Resolved<Option<String>>,
+    pub permission_mode: Option<String>,
+    /// The default model (`ANTHROPIC_MODEL`).
+    pub model: Option<String>,
+    /// The model each alias stands for, by the variable Claude Code reads it from (`ANTHROPIC_DEFAULT_*_MODEL`); an
+    /// alias that resolves to None is left out, so Claude Code picks the model.
+    pub model_tiers: Vec<(&'static str, String)>,
+}
+
+/// The settings whose values are [`ClaudeLaunchSettings::model_tiers`].
+const MODEL_TIERS: [&str; 3] = ["opus-model", "sonnet-model", "haiku-model"];
+
+fn spec(key: &str) -> &'static ClaudeSettingSpec {
+    CLAUDE_SETTINGS
+        .iter()
+        .find(|spec| spec.key == key)
+        .expect("a Claude setting")
+}
+
+impl ClaudeLaunchSettings {
+    fn resolve(profile_cfg: Option<&Value>, user_cfg: Option<&Value>) -> Self {
+        let value = |key: &str| match resolve_one(profile_cfg, user_cfg, spec(key)) {
+            ResolvedSetting::Value(value) => Some(value),
+            ResolvedSetting::None => None,
+        };
+        Self {
+            command: value("command").unwrap_or_else(|| DEFAULT_CLAUDE_COMMAND.to_owned()),
+            effort: Resolved {
+                value: value("effort"),
+                stored: resolve_stored(profile_cfg, user_cfg, spec("effort")).is_some(),
+            },
+            permission_mode: value("permission-mode"),
+            model: value("default-model"),
+            model_tiers: MODEL_TIERS
+                .iter()
+                .filter_map(|key| Some((spec(key).env_var, value(key)?)))
+                .collect(),
+        }
+    }
+
+    /// The settings as the environment variables a terminal exports: `DEVORA_CCC_*` for `ccc`, `ANTHROPIC_*` for
+    /// Claude Code itself. A None is left out.
+    pub fn env(&self) -> HashMap<String, String> {
+        let Self {
+            command,
+            effort,
+            permission_mode,
+            model,
+            model_tiers,
+        } = self;
+        [
+            ("command", Some(command)),
+            ("effort", effort.value.as_ref()),
+            ("permission-mode", permission_mode.as_ref()),
+            ("default-model", model.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((spec(key).env_var.to_owned(), value?.clone())))
+        .chain(
+            model_tiers
+                .iter()
+                .map(|(variable, value)| ((*variable).to_owned(), value.clone())),
+        )
+        .collect()
+    }
+}
+
+/// The launch settings of `profile`, or of User Defaults alone; a config that can't be read is an error.
+pub fn claude_launch(
+    global_config: &Path,
+    profile: Option<&str>,
+) -> Result<ClaudeLaunchSettings, String> {
+    let user_cfg = read_config_opt(global_config)?;
+    let profile_cfg = match profile {
+        Some(p) => read_config_opt(&profile_config_path(p))?,
+        None => None,
+    };
+    Ok(ClaudeLaunchSettings::resolve(
+        profile_cfg.as_ref(),
+        user_cfg.as_ref(),
+    ))
+}
+
+/// The variables a session's terminal exports ([`ClaudeLaunchSettings::env`]). A terminal opens even when a config
+/// can't be read, as if that config were absent.
 pub fn claude_launch_env(profile_path: Option<&str>) -> HashMap<String, String> {
     let user_cfg = global_config_path()
         .ok()
         .and_then(|p| read_config_lenient(&p));
     let profile_cfg = profile_path.and_then(|p| read_config_lenient(&profile_config_path(p)));
-
-    let mut env = HashMap::new();
-    for spec in &CLAUDE_SETTINGS {
-        if let ResolvedSetting::Value(v) =
-            resolve_one(profile_cfg.as_ref(), user_cfg.as_ref(), spec)
-        {
-            env.insert(spec.env_var.to_string(), v);
-        }
-    }
-    env
+    ClaudeLaunchSettings::resolve(profile_cfg.as_ref(), user_cfg.as_ref()).env()
 }
 
 /// Reads the Claude settings for the Settings Hub UI at the given scope (a profile path, or `None` for the user-level/global scope): the raw stored values at that scope plus the effective values after full resolution.

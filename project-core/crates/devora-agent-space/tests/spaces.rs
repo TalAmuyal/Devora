@@ -630,6 +630,120 @@ fn profile_model_aliases_reach_inline_settings_and_explicit_host_values_win() {
     assert_eq!(options.permission_mode, "auto");
 }
 
+// Both launches take the settings they share from one resolution (`ClaudeLaunchSettings`): each field, a marker here,
+// is followed to where a terminal's `ccc` and an agent's launch take it, and a field added to it fails to compile here
+// until it is followed too. What an agent takes otherwise is named, with why.
+#[test]
+fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"name": "Work", "prepare-command": "true", "claude": {
+            "command": "claude-marker", "effort": "max", "permission-mode": "marker-mode",
+            "default-model": "marker-model", "opus-model": "marker-opus",
+            "sonnet-model": "marker-sonnet", "haiku-model": "marker-haiku"
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let program = write_command(&fixture, "claude-marker", "#!/bin/sh\nexec claude \"$@\"\n");
+    let settings =
+        devora_config::config::claude_launch(&fixture.global, fixture.profile.to_str()).unwrap();
+    let devora_config::config::ClaudeLaunchSettings {
+        command,
+        effort,
+        permission_mode,
+        model,
+        model_tiers,
+    } = settings.clone();
+    assert!(effort.stored);
+    assert_eq!(model_tiers.len(), 3);
+
+    // `ccc`: the settings as its terminal exports them, read by `devora_agent::ccc`; the command and the models go to
+    // `debi` and Claude Code as they are (`debi/tests/ccc_golden.rs` runs the command).
+    let env = settings.env();
+    assert_eq!(env["DEVORA_CCC_COMMAND"], command);
+    assert_eq!(env["ANTHROPIC_MODEL"], model.clone().unwrap());
+    for (variable, value) in &model_tiers {
+        assert_eq!(&env[*variable], value);
+    }
+    let plugins = fixture.root.path().join("cc-plugins");
+    std::fs::create_dir_all(plugins.join("judgess")).unwrap();
+    let devora_agent::Ccc::Launch(ccc) =
+        devora_agent::ccc(&[], Some(&plugins), |name| env.get(name).cloned())
+    else {
+        panic!("not a launch");
+    };
+    let plugin_dir = plugins.join("judgess").display().to_string();
+    assert_eq!(
+        ccc.args,
+        [
+            "--plugin-dir",
+            &plugin_dir,
+            "--effort",
+            effort.value.as_deref().unwrap(),
+            "--permission-mode",
+            permission_mode.as_deref().unwrap(),
+        ]
+        .map(std::ffi::OsString::from)
+    );
+    let env_defaults = devora_agent::ENV_DEFAULTS.map(|(k, v)| (k.to_owned(), v.to_owned()));
+    assert_eq!(ccc.env, env_defaults);
+
+    // An agent: the host's plugins and environment defaults (`devora-core`'s `agents::launch` takes them from the same
+    // `devora_agent::plugin_dirs` and `ENV_DEFAULTS`), the model tiers at every launch, and permission mode `auto`
+    // rather than the setting, since its prompts go to Devora.
+    let mut context = fixture.context();
+    context.plugins = vec![devora_agent::session::Plugin {
+        name: "code-cleanup".into(),
+        directory: plugins.join("code-cleanup"),
+    }];
+    context.settings = json!({"env": serde_json::Map::from_iter(
+        env_defaults.iter().map(|(k, v)| (k.clone(), json!(v)))
+    )});
+    let agent_takes = |options: &devora_agent::session::SessionOptions| {
+        let directories = |plugins: &[devora_agent::session::Plugin]| {
+            plugins
+                .iter()
+                .map(|p| p.directory.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(directories(&options.plugins), directories(&context.plugins));
+        let env = &options.settings["env"];
+        for (variable, value) in &env_defaults {
+            assert_eq!(env[variable], json!(value), "{variable}");
+        }
+        for (variable, value) in &model_tiers {
+            assert_eq!(env[*variable], json!(value), "{variable}");
+        }
+        assert_eq!(options.permission_mode, "auto");
+    };
+
+    // A new agent stores the command, and starts with the effort the user set (one they didn't leaves it to Claude
+    // Code: the form shows Claude Code's default), but with `opus` rather than the default model, which is `ccc`'s.
+    let mut form = fixture.form("Delta");
+    form.model = Some(model_defaults(&fixture.global, &fixture.profile).unwrap());
+    let delta = fixture.create(form).unwrap();
+    assert_eq!(delta.command(), command);
+    let options = delta.session_options(&context).unwrap();
+    agent_takes(&options);
+    assert_eq!(options.program, program);
+    assert_eq!(options.effort, effort.value);
+    assert_eq!(options.model, devora_agent_space::DEFAULT_MODEL);
+
+    // An agent from before the model and the command were chosen at creation takes the model and effort at each
+    // launch, and runs `claude`, the command agents ran before the setting existed.
+    let mut before = fixture.form("Legacy");
+    before.command = None;
+    legacy_space_with(&fixture, &before);
+    let legacy = Space::open(&fixture.profile, "Legacy").unwrap();
+    let options = legacy.session_options(&context).unwrap();
+    agent_takes(&options);
+    assert_eq!(options.program, fixture.root.path().join("bin/claude"));
+    assert_eq!(options.model, model.unwrap());
+    assert_eq!(options.effort, effort.value);
+}
+
 // An agent's one memory is its space's `memory/`: Claude Code's auto-memory is off at every launch, by the switch that
 // wins over a user's own settings, whatever the host passed. (The pinned-CLI suite asserts what the switch does.)
 #[test]

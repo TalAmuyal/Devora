@@ -1,7 +1,7 @@
 //! Claude Code launch specifications and stream-json/control messages (ADR-007, ADR-009).
 //!
 //! [`ccc`] turns a `ccc` command line into what to run: Claude Code with Devora's plugins, the effort and permission mode Devora resolved for the session, and Devora's telemetry defaults.
-//! Today the session's settings arrive as `DEVORA_CCC_*` environment variables, injected into Ember's terminals from the user and profile config.
+//! The session's settings arrive as `DEVORA_CCC_*` environment variables, which a session's terminal (Sapphire's or Ember's) exports from the user and profile config (`devora_config::config::ClaudeLaunchSettings`).
 
 /// The models Claude Code offers, from its initialize reply.
 pub mod models;
