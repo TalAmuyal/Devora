@@ -1074,11 +1074,19 @@ impl Worker {
                     UsageSource::Result,
                     Some(&serde_json::to_value(&result.usage).map_err(|error| error.to_string())?),
                 );
-                self.ask_usage(process).await?;
+                self.ask_usage(process).await;
             }
             Message::Known(KnownMessage::RateLimitEvent {
                 rate_limit_info, ..
-            }) => self.plan_reported(PlanUsage::from_rate_limit(rate_limit_info)),
+            }) => {
+                // Where the CLI answers get_usage, its windows come from there alone, so they aren't renamed mid-turn.
+                let plan = if self.asks_usage {
+                    self.plan.with_rate_limit(rate_limit_info)
+                } else {
+                    PlanUsage::from_rate_limit(rate_limit_info)
+                };
+                self.plan_reported(plan);
+            }
             _ => {}
         }
         self.emit(SessionEvent::Message(message));
@@ -1086,13 +1094,13 @@ impl Worker {
     }
 
     /// Not while stopping, when the CLI is about to exit.
-    async fn ask_usage(&mut self, process: &mut Process) -> Result<(), String> {
+    async fn ask_usage(&mut self, process: &mut Process) {
         if !self.asks_usage || self.stopping.is_some() || process.stdin.is_none() {
-            return Ok(());
+            return;
         }
         self.sequence += 1;
         let request_id = format!("devora-{}", self.sequence);
-        process
+        match process
             .send(Message::request(
                 request_id.clone(),
                 ControlRequest::GetUsage {
@@ -1100,9 +1108,17 @@ impl Worker {
                     extra: Map::new(),
                 },
             ))
-            .await?;
-        self.usage_requests.insert(request_id);
-        Ok(())
+            .await
+        {
+            // What closed its input shows on its output, which is read next; the turn's result is handled anyway.
+            Ok(()) => {
+                self.usage_requests.insert(request_id);
+            }
+            Err(error) => self.log.write(
+                Level::Info,
+                &format!("Couldn't ask Claude for get_usage: {error}"),
+            ),
+        }
     }
 
     /// A `get_usage` reply; one that failed or doesn't decode is only logged, since the next turn asks again.

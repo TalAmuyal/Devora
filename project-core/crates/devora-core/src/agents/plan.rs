@@ -36,14 +36,13 @@ pub(super) struct AgentPlan {
 }
 
 impl AgentPlan {
-    /// Starts anew for a CLI logged in as `account`, keeping what it knew when that is the same login.
+    /// Starts anew for a new CLI process logged in as `account`. It knows nothing of its own until that process reports,
+    /// even under the same login: a relaunch can run through another provider, one with no limits of its own.
     pub(super) fn ready(&mut self, account: Option<Account>) {
-        if self.account != account {
-            *self = Self {
-                account,
-                ..Self::default()
-            };
-        }
+        *self = Self {
+            account,
+            ..Self::default()
+        };
     }
 
     /// Takes a report of its CLI's, the `sequence`th the registry has had.
@@ -169,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn a_report_without_windows_keeps_them_and_a_new_login_drops_them() {
+    fn a_report_without_windows_keeps_them_and_a_new_process_drops_them() {
         let mut plan = agent("a@example.invalid");
         plan.reported(windows(10), 1);
         let overage = PlanOverage {
@@ -188,9 +187,8 @@ mod tests {
         assert_eq!(percents(&shown), [10]);
         assert!(shown.overage.is_some_and(|overage| overage.in_use));
 
+        // Relaunched, under the same login: perhaps through a provider that reports no limits.
         plan.ready(account("a@example.invalid"));
-        assert_eq!(percents(&plan.shown([])), [10]);
-        plan.ready(account("b@example.invalid"));
         assert_eq!(
             plan.shown([]),
             ChatPlan {

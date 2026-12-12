@@ -876,33 +876,45 @@ async fn usage_asked(fixture: &Fixture, times: usize) {
     .expect("get_usage asked");
 }
 
-#[tokio::test]
-async fn each_turn_reports_the_plans_limits_from_its_rate_limit_event_then_from_get_usage() {
-    let fixture = Fixture::new();
-    let mut session = Session::start(plan_options(&fixture, "max"), fixture.log())
-        .await
-        .unwrap();
-    session
-        .handle()
-        .send_turn(turn_id(), "first".into())
-        .await
-        .unwrap();
-    let labels = |event: SessionEvent| match event {
+fn window_labels(event: SessionEvent) -> Vec<String> {
+    match event {
         SessionEvent::PlanUsage(plan) => plan
             .windows
             .into_iter()
             .map(|window| window.label)
-            .collect::<Vec<_>>(),
+            .collect(),
         _ => unreachable!(),
-    };
-    let reported = |event: &SessionEvent| matches!(event, SessionEvent::PlanUsage(_));
+    }
+}
+
+fn plan_reported(event: &SessionEvent) -> bool {
+    matches!(event, SessionEvent::PlanUsage(_))
+}
+
+// Where the CLI answers get_usage, the windows are its reply's, by the names the user reads: a turn's rate_limit_event
+// doesn't rename them while the next turn runs.
+#[tokio::test]
+async fn where_the_cli_answers_get_usage_its_reply_alone_names_the_windows() {
+    let fixture = Fixture::new();
+    let mut session = Session::start(plan_options(&fixture, "max"), fixture.log())
+        .await
+        .unwrap();
+    let handle = session.handle();
+    let fable = ["5-hour", "7-day", "Fable, 7-day"];
+    handle.send_turn(turn_id(), "first".into()).await.unwrap();
+    assert!(window_labels(event(&mut session, plan_reported).await).is_empty());
     assert_eq!(
-        labels(event(&mut session, reported).await),
-        ["5-hour", "7-day", "7-day, model"]
+        window_labels(event(&mut session, plan_reported).await),
+        fable
+    );
+    handle.send_turn(turn_id(), "second".into()).await.unwrap();
+    assert_eq!(
+        window_labels(event(&mut session, plan_reported).await),
+        fable
     );
     assert_eq!(
-        labels(event(&mut session, reported).await),
-        ["5-hour", "7-day", "Fable, 7-day"]
+        window_labels(event(&mut session, plan_reported).await),
+        fable
     );
     let asked: Vec<_> = fixture
         .reports()
@@ -911,9 +923,33 @@ async fn each_turn_reports_the_plans_limits_from_its_rate_limit_event_then_from_
         .collect();
     assert_eq!(
         asked,
-        [json!({"kind":"get_usage_asked","skip_behaviors":true})]
+        vec![json!({"kind":"get_usage_asked","skip_behaviors":true}); 2]
     );
     session.pause().await.unwrap();
+}
+
+// A CLI that doesn't answer get_usage isn't asked, and its rate_limit_event's windows are all there is.
+#[tokio::test]
+async fn where_the_cli_doesnt_answer_get_usage_the_rate_limit_event_names_the_windows() {
+    let fixture = Fixture::new();
+    let mut session = Session::start(plan_options(&fixture, "max-old"), fixture.log())
+        .await
+        .unwrap();
+    session
+        .handle()
+        .send_turn(turn_id(), "first".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        window_labels(event(&mut session, plan_reported).await),
+        ["5-hour", "7-day", "7-day, model"]
+    );
+    turn_ended(&mut session).await;
+    session.pause().await.unwrap();
+    assert!(!fixture
+        .reports()
+        .iter()
+        .any(|row| row["kind"] == "get_usage_asked"));
 }
 
 // The request after a turn holds nothing up: a CLI that never answers it ends its turns, takes the next, and pauses at
@@ -973,23 +1009,4 @@ async fn a_get_usage_that_is_never_answered_holds_nothing_up() {
             .count(),
         1
     );
-}
-
-#[tokio::test]
-async fn a_cli_without_the_capability_isnt_asked() {
-    let fixture = Fixture::new();
-    let mut session = Session::start(fixture.options(), fixture.log())
-        .await
-        .unwrap();
-    session
-        .handle()
-        .send_turn(turn_id(), "first".into())
-        .await
-        .unwrap();
-    turn_ended(&mut session).await;
-    session.pause().await.unwrap();
-    assert!(!fixture
-        .reports()
-        .iter()
-        .any(|row| row["kind"] == "get_usage_asked"));
 }

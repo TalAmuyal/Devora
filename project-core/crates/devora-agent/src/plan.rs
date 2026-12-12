@@ -61,6 +61,29 @@ impl PlanUsage {
         Self { windows, overage }
     }
 
+    /// A `rate_limit_event` from a CLI whose windows come from `get_usage` (`self`): it brings the overage, and marks a
+    /// window it names as refusing; the windows themselves stay `get_usage`'s, whose names are the user's.
+    pub fn with_rate_limit(&self, info: &RateLimitInfo) -> Self {
+        let event = Self::from_rate_limit(info);
+        let refusing = |key: &str| {
+            event
+                .windows
+                .iter()
+                .any(|window| window.key == key && window.limited)
+        };
+        Self {
+            windows: self
+                .windows
+                .iter()
+                .map(|window| PlanWindow {
+                    limited: window.limited || refusing(&window.key),
+                    ..window.clone()
+                })
+                .collect(),
+            overage: event.overage,
+        }
+    }
+
     /// `previous` is what the CLI reported before: `get_usage` doesn't report overage, so its overage stays.
     pub fn from_usage(reply: &UsageReply, previous: &PlanUsage) -> Self {
         Self {
@@ -119,7 +142,8 @@ fn rate_limit_label(name: &str) -> String {
 }
 
 fn percent(value: f64) -> u8 {
-    value.round().clamp(0.0, 255.0) as u8
+    // A share past the limit says no more than "reached".
+    value.round().clamp(0.0, 100.0) as u8
 }
 
 /// An RFC 3339 time (`2026-12-12T20:40:00.5+00:00`, `…Z`) in Unix seconds, or None for anything else.
@@ -281,6 +305,42 @@ mod tests {
         );
     }
 
+    // Where get_usage names the windows, a turn's rate_limit_event doesn't rename them: it brings its overage and marks
+    // the window it says refuses requests.
+    #[test]
+    fn a_rate_limit_event_keeps_get_usages_windows_and_brings_its_overage() {
+        let from_usage = usage(
+            json!({"rate_limits": {
+                "five_hour": {"utilization": 99, "resets_at": "2026-12-12T20:40:00Z"},
+                "model_scoped": [{"display_name": "Fable", "utilization": 137, "resets_at": "2026-12-17T08:00:00Z"}],
+            }}),
+            &PlanUsage::default(),
+        );
+        let event: RateLimitInfo = serde_json::from_value(json!({
+            "status": "rejected", "rateLimitType": "five_hour", "overageStatus": "allowed", "overageInUse": false,
+            "unifiedWindows": {
+                "five_hour": {"utilization": 1.0, "resetsAt": 1797108000, "status": "rejected"},
+                "seven_day_overage_included": {"utilization": 0.4, "resetsAt": 1797494400, "status": "allowed"},
+            },
+        }))
+        .unwrap();
+        assert_eq!(
+            from_usage.with_rate_limit(&event),
+            PlanUsage {
+                windows: vec![
+                    window("five_hour", "5-hour", 99, 1797108000, true),
+                    // A share past the limit reads as the limit.
+                    window("model:Fable", "Fable", 100, 1797494400, true),
+                ],
+                overage: Some(PlanOverage {
+                    status: "allowed".into(),
+                    resets_at: None,
+                    in_use: false,
+                }),
+            }
+        );
+    }
+
     #[test]
     fn get_usage_without_limits_has_no_windows() {
         let plan = usage(
@@ -294,6 +354,11 @@ mod tests {
     fn a_time_that_isnt_rfc_3339_has_no_reset() {
         assert_eq!(unix_seconds("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(unix_seconds("2000-03-01T00:00:00-00:30"), Some(951_870_600));
+        // The months the algorithm counts in the year before, and a leap day.
+        assert_eq!(unix_seconds("2027-01-01T00:00:00Z"), Some(1_798_761_600));
+        assert_eq!(unix_seconds("2027-02-28T23:59:59Z"), Some(1_803_859_199));
+        assert_eq!(unix_seconds("2028-02-29T12:00:00Z"), Some(1_835_438_400));
+        assert_eq!(unix_seconds("1999-12-31T23:59:59Z"), Some(946_684_799));
         assert_eq!(unix_seconds("tomorrow"), None);
         assert_eq!(unix_seconds("2026-12-12T20:40:00"), None);
     }

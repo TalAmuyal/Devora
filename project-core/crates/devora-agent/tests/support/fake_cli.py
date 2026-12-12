@@ -91,6 +91,7 @@ def prompt_too_long():
 # subscription login and lists get_usage, a rate_limit_event comes before each result, and get_usage is answered.
 # - "max": the 5-hour and 7-day windows (DEVORA_FAKE_PLAN_FIVE_HOUR, in percent, else 24) and a per-model one.
 # - "max-silent": the same, but get_usage is never answered.
+# - "max-old": the same windows, from a CLI that doesn't list get_usage: the rate_limit_event is all it reports.
 # - "enterprise": no windows, only extra usage, in use.
 # - "no-limits": a provider with no limits of its own, under the same login: a bare status, and get_usage has none.
 plan = os.environ.get("DEVORA_FAKE_PLAN")
@@ -101,7 +102,7 @@ def iso(seconds):
     return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(seconds))
 
 def rate_limit_event():
-    if plan in ("max", "max-silent"):
+    if plan in ("max", "max-silent", "max-old"):
         info = {"status":"allowed","resetsAt":FIVE_HOUR_RESET,"rateLimitType":"five_hour","overageStatus":"rejected",
             "overageDisabledReason":"org_level_disabled","isUsingOverage":False,"unifiedWindows":{
                 "five_hour":{"utilization":five_hour / 100,"resetsAt":FIVE_HOUR_RESET,"status":"allowed"},
@@ -314,7 +315,8 @@ for line in sys.stdin:
                 response["response"]["response"]["account"] = {"email":"user@example.invalid",
                     "organization":"Example Organization","apiProvider":"firstParty",
                     "subscriptionType":"Claude Enterprise" if plan == "enterprise" else "Claude Max"}
-                response["response"]["response"]["capabilities"] = ["get_usage_detached_v1"]
+                if plan != "max-old":
+                    response["response"]["response"]["capabilities"] = ["get_usage_detached_v1"]
             emit(response)
             # As the CLI does with a server its host declares (`sdkMcpServers`): it greets it and asks for its tools.
             for server in request.get("sdkMcpServers", []):
