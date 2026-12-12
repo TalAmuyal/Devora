@@ -52,7 +52,7 @@ pub fn body(drift: &Drift, devora_version: &str, cli_version: Option<&str>) -> S
         cut(&pretty(&shape(&drift.message, true)), SHAPE_LIMIT),
     );
     let head = format!(
-        "Devora couldn't read a message from Claude Code: {what}. Please file a bug report at {NEW_ISSUE} with the \
+        "Devora couldn't read a message from Claude Code: {what}. Please file a bug report at <{NEW_ISSUE}> with the \
          title and body below. Look the body over before you post it: it's meant to hold nothing private.\n\n\
          **Title**\n\n{}\n\n**Body**\n\n{}\n\n\
          **The message as it came** (it may hold a session ID, paths or conversation text: don't post it publicly)\n\n",
@@ -148,7 +148,10 @@ mod tests {
         let error = "invalid type: string \"my secret plan\", expected u64 at line 1 column 9";
         let report = body(&drift(None, Some(error), message), "1.2.3", Some("2.1.330"));
         let (public, private) = report.split_once("**The message as it came**").unwrap();
-        assert!(public.contains(NEW_ISSUE), "it says where to file it");
+        assert!(
+            public.contains(&format!("<{NEW_ISSUE}>")),
+            "it says where to file it, as a link"
+        );
         assert!(public.contains(
             "```\nClaude Code protocol drift: user message (invalid type: string, expected u64)\n```"
         ));

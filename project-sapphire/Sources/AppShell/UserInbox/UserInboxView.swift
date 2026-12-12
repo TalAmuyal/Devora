@@ -209,7 +209,7 @@ private struct SenderGlyph: View {
 		case .agent: "bubble.left"
 		case .subscription: "dot.radiowaves.up.forward"
 		case .user: "person.crop.circle"
-		case .devora: "app"
+		case .devora: "info.circle"
 		}
 	}
 	var body: some View {
