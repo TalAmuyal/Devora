@@ -568,20 +568,6 @@ impl Space {
         self.db.history_before(None, 200)
     }
 
-    /// Read-only history also works while the process owner holds the space.
-    pub fn read_history(
-        profile: &Path,
-        name: &str,
-        after: u64,
-        limit: u32,
-    ) -> Result<Vec<devora_agent::transcript::TranscriptItem>, String> {
-        let root = agent_spaces(profile)?;
-        let path = checked_path(&root, name)?;
-        let db = Db::open(&path.join(DATABASE), true)?;
-        db.load()?;
-        db.history(after, limit.clamp(1, 500))
-    }
-
     /// The GitHub identity of the agent `name` of `profile`, read without holding its space, so also while it runs;
     /// none for one that acts as the user, or whose space is from before identities (version 10).
     pub fn read_github_identity(
@@ -599,6 +585,7 @@ impl Space {
     }
 
     /// Read an older page in chronological order. None selects the latest page.
+    /// Works also while the process owner holds the space.
     pub fn history_before(
         profile: &Path,
         name: &str,

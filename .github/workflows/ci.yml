@@ -67,9 +67,15 @@ jobs:
           key: ember-rust-${{ runner.os }}-${{ hashFiles('project-ember/src-tauri/Cargo.lock', 'mise.toml') }}
           restore-keys: ember-rust-${{ runner.os }}-
 
-      # --all-targets also builds the tests. Not --locked: this crate's lock isn't kept current by changes to the core's crates, and a stale one isn't what this job is for.
+      # --all-targets also builds the tests. --locked, so that a core change that adds a dependency refreshes this crate's lock too, or every Ember build leaves it modified; cargo's own error doesn't name the fix, so the step does.
       - name: Check that the crate compiles
-        run: mise exec -- cargo check --all-targets --manifest-path project-ember/src-tauri/Cargo.toml
+        run: |
+          mise exec -- cargo check --locked --all-targets --manifest-path project-ember/src-tauri/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/check-ember.log" || {
+            if grep -q -- "because --locked was passed" "$RUNNER_TEMP/check-ember.log"; then
+              echo "::error file=project-ember/src-tauri/Cargo.lock::Ember's Cargo.lock is out of date: run 'cargo update --workspace' in project-ember/src-tauri and commit the lock."
+            fi
+            exit 1
+          }
 
   # Ember's frontend unit tests (Vitest under happy-dom) and type-check: nothing in them is macOS-specific, so they run on Linux.
   test-ember-unit:
