@@ -86,6 +86,9 @@ pub enum SessionEvent {
     },
     Compacted(CompactMetadata),
     Warning(String),
+    /// Where the account stands against its plan's limits, as the CLI reported it in a `rate_limit_event` or answered
+    /// the `get_usage` Devora asks after each turn.
+    PlanUsage(crate::plan::PlanUsage),
     /// A message of a kind Devora knows that didn't decode; once per problem (`Drift::key`) in a session.
     ProtocolDrift(Drift),
     Exited {

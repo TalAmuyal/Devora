@@ -87,8 +87,47 @@ def prompt_too_long():
     emit(value)
     lifecycle(sent_turn, "completed")
 
+# With DEVORA_FAKE_PLAN, the CLI reports a plan's limits as the pinned CLI does on that setup: its initialize names a
+# subscription login and lists get_usage, a rate_limit_event comes before each result, and get_usage is answered.
+# - "max": the 5-hour and 7-day windows (DEVORA_FAKE_PLAN_FIVE_HOUR, in percent, else 24) and a per-model one.
+# - "max-silent": the same, but get_usage is never answered.
+# - "enterprise": no windows, only extra usage, in use.
+# - "no-limits": a provider with no limits of its own, under the same login: a bare status, and get_usage has none.
+plan = os.environ.get("DEVORA_FAKE_PLAN")
+five_hour = float(os.environ.get("DEVORA_FAKE_PLAN_FIVE_HOUR", "24"))
+FIVE_HOUR_RESET, WEEK_RESET, MONTH_RESET = 1893477600, 1893888000, 1896134400
+
+def iso(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(seconds))
+
+def rate_limit_event():
+    if plan in ("max", "max-silent"):
+        info = {"status":"allowed","resetsAt":FIVE_HOUR_RESET,"rateLimitType":"five_hour","overageStatus":"rejected",
+            "overageDisabledReason":"org_level_disabled","isUsingOverage":False,"unifiedWindows":{
+                "five_hour":{"utilization":five_hour / 100,"resetsAt":FIVE_HOUR_RESET,"status":"allowed"},
+                "seven_day":{"utilization":0.45,"resetsAt":WEEK_RESET,"status":"allowed"},
+                "seven_day_overage_included":{"utilization":0.12,"resetsAt":WEEK_RESET,"status":"allowed"}}}
+    elif plan == "enterprise":
+        info = {"status":"allowed","resetsAt":MONTH_RESET,"rateLimitType":"overage","overageStatus":"allowed",
+            "overageResetsAt":MONTH_RESET,"isUsingOverage":False,"overageInUse":True}
+    else:
+        info = {"status":"allowed","isUsingOverage":False}
+    emit({"type":"rate_limit_event","rate_limit_info":info,"uuid":"rate-limit","session_id":session_id})
+
+def usage_reply():
+    limits = None
+    if plan == "max":
+        limits = {"five_hour":{"utilization":five_hour,"resets_at":iso(FIVE_HOUR_RESET)},
+            "seven_day":{"utilization":45,"resets_at":iso(WEEK_RESET)},
+            "model_scoped":[{"display_name":"Fable","utilization":12,"resets_at":iso(WEEK_RESET)}]}
+    return {"session":{"total_cost_usd":0.25,"model_usage":{}},
+        "subscription_type":"enterprise" if plan == "enterprise" else "max",
+        "rate_limits_available":True,"rate_limits":limits,"behaviors":None}
+
 sent_turn = None
 def result(interrupted=False):
+    if plan:
+        rate_limit_event()
     value = recorded("result")
     if interrupted:
         value.update(subtype="error_during_execution", is_error=True, terminal_reason="aborted_streaming")
@@ -239,6 +278,12 @@ for line in sys.stdin:
             else:
                 emit({"type":"control_response","response":{"subtype":"success","request_id":message["request_id"]}})
             continue
+        if subtype == "get_usage":
+            report({"kind":"get_usage_asked","skip_behaviors":request.get("skip_behaviors")})
+            if plan != "max-silent":
+                emit({"type":"control_response","response":{"subtype":"success","request_id":message["request_id"],
+                    "response":usage_reply()}})
+            continue
         if subtype == "set_model" and request.get("model") == "refused":
             emit({"type":"control_response","response":{"subtype":"error","request_id":message["request_id"],"error":"model refused"}})
             continue
@@ -265,6 +310,11 @@ for line in sys.stdin:
                 models[:] = [model for model in models if model["value"] not in ("opus", "default")] + [
                     {"value": id, "resolvedModel": id, "displayName": id}
                     for id in ("gateway/sonnet-fast", "gateway/sonnet-long", "gateway/haiku-cheap", "gateway/local")]
+            if plan:
+                response["response"]["response"]["account"] = {"email":"user@example.invalid",
+                    "organization":"Example Organization","apiProvider":"firstParty",
+                    "subscriptionType":"Claude Enterprise" if plan == "enterprise" else "Claude Max"}
+                response["response"]["response"]["capabilities"] = ["get_usage_detached_v1"]
             emit(response)
             # As the CLI does with a server its host declares (`sdkMcpServers`): it greets it and asks for its tools.
             for server in request.get("sdkMcpServers", []):

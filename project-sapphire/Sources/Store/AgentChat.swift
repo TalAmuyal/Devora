@@ -140,6 +140,7 @@ public final class AgentChat {
 			case .permissionRemoved(let id): value.questions.removeAll { $0.requestId == id }
 			case .usage(let json): value.usageJson = json
 			case .context(let context): value.context = context
+			case .plan(let plan): value.plan = plan
 			case .model(let model): value.model = model
 			case .effort(let effort): value.effort = effort
 			case .claudeCommand(let command): value.command = command

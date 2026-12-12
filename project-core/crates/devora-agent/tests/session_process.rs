@@ -851,3 +851,145 @@ async fn a_cli_that_exits_by_itself_with_an_error_code_stopped_gracefully() {
     turn_ended(&mut session).await;
     assert!(session.pause().await.unwrap().graceful);
 }
+
+fn plan_options(fixture: &Fixture, plan: &str) -> SessionOptions {
+    let mut options = fixture.options();
+    options
+        .environment
+        .insert("DEVORA_FAKE_PLAN".into(), plan.into());
+    options
+}
+
+async fn usage_asked(fixture: &Fixture, times: usize) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fixture
+            .reports()
+            .iter()
+            .filter(|row| row["kind"] == "get_usage_asked")
+            .count()
+            < times
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("get_usage asked");
+}
+
+#[tokio::test]
+async fn each_turn_reports_the_plans_limits_from_its_rate_limit_event_then_from_get_usage() {
+    let fixture = Fixture::new();
+    let mut session = Session::start(plan_options(&fixture, "max"), fixture.log())
+        .await
+        .unwrap();
+    session
+        .handle()
+        .send_turn(turn_id(), "first".into())
+        .await
+        .unwrap();
+    let labels = |event: SessionEvent| match event {
+        SessionEvent::PlanUsage(plan) => plan
+            .windows
+            .into_iter()
+            .map(|window| window.label)
+            .collect::<Vec<_>>(),
+        _ => unreachable!(),
+    };
+    let reported = |event: &SessionEvent| matches!(event, SessionEvent::PlanUsage(_));
+    assert_eq!(
+        labels(event(&mut session, reported).await),
+        ["5-hour", "7-day", "7-day, model"]
+    );
+    assert_eq!(
+        labels(event(&mut session, reported).await),
+        ["5-hour", "7-day", "Fable, 7-day"]
+    );
+    let asked: Vec<_> = fixture
+        .reports()
+        .into_iter()
+        .filter(|row| row["kind"] == "get_usage_asked")
+        .collect();
+    assert_eq!(
+        asked,
+        [json!({"kind":"get_usage_asked","skip_behaviors":true})]
+    );
+    session.pause().await.unwrap();
+}
+
+// The request after a turn holds nothing up: a CLI that never answers it ends its turns, takes the next, and pauses at
+// once, and isn't taken for an unresponsive one however long the reply takes.
+#[tokio::test]
+async fn a_get_usage_that_is_never_answered_holds_nothing_up() {
+    let fixture = Fixture::new();
+    let mut session = Session::start(plan_options(&fixture, "max-silent"), fixture.log())
+        .await
+        .unwrap();
+    let handle = session.handle();
+    handle.send_turn(turn_id(), "first".into()).await.unwrap();
+    turn_ended(&mut session).await;
+    usage_asked(&fixture, 1).await;
+    // Well past a control request's deadline.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(120)).await;
+    tokio::time::resume();
+    handle.send_turn(turn_id(), "second".into()).await.unwrap();
+    let mut events = vec![];
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let event = session.next_event().await.unwrap();
+            let ended = matches!(
+                event,
+                SessionEvent::Message(Message::Known(KnownMessage::Result(_)))
+            );
+            events.push(event);
+            if ended {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the second turn ends");
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            SessionEvent::Exited { .. } | SessionEvent::Warning(_)
+        )),
+        "{events:?}"
+    );
+    usage_asked(&fixture, 2).await;
+    let started = std::time::Instant::now();
+    let stopped = session.pause().await.unwrap();
+    assert!(stopped.graceful);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        fixture
+            .reports()
+            .iter()
+            .filter(|row| row["kind"] == "start")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_cli_without_the_capability_isnt_asked() {
+    let fixture = Fixture::new();
+    let mut session = Session::start(fixture.options(), fixture.log())
+        .await
+        .unwrap();
+    session
+        .handle()
+        .send_turn(turn_id(), "first".into())
+        .await
+        .unwrap();
+    turn_ended(&mut session).await;
+    session.pause().await.unwrap();
+    assert!(!fixture
+        .reports()
+        .iter()
+        .any(|row| row["kind"] == "get_usage_asked"));
+}

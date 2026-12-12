@@ -181,6 +181,16 @@ final class TestBridge {
 					"label": model.label, "grayed": model.grayed, "mismatch": model.mismatch, "tooltip": model.tooltip,
 					"glyphTooltip": model.glyphTooltip ?? NSNull(),
 				] as [String: Any]
+				// The Plan widget and its popover, as they read now; null while hidden.
+				observation["planWidget"] = panel.chat.chat.map { AgentPlanPresentation(plan: $0.plan, now: .now) }
+					.flatMap { $0.shown ? $0 : nil }.map { plan in
+						[
+							"text": plan.text, "tint": String(describing: plan.tint),
+							"subscription": plan.plan.subscription ?? NSNull(),
+							"windows": plan.windows.map { ["label": $0.label, "percent": $0.percent.map { Int($0) as Any } ?? NSNull()] },
+							"overage": plan.overage ?? NSNull(), "note": plan.note ?? NSNull(),
+						] as [String: Any]
+					} ?? NSNull()
 				let pause = panel.pausePresentation
 				observation["pauseWidget"] = [
 					"label": pause.label, "tooltip": pause.tooltip,

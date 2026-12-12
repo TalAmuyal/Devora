@@ -38,12 +38,10 @@ fn every_recorded_envelope_roundtrips_and_known_shapes_are_typed() {
             *directions.entry(direction.to_owned()).or_default() += 1;
             envelopes += 1;
             match &message {
-                Message::Raw(_) => assert_eq!(
-                    kind,
-                    "rate_limit_event",
-                    "unexpected Raw at {file:?}:{}",
-                    index + 1
-                ),
+                Message::Raw(_) => panic!("unexpected Raw at {file:?}:{}", index + 1),
+                Message::Known(KnownMessage::RateLimitEvent {
+                    rate_limit_info, ..
+                }) => assert!(!rate_limit_info.unified_windows.is_empty()),
                 Message::Known(KnownMessage::ControlRequest { request, .. }) => {
                     assert!(matches!(request, Extensible::Known(_)));
                 }
@@ -90,6 +88,7 @@ fn every_recorded_envelope_roundtrips_and_known_shapes_are_typed() {
         "control_request",
         "control_response",
         "control_cancel_request",
+        "rate_limit_event",
     ] {
         assert!(counts[kind] > 0, "missing recorded {kind}");
     }
@@ -244,6 +243,13 @@ fn host_messages_and_unrecorded_control_variants_match_the_wire_contract() {
                 extra: Map::new(),
             },
             json!({"subtype":"apply_flag_settings","settings":{"effortLevel":"high"}}),
+        ),
+        (
+            ControlRequest::GetUsage {
+                skip_behaviors: true,
+                extra: Map::new(),
+            },
+            json!({"subtype":"get_usage","skip_behaviors":true}),
         ),
         (
             ControlRequest::McpMessage {
@@ -433,4 +439,46 @@ fn a_success_with_no_response_is_an_empty_one() {
         panic!("a known success: {response:?}");
     };
     assert_eq!((request_id.as_str(), response), ("devora-2", Value::Null));
+}
+
+// The recordings come from a Claude Max login. The other setups' rate_limit_event, as probes of the pinned CLI saw them:
+// Claude Enterprise (no windows, its overage), and a provider with no limits of its own (only a status).
+#[test]
+fn every_setups_rate_limit_event_is_known() {
+    for info in [
+        json!({"status":"allowed","resetsAt":1798761600,"rateLimitType":"overage","overageStatus":"allowed","overageResetsAt":1798761600,"isUsingOverage":false,"overageInUse":true}),
+        json!({"status":"allowed","isUsingOverage":false}),
+    ] {
+        let value =
+            json!({"type":"rate_limit_event","rate_limit_info":info,"uuid":"u","session_id":"s"});
+        let message = decode(value.clone());
+        assert!(
+            matches!(message, Message::Known(KnownMessage::RateLimitEvent { .. })),
+            "{message:?}"
+        );
+        assert_eq!(serde_json::to_value(message).unwrap(), value);
+    }
+}
+
+#[test]
+fn a_get_usage_reply_decodes_with_or_without_limits() {
+    let max: UsageReply = serde_json::from_value(json!({
+        "session":{"total_cost_usd":0.2,"model_usage":{}},"subscription_type":"max","rate_limits_available":true,
+        "rate_limits":{"five_hour":{"utilization":24,"resets_at":"2026-12-12T20:40:00+00:00"},"seven_day":null,
+            "model_scoped":[{"display_name":"Fable","utilization":7.5,"resets_at":"2026-12-17T08:00:00+00:00"}]},
+        "behaviors":null,
+    }))
+    .unwrap();
+    let limits = max.rate_limits.unwrap();
+    assert_eq!(
+        limits.windows().map(|(name, _)| name).collect::<Vec<_>>(),
+        ["five_hour"]
+    );
+    assert_eq!(limits.model_scoped[0].display_name, "Fable");
+    let enterprise: UsageReply = serde_json::from_value(json!({
+        "session":{"total_cost_usd":0,"model_usage":{}},"subscription_type":"enterprise","rate_limits_available":true,
+        "rate_limits":null,"behaviors":null,
+    }))
+    .unwrap();
+    assert_eq!(enterprise.rate_limits, None);
 }

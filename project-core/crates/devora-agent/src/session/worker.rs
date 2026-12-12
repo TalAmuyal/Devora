@@ -3,6 +3,7 @@ use super::{
     judging, tools, worktrees, Command, Drift, PermissionAnswer, Reply, SessionEvent,
     SessionOptions, StopInfo, ToolGroup, UsageSource,
 };
+use crate::plan::PlanUsage;
 use crate::protocol::*;
 use devora_app::log::{Level, Log};
 use devora_platform::processes::SystemProcessTable;
@@ -260,6 +261,13 @@ struct Worker {
     mode: String,
     sequence: u64,
     controls: HashMap<String, Pending>,
+    /// The `get_usage` requests sent and not answered yet. Not in `controls`: one unanswered must not time out the CLI,
+    /// so they have no deadline, and a reply that never comes is never missed.
+    usage_requests: HashSet<String>,
+    /// The CLI answers `get_usage` (`GET_USAGE_CAPABILITY`), which is asked after each turn.
+    asks_usage: bool,
+    /// What the CLI last reported of the plan's limits.
+    plan: PlanUsage,
     questions: HashMap<String, PermissionRequest>,
     mcp: HashSet<String>,
     /// The protocol drifts this session has shown (`Drift::key`).
@@ -318,6 +326,9 @@ pub(super) async fn run(
         active_turn: None,
         sequence: 0,
         controls: HashMap::new(),
+        usage_requests: HashSet::new(),
+        asks_usage: false,
+        plan: PlanUsage::default(),
         questions: HashMap::new(),
         mcp: HashSet::new(),
         warned: HashSet::new(),
@@ -501,6 +512,7 @@ impl Worker {
             self.emit(SessionEvent::PermissionCancelled { request_id });
         }
         self.mcp.clear();
+        self.usage_requests.clear();
     }
 
     fn fail(&mut self, error: String) {
@@ -807,6 +819,10 @@ impl Worker {
                 request_id, error, ..
             } => (request_id, Err(error.clone())),
         };
+        if self.usage_requests.remove(id) {
+            self.usage_answered(result);
+            return Ok(());
+        }
         let Some(pending) = self.controls.remove(id) else {
             return Ok(());
         };
@@ -815,6 +831,7 @@ impl Worker {
                 ControlRequest::Initialize { .. } => {
                     let capabilities: InitializeResponse = serde_json::from_value(value.clone())
                         .map_err(|error| format!("invalid initialize response: {error}"))?;
+                    self.asks_usage = capabilities.has_capability(GET_USAGE_CAPABILITY);
                     self.initialized = true;
                     self.ever_ready = true;
                     self.has_conversation |= resumed;
@@ -1057,11 +1074,52 @@ impl Worker {
                     UsageSource::Result,
                     Some(&serde_json::to_value(&result.usage).map_err(|error| error.to_string())?),
                 );
+                self.ask_usage(process).await?;
             }
+            Message::Known(KnownMessage::RateLimitEvent {
+                rate_limit_info, ..
+            }) => self.plan_reported(PlanUsage::from_rate_limit(rate_limit_info)),
             _ => {}
         }
         self.emit(SessionEvent::Message(message));
         Ok(())
+    }
+
+    /// Not while stopping, when the CLI is about to exit.
+    async fn ask_usage(&mut self, process: &mut Process) -> Result<(), String> {
+        if !self.asks_usage || self.stopping.is_some() || process.stdin.is_none() {
+            return Ok(());
+        }
+        self.sequence += 1;
+        let request_id = format!("devora-{}", self.sequence);
+        process
+            .send(Message::request(
+                request_id.clone(),
+                ControlRequest::GetUsage {
+                    skip_behaviors: true,
+                    extra: Map::new(),
+                },
+            ))
+            .await?;
+        self.usage_requests.insert(request_id);
+        Ok(())
+    }
+
+    /// A `get_usage` reply; one that failed or doesn't decode is only logged, since the next turn asks again.
+    fn usage_answered(&mut self, result: Result<Value, String>) {
+        match result.and_then(|value| {
+            serde_json::from_value::<UsageReply>(value).map_err(|e| e.to_string())
+        }) {
+            Ok(reply) => self.plan_reported(PlanUsage::from_usage(&reply, &self.plan)),
+            Err(error) => self
+                .log
+                .write(Level::Info, &format!("Claude's get_usage failed: {error}")),
+        }
+    }
+
+    fn plan_reported(&mut self, plan: PlanUsage) {
+        self.plan = plan.clone();
+        self.emit(SessionEvent::PlanUsage(plan));
     }
 
     fn usage(&self, source: UsageSource, usage: Option<&Value>) {

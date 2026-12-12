@@ -17,6 +17,15 @@ export interface AgentChatState {
   globallyPaused: boolean;
   globallyHeld: boolean;
   pauseWidget: { label: string; tooltip: string; enabled: boolean; keepPaused: boolean; keptPaused: boolean };
+  /** The Plan widget and its popover; null while hidden. */
+  planWidget: {
+    text: string;
+    tint: 'normal' | 'near' | 'limited';
+    subscription: string | null;
+    windows: { label: string; percent: number | null }[];
+    overage: string | null;
+    note: string | null;
+  } | null;
   modelWidget: { label: string; grayed: boolean; mismatch: boolean; tooltip: string; glyphTooltip: string | null };
   context: {
     used: string;

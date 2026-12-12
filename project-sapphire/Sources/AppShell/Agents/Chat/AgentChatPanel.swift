@@ -185,6 +185,7 @@ struct AgentChatPanel: View {
 				command: AgentCommandPresentation(model.chat.chat?.command),
 				onCommand: AgentCommandActions(set: { await model.chat.setCommand($0) }, offerSwitch: model.offerCommandSwitch),
 				context: model.chat.chat?.context,
+				plan: model.chat.chat?.plan,
 				model: model.modelPresentation,
 				modelNames: model.chat.modelSuggestions?.rows(for: .agentModel).map(\.name) ?? [],
 				modelPicker: model.modelPicker,
@@ -239,6 +240,7 @@ struct AgentWidgetBar: View {
 	let command: AgentCommandPresentation?
 	let onCommand: AgentCommandActions
 	let context: ChatContext?
+	let plan: ChatPlan?
 	let model: AgentModelPresentation
 	let modelNames: [String]
 	let modelPicker: AgentModelPickerPresentation
@@ -290,6 +292,9 @@ struct AgentWidgetBar: View {
 			).fixedSize()
 			AgentContextWidget(context: context)
 				.popover(compaction, onThreshold: onThreshold, onCompactNow: onCompactNow, onAskRefresh: onAskRefresh)
+			if let plan, AgentPlanPresentation(plan: plan, now: .now).shown {
+				AgentPlanWidget(plan: plan)
+			}
 			AgentModelWidget(presentation: model, names: modelNames)
 				.popover(modelPicker, onOpen: onModelOpen, onPick: onModel)
 			AgentEffortWidget(presentation: effort, onPick: onEffort)

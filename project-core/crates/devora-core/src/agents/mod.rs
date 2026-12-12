@@ -9,6 +9,7 @@ mod instructions;
 mod launch;
 mod models;
 mod operations;
+mod plan;
 mod prompt_sections;
 pub use prompt_sections::{ListedSection, MIGRATED_INTRO, MIGRATED_SECTIONS};
 mod running;
@@ -98,6 +99,8 @@ struct Owner {
     /// Its space, and its memory core's budget as its launch read it and each compaction boundary since publishes it
     /// (`SpaceEvent::MemoryBudget`), which answer its SessionStart hook (`agent_memory_core`).
     memory: Option<(PathBuf, MemoryBudget)>,
+    /// What its CLI reported of its plan's limits, and the login it runs as, for its Plan widget.
+    plan: plan::AgentPlan,
 }
 
 /// The live agent a key is: its key in the registry, its actor's handle once it runs, and its `Owner::memory`.
@@ -218,6 +221,8 @@ struct Inner {
     instruction_failures: BTreeMap<PathBuf, String>,
     /// The protocol drifts the user was asked to report in this app run (`Drift::key`).
     drift_reports: HashSet<(String, Option<String>, String)>,
+    /// How many reports of a plan's limits the agents' CLIs have made, which orders them (`plan::AgentPlan`).
+    plan_reports: u64,
 }
 
 /// What a setter needs of the agent it acts on, besides being on its tab, of the generation the caller saw, while the
@@ -347,6 +352,7 @@ impl Agents {
             ipc_port: None,
             instruction_failures: BTreeMap::new(),
             drift_reports: HashSet::new(),
+            plan_reports: 0,
         }));
         let (stop, stopped) = oneshot::channel();
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
@@ -484,6 +490,7 @@ impl Agents {
                             inbox: None,
                             agent_key: None,
                             memory: None,
+                            plan: plan::AgentPlan::default(),
                         },
                     );
                     inner.changed.notify_one();
@@ -1866,6 +1873,14 @@ async fn run_session(
                     inner.models.logged(&key.profile, &offered);
                     if let Some(owner) = inner.owners.get_mut(key).filter(|o| o.run_id == generation) {
                         owner.offered = Some(offered);
+                        let before = owner.plan.clone();
+                        owner.plan.ready(plan::Account::of(capabilities));
+                        let after = owner.plan.clone();
+                        present_plans(&inner, state, key, &after);
+                        // The agents of the login it ran as before lose its windows.
+                        if before.account != after.account {
+                            present_plans(&inner, state, key, &before);
+                        }
                     }
                 }
                 match event {
@@ -1889,6 +1904,17 @@ async fn run_session(
                     SpaceEvent::Session(SessionEvent::ProtocolDrift(drift)) => {
                         report_drift(inner, log, key, generation, &context, &drift);
                         publish(inner, state, key, generation, SpaceEvent::Session(SessionEvent::ProtocolDrift(drift)));
+                    }
+                    SpaceEvent::Session(SessionEvent::PlanUsage(usage)) => {
+                        let mut inner = lock(inner);
+                        inner.plan_reports += 1;
+                        let sequence = inner.plan_reports;
+                        if let Some(owner) = inner.owners.get_mut(key).filter(|o| o.run_id == generation) {
+                            owner.plan.reported(usage, sequence);
+                        }
+                        if let Some(owner) = inner.owners.get(key) {
+                            present_plans(&inner, state, key, &owner.plan);
+                        }
                     }
                     SpaceEvent::MemoryBudget(budget) => {
                         if let Some((_, known)) = lock(inner).owners.get_mut(key).and_then(|owner| owner.memory.as_mut()) {
@@ -2042,6 +2068,25 @@ fn report_drift(
     }
 }
 
+/// Shows the Plan widget of the agent `key` and of every agent that shares its limits with `plan`, which a change of
+/// `key`'s can change.
+fn present_plans(inner: &Inner, state: &Store, key: &Key, plan: &plan::AgentPlan) {
+    for (other_key, owner) in &inner.owners {
+        if other_key != key && !owner.plan.shares_with(plan) {
+            continue;
+        }
+        if let Some(tab) = owner.tab {
+            let others = inner
+                .owners
+                .iter()
+                .filter(|(k, _)| *k != other_key)
+                .map(|(_, o)| &o.plan);
+            let plan = owner.plan.shown(others);
+            events::update(state, tab, owner.generation, ChatUpdate::Plan { plan });
+        }
+    }
+}
+
 /// A stop that had to kill Claude during shutdown is one of the shutdown's problems.
 fn note_forced_stop(inner: &Mutex<Inner>, key: &Key, stop: &devora_agent::session::StopInfo) {
     let mut inner = lock(inner);
@@ -2101,6 +2146,7 @@ mod tests {
             inbox: None,
             agent_key: None,
             memory: None,
+            plan: plan::AgentPlan::default(),
         }
     }
 

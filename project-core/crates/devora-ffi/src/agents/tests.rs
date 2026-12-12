@@ -4455,3 +4455,152 @@ fn renaming_an_entry_follows_it_in_a_running_agents_links_and_keeps_its_instruct
     events.close().unwrap();
     assert_eq!(f.rendered("Linked"), "|## Rules\n\nOne at a time.\n");
 }
+
+/// Makes the agents' `claude` the fake CLI reporting a plan's limits (`fake_cli.py`'s DEVORA_FAKE_PLAN), by the agent:
+/// `plans` pairs a part of the agent's space directory with the setup it runs as; any other agent runs as `fallback`.
+fn report_plans(f: &Fixture, plans: &[(&str, &str)], fallback: &str) {
+    let real = Path::new(&f.bin).join("claude-real");
+    let source = include_str!("../../../devora-agent/tests/support/fake_cli.py")
+        .split_once('\n')
+        .unwrap()
+        .1;
+    devora_test_programs::write_python_program(&real, source);
+    let cases: String = plans
+        .iter()
+        .map(|(directory, plan)| format!("  *{directory}*) export {plan} ;;\n"))
+        .collect();
+    install_command(
+        f,
+        "claude",
+        &format!(
+            "#!/bin/sh\ncase \"$PWD\" in\n{cases}  *) export {fallback} ;;\nesac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    );
+}
+
+fn usage_asked(f: &Fixture) -> usize {
+    fs::read_to_string(f.profile.root.path().join("report.jsonl"))
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains(r#""kind": "get_usage_asked""#))
+        .count()
+}
+
+fn plan_labels(chat: &Chat) -> Vec<(String, u8)> {
+    chat.plan
+        .windows
+        .iter()
+        .map(|window| (window.label.clone(), window.percent))
+        .collect()
+}
+
+// The request Devora sends after each turn for the plan's limits holds nothing up when the CLI never answers it: the
+// turn ends, a refresh relaunches the agent, and a pause stops it. Its windows come from the turn's rate_limit_event.
+#[test]
+fn a_get_usage_that_is_never_answered_holds_up_no_turn_refresh_or_pause() {
+    let f = Fixture::new(true);
+    report_plans(&f, &[], "DEVORA_FAKE_PLAN=max-silent");
+    f.create("Silent");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Silent");
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    block_on(f.core.send_agent_turn(tab, chat.generation, "hello".into())).unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && !c.turn_running && has_message(c, "result") && !c.plan.windows.is_empty()
+    });
+    assert_eq!(
+        plan_labels(&chat),
+        [
+            ("5-hour".into(), 24),
+            ("7-day".into(), 45),
+            ("7-day, model".into(), 12)
+        ]
+    );
+    assert_eq!(chat.plan.subscription.as_deref(), Some("Claude Max"));
+    assert_eq!(usage_asked(&f), 1);
+
+    block_on(f.core.ask_agent_session_refresh(tab, chat.generation)).unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && notifications(c).len() == 1 && !c.turn_running
+    });
+    block_on(f.core.send_agent_turn(
+        tab,
+        chat.generation,
+        r#"devora-tool:refresh_session {"handoff":"Next: nothing."}"#.into(),
+    ))
+    .unwrap();
+    let refreshed = f.wait(&events, |c| {
+        c.tab == tab && c.generation > chat.generation && c.phase == ChatPhase::Running
+    });
+    // The relaunched agent shows what it was shown until its own CLI reports again.
+    assert_eq!(plan_labels(&refreshed).len(), 3);
+
+    f.core
+        .pause_agent_after_turn(tab, refreshed.generation)
+        .unwrap();
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Paused);
+    block_on(f.core.shutdown_agents()).unwrap();
+}
+
+// Agents logged in as the same account show its freshest windows, but only once their own CLI has reported some: one
+// whose provider reports no limits, under that same login, shows none.
+#[test]
+fn agents_of_one_login_share_its_windows_but_not_with_one_whose_cli_reports_none() {
+    let f = Fixture::new(false);
+    report_plans(
+        &f,
+        &[
+            ("Plain", "DEVORA_FAKE_PLAN=no-limits"),
+            (
+                "Second",
+                "DEVORA_FAKE_PLAN=max DEVORA_FAKE_PLAN_FIVE_HOUR=60",
+            ),
+        ],
+        "DEVORA_FAKE_PLAN=max",
+    );
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let turn = |name: &str| {
+        f.create(name);
+        let tab = f.open(name);
+        let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+        block_on(f.core.send_agent_turn(tab, chat.generation, "hello".into())).unwrap();
+        f.wait(&events, |c| {
+            c.tab == tab && !c.turn_running && has_message(c, "result")
+        });
+        tab
+    };
+    let first = turn("First");
+    let chat = f.wait(&events, |c| {
+        c.tab == first
+            && plan_labels(c)
+                .iter()
+                .any(|(label, _)| label == "Fable, 7-day")
+    });
+    assert_eq!(
+        plan_labels(&chat),
+        [
+            ("5-hour".into(), 24),
+            ("7-day".into(), 45),
+            ("Fable, 7-day".into(), 12)
+        ]
+    );
+
+    let plain = turn("Plain");
+    let chat = f.wait(&events, |c| c.tab == plain);
+    assert_eq!(chat.plan.subscription.as_deref(), Some("Claude Max"));
+    assert!(chat.plan.windows.is_empty(), "{:?}", chat.plan);
+    assert_eq!(chat.plan.overage, None);
+
+    let second = turn("Second");
+    f.wait(&events, |c| {
+        c.tab == second && plan_labels(c).first() == Some(&("5-hour".into(), 60))
+    });
+    // The first agent shows the second's report, the freshest of its login's; the plain one still none.
+    f.wait(&events, |c| {
+        c.tab == first && plan_labels(c).first() == Some(&("5-hour".into(), 60))
+    });
+    let chat = f.wait(&events, |c| c.tab == plain);
+    assert!(chat.plan.windows.is_empty(), "{:?}", chat.plan);
+    block_on(f.core.shutdown_agents()).unwrap();
+}

@@ -7,10 +7,10 @@ use devora_core::agents::{
 };
 use devora_core::state::{
     AgentActivity, AgentPause, Chat, ChatClaudeCommand, ChatContext, ChatEffort, ChatEvent,
-    ChatInstructions, ChatMissingSection, ChatModel, ChatPhase, ChatStep, ChatUpdate,
-    CompactionProgress, Delivery, ItemState, PauseView, PermissionQuestion, RunningAgent,
-    RunningAgents, StepActivity, Subscription, SystemKind, ToolResult, ToolVerdict,
-    TranscriptChange, TranscriptContent, TranscriptItem,
+    ChatInstructions, ChatMissingSection, ChatModel, ChatPhase, ChatPlan, ChatPlanOverage,
+    ChatPlanWindow, ChatStep, ChatUpdate, CompactionProgress, Delivery, ItemState, PauseView,
+    PermissionQuestion, RunningAgent, RunningAgents, StepActivity, Subscription, SystemKind,
+    ToolResult, ToolVerdict, TranscriptChange, TranscriptContent, TranscriptItem,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -505,6 +505,7 @@ pub struct Chat {
     pub questions: Vec<PermissionQuestion>,
     pub usage_json: Option<String>,
     pub context: Option<ChatContext>,
+    pub plan: ChatPlan,
     pub model: Option<ChatModel>,
     pub effort: Option<ChatEffort>,
     pub step: Option<ChatStep>,
@@ -583,6 +584,26 @@ pub struct ChatContext {
     pub compaction: CompactionProgress,
 }
 #[uniffi::remote(Record)]
+pub struct ChatPlan {
+    pub subscription: Option<String>,
+    pub windows: Vec<ChatPlanWindow>,
+    pub overage: Option<ChatPlanOverage>,
+}
+#[uniffi::remote(Record)]
+pub struct ChatPlanWindow {
+    pub key: String,
+    pub label: String,
+    pub percent: u8,
+    pub resets_at: Option<u64>,
+    pub limited: bool,
+}
+#[uniffi::remote(Record)]
+pub struct ChatPlanOverage {
+    pub status: String,
+    pub resets_at: Option<u64>,
+    pub in_use: bool,
+}
+#[uniffi::remote(Record)]
 pub struct ChatEffort {
     pub set_to: Option<String>,
     pub levels: Option<Vec<String>>,
@@ -622,6 +643,7 @@ pub enum ChatUpdate {
     PermissionRemoved { request_id: String },
     Usage { payload_json: String },
     Context { context: ChatContext },
+    Plan { plan: ChatPlan },
     Effort { effort: ChatEffort },
     Model { model: ChatModel },
     ClaudeCommand { command: ChatClaudeCommand },

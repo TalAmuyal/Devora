@@ -94,3 +94,20 @@ Feature: The Claude Code command
     And the agent "Echo" should run through the command
     And the agent transcript contains "Conversation cleared"
     And the agent transcript contains "Hello"
+
+  Scenario: The Plan widget shows the plan's limits once the agent's Claude Code reports them, and only extra usage on a plan without windows
+    Given the command "claude-max" is installed, reporting the plan "max"
+    And the command "claude-enterprise" is installed, reporting the plan "enterprise"
+    And an agent "Echo" was created
+    When the user opens the chat for "Echo"
+    And the user sets the agent's Claude Code command to "claude-max"
+    And the user restarts the agent from its chat
+    Then the agent should run the command "claude-max" with no restart pending
+    And the agent chat should show no Plan widget
+    When the user sends the agent prompt "Hello"
+    Then the Plan widget should read "Plan 45%", for "Claude Max", with the windows "5-hour 24%; 7-day 45%; Fable, 7-day 12%"
+    When the user sets the agent's Claude Code command to "claude-enterprise"
+    And the user restarts the agent from its chat
+    Then the agent should run the command "claude-enterprise" with no restart pending
+    When the user sends the agent prompt "Hello again"
+    Then the Plan widget should read "Extra usage", for "Claude Enterprise", with extra usage "In use · resets" and no windows
