@@ -82,3 +82,11 @@ Then('every session\'s terminal should be refit to the same, wider size', async 
   }
   assert.fail(`terminal sizes before ${JSON.stringify(before)}, after ${JSON.stringify(sizes)}`);
 });
+
+// The bridge returns once the app's key router has handled the key, so a surface it opened would already be on the stack.
+Then('pressing {string} in the Workspace Hub should open nothing', async function (this: SapphireWorld, name: string) {
+  const { key, modifiers } = pressable(name);
+  await this.bridge.press(key, modifiers);
+  const { windowLayers } = await this.bridge.state();
+  assert.equal(windowLayers.at(-1), 'workspace-hub', `"${name}" should leave the Workspace Hub on top: ${JSON.stringify(windowLayers)}`);
+});

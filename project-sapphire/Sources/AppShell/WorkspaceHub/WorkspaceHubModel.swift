@@ -36,7 +36,6 @@ final class WorkspaceHubModel {
 	/// Opens the Settings Hub, on the active profile or on the New Profile form.
 	@ObservationIgnored var openSettings: (SettingsHubModel.Opening) -> Void = { _ in }
 	/// Opens the Health Hub.
-	@ObservationIgnored var openHealth: () -> Void = {}
 	@ObservationIgnored private let isEditingText: () -> Bool
 	@ObservationIgnored private let clearFocus: () -> Void
 	/// Each kind's latest listing; a later listing of a kind wins over an earlier one.
@@ -74,7 +73,7 @@ final class WorkspaceHubModel {
 	var hints: [(keys: String, description: String)] {
 		[("j/k", "navigate"), ("Enter", "open"), ("f", "filter")]
 			+ current.hints
-			+ [("P", "profiles"), ("R", "refresh"), ("q/Esc", "close"), ("?", "all shortcuts")]
+			+ [("R", "refresh"), ("q/Esc", "close"), ("?", "all shortcuts")]
 	}
 
 	/// Lists the shown kind from scratch.
@@ -161,14 +160,12 @@ final class WorkspaceHubModel {
 			} + [
 				.separator,
 				.action("New Profile…", systemImage: "plus") { [weak self] in self?.openSettings(.newProfile) },
-				.action("Manage Profiles…", systemImage: "gearshape") { [weak self] in self?.openSettings(.list) },
 			]
 		case .main:
 			var items: [DropdownItem] = []
 			if !store.profiles.isEmpty {
 				items.append(.action("Settings", systemImage: "gearshape") { [weak self] in self?.openSettings(.list) })
 			}
-			items.append(.action("Health", systemImage: "cross.case") { [weak self] in self?.openHealth() })
 			if store.loadingLatencies != nil {
 				items += [.separator, .action("Save loading latencies", systemImage: "square.and.arrow.down") { [weak self] in self?.saveLoadingLatencies() }]
 			}
@@ -204,8 +201,6 @@ final class WorkspaceHubModel {
 		case "2": show(.inactive)
 		case "3": show(.all)
 		case "n": section.create()
-		case "P": openSettings(.list)
-		case "H": openHealth()
 		case "j": section.cursor.move(by: 1, in: section.count)
 		case "k": section.cursor.move(by: -1, in: section.count)
 		case "R": refresh()

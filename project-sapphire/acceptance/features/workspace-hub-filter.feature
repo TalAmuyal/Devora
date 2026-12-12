@@ -11,7 +11,7 @@ Feature: The Workspace Hub's filter across the pages over it
     When the user filters workspaces by "Task 2"
     Then the Workspace Hub should show 1 workspace items
     When the user leaves the hub's filter field
-    And the user presses "P"
+    And the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
     When the user presses "q"
     Then the Workspace Hub overlay should be present

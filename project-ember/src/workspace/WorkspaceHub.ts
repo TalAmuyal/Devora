@@ -122,7 +122,6 @@ export class WorkspaceHub {
     profilePath: string,
     onDone: (repo: { path: string; name: string }) => void,
   ) => void;
-  private onOpenHealth: () => void;
   private onOpenCheatsheet: () => void;
 
   private profiles: ProfileInfo[] = [];
@@ -167,14 +166,12 @@ export class WorkspaceHub {
       profilePath: string,
       onDone: (repo: { path: string; name: string }) => void,
     ) => void,
-    onOpenHealth: () => void,
     onOpenCheatsheet: () => void,
   ) {
     this.onOpenWorkspace = onOpenWorkspace;
     this.onStartTaskCreation = onStartTaskCreation;
     this.onOpenSettingsHub = onOpenSettingsHub;
     this.onCloneRepo = onCloneRepo;
-    this.onOpenHealth = onOpenHealth;
     this.onOpenCheatsheet = onOpenCheatsheet;
     this.containerEl = document.createElement('div');
     this.containerEl.className = 'ws-hub';
@@ -617,14 +614,6 @@ export class WorkspaceHub {
       case 'R':
         void this.refresh();
         return true;
-      case 'P':
-        this.closeHeaderMenus();
-        this.onOpenSettingsHub('list');
-        return true;
-      case 'H':
-        this.closeHeaderMenus();
-        this.onOpenHealth();
-        return true;
     }
     return false;
   }
@@ -756,8 +745,6 @@ export class WorkspaceHub {
         { keys: 'f', description: 'filter' },
         { keys: '1/2/3', description: 'active/inactive/all' },
         { keys: 'n', description: 'new task' },
-        { keys: 'P', description: 'profiles' },
-        { keys: 'H', description: 'health' },
         { keys: 'R', description: 'refresh' },
         { keys: 'q/Esc', description: 'close' },
         { keys: '?', description: 'all shortcuts' },
@@ -1278,12 +1265,6 @@ export class WorkspaceHub {
         onSelect: () => this.onOpenSettingsHub('list'),
       });
     }
-    items.push({
-      kind: 'action',
-      label: 'Health',
-      icon: '✚',
-      onSelect: () => this.onOpenHealth(),
-    });
     // Saving the loading-latencies report needs both the profiling data the last load collected and a profile to write it under (absent on the first-run, zero-profile welcome screen).
     if (this.profilingData && this.activeProfilePath) {
       items.push(
@@ -1335,12 +1316,6 @@ export class WorkspaceHub {
         label: 'New Profile…',
         icon: '＋',
         onSelect: () => this.onOpenSettingsHub('new'),
-      },
-      {
-        kind: 'action',
-        label: 'Manage Profiles…',
-        icon: '⚙',
-        onSelect: () => this.onOpenSettingsHub('list'),
       },
     ];
     const handle = createDropdownMenu({
@@ -1524,8 +1499,6 @@ export function createWsHubCheatsheet(): HTMLElement {
         ['2', 'Show inactive workspaces'],
         ['3', 'Show all workspaces'],
         ['n', 'New task'],
-        ['P', 'Manage Profiles'],
-        ['H', 'Open Health Hub'],
         ['R', 'Refresh hub'],
         ['q', 'Close hub'],
         ['?', 'Toggle this cheatsheet'],
@@ -1541,7 +1514,6 @@ export function createWsHubCheatsheet(): HTMLElement {
         ['Ctrl+Shift+←/→', 'Reorder tabs'],
         ['Ctrl+Shift++', 'Increase UI size'],
         ['Ctrl+Shift+-', 'Decrease UI size'],
-        ['Ctrl+=', 'Reset UI size'],
         ['Ctrl+1/2/3', 'Set UI size (small/medium/large)'],
         ['Esc', 'Dismiss overlay'],
       ],

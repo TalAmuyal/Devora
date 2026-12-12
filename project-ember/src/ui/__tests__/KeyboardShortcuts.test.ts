@@ -120,10 +120,10 @@ describe('KeyboardShortcuts — font sizing', () => {
     expect(document.documentElement.style.fontSize).toBe('26px');
   });
 
-  it('Ctrl+= resets UI size to the default', () => {
+  it('Ctrl+= no longer resets the UI size', () => {
     document.documentElement.style.fontSize = '99px';
-    expect(global(h.shortcuts, { key: '=', code: 'Equal', ctrlKey: true })).toBe(true);
-    expect(document.documentElement.style.fontSize).toBe('15px');
+    expect(global(h.shortcuts, { key: '=', code: 'Equal', ctrlKey: true })).toBe(false);
+    expect(document.documentElement.style.fontSize).toBe('99px');
   });
 
   it('Ctrl+Shift+± consume even with no active session to resize', () => {

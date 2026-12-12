@@ -6,7 +6,7 @@ Feature: Claude settings and the shared Asana token
   Background:
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
 
   Scenario: Explicit None stops inheritance and Default restores it

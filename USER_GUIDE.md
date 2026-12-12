@@ -50,7 +50,7 @@ A session opened on a workspace uses that profile's settings (Claude models and 
 
 You can have multiple profiles.
 To select a profile (or manage them) go to the **Settings Hub**.
-That can be done from the Workspace Hub by pressing `P` (uppercase), the profile dropdown's "Manage Profiles…" item, or the burger (☰) menu's "Settings" item in the top-right corner.
+That can be done from the Workspace Hub's burger (☰) menu, with its "Settings" item in the top-right corner.
 In addition, you can open it through the Command Palette (rapid shift-shift) by selecting the "Settings / Manage Profiles" command.
 
 **Note**: Deleting a profile (also via the Settings Hub) only removes it from Devora's registry. The profile directory and all its contents remain on disk.
@@ -337,7 +337,7 @@ The next periodic interval starts when the round completes.
 
 ## Settings
 
-Devora's behavior is configured from the **[Settings Hub](#profiles)** (press `P` in the Workspace Hub).
+Devora's behavior is configured from the **[Settings Hub](#profiles)** (the Workspace Hub's burger menu, or the Command Palette).
 Each setting is edited at the **User Defaults** (global) scope and per-profile: a profile setting overrides the User Default, and leaving a setting on **Default** inherits it (profile → User Defaults → Devora's built-in).
 
 The Settings Hub manages:
@@ -448,7 +448,6 @@ The current version is displayed in the window title.
 - `R`: Refresh Workspace Hub
 - `1 / 2 / 3`: Filter workspaces by "Active" (has a task, default) / "Inactive" / "All"
 - `j / k`: Navigate list
-- `P`: Open the Settings Hub (list, switch, create, and delete profiles)
 - `q`: Quit (or back in other pages)
 - `esc`: Same as `q`, and also "unfocuses" on text inputs
 
@@ -462,6 +461,6 @@ The crash output also prints the exact file path to stderr.
 
 ### Dependency Issues
 
-Open the **Health Hub** (Command Palette or Workspace Hub), or use `debi health` to see the status of each dependency, credential, and config.
+Open the **Health Hub** from the Command Palette, or use `debi health` to see the status of each dependency, credential, and config.
 
 From a terminal, `debi health --verbose` shows the status and location of each dependency (`--strict` also checks optional dependencies, `--json` prints the machine-readable report the Health Hub renders).

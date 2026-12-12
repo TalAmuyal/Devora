@@ -18,6 +18,12 @@ Feature: Workspace Hub
     When the user presses "k"
     Then the focused workspace should be "ws-2"
 
+  Scenario: P and H open nothing in the Workspace Hub
+    Given a profile "Work" with 1 active workspaces
+    And the Workspace Hub is open
+    Then pressing "P" in the Workspace Hub should open nothing
+    And pressing "H" in the Workspace Hub should open nothing
+
   Scenario: Open workspace with Enter
     Given a profile "Work" with 3 active workspaces
     And the Workspace Hub is open

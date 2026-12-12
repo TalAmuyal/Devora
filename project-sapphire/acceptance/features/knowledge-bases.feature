@@ -9,7 +9,7 @@ Feature: Knowledge bases
 
   Scenario: A profile's knowledge bases are listed in a new agent's instructions
     Given the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     And the user opens the "Work" settings detail
     And the user adds the repo "notes" as a knowledge base for "Shared rules"
     And the user adds the folder "handbook" as a knowledge base for "The handbook"

@@ -38,7 +38,7 @@ Feature: App-wide keyboard shortcuts for sessions and the font size
     When the user presses Ctrl+Shift+=
     Then the terminal font size should be 28
     When the user presses Ctrl+=
-    Then the terminal font size should be 15
+    Then the terminal font size should be 28
     When the user presses Ctrl+1
     And the user presses Ctrl+Shift+-
     And the user presses Ctrl+Shift+-

@@ -118,6 +118,17 @@ When(
   },
 );
 
+// The hub handles a key synchronously, in the keydown that pressKey dispatches, so a surface it opened would already be on the stack.
+Then(
+  'pressing {string} in the Workspace Hub should open nothing',
+  async function (this: EmberWorld, key: string) {
+    const ui = new UIDriver(this.driver);
+    await ui.pressKey(key);
+    const top = await this.driver.eval('return window.__test.layers.top()?.name ?? null');
+    assert.strictEqual(top, 'ws-hub', `"${key}" should leave the Workspace Hub on top, not ${top}`);
+  },
+);
+
 When('the user presses Ctrl+Right', async function (this: EmberWorld) {
   const ui = new UIDriver(this.driver);
   await ui.pressKey('ArrowRight', { ctrlKey: true, code: 'ArrowRight' });

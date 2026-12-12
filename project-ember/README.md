@@ -134,7 +134,6 @@ See `src/ui/layers/` (`LayerRouter.ts` for the routing order, `presets.ts`, and 
 | `Ctrl+Left/Right` | Switch between session tabs |
 | `Ctrl+Shift+Left/Right` | Reorder session tabs |
 | `Ctrl+Shift++/-` | Increase/decrease UI size |
-| `Ctrl+=` | Reset UI size (15pt) |
 | `Ctrl+1/2/3` | Set UI size to small (12pt) / medium (15pt) / large (26pt) |
 | `Escape` | Dismiss active overlay |
 | `F1` | Open User Guide |

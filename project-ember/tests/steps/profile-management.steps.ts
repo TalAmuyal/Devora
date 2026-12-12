@@ -274,19 +274,6 @@ Then(
   },
 );
 
-Then(
-  'the profile dropdown should offer {string} and {string}',
-  async function (this: EmberWorld, first: string, second: string) {
-    const labels: string[] = await this.driver.eval(
-      `return Array.from(
-         document.querySelectorAll('.ws-profile-dropdown .dropdown-item-action .dropdown-item-label'),
-       ).map((el) => el.textContent)`,
-    );
-    assert.ok(labels.includes(first), `Dropdown should offer "${first}", got: ${labels}`);
-    assert.ok(labels.includes(second), `Dropdown should offer "${second}", got: ${labels}`);
-  },
-);
-
 When(
   'the user clicks the {string} dropdown action',
   async function (this: EmberWorld, label: string) {
