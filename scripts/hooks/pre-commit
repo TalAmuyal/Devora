@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if git diff --cached --name-only | grep -Fxq 'CHANGELOG.md'; then
+if git diff --cached --name-only | grep -Eq '^(changelog/unreleased/|CHANGELOG\.md$)'; then
 	exit 0
 fi
 
 cat >&2 <<'MSG'
-CHANGELOG.md is not staged for this commit.
+No changelog entry is staged for this commit.
 
-Update the '## Unreleased' section in CHANGELOG.md with a brief description of this change,
-under the right category (Added / Changed / Fixed / Removed / Deprecated / Security).
+Add a file under changelog/unreleased/ (named after your branch) with a brief description of this change,
+under the right '### <Category>' heading. See changelog/README.md.
 
 Options:
-  - Stage CHANGELOG.md (`git add CHANGELOG.md`) and retry.
+  - Stage the entry (`git add changelog/unreleased/<name>.md`) and retry.
   - For WIP / experimental commits, bypass with: git commit --no-verify
 MSG
 exit 1

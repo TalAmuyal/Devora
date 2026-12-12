@@ -21,17 +21,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify CHANGELOG.md was updated
+      - name: Verify the PR adds a changelog entry
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          IS_BOT: ${{ github.event.pull_request.user.type == 'Bot' }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
           HAS_SKIP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
         run: |
           set -euo pipefail
 
-          if [ "$IS_BOT" = "true" ]; then
-            echo "::notice::Skipping changelog check for bot-authored PR."
+          if [ "$AUTHOR" = "dependabot[bot]" ] || [ "$AUTHOR" = "renovate[bot]" ]; then
+            echo "::notice::Skipping changelog check for a dependency-update bot's PR."
             exit 0
           fi
 
@@ -40,18 +40,35 @@ jobs:
             exit 0
           fi
 
-          if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Fxq 'CHANGELOG.md'; then
-            echo "CHANGELOG.md was updated in this PR."
+          CHANGED=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+
+          # Entry files this PR adds or modifies (those that exist at HEAD) must be valid.
+          ENTRIES=()
+          while IFS= read -r file; do
+            if [ -f "$file" ]; then
+              ENTRIES+=("$file")
+            fi
+          done < <(printf '%s\n' "$CHANGED" | grep -E '^changelog/unreleased/.+\.md$' || true)
+          if [ "${#ENTRIES[@]}" -gt 0 ]; then
+            scripts/changelog/entries.sh check "${ENTRIES[@]}" || {
+              echo "::error::A changelog entry file is invalid (see above); the format is in changelog/README.md."
+              exit 1
+            }
+          fi
+
+          if printf '%s\n' "$CHANGED" | grep -E '^(changelog/|CHANGELOG\.md$)' | grep -Fvxq 'changelog/README.md'; then
+            echo "The PR touches the changelog."
             exit 0
           fi
 
           cat >&2 <<'MSG'
-          ::error::CHANGELOG.md was not updated in this PR.
+          ::error::This PR adds no changelog entry.
 
-          Update the '## Unreleased' section in CHANGELOG.md with a brief description of this change,
-          under the right category (Added / Changed / Fixed / Removed / Deprecated / Security).
+          Add a file under changelog/unreleased/ (named after the branch, ending in .md) with a brief
+          description of this change, under the right '### <Category>' heading
+          (Added / Changed / Fixed / Removed / Deprecated / Security).
 
-          See CONTRIBUTING.md for details.
+          See changelog/README.md and CONTRIBUTING.md for details.
 
           If this PR legitimately has no user-visible impact, ask a maintainer to add the
           'skip-changelog' label.

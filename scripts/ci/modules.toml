@@ -19,6 +19,8 @@ paths = [
 	"AGENTS.md",
 	# Bundled, but neither app reads it at runtime or in a test, and nearly every pull request touches it.
 	"CHANGELOG.md",
+	# Release notes and per-pull-request entries: no app reads them, and nearly every pull request adds a file here.
+	"changelog/",
 	"CONTRIBUTING.md",
 	"LICENSE",
 	"README.md",

@@ -96,6 +96,4 @@ Vision documents are stored at @docs/vision/
 
 ## Pull Request Guidelines
 
-When submitting a PR, update the `## Unreleased` section in `CHANGELOG.md` with a brief description of the change.
-Add plain bullet points under the right type/category heading of Unreleased.
-Add the type/category sub-heading (Added, Changed, Fixed, ...) if it doesn't exist yet.
+When submitting a PR, add a file with a short unique name (the branch's, say) under `changelog/unreleased/`, with the entry as a bullet under the right `### Category` heading (see `changelog/README.md`).

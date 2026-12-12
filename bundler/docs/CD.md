@@ -68,8 +68,8 @@ If the marker tag is absent (cold start) or the lookup fails, the pipeline fails
 
 Stable releases are triggered by pushing a tag matching `v*` (e.g. `v2026-03-28.0`).
 
-The publish step extracts release notes from `CHANGELOG.md` by finding the section header matching the version (without the `v` prefix) and collecting content up to the next `##` header.
-If no matching section is found, it falls back to a generic "Release VERSION" message.
+The publish step uses `changelog/<version>.md` (the version without the `v` prefix) as the release notes, without its title line.
+If that file is missing or empty, it falls back to a generic "Release VERSION" message.
 
 Stable releases are **not** marked as pre-release and use the default `latest` behavior (the most recent stable release is shown as "Latest" on GitHub).
 
@@ -96,10 +96,10 @@ Or equivalently:
 The script:
 1. Validates the working tree (clean, on `master`, up to date with remote)
 2. Computes the new version (date-based by default, with an incrementing patch number for same-day releases)
-3. Validates that the `## Unreleased` section in `CHANGELOG.md` has content
-4. Moves unreleased changelog entries under a new `## <version>` header
-5. Runs editorial cleanup on the changelog entries via Claude Code (unless `--no-ai` is passed)
-6. Pauses for manual review -- edit `CHANGELOG.md` as needed, then press Enter to continue
+3. Validates that `changelog/unreleased/` has entry files (and refuses while `CHANGELOG.md` still exists)
+4. Merges the entry files into `changelog/<version>.md` (`scripts/changelog/entries.sh merge`) and deletes them
+5. Runs editorial cleanup on `changelog/<version>.md` via Claude Code (unless `--no-ai` is passed)
+6. Pauses for manual review -- edit `changelog/<version>.md` as needed, then press Enter to continue
 7. Creates a `release/<version>` branch, commits, pushes, and opens a PR
 
 After the script completes:
@@ -134,6 +134,6 @@ Verify the `GH_TOKEN` has `contents: write` permission.
 
 ### Changelog extraction returns empty notes
 
-The stable release step extracts notes by matching `## <version>` (without the `v` prefix) in `CHANGELOG.md`.
-If the section is missing or the heading format differs, notes will be empty and the fallback message is used.
-Ensure `cut-release.sh` was used to prepare the release, as it formats the changelog correctly.
+The stable release step reads `changelog/<version>.md` (without the `v` prefix), skipping its title line.
+If the file is missing or empty, notes will be empty and the fallback message is used.
+Ensure `cut-release.sh` was used to prepare the release, as it writes that file.

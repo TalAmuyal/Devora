@@ -186,9 +186,11 @@ jobs:
             TAG="${GITHUB_REF#refs/tags/}"
             VERSION="${TAG#v}"
 
-            # Extract release notes from CHANGELOG.md for this version
-            # Get content between "## VERSION" and the next "## " header
-            NOTES=$(awk -v ver="## ${VERSION}" '$0 == ver { found=1; next } /^## / { found=0 } found { print }' CHANGELOG.md)
+            # Release notes: changelog/VERSION.md without its title line and the blank line after it
+            NOTES=""
+            if [ -f "changelog/${VERSION}.md" ]; then
+              NOTES=$(tail -n +3 "changelog/${VERSION}.md")
+            fi
 
             if [ -z "$NOTES" ]; then
               NOTES="Release ${VERSION}"
