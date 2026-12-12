@@ -11,7 +11,7 @@ Feature: Terminals follow the appearance
     And a program listening for color-scheme changes runs in the terminal
     Then the program should last have been told "<first>", with a "<first>" background
     When the Workspace Hub is open
-    And the user presses "P"
+    And the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
     When the user opens the "User Defaults" settings detail
     And the user switches "appearance" to "<Second>"
@@ -27,7 +27,7 @@ Feature: Terminals follow the appearance
   Scenario: The terminal colors are chosen in User Defaults and apply at once
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
     When the user opens the "User Defaults" settings detail
     Then the terminals should be drawn on "#fbf3db" in light and "#103c48" in dark
@@ -55,7 +55,7 @@ Feature: Terminals follow the appearance
     Given a profile "Work" with 1 active workspaces
     And the profile "Work" runs the stand-in as its default app
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
     When the user opens the "User Defaults" settings detail
     And the user switches "appearance" to "<from>"

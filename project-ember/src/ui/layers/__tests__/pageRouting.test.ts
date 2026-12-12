@@ -100,7 +100,7 @@ function pushRealHub(opts: { onReveal?: () => void; dismiss?: () => DismissDecis
   hub: WorkspaceHub;
   handle: LayerHandle;
 } {
-  const hub = new WorkspaceHub(vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
+  const hub = new WorkspaceHub(vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
   const handle = windowStack.push(
     pageLayer({
       name: 'ws-hub',

@@ -80,7 +80,7 @@ public final class TerminalRuntime {
 	public private(set) var dark = true
 	/// The variant the terminals draw in.
 	private var palette: TerminalPalette { dark ? palettes.dark : palettes.light }
-	/// The size terminals start with, in points (Ember's default, which `Ctrl+=` returns to).
+	/// The size terminals start with, in points (Ember's default, which `Ctrl+2` returns to).
 	public nonisolated static let defaultFontSize: Double = 15
 	/// The font size of every terminal, in points.
 	public private(set) var fontSize = defaultFontSize

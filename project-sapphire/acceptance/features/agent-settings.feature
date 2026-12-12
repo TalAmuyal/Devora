@@ -4,7 +4,7 @@ Feature: Agent settings at global and profile scopes
   Background:
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
 
   Scenario: A typed percentage inherits and returns to its global value
@@ -39,7 +39,7 @@ Feature: Agent settings at global and profile scopes
     When the user switches "agent.role" to "Default"
     Then the profile "Work" config should not have "agent.role"
     When Sapphire is quit and relaunched
-    And the user presses "P"
+    And the user opens Settings from the Workspace Hub menu
     And the user opens the "User Defaults" settings detail
     Then the global Agent setting "role" should contain exactly:
       """

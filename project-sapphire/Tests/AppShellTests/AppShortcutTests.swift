@@ -18,7 +18,8 @@ struct AppShortcutTests {
 		#expect(AppShortcut.workspaceHub.paletteLabel == "⌃S")
 		#expect(AppShortcut.newShell.paletteLabel == "⌃⇧S")
 		#expect(AppShortcut(KeyPress(keyCode: KeyCode.digit3, modifiers: .control, characters: "3")) == .setFontSize(26))
-		#expect(AppShortcut(KeyPress(keyCode: KeyCode.equal, modifiers: .control, characters: "=")) == .setFontSize(15))
+		#expect(AppShortcut(KeyPress(keyCode: KeyCode.digit2, modifiers: .control, characters: "2")) == .setFontSize(15))
+		#expect(AppShortcut(KeyPress(keyCode: KeyCode.equal, modifiers: .control, characters: "=")) == nil)
 	}
 
 	@Test func optionAndCommandChordsAreLeftForTheMenuAndTheTerminal() {

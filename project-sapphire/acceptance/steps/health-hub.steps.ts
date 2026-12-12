@@ -3,11 +3,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { When, Then } from '@cucumber/cucumber';
 import { SapphireWorld } from '../support/world';
-import { clickMenuItem } from './workspace-hub.steps';
 
-When('the user opens Health from the Workspace Hub menu', async function (this: SapphireWorld) {
-  await clickMenuItem(this, 'main', 'Health');
-});
 When('the Health Hub finishes loading', async function (this: SapphireWorld) {
   const state = await this.bridge.waitFor('the Health Hub to finish', () => this.bridge.state(), (s) => s.health !== null && !s.health.loading);
   assert.equal(state.health?.error, null, `Health Hub failed: ${state.health?.error}`);

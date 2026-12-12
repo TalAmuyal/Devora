@@ -27,9 +27,9 @@ final class SettingsHubUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
 
-		app.typeKey("p", modifierFlags: .shift)
+		app.openSettingsFromHubMenu()
 		let settings = element("settings-hub")
-		XCTAssertTrue(settings.waitForExistence(timeout: 5), "P opens the Settings Hub")
+		XCTAssertTrue(settings.waitForExistence(timeout: 5), "the menu's Settings opens the Settings Hub")
 		let segments = element("config-segments-terminal.default-app")
 		XCTAssertTrue(segments.waitForExistence(timeout: 5), "the active profile's cards load")
 		app.scrollSettingsDetail(to: segments)
@@ -66,7 +66,7 @@ final class SettingsHubUITests: XCTestCase {
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
-		app.typeKey("p", modifierFlags: .shift)
+		app.openSettingsFromHubMenu()
 		let segments = element("claude-segments-opus-model")
 		XCTAssertTrue(segments.waitForExistence(timeout: 5), app.debugDescription)
 		// The Claude card is below the Knowledge Bases card: brought into view first.
@@ -107,7 +107,7 @@ final class SettingsHubUITests: XCTestCase {
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
-		app.typeKey("p", modifierFlags: .shift)
+		app.openSettingsFromHubMenu()
 		let segments = element("claude-segments-opus-model")
 		XCTAssertTrue(segments.waitForExistence(timeout: 5) && element("claude-segments-effort").exists, "the active profile's Claude card loads")
 		let detail = element("settings-detail-scroll")
@@ -182,7 +182,7 @@ final class SettingsHubUITests: XCTestCase {
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
-		app.typeKey("p", modifierFlags: .shift)
+		app.openSettingsFromHubMenu()
 		XCTAssertTrue(element("claude-segments-effort").waitForExistence(timeout: 5), "the active profile's Claude card loads")
 		let window = app.windows.firstMatch
 		let detail = element("settings-detail-scroll")
@@ -252,9 +252,9 @@ final class SettingsHubUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
 
-		app.typeKey("p", modifierFlags: .shift)
+		app.openSettingsFromHubMenu()
 		let settings = element("settings-hub")
-		XCTAssertTrue(settings.waitForExistence(timeout: 5), "P opens the Settings Hub")
+		XCTAssertTrue(settings.waitForExistence(timeout: 5), "the menu's Settings opens the Settings Hub")
 		let add = element("model-entry-add")
 		XCTAssertTrue(add.waitForExistence(timeout: 5), "the active profile's Models card loads")
 		app.scrollSettingsDetail(to: add)

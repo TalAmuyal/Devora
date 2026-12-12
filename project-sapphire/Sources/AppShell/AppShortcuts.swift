@@ -44,7 +44,7 @@ enum AppShortcut: Equatable {
 		case (KeyCode.rightArrow, true): self = .moveTabForward
 		case (KeyCode.equal, true), (KeyCode.keypadPlus, true): self = .changeFontSize(by: 2)
 		case (KeyCode.minus, true), (KeyCode.keypadMinus, true): self = .changeFontSize(by: -2)
-		case (KeyCode.equal, false), (KeyCode.digit2, false): self = .setFontSize(reset)
+		case (KeyCode.digit2, false): self = .setFontSize(reset)
 		case (KeyCode.digit1, false): self = .setFontSize(12)
 		case (KeyCode.digit3, false): self = .setFontSize(26)
 		default: return nil

@@ -160,6 +160,7 @@ Types of changes:
 
 ### Removed
 
+- The Workspace Hub's `P` and `H` keys, the profile dropdown's "Manage Profiles…" and the burger menu's "Health", and `Ctrl+=` as the font size reset: the Settings Hub opens from the burger menu's "Settings" or the Command Palette, the Health Hub from the Command Palette, and `Ctrl+2` resets the font size
 - `install.sh`'s `--app ember` and `--ember`, which now fail saying Ember is no longer published
 - `mise mac-install --dev` (use `--suffix dev` instead)
 - `uv` is no longer bundled with Devora or required by `debi health`

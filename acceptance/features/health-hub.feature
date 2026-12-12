@@ -1,7 +1,7 @@
 @health-hub
 Feature: Health Hub
   The Health Hub renders the bundled `debi health --json`, showing dependencies, credentials, config, and zsh completion.
-  It opens from the Command Palette and from the Workspace Hub.
+  It opens from the Command Palette.
 
   Background:
     Given Devora is running with no sessions open
@@ -17,10 +17,11 @@ Feature: Health Hub
     Then the Health Hub should be visible
     And the Health Hub should show the "Required dependencies" section
 
-  Scenario: Open the Health Hub from the Workspace Hub with H
+  Scenario: Open the Health Hub from the Command Palette and see each of its sections
     Given a profile "Work" with 1 active workspaces
-    And the Workspace Hub is open
-    When the user presses "H"
+    And the Command Palette is open
+    When the user filters commands by "health"
+    And the user presses "Enter"
     And the Health Hub finishes loading
     Then the Health Hub should be visible
     And the Health Hub should show the "Required dependencies" section
@@ -29,18 +30,11 @@ Feature: Health Hub
     And the Health Hub should report the config file as found
     And the Health Hub should show a version
 
-  Scenario: Open the Health Hub from the Workspace Hub menu
-    Given a profile "Work" with 1 active workspaces
-    And the Workspace Hub is open
-    When the user opens Health from the Workspace Hub menu
-    And the Health Hub finishes loading
-    Then the Health Hub should be visible
-    And the Health Hub should show the "Required dependencies" section
-
   Scenario: Re-run the health check
     Given a profile "Work" with 1 active workspaces
-    And the Workspace Hub is open
-    When the user presses "H"
+    And the Command Palette is open
+    When the user filters commands by "health"
+    And the user presses "Enter"
     And the Health Hub finishes loading
     When the health fixture version changes to "0.0.1-test"
     And the user presses "r"

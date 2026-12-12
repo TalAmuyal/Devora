@@ -4,7 +4,7 @@ Feature: Parent clone updates
   Background:
     Given an origin-backed profile "Work" with repo "api"
     And the Workspace Hub is open
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
 
   Scenario: Periodic settings are global and keep their numeric type

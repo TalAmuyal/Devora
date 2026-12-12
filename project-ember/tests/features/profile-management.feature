@@ -1,7 +1,7 @@
 Feature: Profile management
   Profiles can be created, registered, switched, and deleted in Devora-Ember:
-  via the first-run welcome card, the Settings Hub overlay (P from the hub,
-  the hub's profile dropdown, or the hub's burger menu), and the command palette.
+  via the first-run welcome card, the Settings Hub overlay (from the hub's
+  burger menu), and the command palette.
   The first-run welcome and the dropdown's "New Profile…" are in `acceptance/features/first-run-and-new-profile.feature`, the Settings Hub's profile scenarios in `acceptance/features/settings-hub-profiles.feature`, and the palette's profile commands in `acceptance/features/command-palette.feature`, all shared with Sapphire.
 
   Scenario: Hub profile dropdown items are clickable at their on-screen position
@@ -18,7 +18,7 @@ Feature: Profile management
     And the Workspace Hub is open
     When the user filters workspaces by "Task 2"
     Then the Workspace Hub should show 1 workspace items
-    When the user presses "P"
+    When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
     When the user presses "q"
     Then the Workspace Hub overlay should be present
