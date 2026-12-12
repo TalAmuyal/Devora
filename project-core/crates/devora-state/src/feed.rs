@@ -1,7 +1,7 @@
 //! Queues the UIs pull in batches (ADR-010): what a [`crate::Store`] fans its events out through, and any other stream a UI pulls, such as the errors the app reports.
 
 use crate::store::lock;
-use event_listener::{EventListener, Listener};
+use event_listener::EventListener;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -62,16 +62,6 @@ impl<T> Subscription<T> {
         }
     }
 
-    /// Like [`Subscription::next_batch`], but blocks the calling thread.
-    pub fn next_batch_blocking(&self, max: u32) -> Vec<T> {
-        loop {
-            match self.take_or_listen(max) {
-                Ok(batch) => return batch,
-                Err(listener) => listener.wait(),
-            }
-        }
-    }
-
     /// Takes a batch if one is ready, or else starts listening; the listener is registered under the queue's lock, so no notification is missed.
     fn take_or_listen(&self, max: u32) -> Result<Vec<T>, EventListener> {
         let mut state = lock(&self.queue.state);
@@ -86,7 +76,7 @@ impl<T> Subscription<T> {
         take(&mut lock(&self.queue.state), max)
     }
 
-    /// Stops delivery and wakes every pending [`Subscription::next_batch`] and [`Subscription::next_batch_blocking`]; items still queued are dropped.
+    /// Stops delivery and wakes every pending [`Subscription::next_batch`]; items still queued are dropped.
     pub fn close(&self) {
         let mut state = lock(&self.queue.state);
         state.closed = true;

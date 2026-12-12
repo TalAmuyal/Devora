@@ -40,13 +40,6 @@ interface RepoStatus {
   timing: RepoStatusTiming | null;
 }
 
-interface WorkspaceStatusResult {
-  statuses: RepoStatus[];
-  threadSpawnMs: number;
-  threadJoinMs: number;
-  handlerTotalMs: number;
-}
-
 interface WorkspaceStatusInput {
   workspacePath: string;
   repoNames: string[];

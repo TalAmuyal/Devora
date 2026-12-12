@@ -742,7 +742,7 @@ mod tests {
     fn a_reopened_store_has_the_state_it_was_left_with() {
         let (_dir, path) = db_path();
         let store = Store::open(&path).unwrap();
-        let shell = open_tab(&store, "Shell", SessionKind::Shell);
+        open_tab(&store, "Shell", SessionKind::Shell);
         let api = open_tab(
             &store,
             "api",
@@ -756,10 +756,7 @@ mod tests {
                 tab: failed,
                 reason: "clone failed".into(),
             },
-            Command::MoveTab {
-                tab: shell,
-                index: 2,
-            },
+            Command::MoveActiveTabBackward,
             Command::SetTitle {
                 tab: api,
                 title: "vim".into(),
@@ -975,10 +972,7 @@ mod tests {
                 tab: tabs[0].id,
                 title: format!("title {i}"),
             },
-            2 => Command::MoveTab {
-                tab: tabs[0].id,
-                index: tabs.len() as u32 - 1,
-            },
+            2 => Command::MoveActiveTabBackward,
             3 => Command::ActivateTab {
                 tab: tabs[i as usize % tabs.len()].id,
             },

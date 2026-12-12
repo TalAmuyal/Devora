@@ -36,6 +36,8 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 - **Devora configures Claude itself, without relying on the user's configuration**
 	- Everything a session needs comes from the space's configuration.
 		Devora doesn't rely on the user's shell environment, `~/.claude/settings.json` or `~/.claude/CLAUDE.md`.
+	- What a launch of Claude Code is made of (the command, its arguments and its environment) is its launch spec.
+		An agent's session and a terminal's ccc build theirs from one shared resolution of the settings they have in common, and each adds only what it alone needs.
 	- Claude's own setting sources still load, so the user may add their own configuration, such as permission rules.
 		For the keys Devora sets, Devora's values take precedence.
 	- Nothing is written into the space for Claude to read: no output style and no `CLAUDE.md`.

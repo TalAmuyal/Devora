@@ -322,7 +322,6 @@ impl AgentLaunch {
 #[uniffi::remote(Enum)]
 #[uniffi(name = "AgentFieldSource")]
 pub enum Source {
-    Launch,
     Default,
     Global,
     Profile,
@@ -688,14 +687,10 @@ impl DevoraCore {
         &self,
         profile_path: String,
         form: AgentCreationForm,
-        launch_inputs: HashMap<String, String>,
     ) -> Result<AgentCreation, CoreError> {
-        let creation = self.agents.create(
-            profile_path.into(),
-            form.core(),
-            launch_inputs.into_iter().collect(),
-            self.config_path.clone(),
-        )?;
+        let creation =
+            self.agents
+                .create(profile_path.into(), form.core(), self.config_path.clone())?;
         Ok(AgentCreation {
             id: creation.id,
             events: Arc::new(AgentCreationSubscription {
@@ -713,12 +708,10 @@ impl DevoraCore {
         &self,
         profile_path: String,
         form: AgentCreationForm,
-        launch_inputs: HashMap<String, String>,
     ) -> Result<Vec<Field>, CoreError> {
         Ok(self.agents.creation_fields(
             Path::new(&profile_path),
             &self.config_path,
-            launch_inputs.into_iter().collect(),
             &form.core(),
         )?)
     }
@@ -728,12 +721,10 @@ impl DevoraCore {
         &self,
         profile_path: String,
         form: AgentCreationForm,
-        launch_inputs: HashMap<String, String>,
     ) -> Result<String, CoreError> {
         Ok(self.agents.creation_preview(
             Path::new(&profile_path),
             &self.config_path,
-            launch_inputs.into_iter().collect(),
             &form.core(),
         )?)
     }
@@ -847,10 +838,6 @@ impl DevoraCore {
         self.agents
             .set_keep_paused(tab, generation, keep_paused)
             .await?;
-        Ok(())
-    }
-    pub fn close_agent_space(&self, tab: u64) -> Result<(), CoreError> {
-        self.agents.close_tab(tab)?;
         Ok(())
     }
     pub async fn delete_agent_space(
@@ -1107,18 +1094,6 @@ impl DevoraCore {
             .await?;
         Ok(())
     }
-    pub async fn agent_history(
-        &self,
-        profile_path: String,
-        name: String,
-        after: u64,
-        limit: u32,
-    ) -> Result<Vec<TranscriptItem>, CoreError> {
-        Ok(self
-            .agents
-            .history(Path::new(&profile_path), &name, after, limit)
-            .await?)
-    }
     pub async fn agent_history_before(
         &self,
         profile_path: String,
@@ -1130,9 +1105,6 @@ impl DevoraCore {
             .agents
             .history_before(Path::new(&profile_path), &name, before, limit)
             .await?)
-    }
-    pub fn agent_chat_snapshot(&self) -> Result<Vec<Chat>, CoreError> {
-        Ok(self.state.chat_snapshot())
     }
     pub fn subscribe_agent_chats(&self) -> Result<Arc<ChatSubscription>, CoreError> {
         Ok(Arc::new(ChatSubscription {

@@ -412,7 +412,7 @@ mod tests {
         let events = pull_all(&creation.events, |_| {});
 
         assert_eq!(events.last(), Some(&CreationEvent::Cancelled));
-        log.report_error("the only error".into()).unwrap();
+        log.report("the only error");
         let reported = block_on(log.errors().unwrap().next_batch(10)).unwrap();
         assert_eq!(reported, ["the only error"]);
     }

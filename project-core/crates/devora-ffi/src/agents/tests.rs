@@ -196,7 +196,7 @@ impl Fixture {
     fn create_form(&self, form: AgentCreationForm) {
         let creation = self
             .core
-            .create_agent_space(self.profile.path_string(), form, HashMap::new())
+            .create_agent_space(self.profile.path_string(), form)
             .unwrap();
         loop {
             let batch = block_on(creation.events.next_batch(100)).unwrap();
@@ -232,8 +232,8 @@ impl Fixture {
         loop {
             if let Some(chat) = self
                 .core
-                .agent_chat_snapshot()
-                .unwrap()
+                .state
+                .chat_snapshot()
                 .into_iter()
                 .find(|c| predicate(c))
             {
@@ -382,10 +382,9 @@ fn live_facade_owns_session_without_subscribers_and_closes_before_pause_finishes
     .unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     f.wait(&events, |c| has_message(c, "fake_stream_ready"));
-    // Generic tab closure uses the same lifecycle path as close_agent_space.
     f.core.dispatch(Command::CloseSession { tab }).unwrap();
     assert!(f.core.snapshot().unwrap().window.tabs.is_empty());
-    assert!(f.core.agent_chat_snapshot().unwrap().is_empty());
+    assert!(f.core.state.chat_snapshot().is_empty());
     assert!(block_on(
         f.core
             .delete_agent_space(f.profile.path_string(), "Delta".into())
@@ -412,11 +411,12 @@ fn live_facade_owns_session_without_subscribers_and_closes_before_pause_finishes
             ..
         }
     )));
-    let saved = block_on(
-        f.core
-            .agent_history(f.profile.path_string(), "Delta".into(), 0, 500),
-    )
-    .unwrap();
+    let saved =
+        block_on(
+            f.core
+                .agent_history_before(f.profile.path_string(), "Delta".into(), None, 500),
+        )
+        .unwrap();
     assert_eq!(saved, next.items);
     let tail =
         block_on(
@@ -434,19 +434,6 @@ fn live_facade_owns_session_without_subscribers_and_closes_before_pause_finishes
     .unwrap();
     assert_eq!(older, saved[..saved.len() - 2]);
 
-    let first_page = block_on(
-        f.core
-            .agent_history(f.profile.path_string(), "Delta".into(), 0, 2),
-    )
-    .unwrap();
-    let second_page = block_on(f.core.agent_history(
-        f.profile.path_string(),
-        "Delta".into(),
-        first_page.last().unwrap().sequence,
-        2,
-    ))
-    .unwrap();
-    assert!(second_page[0].sequence > first_page.last().unwrap().sequence);
     assert_ne!(next.session_id, chat.session_id);
     assert_ne!(next.generation, chat.generation);
     assert!(block_on(
@@ -489,7 +476,9 @@ fn live_facade_owns_session_without_subscribers_and_closes_before_pause_finishes
         c.tab == resumed_tab && c.phase == ChatPhase::Running
     });
     assert_eq!(resumed.session_id, next.session_id);
-    f.core.close_agent_space(resumed_tab).unwrap();
+    f.core
+        .dispatch(Command::CloseSession { tab: resumed_tab })
+        .unwrap();
     block_on(f.core.shutdown_agents()).unwrap();
     // Shutdown waits for OS ownership release, independently of observation.
     let space = devora_core::agents::Agents::new(
@@ -681,7 +670,7 @@ fn persisted_tabs_restore_the_typed_transcript_and_missing_spaces_fail_on_their_
     )
     .unwrap();
     assert_eq!(f.core.snapshot().unwrap().window.tabs[0].id, tab);
-    assert!(f.core.agent_chat_snapshot().unwrap().is_empty());
+    assert!(f.core.state.chat_snapshot().is_empty());
     block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     let restored = f.wait(&events, |c| c.phase == ChatPhase::Running);
@@ -723,7 +712,6 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
                 intro_entry: None,
                 sections: vec![],
             },
-            HashMap::new(),
         )
         .unwrap();
     let mut cancelled = false;
@@ -760,7 +748,6 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
                 intro_entry: None,
                 sections: vec![],
             },
-            HashMap::new(),
         )
         .unwrap();
     assert!(block_on(failed.events.next_batch(100))
@@ -804,7 +791,7 @@ fn deferred_pause_finishes_the_turn_keeps_permissions_and_rejects_new_sends() {
     f.core.pause_agent_after_turn(tab, chat.generation).unwrap();
     // Repeated clicks must not replace the actor's pending completion sender.
     f.core.pause_agent_after_turn(tab, chat.generation).unwrap();
-    let pending = f.core.agent_chat_snapshot().unwrap().remove(0);
+    let pending = f.core.state.chat_snapshot().remove(0);
     assert!(pending.pause == AgentPause::ByUser && pending.turn_running);
     assert_eq!(pending.questions.len(), 1);
     assert!(block_on(f.core.send_agent_turn(tab, chat.generation, "later".into())).is_err());
@@ -932,8 +919,8 @@ fn global_pause_keep_choice_is_reversible_and_release_during_a_turn_honors_it() 
             block_on(f.core.set_agent_keep_paused(tab, generation, choice)).unwrap();
             let chat = f
                 .core
-                .agent_chat_snapshot()
-                .unwrap()
+                .state
+                .chat_snapshot()
                 .into_iter()
                 .find(|c| c.tab == tab)
                 .unwrap();
@@ -991,7 +978,7 @@ fn global_pause_keep_choice_is_reversible_and_release_during_a_turn_honors_it() 
                 c.tab == tab && c.phase == ChatPhase::Running && c.generation > generation
             });
         }
-        f.core.close_agent_space(tab).unwrap();
+        f.core.dispatch(Command::CloseSession { tab }).unwrap();
         assert!(block_on(f.core.set_agent_keep_paused(tab, generation, true)).is_err());
         block_on(f.core.shutdown_agents()).unwrap();
     }
@@ -1085,7 +1072,7 @@ fn global_pause_keep_choice_restores_before_launch_and_close_wins_over_changes()
         c.tab == tab && is_held(c) && c.phase == ChatPhase::Paused
     });
     block_on(f.core.set_agent_keep_paused(tab, held.generation, true)).unwrap();
-    f.core.close_agent_space(tab).unwrap();
+    f.core.dispatch(Command::CloseSession { tab }).unwrap();
     assert!(block_on(f.core.set_agent_keep_paused(tab, held.generation, false)).is_err());
     block_on(f.core.shutdown_agents()).unwrap();
 }
@@ -1172,8 +1159,8 @@ fn global_pause_drains_active_and_idle_agents_and_preserves_individual_pause() {
     });
     assert_eq!(
         f.core
-            .agent_chat_snapshot()
-            .unwrap()
+            .state
+            .chat_snapshot()
             .into_iter()
             .find(|c| c.tab == tabs[2].0)
             .unwrap()
@@ -1241,8 +1228,8 @@ fn global_pause_survives_relaunch_and_restore_keeps_history_without_launching() 
     for paused in [tab, opened] {
         assert_eq!(
             f.core
-                .agent_chat_snapshot()
-                .unwrap()
+                .state
+                .chat_snapshot()
                 .into_iter()
                 .find(|c| c.tab == paused)
                 .unwrap()
@@ -1377,11 +1364,8 @@ fn a_tab_closed_mid_turn_stays_running_until_its_runtime_stops() {
         activities(r) == [("Stubborn".into(), AgentActivity::Turn)]
     });
 
-    f.core.close_agent_space(tab).unwrap();
-    assert!(
-        f.core.agent_chat_snapshot().unwrap().is_empty(),
-        "its chat is gone"
-    );
+    f.core.dispatch(Command::CloseSession { tab }).unwrap();
+    assert!(f.core.state.chat_snapshot().is_empty(), "its chat is gone");
     let stopping = f.wait_running(&events, |r| {
         activities(r) == [("Stubborn".into(), AgentActivity::Stopping)]
     });
@@ -1515,8 +1499,8 @@ fn across_a_held_restart_only_the_plainly_held_agent_launches_on_release() {
         let tab = tabs[name].0;
         let chat = f
             .core
-            .agent_chat_snapshot()
-            .unwrap()
+            .state
+            .chat_snapshot()
             .into_iter()
             .find(|c| c.tab == tab)
             .unwrap();
@@ -1669,8 +1653,8 @@ fn across_a_held_restart_each_agent_gets_one_notice_when_it_launches_and_keeps_i
     assert_eq!(woke.phase, ChatPhase::Running);
     let keep_chat = f
         .core
-        .agent_chat_snapshot()
-        .unwrap()
+        .state
+        .chat_snapshot()
         .into_iter()
         .find(|c| c.tab == keep)
         .unwrap();
@@ -2252,7 +2236,7 @@ fn deleting_an_open_agent_pauses_it_closes_its_tab_and_deletes_it() {
     )
     .unwrap();
     assert!(f.core.snapshot().unwrap().window.tabs.is_empty());
-    assert!(f.core.agent_chat_snapshot().unwrap().is_empty());
+    assert!(f.core.state.chat_snapshot().is_empty());
     assert!(f
         .core
         .list_agent_spaces(f.profile.path_string())
@@ -2384,7 +2368,7 @@ fn a_cli_that_exits_before_it_is_ready_after_its_tab_closed_is_reported_once() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    f.core.close_agent_space(tab).unwrap();
+    f.core.dispatch(Command::CloseSession { tab }).unwrap();
     // The launch ends a second later; its report is the only one.
     let errors = f.log.errors().unwrap();
     let (sent, received) = mpsc::channel();
@@ -2467,8 +2451,8 @@ fn a_pause_asked_for_during_a_hold_outlasts_the_release() {
     f.wait(&events, |c| c.tab == awake && c.phase == ChatPhase::Running);
     let chat = f
         .core
-        .agent_chat_snapshot()
-        .unwrap()
+        .state
+        .chat_snapshot()
         .into_iter()
         .find(|c| c.tab == tab)
         .unwrap();
@@ -2507,7 +2491,7 @@ impl LockedSpace {
 
 /// The reported errors (what a UI shows on banners) so far: those before a marker reported now, which is the last.
 fn reported_until_now(f: &Fixture) -> Vec<String> {
-    f.log.report_error("the marker".into()).unwrap();
+    f.log.report("the marker");
     let errors = f.log.errors().unwrap();
     let mut seen = Vec::new();
     loop {
@@ -2559,7 +2543,7 @@ fn a_space_that_cant_store_its_stop_after_its_tab_closed_is_reported_once() {
     f.cue("start");
     f.wait(&events, |c| c.tab == tab && c.agent_turn);
     let locked = LockedSpace::new(&f, "Echo");
-    f.core.close_agent_space(tab).unwrap();
+    f.core.dispatch(Command::CloseSession { tab }).unwrap();
     f.wait_running(&events, |running| running.running.is_empty());
     drop(locked);
     let reported = reported_until_now(&f);
@@ -2699,7 +2683,7 @@ fn a_command_the_agent_could_not_launch_through_is_refused_when_set() {
     );
 
     // A model the new command doesn't offer: the agent is paused, set to one, and the change isn't applied.
-    f.core.close_agent_space(tab).unwrap();
+    f.core.dispatch(Command::CloseSession { tab }).unwrap();
     f.wait_running(&events, |running| running.total == 0);
     rusqlite::Connection::open(f.profile.path.join("agent-spaces/Echo/.agent-space.db"))
         .unwrap()
@@ -2867,7 +2851,7 @@ fn a_switch_asked_mid_turn_waits_for_its_end_and_one_whose_tab_closes_meanwhile_
     f.wait(&events, |c| c.tab == tab && !c.questions.is_empty());
     let switched = switch(on_gateway.generation, "claude", "sonnet");
     f.wait(&events, |c| c.tab == tab && requested(c));
-    f.core.close_agent_space(tab).unwrap();
+    f.core.dispatch(Command::CloseSession { tab }).unwrap();
     let refused = switched.recv().unwrap().unwrap_err().to_string();
     assert!(refused.contains("tab was closed"), "{refused}");
     let reopened = f.open("Echo");
@@ -3304,7 +3288,9 @@ fn the_user_starts_a_conversation_with_an_agent_which_reads_and_answers_it() {
     }
 
     // A closed agent hears of a conversation once it runs again.
-    f.core.close_agent_space(echo).unwrap();
+    f.core
+        .dispatch(Command::CloseSession { tab: echo })
+        .unwrap();
     let for_echo = block_on(f.core.user_inbox_start(
         f.profile.path_string(),
         "Echo".into(),
@@ -3459,7 +3445,7 @@ fn a_notification_is_stored_however_its_agent_stands_and_delivered_once_it_runs(
         notifications(&chat)
     );
 
-    f.core.close_agent_space(tab).unwrap();
+    f.core.dispatch(Command::CloseSession { tab }).unwrap();
     notify(&f, "Inbox", "its tab closed").unwrap();
     let tab = f.open("Inbox");
     f.wait(&events, |c| {
@@ -3716,7 +3702,9 @@ fn an_agent_asks_the_user_the_user_replies_and_the_agent_reads_the_reply() {
     );
 
     // A paused agent hears of a reply once it runs again.
-    f.core.close_agent_space(vitus).unwrap();
+    f.core
+        .dispatch(Command::CloseSession { tab: vitus })
+        .unwrap();
     block_on(f.core.user_inbox_reply(thread, "And then #330.".into())).unwrap();
     let vitus = f.open("Vitus");
     f.wait(&events, |c| {
