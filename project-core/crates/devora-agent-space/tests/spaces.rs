@@ -1032,7 +1032,7 @@ async fn an_intention_write_failure_prevents_transport_and_uncommitted_publicati
         }
     }
     let _ = running.pause().await;
-    let history = Space::read_history(&fixture.profile, "Durable", 0, 500).unwrap();
+    let history = Space::history_before(&fixture.profile, "Durable", None, 500).unwrap();
     assert!(history.iter().any(|item| matches!(&item.content,
         devora_agent::transcript::TranscriptContent::System { kind:devora_agent::transcript::SystemKind::Failure, text, .. }
             if text.contains("injected intention failure")
@@ -1088,7 +1088,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     let listing = Space::list(&fixture.profile).unwrap();
     assert_eq!(listing.len(), 1);
     assert!(listing[0].error.is_none());
-    assert!(Space::read_history(&fixture.profile, "Legacy", 0, 50)
+    assert!(Space::history_before(&fixture.profile, "Legacy", None, 50)
         .unwrap()
         .is_empty());
     assert_eq!(version(), 1);
@@ -1300,7 +1300,7 @@ async fn each_item_reaches_the_ui_with_the_time_it_was_first_stored() {
     .expect("the turn ends");
     running.pause().await.unwrap();
     assert!(live.len() > 1, "the turn's prompt and its reply at least");
-    let stored = Space::read_history(&fixture.profile, "Delta", 0, 500).unwrap();
+    let stored = Space::history_before(&fixture.profile, "Delta", None, 500).unwrap();
     for item in &stored {
         assert!(
             item.created_at_ms.is_some(),
@@ -2199,7 +2199,7 @@ async fn a_turn_the_host_paused_mid_way_ends_stopped_not_failed() {
     fixture.create(fixture.form("Delta")).unwrap();
     stop_mid_turn(&fixture, &context, &log, "stream").await;
     let results: Vec<(String, serde_json::Value)> =
-        Space::read_history(&fixture.profile, "Delta", 0, 500)
+        Space::history_before(&fixture.profile, "Delta", None, 500)
             .unwrap()
             .into_iter()
             .filter_map(|item| match item.content {
@@ -3639,7 +3639,7 @@ fn user_row(update: &SpaceEvent, text: &str) -> Option<Option<devora_agent::tran
 }
 
 fn stored_delivery(fixture: &Fixture, text: &str) -> Option<devora_agent::transcript::Delivery> {
-    Space::read_history(&fixture.profile, "Delta", 0, 500)
+    Space::history_before(&fixture.profile, "Delta", None, 500)
         .unwrap()
         .into_iter()
         .find_map(|item| match item.content {
@@ -3899,7 +3899,7 @@ impl OwnTurns {
 
 /// The stored rows of delivered batches: their text, state and detail.
 fn batch_rows(fixture: &Fixture) -> Vec<(String, ItemState, serde_json::Value)> {
-    Space::read_history(&fixture.profile, "Delta", 0, 500)
+    Space::history_before(&fixture.profile, "Delta", None, 500)
         .unwrap()
         .into_iter()
         .filter_map(|item| match item.content {
