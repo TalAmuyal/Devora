@@ -25,7 +25,8 @@ decide() {
 	done
 	jq -c --argjson stalled "$stalled" --argjson followers "$FOLLOWERS" --argjson current "$current" --argjson attempt "$attempt" \
 		--arg run "$run" --arg newest "$newest" '
-		[.jobs[] | select(.conclusion == "failure")] as $failed
+		# Cancelled or timed out counts too: a job its limit killed may have hung for itself, and --failed would re-run it.
+		[.jobs[] | select(.conclusion | IN("success", "skipped") | not)] as $failed
 		| [$failed[] | select(.name | IN($stalled[]))] as $runner
 		| [$failed[] | select((.name | IN($stalled[])) or (.name | IN($followers[])) | not) | .name] as $others
 		| if $attempt != 1 then {action: "none", reason: "attempt \($attempt): only a first attempt is re-run"}

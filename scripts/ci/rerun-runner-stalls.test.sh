@@ -63,6 +63,14 @@ outcomes sapphire-ui test
 outcomes sapphire-acceptance runner
 check "a stall beside the other watched job failing for itself: only the stalled one" "job sapphire-acceptance 3"
 
+jobs test=success sapphire-ui=timed_out sapphire-acceptance=failure sapphire=failure
+outcomes sapphire-acceptance runner
+check "a stall beside a job its time limit stopped: only the stalled one (--failed would re-run the other)" "job sapphire-acceptance 3"
+
+jobs test=cancelled sapphire-ui=success sapphire-acceptance=failure sapphire=failure
+outcomes sapphire-acceptance runner
+check "a stall beside a cancelled job: only the stalled one" "job sapphire-acceptance 3"
+
 jobs test=success sapphire-ui=failure sapphire-acceptance=failure sapphire=failure
 outcomes sapphire-ui runner
 outcomes sapphire-acceptance runner
