@@ -2,6 +2,8 @@ import { Before, When } from '@cucumber/cucumber';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { launch, LAUNCH_TIMEOUT_MS } from '../../support/app';
+// As support/hooks.ts does: a stopped run skips the scenarios left, and waits for the watchdog's evidence.
+import '../../support/stopped-run';
 
 let scenario = '';
 let mode = '';

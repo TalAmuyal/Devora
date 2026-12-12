@@ -143,13 +143,7 @@ if [ "$capture" = 1 ]; then
 	rm -f "$evidence/windowserver-log.txt"
 	for file in "$evidence"/sample-Devora-Sapphire-*.txt; do
 		[ -f "$file" ] || continue
-		# The main thread's sample count, then a SkyLight frame on its stack with that count: in every one of its samples.
-		if awk '/Thread_[0-9]+ +DispatchQueue_1: com\.apple\.main-thread/ { total = $1; main = 1; next }
-			main && /Thread_[0-9]+/ { main = 0 }
-			main && $0 ~ ("^[ +!:|]*" total " ") && /\(in SkyLight\)/ { found = 1 }
-			END { exit !found }' "$file"; then
-			app_waiting=1
-		fi
+		"$(dirname "$0")/waits-on-windowserver.sh" "$file" && app_waiting=1
 	done
 fi
 unanswered=""

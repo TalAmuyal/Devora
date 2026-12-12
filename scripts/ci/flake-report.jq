@@ -6,7 +6,7 @@
 # A run a hang watchdog stopped at the test (`watchdog`, its verdict: the UI tests' or the acceptance scenarios') is listed
 # apart too: when it found the runner's WindowServer frozen ("runner"), the test's failure in that attempt isn't counted as
 # the test's; another attempt's is. A hang of the test's own ("test") is a failure, also where the stop is its only record
-# (a stopped acceptance run writes no Cucumber results).
+# (an acceptance run stopped for a hang is killed, and writes no Cucumber results).
 def median: sort | if length == 0 then null else .[length / 2 | floor] end;
 def secs: if . == null then "-" elif . < 10 then (. * 10 | round / 10 | tostring) + "s" else (round | tostring) + "s" end;
 ($listed | map({key: (.databaseId | tostring), value: .}) | from_entries) as $runs

@@ -17,6 +17,9 @@ const PS_SECONDS = 10;
 const SAMPLE_SECONDS = 20;
 const SCREENSHOT_SECONDS = 10;
 const LOG_SECONDS = 20;
+const STAT_SECONDS = 10;
+// The window server's own log before the stop, whatever it said: whether something of the run's preceded its freeze.
+const WINDOWSERVER_LOG_MINUTES = 5;
 
 /** The latest activities, oldest first, each `{ at, what }`. */
 const recent = [];
@@ -24,11 +27,14 @@ const outputs = new Map();
 /** The scenario running, as the flake report knows it (`{ suite, name }`, cucumber.sh's identity), or null between scenarios. */
 let scenario = null;
 const startedAt = new Date();
+/** The evidence of the harness's stop, once asked (it gathers once); a hang after it waits for it before stopping the run. */
+let harnessStop = null;
 
 parentPort.on('message', (message) => {
   if (message.stop !== undefined) {
-    clearInterval(timer);
-    void stopTheRun(message.stop, recent.at(-1)?.what ?? message.stop);
+    harnessStop ??= gather(message.stop, recent.at(-1)?.what ?? message.stop, message.verdict ?? null)
+      .catch((error) => fs.writeSync(2, `\nacceptance: the stop's evidence failed: ${error?.stack ?? error}\n`))
+      .then(() => parentPort.postMessage({ stopped: true }));
   } else if (message.activity !== undefined) {
     recent.push({ at: Date.now(), what: message.activity });
     if (recent.length > RECENT) recent.shift();
@@ -44,10 +50,17 @@ fs.writeSync(2, `acceptance: the hang watchdog is watching (it stops the run aft
 
 const timer = setInterval(() => {
   const latest = recent.at(-1);
-  if (latest && Date.now() - latest.at >= limitSeconds * 1000) {
-    clearInterval(timer);
-    void stopTheRun(`no progress for ${Math.round((Date.now() - latest.at) / 1000)} s since ${latest.what}`, latest.what);
-  }
+  if (!latest || Date.now() - latest.at < limitSeconds * 1000) return;
+  clearInterval(timer);
+  const reason = `no progress for ${Math.round((Date.now() - latest.at) / 1000)} s since ${latest.what}`;
+  // After the harness's stop, its report and verdict stand, and the hang is added to them.
+  const evidence = harnessStop
+    ? harnessStop.then(() => {
+      fs.appendFileSync(report, `\n## Then ${reason}\n`);
+      fs.writeSync(2, `\nacceptance: then ${reason}; stopping the run\n`);
+    })
+    : gather(reason, latest.what, null);
+  void evidence.then(stopTheRun);
 }, 1000);
 
 /**
@@ -119,11 +132,33 @@ function logTime(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+/** The stop's record for the test outcomes (scripts/ci/test-outcomes/acceptance-watchdog.sh). */
+function writeVerdict(stopped, activity, verdict, evidence) {
+  fs.writeFileSync(verdictFile, JSON.stringify({
+    suite: stopped?.suite ?? null,
+    name: stopped?.name ?? null,
+    activity,
+    verdict,
+    fences_from: evidence?.fencesFrom ?? null,
+    windowserver_unanswered: evidence?.unanswered || null,
+  }) + '\n');
+}
+
+/** A runner verdict on the CI run's summary page, where whoever looks at the failure sees it before the log. */
+function annotate(message) {
+  if (process.env.GITHUB_ACTIONS !== 'true') return;
+  const escaped = message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+  fs.writeSync(1, `\n::warning title=Runner problem::acceptance: ${escaped}\n`);
+}
+
 /**
- * Names the reason first (a hang, or what the harness gave to `stop`), then gathers what it can, each piece appended to the report as it comes, then stops the run: a
- * stuck evidence command can cost the evidence, never the name or the stop.
+ * Names the reason first (a hang, or what the harness gave to `stop`), and the harness's verdict when it gave one, then
+ * gathers what it can, each piece appended to the report as it comes: a stuck evidence command can cost the evidence,
+ * never the name or the verdict.
  */
-async function stopTheRun(reason, activity) {
+async function gather(reason, activity, harnessVerdict) {
+  // The scenario stopped at: a run the harness stops goes on to skip the rest meanwhile.
+  const stopped = scenario;
   fs.mkdirSync(path.dirname(report), { recursive: true });
   const append = (section) => fs.appendFileSync(report, `\n${section}\n`);
   fs.writeFileSync(report, [
@@ -131,15 +166,18 @@ async function stopTheRun(reason, activity) {
     `## The latest activity, oldest first\n${recent.map((a) => `${new Date(a.at).toISOString()}  ${a.what}`).join('\n')}`,
   ].join('\n\n') + '\n');
   fs.writeSync(2, `\nacceptance: ${reason}; stopping the run. What was running, and the main thread's stack: ${report}\n`);
+  if (harnessVerdict) {
+    writeVerdict(stopped, activity, harnessVerdict, null);
+    if (harnessVerdict === 'runner') annotate(reason);
+  }
 
   const all = await processes();
-  const descendants = all ? descendantsOf(process.pid, all) : [];
   if (all) {
     const run = all.find((p) => p.pid === process.pid);
     append(`## The run, under its ancestors (pid, ppid, elapsed, command)\n${describe([...ancestorsOf(process.pid, all), ...(run ? [run] : [])])}`);
-    append(`## What the run started, still running\n${describe(descendants)}`);
+    append(`## What the run started, still running\n${describe(descendantsOf(process.pid, all))}`);
   } else {
-    append(`## Processes\n(ps didn't answer within ${PS_SECONDS} s, so what the run started is left running)`);
+    append(`## Processes\n(ps didn't answer within ${PS_SECONDS} s)`);
   }
 
   // The main thread's native stack shows whether it's blocked in a synchronous spawn (node::SyncProcessRunner).
@@ -155,29 +193,41 @@ async function stopTheRun(reason, activity) {
   const unanswered = !capture.finished && !capture.error ? `WindowServer didn't answer within ${SCREENSHOT_SECONDS}s` : '';
   append(`## Screenshot\n${capture.finished ? screenshot : unanswered ? `no screenshot: ${unanswered}` : missing('screencapture', SCREENSHOT_SECONDS, capture)}`);
 
+  // Beside the fences' query, so it adds no deadline of its own to the stop.
+  const windowServerLog = bounded('log', ['show', '--last', `${WINDOWSERVER_LOG_MINUTES}m`, '--style', 'compact',
+    '--predicate', 'process == "WindowServer"'], LOG_SECONDS);
   // The UI test watchdog's rule (`project-sapphire/scripts/ui-test-watchdog.sh`): the runner, not the test, when WindowServer logged
   // GPU fence timeouts since the run started and didn't answer when the watchdog fired.
   const fences = await bounded('log', ['show', '--start', logTime(startedAt), '--style', 'compact',
     '--predicate', 'process == "WindowServer" AND eventMessage CONTAINS "timed out fence"'], LOG_SECONDS);
   const fenceLines = fences.stdout.split('\n').filter((line) => line.includes('timed out fence'));
   const firstFence = fenceLines[0]?.match(/^\S+ \S+/)?.[0] ?? null;
-  const verdict = unanswered && fenceLines.length > 0 ? 'runner' : 'test';
-  append(`## Verdict: ${verdict}\n${verdict === 'runner'
-    ? `Runner problem, not the test: WindowServer stopped answering (${fenceLines.length} "timed out fence" lines from ${firstFence}; ${unanswered})`
-    : `WindowServer ${unanswered ? `didn't answer (${unanswered}), but logged no GPU fence timeouts` : 'answered'}${fences.finished ? '' : ` (${missing('log show', LOG_SECONDS, fences)})`}`}`);
-  fs.writeFileSync(verdictFile, JSON.stringify({
-    suite: scenario?.suite ?? null,
-    name: scenario?.name ?? null,
-    activity,
-    verdict,
-    fences_from: firstFence,
-    windowserver_unanswered: unanswered || null,
-  }) + '\n');
+  const frozen = unanswered && fenceLines.length > 0;
+  const verdict = harnessVerdict ?? (frozen ? 'runner' : 'test');
+  const seen = frozen
+    ? `WindowServer stopped answering (${fenceLines.length} "timed out fence" lines from ${firstFence}; ${unanswered})`
+    : `WindowServer ${unanswered ? `didn't answer (${unanswered}), but logged no GPU fence timeouts` : 'answered'}${fences.finished ? '' : ` (${missing('log show', LOG_SECONDS, fences)})`}`;
+  append(`## Verdict: ${verdict}\n${harnessVerdict ? `The harness's (above). The watchdog saw: ${seen}` : frozen ? `Runner problem, not the test: ${seen}` : seen}`);
+  writeVerdict(stopped, activity, verdict, { fencesFrom: firstFence, unanswered });
+  if (verdict === 'runner' && !harnessVerdict) annotate(`runner problem, not the test: ${seen}`);
+
+  // Whether the machine was short of memory, and what the window server said before the stop.
+  for (const [command, args] of [['memory_pressure', ['-Q']], ['vm_stat', []]]) {
+    const result = await bounded(command, args, STAT_SECONDS);
+    append(`## ${command} ${args.join(' ')}\n${result.finished ? result.stdout.trim() : missing(command, STAT_SECONDS, result)}`);
+  }
+  const windowServer = await windowServerLog;
+  const windowServerFile = report.replace(/\.txt$/, '') + '.windowserver.txt';
+  fs.writeFileSync(windowServerFile, windowServer.stdout);
+  append(`## WindowServer's log, its last ${WINDOWSERVER_LOG_MINUTES} minutes\n${windowServerFile}${windowServer.finished ? '' : ` (${missing('log show', LOG_SECONDS, windowServer)}; what it printed until then)`}`);
 
   for (const [label, text] of outputs) append(`## ${label} (its end)\n${text}`);
+}
 
-  // The processes it started first: the run may be blocked waiting for one, and they mustn't outlive it.
-  await terminate(descendants.map((p) => p.pid));
+/** Stops the processes the run started, first, since the run may be blocked waiting for one and they mustn't outlive it, then the run. */
+async function stopTheRun() {
+  const all = await processes();
+  await terminate(all ? descendantsOf(process.pid, all).map((p) => p.pid) : []);
   await terminate([process.pid]);
 }
 
