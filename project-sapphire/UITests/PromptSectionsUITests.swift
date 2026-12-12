@@ -28,7 +28,7 @@ final class PromptSectionsUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
 
-		app.typeKey("p", modifierFlags: .shift)
+		app.openSettingsFromHubMenu()
 		let add = element("prompt-sections-card-add")
 		XCTAssertTrue(add.waitForExistence(timeout: 5), "the profile's Prompt Sections card loads")
 		app.scrollSettingsDetail(to: add)
