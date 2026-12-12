@@ -110,4 +110,17 @@ Feature: The Claude Code command
     And the user restarts the agent from its chat
     Then the agent should run the command "claude-enterprise" with no restart pending
     When the user sends the agent prompt "Hello again"
-    Then the Plan widget should read "Extra usage", for "Claude Enterprise", with extra usage "In use · resets" and no windows
+    Then the Plan widget should show no windows, for "Claude Enterprise", with extra usage "In use · resets"
+
+  Scenario: The Plan widget shows what the agent spent, counting a resumed session's cost once
+    Given the command "claude-priced" is installed, each turn costing "0.25"
+    And the profile "Work" runs Claude Code through the command "claude-priced"
+    And an agent "Echo" was created
+    When the user opens the chat for "Echo"
+    Then the agent "Echo" should be idle
+    And the agent chat should show no Plan widget
+    When the user sends the agent prompt "Hello"
+    Then the Plan widget should show the agent spent "$0.25" today and this month, "At API list prices"
+    When the user closes the agent "Echo" and opens it again
+    And the user sends the agent prompt "Hello again"
+    Then the Plan widget should show the agent spent "$0.50" today and this month, "At API list prices"

@@ -25,6 +25,7 @@ export interface AgentChatState {
     windows: { label: string; percent: number | null }[];
     overage: string | null;
     note: string | null;
+    spend: { agentToday: string; agentMonth: string; agentsToday: string; agentsMonth: string; basis: string } | null;
   } | null;
   modelWidget: { label: string; grayed: boolean; mismatch: boolean; tooltip: string; glyphTooltip: string | null };
   context: {

@@ -35,7 +35,7 @@ struct AgentChatTests {
 		let model = try AgentChat(store: store, core: core, tab: tab, name: "Delta")
 		let chat = Chat(
 			tab: tab.id, generation: 7, phase: .running, turnRunning: false, agentTurn: false, pause: .none,
-			sessionId: "cli", items: [], error: nil, questions: [], usageJson: nil, context: nil, plan: ChatPlan(subscription: nil, windows: [], overage: nil), model: nil, effort: nil, step: nil, command: nil,
+			sessionId: "cli", items: [], error: nil, questions: [], usageJson: nil, context: nil, plan: ChatPlan(subscription: nil, windows: [], overage: nil, spend: nil), model: nil, effort: nil, step: nil, command: nil,
 			instructions: ChatInstructions(pending: false, failure: nil, missing: []))
 		model.apply(.started(chat: chat))
 		let item = TranscriptItem(
@@ -74,7 +74,7 @@ struct AgentChatTests {
 		model.apply(.started(chat: Chat(
 			tab: tab.id, generation: 1, phase: .running, turnRunning: false, agentTurn: false, pause: .none,
 			sessionId: "cli", items: [], error: nil, questions: [], usageJson: nil,
-			context: nil, plan: ChatPlan(subscription: nil, windows: [], overage: nil), model: nil, effort: nil, step: nil, command: nil,
+			context: nil, plan: ChatPlan(subscription: nil, windows: [], overage: nil, spend: nil), model: nil, effort: nil, step: nil, command: nil,
 			instructions: ChatInstructions(pending: false, failure: nil, missing: []))))
 		let turn = { (running: Bool, byAgent: Bool) in
 			model.apply(.updated(tab: tab.id, generation: 1, update: .turn(running: running, byAgent: byAgent)))

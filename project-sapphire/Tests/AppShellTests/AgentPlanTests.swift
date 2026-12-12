@@ -22,12 +22,22 @@ struct AgentPlanTests {
 			limited: limited)
 	}
 
-	func presentation(_ windows: [ChatPlanWindow], overage: ChatPlanOverage? = nil, at date: Date? = nil)
-		-> AgentPlanPresentation
-	{
+	func presentation(
+		_ windows: [ChatPlanWindow], overage: ChatPlanOverage? = nil, spend: ChatSpend? = nil, at date: Date? = nil,
+		locale: String = "en_GB"
+	) -> AgentPlanPresentation {
 		AgentPlanPresentation(
-			plan: ChatPlan(subscription: "Claude Max", windows: windows, overage: overage), now: date ?? now,
-			locale: Locale(identifier: "en_GB"), calendar: utc)
+			plan: ChatPlan(subscription: "Claude Max", windows: windows, overage: overage, spend: spend), now: date ?? now,
+			locale: Locale(identifier: locale), calendar: utc)
+	}
+
+	/// Spend counted on Thursday 2026-12-10, the tests' today.
+	func spend(_ basis: SpendBasis = .listPrices, other: SpendBasis = .listPrices) -> ChatSpend {
+		ChatSpend(
+			day: "2026-12-10", agentToday: ChatSpendAmount(micros: 500_000, basis: basis),
+			agentMonth: ChatSpendAmount(micros: 12_250_000, basis: basis),
+			agentsToday: ChatSpendAmount(micros: 1_750_000, basis: other),
+			agentsMonth: ChatSpendAmount(micros: 40_000_000, basis: other))
 	}
 
 	var max: [ChatPlanWindow] {
@@ -85,5 +95,53 @@ struct AgentPlanTests {
 
 	@Test func neitherWindowsNorExtraUsageShowsNoWidget() {
 		#expect(!presentation([]).shown)
+	}
+
+	@Test func withoutWindowsTheWidgetShowsWhatTheAgentSpentTodayAndThePopoverTheSums() {
+		let shown = presentation([], spend: spend(), locale: "en_US")
+		#expect(shown.shown)
+		#expect(shown.text == "$0.50 today")
+		#expect(
+			shown.spend
+				== .init(
+					agentToday: "$0.50", agentMonth: "$12.25", agentsToday: "$1.75", agentsMonth: "$40.00",
+					basis: "At API list prices"))
+		#expect(shown.note == "Claude Code reports no limit windows for this plan")
+		#expect(presentation(max, spend: spend(), locale: "en_US").text == "Plan 45%")
+	}
+
+	@Test func theLabelSaysWhosePricesTheSpendIsAt() {
+		#expect(presentation([], spend: spend(.organizationPrices, other: .organizationPrices)).spend?.basis
+			== "At your organization's prices")
+		#expect(presentation([], spend: spend(.listPrices, other: .organizationPrices)).spend?.basis
+			== "Estimated by Claude Code")
+	}
+
+	@Test func aDaysSpendIsNoLongerTodaysTheNextDayNorAMonthsTheNextMonth() {
+		let tomorrow = presentation([], spend: spend(), at: now.addingTimeInterval(86_400), locale: "en_US")
+		#expect(tomorrow.text == "$0.00 today")
+		#expect(tomorrow.spend?.agentMonth == "$12.25")
+		let nextMonth = presentation([], spend: spend(), at: now.addingTimeInterval(22 * 86_400), locale: "en_US")
+		#expect(nextMonth.spend?.agentsMonth == "$0.00")
+	}
+
+	@Test func theLabelDescribesOnlyTheSumsShown() {
+		// Today's at list prices; the agents' month also holds spend at the organization's, a day ago.
+		let spend = ChatSpend(
+			day: "2026-12-10", agentToday: ChatSpendAmount(micros: 500_000, basis: .listPrices),
+			agentMonth: ChatSpendAmount(micros: 500_000, basis: .listPrices),
+			agentsToday: ChatSpendAmount(micros: 500_000, basis: .listPrices),
+			agentsMonth: ChatSpendAmount(micros: 900_000, basis: .estimated))
+		#expect(presentation([], spend: spend).spend?.basis == "Estimated by Claude Code")
+		// In the next month, none of it is shown, so nothing says what it was at.
+		#expect(presentation([], spend: spend, at: now.addingTimeInterval(22 * 86_400)).spend?.basis
+			== "Estimated by Claude Code")
+		let listed = ChatSpend(
+			day: "2026-12-10", agentToday: ChatSpendAmount(micros: 0, basis: .listPrices),
+			agentMonth: ChatSpendAmount(micros: 500_000, basis: .listPrices),
+			agentsToday: ChatSpendAmount(micros: 300_000, basis: .organizationPrices),
+			agentsMonth: ChatSpendAmount(micros: 500_000, basis: .listPrices))
+		// The next day, the organization-priced day is past: what is shown is at list prices.
+		#expect(presentation([], spend: listed, at: now.addingTimeInterval(86_400)).spend?.basis == "At API list prices")
 	}
 }

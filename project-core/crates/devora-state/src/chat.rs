@@ -177,6 +177,8 @@ pub struct ChatPlan {
     pub subscription: Option<String>,
     pub windows: Vec<ChatPlanWindow>,
     pub overage: Option<ChatPlanOverage>,
+    /// What this agent and its profile's agents spent, from Devora's ledger; none until the agent's CLI reported a cost.
+    pub spend: Option<crate::ChatSpend>,
 }
 
 /// One of the plan's limit windows (`devora_agent::plan::PlanWindow`).

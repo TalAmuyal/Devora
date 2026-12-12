@@ -120,6 +120,11 @@ pub fn local_minute(unix_ms: i64) -> Option<String> {
     format_local_time((unix_ms / 1000) as libc::time_t, c"%Y-%m-%d %H:%M %z")
 }
 
+/// The local date of a Unix time (in milliseconds), "2026-12-05", as the user's calendar has it.
+pub fn local_date(unix_ms: i64) -> Option<String> {
+    format_local_time((unix_ms / 1000) as libc::time_t, c"%Y-%m-%d")
+}
+
 fn format_local_time(time: libc::time_t, format: &CStr) -> Option<String> {
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: both pointers are valid and localtime_r initializes local on success.

@@ -1010,3 +1010,27 @@ async fn a_get_usage_that_is_never_answered_holds_nothing_up() {
         1
     );
 }
+
+// Until its own get_usage answers, it has no windows.
+#[tokio::test]
+async fn a_cli_restarted_after_a_crash_reports_no_windows_of_the_one_that_ended() {
+    let fixture = Fixture::new();
+    let mut session = Session::start(plan_options(&fixture, "max"), fixture.log())
+        .await
+        .unwrap();
+    let handle = session.handle();
+    handle.send_turn(turn_id(), "first".into()).await.unwrap();
+    event(&mut session, plan_reported).await;
+    assert_eq!(
+        window_labels(event(&mut session, plan_reported).await).len(),
+        3
+    );
+    handle.send_turn(turn_id(), "crash".into()).await.unwrap();
+    event(&mut session, |event| {
+        matches!(event, SessionEvent::Ready { resumed: true, .. })
+    })
+    .await;
+    handle.send_turn(turn_id(), "second".into()).await.unwrap();
+    assert!(window_labels(event(&mut session, plan_reported).await).is_empty());
+    session.pause().await.unwrap();
+}

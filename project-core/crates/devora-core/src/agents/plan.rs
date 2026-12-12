@@ -1,6 +1,6 @@
 use devora_agent::plan::{PlanOverage, PlanUsage, PlanWindow};
 use devora_agent::protocol::InitializeResponse;
-use devora_state::{ChatPlan, ChatPlanOverage, ChatPlanWindow};
+use devora_state::{ChatPlan, ChatPlanOverage, ChatPlanWindow, ChatSpend};
 use serde_json::Value;
 
 /// Who an agent's CLI is logged in as (its initialize's `account`), which tells agents that share their plan's limits.
@@ -33,14 +33,21 @@ pub(super) struct AgentPlan {
     /// without windows leaves them: get_usage has none before the session's first request.
     windows: Option<(u64, Vec<PlanWindow>)>,
     overage: Option<PlanOverage>,
+    /// Its CLI process was launched resuming its session, so a session the ledger hasn't seen spent before the ledger knew it (`devora_state::SpendReport::resumed`).
+    pub(super) resumed: bool,
+    /// What it and its profile's agents spent, as the ledger last summed it.
+    pub(super) spend: Option<ChatSpend>,
 }
 
 impl AgentPlan {
     /// Starts anew for a new CLI process logged in as `account`. It knows nothing of its own until that process reports,
     /// even under the same login: a relaunch can run through another provider, one with no limits of its own.
-    pub(super) fn ready(&mut self, account: Option<Account>) {
+    /// Its spend is the ledger's, which a new process doesn't change.
+    pub(super) fn ready(&mut self, account: Option<Account>, resumed: bool) {
         *self = Self {
             account,
+            resumed,
+            spend: self.spend.take(),
             ..Self::default()
         };
     }
@@ -88,6 +95,7 @@ impl AgentPlan {
                 resets_at: overage.resets_at,
                 in_use: overage.in_use,
             }),
+            spend: self.spend.clone(),
         }
     }
 }
@@ -129,7 +137,7 @@ mod tests {
 
     fn agent(email: &str) -> AgentPlan {
         let mut plan = AgentPlan::default();
-        plan.ready(account(email));
+        plan.ready(account(email), false);
         plan
     }
 
@@ -188,7 +196,7 @@ mod tests {
         assert!(shown.overage.is_some_and(|overage| overage.in_use));
 
         // Relaunched, under the same login: perhaps through a provider that reports no limits.
-        plan.ready(account("a@example.invalid"));
+        plan.ready(account("a@example.invalid"), true);
         assert_eq!(
             plan.shown([]),
             ChatPlan {

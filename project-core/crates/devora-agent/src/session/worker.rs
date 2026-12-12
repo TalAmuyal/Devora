@@ -513,6 +513,8 @@ impl Worker {
         }
         self.mcp.clear();
         self.usage_requests.clear();
+        // A restarted CLI reports anew: what the ended one reported isn't its own.
+        self.plan = PlanUsage::default();
     }
 
     fn fail(&mut self, error: String) {

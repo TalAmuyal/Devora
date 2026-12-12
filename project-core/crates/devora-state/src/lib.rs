@@ -16,6 +16,7 @@ mod command;
 mod feed;
 mod model;
 mod persist;
+mod spend;
 mod store;
 
 pub use chat::{
@@ -32,6 +33,7 @@ pub use model::{
     MIN_TERMINAL_WIDTH,
 };
 pub use persist::set_aside;
+pub use spend::{ChatSpend, ChatSpendAmount, SpendBasis, SpendReport};
 pub use store::Store;
 
 use command::apply;

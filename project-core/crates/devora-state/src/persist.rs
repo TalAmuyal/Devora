@@ -51,6 +51,7 @@ const MIGRATOR: Migrator = Migrator { steps: &[
      UPDATE agent_views SET paused = keep_paused;
      ALTER TABLE agent_views DROP COLUMN keep_paused;"),
     Step::Sql("ALTER TABLE agent_views ADD COLUMN show_system INTEGER NOT NULL DEFAULT 0;"),
+    Step::Sql(crate::spend::SCHEMA),
 ] };
 
 pub(crate) struct Db {
@@ -115,6 +116,10 @@ impl Db {
         )
         .map_err(journal_error)?;
         tx.commit().map_err(journal_error)
+    }
+
+    pub(crate) fn ledger(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 
     pub(crate) fn save(&mut self, state: &State) -> Result<(), StateError> {

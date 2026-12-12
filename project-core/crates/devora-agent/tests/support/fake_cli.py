@@ -125,11 +125,26 @@ def usage_reply():
         "subscription_type":"enterprise" if plan == "enterprise" else "max",
         "rate_limits_available":True,"rate_limits":limits,"behaviors":None}
 
+# With DEVORA_FAKE_COST, each turn costs that many dollars, and a result reports the session's total so far as the CLI does: kept per session beside the report, so a process resuming the session reports what it cost before too.
+# Its models' costBasis is DEVORA_FAKE_COST_BASIS, else "list".
+def session_cost(value):
+    cost = os.environ.get("DEVORA_FAKE_COST")
+    if not cost:
+        return
+    kept = pathlib.Path(os.environ["DEVORA_FAKE_REPORT"]).with_name(f"cost-{session_id}")
+    total = (float(kept.read_text()) if kept.exists() else 0) + float(cost)
+    kept.write_text(str(total))
+    value["total_cost_usd"] = total
+    for usage in value.get("modelUsage", {}).values():
+        usage["costUSD"] = float(cost)
+        usage["costBasis"] = os.environ.get("DEVORA_FAKE_COST_BASIS", "list")
+
 sent_turn = None
 def result(interrupted=False):
     if plan:
         rate_limit_event()
     value = recorded("result")
+    session_cost(value)
     if interrupted:
         value.update(subtype="error_during_execution", is_error=True, terminal_reason="aborted_streaming")
     value["user_message_uuids"] = [sent_turn]
