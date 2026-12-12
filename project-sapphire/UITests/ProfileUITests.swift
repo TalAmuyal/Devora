@@ -26,7 +26,7 @@ final class ProfileUITests: XCTestCase {
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		let welcome = element("first-run-welcome")
-		XCTAssertTrue(welcome.waitForExistence(timeout: 10), "a launch with no profiles opens on the first-run welcome")
+		XCTAssertTrue(welcome.waitToExist(timeout: 10), "a launch with no profiles opens on the first-run welcome")
 		return welcome
 	}
 
@@ -36,7 +36,7 @@ final class ProfileUITests: XCTestCase {
 		app.typeKey(.escape, modifierFlags: [])
 		app.typeKey("q", modifierFlags: [])
 		app.typeKey("s", modifierFlags: .control)
-		XCTAssertFalse(welcome.waitForNonExistence(timeout: 1), "the welcome refuses Escape and q, and Ctrl+S never closes the hub")
+		XCTAssertFalse(welcome.waitToDisappear(timeout: 1), "the welcome refuses Escape and q, and Ctrl+S never closes the hub")
 
 		app.typeKey(.tab, modifierFlags: [])
 		app.typeText("Mine")
@@ -49,11 +49,11 @@ final class ProfileUITests: XCTestCase {
 		waitForStatus("✓ New profile — the structure below will be created")
 
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(welcome.waitForNonExistence(timeout: 10), "Enter registers the profile")
+		XCTAssertTrue(welcome.waitToDisappear(timeout: 10), "Enter registers the profile")
 		XCTAssertTrue(FileManager.default.fileExists(atPath: "\(root)/workspaces"))
-		XCTAssertTrue(element("hub-profile-dropdown").waitForExistence(timeout: 5))
+		XCTAssertTrue(element("hub-profile-dropdown").waitToExist(timeout: 5))
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(app.hubHeader.waitForNonExistence(timeout: 5), "with a profile, the hub closes")
+		XCTAssertTrue(app.hubHeader.waitToDisappear(timeout: 5), "with a profile, the hub closes")
 	}
 
 	@MainActor
@@ -65,13 +65,13 @@ final class ProfileUITests: XCTestCase {
 
 		element("profile-form-browse").click()
 		let panel = app.sheets.firstMatch
-		XCTAssertTrue(panel.waitForExistence(timeout: 10), "Browse… opens the folder panel")
+		XCTAssertTrue(panel.waitToExist(timeout: 10), "Browse… opens the folder panel")
 		// Go to Folder, in the panel.
 		app.typeKey("g", modifierFlags: [.command, .shift])
 		app.typeText(legacy.path + "\n")
 		panel.buttons["Choose"].click()
 
-		XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(panel.waitToDisappear(timeout: 5))
 		XCTAssertEqual(element("profile-form-path").value as? String, legacy.path)
 		waitForStatus("◆ Existing profile \"Legacy\" found — it will be registered as-is")
 		XCTAssertEqual(element("profile-form-name").value as? String, "Legacy", "an existing profile's name replaces the one typed")

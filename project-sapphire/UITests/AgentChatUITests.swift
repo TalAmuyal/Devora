@@ -23,17 +23,17 @@ final class AgentChatUITests: XCTestCase {
 			}
 			if app.state == .notRunning { try? FileManager.default.removeItem(at: scratch) }
 		}
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10), "The launch hub must appear")
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The launch hub must appear")
 		app.typeKey("s", modifierFlags: .control)
-		XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10), "The Workspace Hub must show the agents")
+		XCTAssertTrue(app.buttons["+ New Agent"].waitToExist(timeout: 10), "The Workspace Hub must show the agents")
 		app.typeKey("n", modifierFlags: [])
 		let name = app.textFields["new-agent-name"]
-		XCTAssertTrue(name.waitForExistence(timeout: 10), "The New Agent dialog must open")
+		XCTAssertTrue(name.waitToExist(timeout: 10), "The New Agent dialog must open")
 		name.click()
 		name.typeText("Echo")
 		app.buttons["Create"].click()
 		let editor = app.textViews["agent-prompt"]
-		XCTAssertTrue(editor.waitForExistence(timeout: 15), "Creating an agent must open its editor")
+		XCTAssertTrue(editor.waitToExist(timeout: 15), "Creating an agent must open its editor")
 		capture(app, "Agent chat before its first turn")
 		editor.click()
 		editor.typeText("first")
@@ -64,10 +64,10 @@ final class AgentChatUITests: XCTestCase {
 		XCTAssertLessThanOrEqual(send.frame.maxX, window.frame.maxX, "Send must stay inside the narrowest chat")
 		capture(app, "Agent chat at its narrowest")
 		app.typeKey(.return, modifierFlags: .control)
-		XCTAssertTrue(app.buttons["Allow ⌘Y"].waitForExistence(timeout: 10), "The permission turn must request approval")
+		XCTAssertTrue(app.buttons["Allow ⌘Y"].waitToExist(timeout: 10), "The permission turn must request approval")
 		editor.click()
 		editor.typeKey("y", modifierFlags: .command)
-		XCTAssertTrue(app.buttons["Allow ⌘Y"].waitForNonExistence(timeout: 10), "Command+Y must answer the permission")
+		XCTAssertTrue(app.buttons["Allow ⌘Y"].waitToDisappear(timeout: 10), "Command+Y must answer the permission")
 		let messagesOnly = app.descendants(matching: .any)["agent-messages-only"].firstMatch
 		func messagesOnlyIsOn() -> Bool? { (messagesOnly.value as? NSNumber)?.boolValue }
 		// A system message's row is labelled "System, <time>"; the permission turn has two (its request and its answer).
@@ -75,7 +75,7 @@ final class AgentChatUITests: XCTestCase {
 		XCTAssertEqual(messagesOnlyIsOn(), true, "A new agent's chat shows messages only")
 		XCTAssertFalse(systemRow.exists, "Messages only hides the permission turn's system messages")
 		messagesOnly.click()
-		XCTAssertTrue(systemRow.waitForExistence(timeout: 10), "Turning Messages only off shows them")
+		XCTAssertTrue(systemRow.waitToExist(timeout: 10), "Turning Messages only off shows them")
 		waitUntil("The switch reads off once the chat shows its system messages", timeout: 10) { messagesOnlyIsOn() == false }
 		capture(app, "Agent chat with Messages only off")
 		editor.typeText("keep this unsent")
@@ -84,7 +84,7 @@ final class AgentChatUITests: XCTestCase {
 		app.typeKey("q", modifierFlags: .command)
 		XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "Quit must flush the draft and stop the agent")
 		app.launch()
-		XCTAssertTrue(editor.waitForExistence(timeout: 15), "Relaunch must restore the agent tab")
+		XCTAssertTrue(editor.waitToExist(timeout: 15), "Relaunch must restore the agent tab")
 		XCTAssertEqual(editor.value as? String, "keep this unsent")
 		// The draft and the agent's view setting come back through the restored state, not necessarily together.
 		waitUntil("The agent keeps its choice across a relaunch", timeout: 10) { messagesOnlyIsOn() == false }

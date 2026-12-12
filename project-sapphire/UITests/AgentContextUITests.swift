@@ -21,7 +21,7 @@ final class AgentContextUITests: XCTestCase {
 
 		context.click()
 		let popover = app.popovers.firstMatch
-		XCTAssertTrue(popover.waitForExistence(timeout: 10), "Clicking the widget must open its popover")
+		XCTAssertTrue(popover.waitToExist(timeout: 10), "Clicking the widget must open its popover")
 		let compactNow = app.buttons["agent-compact-now"]
 		let slider = app.sliders["agent-compact-threshold"]
 		waitUntil("Compact Now and the slider are available on an idle agent", timeout: 15) { compactNow.isEnabled && slider.isEnabled }
@@ -38,18 +38,18 @@ final class AgentContextUITests: XCTestCase {
 		XCTAssertEqual(popover.frame, anchored, "The popover must not move: the widget it's anchored to keeps its width")
 		capture(popover, "the context popover with this agent's own threshold")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(popover.waitForNonExistence(timeout: 10), "Escape must close the popover")
+		XCTAssertTrue(popover.waitToDisappear(timeout: 10), "Escape must close the popover")
 		capture(app.windows.firstMatch, "the widget with the override glyph")
 
 		let pause = app.buttons["agent-pause-control"]
 		pause.click()
 		waitUntil("The agent must pause", timeout: 15) { pause.label == "Resume agent" }
 		context.click()
-		XCTAssertTrue(popover.waitForExistence(timeout: 10), "A paused agent's popover still opens")
+		XCTAssertTrue(popover.waitToExist(timeout: 10), "A paused agent's popover still opens")
 		waitUntil("A paused agent disables Compact Now and the slider", timeout: 15) { !compactNow.isEnabled && !slider.isEnabled }
 		capture(popover, "the context popover of a paused agent")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(popover.waitForNonExistence(timeout: 10), "Escape must close the popover")
+		XCTAssertTrue(popover.waitToDisappear(timeout: 10), "Escape must close the popover")
 	}
 
 	@MainActor

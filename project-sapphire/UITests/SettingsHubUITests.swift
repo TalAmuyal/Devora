@@ -25,18 +25,18 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 
 		app.typeKey("p", modifierFlags: .shift)
 		let settings = element("settings-hub")
-		XCTAssertTrue(settings.waitForExistence(timeout: 5), "P opens the Settings Hub")
+		XCTAssertTrue(settings.waitToExist(timeout: 5), "P opens the Settings Hub")
 		let segments = element("config-segments-terminal.default-app")
-		XCTAssertTrue(segments.waitForExistence(timeout: 5), "the active profile's cards load")
+		XCTAssertTrue(segments.waitToExist(timeout: 5), "the active profile's cards load")
 		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Set"].click()
 
 		let input = element("config-input-terminal.default-app")
-		XCTAssertTrue(input.waitForExistence(timeout: 5), "Set reveals the input")
+		XCTAssertTrue(input.waitToExist(timeout: 5), "Set reveals the input")
 		waitUntil("and gives it the focus", timeout: 5) { input.matches("hasKeyboardFocus == true") }
 		app.typeText("jdk")
 		app.typeKey(.return, modifierFlags: [])
@@ -53,7 +53,7 @@ final class SettingsHubUITests: XCTestCase {
 		waitUntil("Escape leaves the input", timeout: 5) { input.matches("hasKeyboardFocus == false") }
 		XCTAssertTrue(settings.exists, "and doesn't close the Settings Hub")
 		app.typeKey("j", modifierFlags: [])
-		XCTAssertTrue(element("profile-form-name").waitForExistence(timeout: 5), "out of the input, j moves to the New Profile row")
+		XCTAssertTrue(element("profile-form-name").waitToExist(timeout: 5), "out of the input, j moves to the New Profile row")
 	}
 
 	@MainActor
@@ -65,15 +65,15 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 		app.typeKey("p", modifierFlags: .shift)
 		let segments = element("claude-segments-opus-model")
-		XCTAssertTrue(segments.waitForExistence(timeout: 5), app.debugDescription)
+		XCTAssertTrue(segments.waitToExist(timeout: 5), app.debugDescription)
 		// The Claude card is below the Knowledge Bases card: brought into view first.
 		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Custom"].click()
 		let input = element("claude-input-opus-model")
-		XCTAssertTrue(input.waitForExistence(timeout: 5))
+		XCTAssertTrue(input.waitToExist(timeout: 5))
 		waitUntil("Custom gives the model input the focus", timeout: 5) { input.matches("hasKeyboardFocus == true") }
 		app.typeKey("a", modifierFlags: .command)
 		app.typeText("custom-jdk-model")
@@ -106,10 +106,10 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 		app.typeKey("p", modifierFlags: .shift)
 		let segments = element("claude-segments-opus-model")
-		XCTAssertTrue(segments.waitForExistence(timeout: 5) && element("claude-segments-effort").exists, "the active profile's Claude card loads")
+		XCTAssertTrue(segments.waitToExist(timeout: 5) && element("claude-segments-effort").exists, "the active profile's Claude card loads")
 		let detail = element("settings-detail-scroll")
 		let window = app.windows.firstMatch.frame
 		let opened = detail.frame
@@ -119,19 +119,19 @@ final class SettingsHubUITests: XCTestCase {
 
 		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Custom"].click()
-		XCTAssertTrue(element("claude-input-opus-model").waitForExistence(timeout: 5), "Custom reveals the field")
+		XCTAssertTrue(element("claude-input-opus-model").waitToExist(timeout: 5), "Custom reveals the field")
 		XCTAssertEqual(detail.frame, opened, "Opening a Custom field must not move or widen the detail")
 		app.typeKey(.escape, modifierFlags: [])
 		segments.radioButtons["Default"].click()
-		XCTAssertTrue(element("claude-input-opus-model").waitForNonExistence(timeout: 5), "Default hides the field")
+		XCTAssertTrue(element("claude-input-opus-model").waitToDisappear(timeout: 5), "Default hides the field")
 		XCTAssertEqual(detail.frame, opened, "Closing it must not either")
 
 		// The New Profile page has no Claude card, and needs less room: the list keeps its width all the same.
 		app.typeKey("j", modifierFlags: [])
-		XCTAssertTrue(element("profile-form-name").waitForExistence(timeout: 5), "j moves to the New Profile row")
+		XCTAssertTrue(element("profile-form-name").waitToExist(timeout: 5), "j moves to the New Profile row")
 		XCTAssertEqual(detail.frame, opened, "The New Profile page must keep the same split")
 		app.typeKey("k", modifierFlags: [])
-		XCTAssertTrue(segments.waitForExistence(timeout: 5), "k moves back to the profile")
+		XCTAssertTrue(segments.waitToExist(timeout: 5), "k moves back to the profile")
 		XCTAssertEqual(detail.frame, opened, "And so must the profile, again")
 	}
 
@@ -149,22 +149,22 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 		// The palette opens only with no window surface up: the launch's Workspace Hub closes first.
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(app.hubHeader.waitForNonExistence(timeout: 5), "Escape closes the launch's Workspace Hub")
+		XCTAssertTrue(app.hubHeader.waitToDisappear(timeout: 5), "Escape closes the launch's Workspace Hub")
 		shiftShift(
 			in: app, typing: "New Profile", opens: element("command-palette-search"), inputTrace: inputTrace,
 			failure: "Shift-Shift must open the command palette")
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(element("profile-form-name").waitForExistence(timeout: 10), "The palette's New Profile opens its page")
+		XCTAssertTrue(element("profile-form-name").waitToExist(timeout: 10), "The palette's New Profile opens its page")
 		let detail = element("settings-detail-scroll")
 		let window = app.windows.firstMatch.frame
 		let opened = detail.frame
 		XCTAssertTrue(window.contains(opened), "The detail \(opened) must be inside the window \(window)")
 
 		app.typeKey("k", modifierFlags: [])
-		XCTAssertTrue(element("claude-segments-effort").waitForExistence(timeout: 5), "k moves to the profile, with its Claude card")
+		XCTAssertTrue(element("claude-segments-effort").waitToExist(timeout: 5), "k moves to the profile, with its Claude card")
 		XCTAssertEqual(detail.frame, opened, "The profile's page must keep the split New Profile opened with")
 		XCTAssertGreaterThanOrEqual(opened.width, element("claude-settings-card").frame.width, "The Claude card must fit it")
 	}
@@ -181,9 +181,9 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 		app.typeKey("p", modifierFlags: .shift)
-		XCTAssertTrue(element("claude-segments-effort").waitForExistence(timeout: 5), "the active profile's Claude card loads")
+		XCTAssertTrue(element("claude-segments-effort").waitToExist(timeout: 5), "the active profile's Claude card loads")
 		let window = app.windows.firstMatch
 		let detail = element("settings-detail-scroll")
 		let divider = app.splitters.allElementsBoundByIndex.first { abs($0.frame.maxX - detail.frame.minX) < 3 }
@@ -250,18 +250,18 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 
 		app.typeKey("p", modifierFlags: .shift)
 		let settings = element("settings-hub")
-		XCTAssertTrue(settings.waitForExistence(timeout: 5), "P opens the Settings Hub")
+		XCTAssertTrue(settings.waitToExist(timeout: 5), "P opens the Settings Hub")
 		let add = element("model-entry-add")
-		XCTAssertTrue(add.waitForExistence(timeout: 5), "the active profile's Models card loads")
+		XCTAssertTrue(add.waitToExist(timeout: 5), "the active profile's Models card loads")
 		app.scrollSettingsDetail(to: add)
 		add.click()
 
 		let sheet = element("model-entry-sheet")
-		XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Add opens the sheet")
+		XCTAssertTrue(sheet.waitToExist(timeout: 5), "Add opens the sheet")
 		let id = element("model-entry-id")
 		waitUntil("with the focus in Model ID", timeout: 5) { id.matches("hasKeyboardFocus == true") }
 		app.typeText("jdk.qn")
@@ -278,14 +278,14 @@ final class SettingsHubUITests: XCTestCase {
 
 		waitUntil("Return saves and closes the sheet", timeout: 5) { !sheet.exists }
 		let row = element("model-entry-row-jdk.qn")
-		XCTAssertTrue(row.waitForExistence(timeout: 5), "the saved model is listed")
+		XCTAssertTrue(row.waitToExist(timeout: 5), "the saved model is listed")
 		let profileConfig = scratch.appending(path: "Work/config.json")
 		XCTAssertEqual(
 			try String(contentsOf: profileConfig, encoding: .utf8).contains(#""id": "jdk.qn""#), true, "and written to the profile's config")
 
 		app.scrollSettingsDetail(to: row)
 		row.doubleClick()
-		XCTAssertTrue(sheet.waitForExistence(timeout: 5), "a double click edits the model")
+		XCTAssertTrue(sheet.waitToExist(timeout: 5), "a double click edits the model")
 		app.typeKey(.escape, modifierFlags: [])
 		waitUntil("Escape closes the sheet", timeout: 5) { !sheet.exists }
 		XCTAssertTrue(settings.exists, "and not the Settings Hub")

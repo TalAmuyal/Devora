@@ -36,7 +36,7 @@ final class PreviewUITests: XCTestCase {
 		waitUntil("The shell writes its pid before the preview", timeout: 10) { FileManager.default.fileExists(atPath: before.path) }
 		app.typeText("\"$UITEST_DEBI\" preview \"$UITEST_OUT/first.md\"\n")
 		let divider = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "preview-divider-")).firstMatch
-		XCTAssertTrue(divider.waitForExistence(timeout: 15))
+		XCTAssertTrue(divider.waitToExist(timeout: 15))
 		let window = app.windows.firstMatch
 		window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).click()
 		let original = divider.frame.midX - window.frame.minX
@@ -54,7 +54,7 @@ final class PreviewUITests: XCTestCase {
 		XCTAssertEqual(try String(contentsOf: before, encoding: .utf8), try String(contentsOf: after, encoding: .utf8), "opening and dragging must preserve the shell process")
 		app.terminate()
 		app.launch()
-		XCTAssertTrue(divider.waitForExistence(timeout: 15))
+		XCTAssertTrue(divider.waitToExist(timeout: 15))
 		waitUntil("A relaunch restores the dragged width", timeout: 10) { abs(divider.frame.midX - window.frame.minX - resized) < 4 }
 		divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click(forDuration: 0.1,
 			thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)))
@@ -78,7 +78,7 @@ final class PreviewUITests: XCTestCase {
 		waitUntil("The shell writes its pid after stacking", timeout: 10) { FileManager.default.fileExists(atPath: stacked.path) }
 		XCTAssertEqual(try String(contentsOf: restored, encoding: .utf8), try String(contentsOf: stacked, encoding: .utf8))
 		app.buttons["Close preview"].firstMatch.click()
-		XCTAssertTrue(app.buttons["Close preview"].waitForNonExistence(timeout: 5))
+		XCTAssertTrue(app.buttons["Close preview"].waitToDisappear(timeout: 5))
 	}
 
 	@MainActor
@@ -100,14 +100,14 @@ final class PreviewUITests: XCTestCase {
 		app.openFirstShell()
 		app.typeText("\"$UITEST_DEBI\" preview \"$UITEST_OUT/preview.\(suffix)\"\n")
 		let close = app.buttons["Close preview"].firstMatch
-		XCTAssertTrue(close.waitForExistence(timeout: 10))
+		XCTAssertTrue(close.waitToExist(timeout: 10))
 		app.webViews.firstMatch.waitForText("Preview document", timeout: 15, "the \(format) heading is rendered before capture")
 		let capture = XCTAttachment(screenshot: app.screenshot())
 		capture.name = "\(format) preview beside terminal"
 		capture.lifetime = .keepAlways
 		add(capture)
 		close.click()
-		XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(close.waitToDisappear(timeout: 5))
 		let output = scratch.appending(path: "focused")
 		app.typeText("printf focused >\"$UITEST_OUT/focused\"\n")
 		let deadline = Date.now.addingTimeInterval(10)

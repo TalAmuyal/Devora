@@ -26,7 +26,7 @@ final class StartupProblemUITests: XCTestCase {
 		app.launchEnvironment["DEVORA_STATE_DIR"] = stateDir.path
 
 		app.launch()
-		XCTAssertTrue(app.staticTexts["The saved tabs couldn't be opened"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.staticTexts["The saved tabs couldn't be opened"].waitToExist(timeout: 10))
 		app.buttons["Quit"].click()
 		XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "Quit should quit")
 		XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: stateDir.path), ["state.db"])
@@ -34,7 +34,7 @@ final class StartupProblemUITests: XCTestCase {
 
 		app.launch()
 		app.buttons["Start Fresh"].click()
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10), "a fresh state has no tabs, so the launch goes on to the Workspace Hub")
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "a fresh state has no tabs, so the launch goes on to the Workspace Hub")
 		let kept = try FileManager.default.contentsOfDirectory(atPath: stateDir.path).filter { $0.hasPrefix("state-unreadable-") }
 		XCTAssertEqual(kept.count, 1)
 		XCTAssertEqual(try Data(contentsOf: stateDir.appending(path: kept[0])), corrupt)

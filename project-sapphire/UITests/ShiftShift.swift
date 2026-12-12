@@ -24,7 +24,7 @@ extension XCTestCase {
 			XCUIElement.perform(withKeyModifiers: .shift) {}
 			XCUIElement.perform(withKeyModifiers: .shift) {}
 			if !text.isEmpty { app.typeText(text) }
-			let opened = field.waitForExistence(timeout: 5)
+			let opened = field.waitToExist(timeout: 5)
 			let shiftDown = CGEventSource.flagsState(.combinedSessionState).contains(.maskShift)
 			let appTrace = (try? String(contentsOf: inputTrace, encoding: .utf8)) ?? "(no input trace)"
 			switch ShiftShiftCheck.after(opened: opened, systemShiftDown: shiftDown, retried: retried) {

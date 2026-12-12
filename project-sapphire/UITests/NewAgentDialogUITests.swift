@@ -18,17 +18,17 @@ final class NewAgentDialogUITests: XCTestCase {
 	func testTheFocusedFieldScrollsFullyIntoViewInAShortWindow() throws {
 		let app = try launchWithRepos((1...12).map { String(format: "repo%02d", $0) })
 		app.typeKey("s", modifierFlags: .control)
-		XCTAssertTrue(app.buttons["+ New Agent"].waitForExistence(timeout: 10), "The Workspace Hub must show the agents")
+		XCTAssertTrue(app.buttons["+ New Agent"].waitToExist(timeout: 10), "The Workspace Hub must show the agents")
 		app.typeKey("n", modifierFlags: [])
 		let form = app.scrollViews["new-agent-form"]
-		XCTAssertTrue(form.waitForExistence(timeout: 10), "The New Agent dialog must open")
+		XCTAssertTrue(form.waitToExist(timeout: 10), "The New Agent dialog must open")
 		let name = app.textFields["new-agent-name"]
 		let filter = app.textFields["new-agent-filter"]
 		let model = app.textFields["new-agent-model"]
 		let note = app.staticTexts["new-agent-model-note"]
 		// The list's scroll view: its outline reports the rows' full height, not what shows.
 		let list = form.scrollViews.containing(.checkBox, identifier: "new-agent-repo-repo01").firstMatch
-		XCTAssertTrue(name.waitForExistence(timeout: 10) && model.exists && note.exists && list.exists)
+		XCTAssertTrue(name.waitToExist(timeout: 10) && model.exists && note.exists && list.exists)
 		XCTAssertFalse(
 			form.frame.contains(model.frame), "The window must be short enough that the form scrolls: Model \(model.frame), the form \(form.frame)")
 
@@ -81,7 +81,7 @@ final class NewAgentDialogUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor in app.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10), "The launch hub must appear")
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The launch hub must appear")
 		return app
 	}
 }

@@ -32,10 +32,11 @@ run = """
 set -e
 bash scripts/lint-shell.sh
 bash scripts/ci/lint-swift-indentation.sh
+bash scripts/ci/lint-ui-waits.sh
 mise run -C project-core lint
 mise run -C project-judgess lint
 """
-description = "Lint every shell script, check Swift indentation and Rust formatting/clippy (core, judgess; Ember has ember-lint)"
+description = "Lint every shell script, check Swift indentation and the UI tests' waits, Rust formatting/clippy (core, judgess; Ember has ember-lint)"
 
 [lint-shell]
 run = "bash scripts/lint-shell.sh"

@@ -26,19 +26,19 @@ final class PromptSectionsUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 
 		app.typeKey("p", modifierFlags: .shift)
 		let add = element("prompt-sections-card-add")
-		XCTAssertTrue(add.waitForExistence(timeout: 5), "the profile's Prompt Sections card loads")
+		XCTAssertTrue(add.waitToExist(timeout: 5), "the profile's Prompt Sections card loads")
 		app.scrollSettingsDetail(to: add)
 		add.click()
 		let write = app.menuItems["Write a Section…"].firstMatch
-		XCTAssertTrue(write.waitForExistence(timeout: 5))
+		XCTAssertTrue(write.waitToExist(timeout: 5))
 		write.click()
 
 		let name = element("prompt-section-name")
-		XCTAssertTrue(name.waitForExistence(timeout: 5), "Add opens the page on a new section")
+		XCTAssertTrue(name.waitToExist(timeout: 5), "Add opens the page on a new section")
 		name.click()
 		waitUntil("the name field has the focus", timeout: 5) { name.matches("hasKeyboardFocus == true") }
 		app.typeText("Style")
@@ -53,9 +53,9 @@ final class PromptSectionsUITests: XCTestCase {
 
 		app.typeKey(.escape, modifierFlags: [])
 		let dialog = element("confirmation-dialog")
-		XCTAssertTrue(dialog.waitForExistence(timeout: 5), "Escape asks before discarding the unsaved section")
+		XCTAssertTrue(dialog.waitToExist(timeout: 5), "Escape asks before discarding the unsaved section")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
 		XCTAssertTrue(content.matches("value == 'Be brief. jd'"), "keeping it keeps what was typed")
 
 		element("prompt-section-save").click()
@@ -63,7 +63,7 @@ final class PromptSectionsUITests: XCTestCase {
 		waitUntil("Save writes the section into the profile's inventory", timeout: 5) {
 			(try? String(contentsOf: file, encoding: .utf8)) == "Be brief. jd"
 		}
-		XCTAssertTrue(element("prompt-section-Style").waitForExistence(timeout: 5), "and lists it")
+		XCTAssertTrue(element("prompt-section-Style").waitToExist(timeout: 5), "and lists it")
 	}
 
 	private func element(_ identifier: String) -> XCUIElement {

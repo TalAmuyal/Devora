@@ -41,29 +41,29 @@ final class WorkspaceHubUITests: XCTestCase {
 	func testTheHubDrawsItsHeaderFilterAndHintsAsItOpens() throws {
 		try launch()
 		for identifier in ["hub-header", "hub-filter", "hub-hint-bar"] {
-			XCTAssertTrue(element(identifier).waitForExistence(timeout: 5), "\(identifier) isn't drawn")
+			XCTAssertTrue(element(identifier).waitToExist(timeout: 5), "\(identifier) isn't drawn")
 		}
 	}
 
 	@MainActor
 	func testTypingInTheFilterNarrowsTheListAndEscapeLeavesItBeforeClosing() throws {
 		try launch()
-		XCTAssertTrue(app.staticTexts["Fix beta"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.staticTexts["Fix beta"].waitToExist(timeout: 10))
 
 		app.typeKey("f", modifierFlags: [])
 		// `q` types into the field rather than closing the hub.
 		app.typeText("beta q")
 		XCTAssertEqual(element("hub-filter").value as? String, "beta q")
-		XCTAssertTrue(app.staticTexts["No workspaces found"].waitForExistence(timeout: 5))
+		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 5))
 		app.typeKey(.delete, modifierFlags: [])
 		app.typeKey(.delete, modifierFlags: [])
-		XCTAssertTrue(app.staticTexts["Fix beta"].waitForExistence(timeout: 5))
+		XCTAssertTrue(app.staticTexts["Fix beta"].waitToExist(timeout: 5))
 		XCTAssertFalse(app.staticTexts["Fix alpha"].exists)
 
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(element("hub-header").exists, "the first Escape only leaves the filter")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(element("hub-header").waitForNonExistence(timeout: 5))
+		XCTAssertTrue(element("hub-header").waitToDisappear(timeout: 5))
 	}
 
 	@MainActor

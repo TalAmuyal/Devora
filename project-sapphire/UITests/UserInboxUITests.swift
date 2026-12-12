@@ -19,19 +19,19 @@ final class UserInboxUITests: XCTestCase {
 		waitUntil("The inbox button must count the question", timeout: 15) { button.exists && button.label == "Inbox, 1 unread" }
 		button.click()
 		let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
-		XCTAssertTrue(row.waitForExistence(timeout: 10), "The button must open the inbox, listing the question")
+		XCTAssertTrue(row.waitToExist(timeout: 10), "The button must open the inbox, listing the question")
 		XCTAssertEqual(row.label, "Echo, Question, What next?, unread", "A row reads its sender, kind, subject and state")
 		capture(app.windows.firstMatch, "the inbox with an unread question")
 
 		row.click()
 		let reply = app.textViews["user-inbox-reply"].firstMatch
-		XCTAssertTrue(reply.waitForExistence(timeout: 10), "Opening an agent's conversation must show the reply bar")
+		XCTAssertTrue(reply.waitToExist(timeout: 10), "Opening an agent's conversation must show the reply bar")
 		waitUntil("Opening it must mark it read", timeout: 10) { button.label == "Inbox" }
 		reply.click()
 		reply.typeText("Take 329")
 		reply.typeKey(.return, modifierFlags: .command)
 		let sent = app.staticTexts["Take 329"].firstMatch
-		XCTAssertTrue(sent.waitForExistence(timeout: 15), "Command+Return must send the reply into the conversation")
+		XCTAssertTrue(sent.waitToExist(timeout: 15), "Command+Return must send the reply into the conversation")
 		waitUntil("Sending must clear the reply bar", timeout: 10) { (reply.value as? String)?.isEmpty == true }
 		capture(app.windows.firstMatch, "the conversation after the reply")
 
@@ -41,12 +41,12 @@ final class UserInboxUITests: XCTestCase {
 		app.buttons["user-inbox-delete"].firstMatch.click()
 		// The alert's Delete, not the conversation's own Delete button that opened it.
 		let delete = app.buttons.matching(NSPredicate(format: "label == 'Delete' AND identifier != 'user-inbox-delete'")).firstMatch
-		XCTAssertTrue(delete.waitForExistence(timeout: 10), "Delete must ask first, in a native alert")
+		XCTAssertTrue(delete.waitToExist(timeout: 10), "Delete must ask first, in a native alert")
 		capture(app.windows.firstMatch, "the delete alert")
 		delete.click()
-		XCTAssertTrue(row.waitForNonExistence(timeout: 10), "Confirming must delete the conversation")
+		XCTAssertTrue(row.waitToDisappear(timeout: 10), "Confirming must delete the conversation")
 		XCTAssertTrue(
-			app.staticTexts["No messages"].firstMatch.waitForExistence(timeout: 10), "With nothing left, the pane says so")
+			app.staticTexts["No messages"].firstMatch.waitToExist(timeout: 10), "With nothing left, the pane says so")
 	}
 
 	/// An agent's message drawn as Markdown, and a click on each of its links: the one on the web opens, the `file:` one
@@ -69,12 +69,12 @@ final class UserInboxUITests: XCTestCase {
 		waitUntil("The inbox button must count the message", timeout: 15) { button.exists && button.label == "Inbox, 1 unread" }
 		button.click()
 		let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
-		XCTAssertTrue(row.waitForExistence(timeout: 10), "The button must open the inbox, listing the message")
+		XCTAssertTrue(row.waitToExist(timeout: 10), "The button must open the inbox, listing the message")
 		// The row is one element, so its preview line (`UserInboxRow.preview`, unit-tested) is checked in the capture.
 		capture(app.windows.firstMatch, "the list's preview of a Markdown message")
 		row.click()
 		let web = app.links["the run"].firstMatch
-		XCTAssertTrue(web.waitForExistence(timeout: 10), "A Markdown link is drawn as its text, not its target")
+		XCTAssertTrue(web.waitToExist(timeout: 10), "A Markdown link is drawn as its text, not its target")
 		capture(app.windows.firstMatch, "an agent's message in Markdown")
 		let file = app.links["the logs folder"].firstMatch
 		XCTAssertTrue(file.exists, "A link that isn't on the web is still drawn")
@@ -97,12 +97,12 @@ final class UserInboxUITests: XCTestCase {
 		let (app, _, _) = try launchWithANewAgent(self, scratchName: "sapphire-user-inbox-new-message")
 		app.buttons["user-inbox-button"].firstMatch.click()
 		let newMessage = app.buttons["user-inbox-new-message"].firstMatch
-		XCTAssertTrue(newMessage.waitForExistence(timeout: 10), "The empty pane must offer New Message…")
+		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "The empty pane must offer New Message…")
 		capture(app.windows["main"].firstMatch, "the empty pane's cards")
 		newMessage.click()
 
 		let to = app.textFields["user-inbox-new-message-to"].firstMatch
-		XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message… must open the new message")
+		XCTAssertTrue(to.waitToExist(timeout: 10), "New Message… must open the new message")
 		// No click into the pane while the system's suggestions window is up: macOS 27 reports the main window disabled
 		// meanwhile, with no hit point in it. Nothing is suggested until something is typed, nor once one is chosen.
 		waitUntil("The new message must start in To", timeout: 10) { to.matches("hasKeyboardFocus == true") }
@@ -110,12 +110,12 @@ final class UserInboxUITests: XCTestCase {
 		// The suggestion row, a button named by the agent and its profile; clicked at its point, as a menu row may not
 		// report itself hittable.
 		let echo = app.buttons["Echo, Work"].firstMatch
-		XCTAssertTrue(echo.waitForExistence(timeout: 10), "To must suggest the agent whose name starts with what's typed")
+		XCTAssertTrue(echo.waitToExist(timeout: 10), "To must suggest the agent whose name starts with what's typed")
 		capture(app.windows["main"].firstMatch, "To's suggestions")
 		echo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
 		waitUntil("Choosing the suggestion must complete To", timeout: 10) { to.value as? String == "Echo" }
 		XCTAssertTrue(app.staticTexts["user-inbox-new-message-profile"].firstMatch.exists, "The chosen agent's profile shows")
-		XCTAssertTrue(echo.waitForNonExistence(timeout: 10), "Choosing the suggestion must close the suggestions")
+		XCTAssertTrue(echo.waitToDisappear(timeout: 10), "Choosing the suggestion must close the suggestions")
 
 		let subject = app.textFields["user-inbox-new-message-subject"].firstMatch
 		app.typeKey(.tab, modifierFlags: [])
@@ -124,12 +124,12 @@ final class UserInboxUITests: XCTestCase {
 		app.buttons["user-inbox-new-message-cancel"].firstMatch.click()
 		// The alert's, not the Touch Bar's copy of its default button.
 		let keep = app.sheets.buttons["Keep as Draft"].firstMatch
-		XCTAssertTrue(keep.waitForExistence(timeout: 10), "Cancel with something written must ask")
+		XCTAssertTrue(keep.waitToExist(timeout: 10), "Cancel with something written must ask")
 		capture(app.windows["main"].firstMatch, "Cancel's question")
 		keep.click()
-		XCTAssertTrue(newMessage.waitForExistence(timeout: 10), "Keeping the draft closes the new message")
+		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "Keeping the draft closes the new message")
 		newMessage.click()
-		XCTAssertTrue(to.waitForExistence(timeout: 10))
+		XCTAssertTrue(to.waitToExist(timeout: 10))
 		waitUntil("New Message… must bring the draft back", timeout: 10) {
 			to.value as? String == "Echo" && subject.value as? String == "Notes"
 		}
@@ -143,9 +143,9 @@ final class UserInboxUITests: XCTestCase {
 		send.click()
 
 		let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
-		XCTAssertTrue(row.waitForExistence(timeout: 15), "Send must start the conversation")
+		XCTAssertTrue(row.waitToExist(timeout: 15), "Send must start the conversation")
 		XCTAssertEqual(row.label, "To Echo, Notes", "Its row says who it's to")
-		XCTAssertTrue(app.textViews["user-inbox-reply"].firstMatch.waitForExistence(timeout: 10), "It opens, with the reply bar")
+		XCTAssertTrue(app.textViews["user-inbox-reply"].firstMatch.waitToExist(timeout: 10), "It opens, with the reply bar")
 		XCTAssertTrue(app.staticTexts["Draft them."].firstMatch.exists, "with the message in it")
 		XCTAssertFalse(app.buttons["user-inbox-mark-unread"].firstMatch.isEnabled, "Nothing to mark unread until the agent writes")
 		capture(app.windows["main"].firstMatch, "the conversation the user started")
@@ -159,18 +159,18 @@ final class UserInboxUITests: XCTestCase {
 		let (app, _, _) = try launchWithANewAgent(self, scratchName: "sapphire-user-inbox-new-message-tab")
 		app.buttons["user-inbox-button"].firstMatch.click()
 		let newMessage = app.buttons["user-inbox-new-message"].firstMatch
-		XCTAssertTrue(newMessage.waitForExistence(timeout: 10), "The empty pane must offer New Message…")
+		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "The empty pane must offer New Message…")
 		newMessage.click()
 		let to = app.textFields["user-inbox-new-message-to"].firstMatch
 		let subject = app.textFields["user-inbox-new-message-subject"].firstMatch
 		let body = app.textViews["user-inbox-new-message-body"].firstMatch
-		XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message… must open the new message")
+		XCTAssertTrue(to.waitToExist(timeout: 10), "New Message… must open the new message")
 		waitUntil("The new message must start in To", timeout: 10) { to.matches("hasKeyboardFocus == true") }
 		let echo = app.buttons["Echo, Work"].firstMatch
 
 		// After an arrow, which row it highlighted isn't known, so Tab fills in nothing and moves on.
 		app.typeText("Ec")
-		XCTAssertTrue(echo.waitForExistence(timeout: 10), "To must suggest Echo")
+		XCTAssertTrue(echo.waitToExist(timeout: 10), "To must suggest Echo")
 		app.typeKey(.downArrow, modifierFlags: [])
 		app.typeKey(.tab, modifierFlags: [])
 		app.typeText("N")
@@ -182,10 +182,10 @@ final class UserInboxUITests: XCTestCase {
 		app.typeKey(.tab, modifierFlags: .shift)
 		app.typeKey(.rightArrow, modifierFlags: [])
 		app.typeText("h")
-		XCTAssertTrue(echo.waitForExistence(timeout: 10), "Shift+Tab must go back to To, which suggests Echo again")
+		XCTAssertTrue(echo.waitToExist(timeout: 10), "Shift+Tab must go back to To, which suggests Echo again")
 		app.typeKey(.tab, modifierFlags: [])
 		waitUntil("Tab must fill in the top suggestion", timeout: 10) { to.value as? String == "Echo" }
-		XCTAssertTrue(echo.waitForNonExistence(timeout: 10), "Filling it in must close the suggestions")
+		XCTAssertTrue(echo.waitToDisappear(timeout: 10), "Filling it in must close the suggestions")
 		app.typeText("!")
 		waitUntil("The focus must stay in To", timeout: 10) { to.value as? String == "Echo!" }
 		app.typeKey(.delete, modifierFlags: [])

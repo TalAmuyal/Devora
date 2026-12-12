@@ -28,11 +28,11 @@ final class HealthHubUITests: XCTestCase {
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitForExistence(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 		app.typeKey("h", modifierFlags: .shift)
-		XCTAssertTrue(app.staticTexts["0.0.0-test"].waitForExistence(timeout: 10), "H opens Health and renders the report")
+		XCTAssertTrue(app.staticTexts["0.0.0-test"].waitToExist(timeout: 10), "H opens Health and renders the report")
 		try json.replacingOccurrences(of: "0.0.0-test", with: "0.0.1-test").write(to: fixture, atomically: true, encoding: .utf8)
 		app.typeKey("r", modifierFlags: [])
-		XCTAssertTrue(app.staticTexts["0.0.1-test"].waitForExistence(timeout: 10), "r loads the updated report")
+		XCTAssertTrue(app.staticTexts["0.0.1-test"].waitToExist(timeout: 10), "r loads the updated report")
 	}
 }
