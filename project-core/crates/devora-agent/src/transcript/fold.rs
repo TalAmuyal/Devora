@@ -450,7 +450,9 @@ impl Transcript {
                 json!({"request_id":request_id,"server_name":server_name,"message":message}),
                 None,
             )],
-            SessionEvent::Usage { .. } | SessionEvent::Spawned(_) => vec![],
+            SessionEvent::Usage { .. } | SessionEvent::Spawned(_) | SessionEvent::PlanUsage(_) => {
+                vec![]
+            }
         }
     }
 
@@ -516,6 +518,8 @@ impl Transcript {
             | Message::Known(KnownMessage::ControlRequest { .. })
             | Message::Known(KnownMessage::ControlResponse { .. })
             | Message::Known(KnownMessage::ControlCancelRequest { .. })
+            // The plan widget shows it (`SessionEvent::PlanUsage`).
+            | Message::Known(KnownMessage::RateLimitEvent { .. })
             // Where a prompt is is the space's to follow, on the prompt's own row (`Delivery`); not a row of its own.
             | Message::Known(KnownMessage::CommandLifecycle { .. }) => vec![],
             _ => vec![self.unknown(json!(message), None)],

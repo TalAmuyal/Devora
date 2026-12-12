@@ -5,6 +5,8 @@
 
 /// The models Claude Code offers, from its initialize reply.
 pub mod models;
+/// Where the account stands against its plan's limits, from either of the CLI's reports of them.
+pub mod plan;
 /// Which file a Claude Code command runs.
 pub mod program;
 /// Typed wire messages and forward-compatible parsing, verified against recorded CLI fixtures.

@@ -13,6 +13,7 @@ pub use control::*;
 pub use conversation::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 /// A known wire shape or the entire JSON value of an unknown shape.
 ///
@@ -87,6 +88,57 @@ pub enum KnownMessage {
         #[serde(flatten)]
         extra: Map<String, Value>,
     },
+    /// Where the account stands against its plan's limits, sent with each turn.
+    RateLimitEvent {
+        rate_limit_info: RateLimitInfo,
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+}
+
+/// The account's standing in `KnownMessage::RateLimitEvent`. Every field but `status` depends on the plan and the
+/// provider: a Claude Max login sends the windows (`unified_windows`); Claude Enterprise sends none, only its overage
+/// (`rate_limit_type` "overage"); a provider with no limits of its own sends only `status`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitInfo {
+    /// "allowed", "allowed_warning" or "rejected".
+    pub status: String,
+    /// The limit `status` and `resets_at` are about: a window's name, or "overage".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit_type: Option<String>,
+    /// Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+    /// By the CLI's internal names: `five_hour`, `seven_day`, `seven_day_overage_included` (the per-model window), ….
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unified_windows: BTreeMap<String, RateLimitWindow>,
+    /// Extra usage beyond the plan's limits: "allowed" or "rejected". Where the organization turned it off, it is
+    /// "rejected" with an `overage_disabled_reason`, which says nothing of the account's use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overage_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overage_disabled_reason: Option<String>,
+    /// Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overage_resets_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overage_in_use: Option<bool>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// One window of `RateLimitInfo`: the share used, from 0 to 1, and when it resets (Unix seconds).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitWindow {
+    pub utilization: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 /// A prompt's state in `KnownMessage::CommandLifecycle`.

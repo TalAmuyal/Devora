@@ -42,6 +42,13 @@ pub enum ControlRequest {
         #[serde(flatten)]
         extra: Map<String, Value>,
     },
+    /// The session's cost and the account's plan limits ([`UsageReply`]). Only to a CLI whose initialize lists
+    /// [`GET_USAGE_CAPABILITY`]. `skip_behaviors` leaves out what the CLI reads of the account's other sessions.
+    GetUsage {
+        skip_behaviors: bool,
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
     CanUseTool(PermissionRequest),
     HookCallback {
         callback_id: String,
@@ -123,6 +130,66 @@ pub struct InitializeResponse {
     pub models: Vec<Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// What an initialize response's `capabilities` lists when the CLI answers `get_usage` while a turn runs.
+pub const GET_USAGE_CAPABILITY: &str = "get_usage_detached_v1";
+
+impl InitializeResponse {
+    /// Whether its `capabilities` list `capability`.
+    pub fn has_capability(&self, capability: &str) -> bool {
+        self.extra
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .is_some_and(|listed| listed.iter().any(|item| item == capability))
+    }
+}
+
+/// A successful `get_usage` response. `rate_limits` is null on a plan without limit windows (Claude Enterprise, an API
+/// key, another provider), and on any plan until the session's first request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageReply {
+    #[serde(default)]
+    pub rate_limits: Option<UsageLimits>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The windows of a `UsageReply`: `five_hour`, `seven_day` and any other named one ([`UsageLimits::windows`]), and
+/// the per-model ones, with the model's display name, in `model_scoped`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageLimits {
+    #[serde(default)]
+    pub model_scoped: Vec<ModelUsageWindow>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl UsageLimits {
+    /// Its named windows, in its order, leaving out what isn't one (a null window, a field of another kind).
+    pub fn windows(&self) -> impl Iterator<Item = (&str, UsageWindow)> {
+        self.extra.iter().filter_map(|(name, value)| {
+            Some((name.as_str(), serde_json::from_value(value.clone()).ok()?))
+        })
+    }
+}
+
+/// A window of `UsageLimits`: the share used, in percent, and when it resets (an RFC 3339 time).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageWindow {
+    pub utilization: f64,
+    #[serde(default)]
+    pub resets_at: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A per-model window of `UsageLimits`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelUsageWindow {
+    pub display_name: String,
+    #[serde(flatten)]
+    pub window: UsageWindow,
 }
 
 /// An answer to can_use_tool. Hook callbacks use their own hookSpecificOutput

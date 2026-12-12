@@ -147,3 +147,30 @@ When("the user reverts the agent's command from its chat", async function (this:
 When("the user clears the agent's conversation from its chat", async function (this: SapphireWorld) {
   await this.bridge.chatAction('clearConversation');
 });
+
+/** Claude Code reporting a plan's limits as it does on that setup (`fake_cli.py`'s DEVORA_FAKE_PLAN: max, enterprise, …). */
+Given('the command {string} is installed, reporting the plan {string}', function (this: SapphireWorld, name: string, plan: string) {
+  install(this, name, `#!/bin/sh\npwd >> '${runsLog(this)}'\nDEVORA_FAKE_PLAN=${plan} exec "$DEVORA_TEST_CLAUDE_PROGRAM" "$@"\n`);
+});
+
+Then('the agent chat should show no Plan widget', async function (this: SapphireWorld) {
+  const chat = await this.bridge.agentChat();
+  assert.equal(chat.planWidget, null);
+});
+
+// The windows as "label share", the share "reset" once its reset time has passed.
+Then('the Plan widget should read {string}, for {string}, with the windows {string}', async function (this: SapphireWorld, text: string, subscription: string, windows: string) {
+  const shown = (s: Awaited<ReturnType<typeof this.bridge.agentChat>>) =>
+    s.planWidget?.windows.map((window) => `${window.label} ${window.percent === null ? 'reset' : `${window.percent}%`}`).join('; ');
+  const chat = await this.bridge.waitFor(`the Plan widget reading ${text}`, () => this.bridge.agentChat(), (s) => s.planWidget?.text === text && shown(s) === windows);
+  assert.equal(chat.planWidget!.subscription, subscription);
+  assert.equal(chat.planWidget!.note, null);
+});
+
+Then('the Plan widget should read {string}, for {string}, with extra usage {string} and no windows', async function (this: SapphireWorld, text: string, subscription: string, overage: string) {
+  const chat = await this.bridge.waitFor(`the Plan widget reading ${text}`, () => this.bridge.agentChat(), (s) => s.planWidget?.text === text);
+  assert.equal(chat.planWidget!.subscription, subscription);
+  assert.deepEqual(chat.planWidget!.windows, []);
+  assert.ok(chat.planWidget!.overage?.startsWith(overage), `extra usage: ${chat.planWidget!.overage}`);
+  assert.equal(chat.planWidget!.note, 'Claude Code reports no limit windows for this plan');
+});

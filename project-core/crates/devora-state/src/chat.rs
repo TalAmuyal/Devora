@@ -168,6 +168,37 @@ impl StepActivity {
     }
 }
 
+/// Where the account an agent runs as stands against its plan's limits, for its Plan widget. The windows are the
+/// freshest any agent of the same account reported, shown only once the agent's own CLI has reported some; the overage
+/// is the agent's own CLI's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatPlan {
+    /// The plan, as Claude Code names the login ("Claude Max").
+    pub subscription: Option<String>,
+    pub windows: Vec<ChatPlanWindow>,
+    pub overage: Option<ChatPlanOverage>,
+}
+
+/// One of the plan's limit windows (`devora_agent::plan::PlanWindow`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatPlanWindow {
+    pub key: String,
+    pub label: String,
+    pub percent: u8,
+    /// Unix seconds.
+    pub resets_at: Option<u64>,
+    pub limited: bool,
+}
+
+/// Extra usage beyond the plan's limits (`devora_agent::plan::PlanOverage`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatPlanOverage {
+    pub status: String,
+    /// Unix seconds.
+    pub resets_at: Option<u64>,
+    pub in_use: bool,
+}
+
 /// Where an agent's compaction is, as far as the user can act on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompactionProgress {
@@ -198,6 +229,7 @@ pub struct Chat {
     pub questions: Vec<PermissionQuestion>,
     pub usage_json: Option<String>,
     pub context: Option<ChatContext>,
+    pub plan: ChatPlan,
     pub model: Option<ChatModel>,
     pub effort: Option<ChatEffort>,
     pub step: Option<ChatStep>,
@@ -363,6 +395,9 @@ pub enum ChatUpdate {
     Context {
         context: ChatContext,
     },
+    Plan {
+        plan: ChatPlan,
+    },
     Effort {
         effort: ChatEffort,
     },
@@ -476,6 +511,7 @@ pub(crate) fn apply(
                 questions: vec![],
                 usage_json: None,
                 context: None,
+                plan: ChatPlan::default(),
                 model: None,
                 effort: None,
                 step: None,
@@ -590,6 +626,7 @@ pub(crate) fn apply(
                 }
                 ChatUpdate::Usage { payload_json } => chat.usage_json = Some(payload_json.clone()),
                 ChatUpdate::Context { context } => chat.context = Some(*context),
+                ChatUpdate::Plan { plan } => chat.plan = plan.clone(),
                 ChatUpdate::Model { model } => chat.model = Some(model.clone()),
                 ChatUpdate::Effort { effort } => chat.effort = Some(effort.clone()),
                 ChatUpdate::ClaudeCommand { command } => chat.command = Some(command.clone()),
