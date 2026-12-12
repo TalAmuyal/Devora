@@ -1,7 +1,8 @@
 #!/bin/sh
 # A stand-in for the app whose launch never gets anywhere: it says where its log is, as the app does, writes a line to
 # that log, then, as $STAND_IN_MODE says, never prints the bridge's port ("silent", ignoring SIGTERM as a hung app may),
-# or prints a port nothing listens on ("closed-port"), so the launch's wait for it to settle throws. Its pid goes to $STAND_IN_PIDS.
+# or prints a port nothing listens on ("closed-port"), so the launch's wait for it to settle throws, or, in any other mode,
+# never prints the port either. Its pid goes to $STAND_IN_PIDS.
 echo $$ >>"$STAND_IN_PIDS"
 log="$STAND_IN_LOG_DIR/stand-in-$$.log"
 echo "the stand-in's last log line" >"$log"

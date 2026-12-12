@@ -1,0 +1,61 @@
+Analysis of sampling Devora Sapphire (pid 60192) every 1 millisecond
+Process:         Devora Sapphire [60192]
+Path:            /Users/USER/*/Devora Sapphire.app/Contents/MacOS/Devora Sapphire
+Load Address:    0x102828000
+Identifier:      dev.devora.sapphire.dev
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  node [48397]
+Target Type:     live task
+
+Date/Time:       2026-12-12 11:55:19.592 +0000
+Launch Time:     2026-12-12 11:54:34.265 +0000
+OS Version:      macOS 27.0.1 (26A434)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         3042K
+Physical footprint (peak):  3074K
+Idle exit:                  untracked
+----
+
+Call graph:
+    2204 Thread_144206   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 2204 start  (in dyld) + 6688  [0x18fc63e80]
+    +   2204 main  (in Devora Sapphire) + 64  [0x10282a8e8]
+    +     2204 static App.main()  (in SwiftUI) + 224  [0x1c8da28b8]
+    +       2204 runApp<A>(_:)  (in SwiftUI) + 48  [0x1c8ac7c2c]
+    +         2204 +[NSApplication sharedApplication]  (in AppKit) + 128  [0x19467d140]
+    +           2204 @objc AppKitApplication.init()  (in SwiftUI) + 48  [0x1c8ac7f0c]
+    +             2204 -[NSApplication init]  (in AppKit) + 836  [0x19467d650]
+    +               2204 _NSInitializeAppContext  (in AppKit) + 44  [0x19467f6b0]
+    +                 2204 +[NSMenuBarPresentationInstance _isMenuBarVisible]  (in AppKit) + 24  [0x195395750]
+    +                   2204 +[NSMenuBarPresentationInstance activeOrUserMenuBar]  (in AppKit) + 24  [0x195395db4]
+    +                     2204 +[NSMenuBarPresentationInstance activeMenuBar]  (in AppKit) + 208  [0x195395d30]
+    +                       2204 +[NSMenuBarPresentationInstance _userSpaceMenuBar]  (in AppKit) + 156  [0x19538fb94]
+    +                         2204 -[NSWorkspaceNotificationCenter addObserver:selector:name:object:]  (in AppKit) + 88  [0x1946839d8]
+    +                           2204 -[NSWorkspaceNotificationCenter _addOrRemoveObserver:forName:isAdding:]  (in AppKit) + 276  [0x194683b0c]
+    +                             2204 -[NSWorkspaceNotificationCenter _createSubsystemIfNecessary:]  (in AppKit) + 60  [0x194683bc4]
+    +                               2204 createActiveDisplaySubsystem  (in AppKit) + 16  [0x1947fa96c]
+    +                                 2204 SLSMainConnectionID  (in SkyLight) + 28  [0x196b6fcbc]
+    +                                   2204 SLSMainConnection  (in SkyLight) + 240  [0x196b6f6c0]
+    +                                     2204 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x18fe7b624]
+    +                                       2204 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x18fe925a0]
+    +                                         2204 __SLSInitialize_block_invoke  (in SkyLight) + 148  [0x196bd1a4c]
+    +                                           2204 CGSDisplayInitialize  (in SkyLight) + 368  [0x19684b680]
+    +                                             2204 initDisplayMappings()  (in SkyLight) + 44  [0x1969d3a30]
+    +                                               2204 initDisplayState()  (in SkyLight) + 104  [0x1969dbe1c]
+    +                                                 2204 CGSScoreboard  (in SkyLight) + 104  [0x196841e74]
+    +                                                   2204 SLSServerPort  (in SkyLight) + 176  [0x196a57c20]
+    +                                                     2204 look_up_server_port  (in SkyLight) + 24  [0x196a57b4c]
+    +                                                       2204 get_session_port  (in SkyLight) + 136  [0x196841f58]
+    +                                                         2204 mach_msg  (in libsystem_kernel.dylib) + 24  [0x18fff4fac]
+    +                                                           2204 mach_msg_overwrite  (in libsystem_kernel.dylib) + 480  [0x18fffda28]
+    +                                                             2204 mach_msg2_internal  (in libsystem_kernel.dylib) + 76  [0x1900078e0]
+    +                                                               2204 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x18fff4c20]
+    2204 Thread_144212
+      2204 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x190034ce0]
+        2204 _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190035fe8]
+          2204 __workq_kernreturn  (in libsystem_kernel.dylib) + 8  [0x18fff69ec]
+

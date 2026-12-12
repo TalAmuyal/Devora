@@ -84,7 +84,7 @@ expect "runs the watchdog stopped" "$(printf '%s\n' \
 	'    test: 2026-11-03T00:00:00Z https://ci/3')" \
 	"$(jq -r -s --argjson listed "$listed" --arg filter "" -f "$here/flake-report.jq" <<<"$watched")"
 
-# An acceptance scenario the watchdog stopped has no other record (a stopped run writes no Cucumber results): its own
+# An acceptance scenario the watchdog stopped has no other record (a run stopped for a hang writes no Cucumber results): its own
 # hang is a failure, a runner freeze isn't.
 acceptance_hangs=$(
 	printf '{"job":"sapphire-acceptance","suite":"Agent chat","name":"A turn is stopped","outcome":"stopped","duration":null,"run_id":"%s","run_attempt":1,"event":"push","watchdog":"%s"}\n' 1 runner 2 test

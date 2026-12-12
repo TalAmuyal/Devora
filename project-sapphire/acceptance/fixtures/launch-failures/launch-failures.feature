@@ -19,3 +19,15 @@ Feature: Launches that fail
   @silent
   Scenario: Stand-in that never starts its bridge, never reached
     When the stand-in app is launched
+
+  @windowserver
+  Scenario: Stand-in waiting on WindowServer
+    When the stand-in app is launched
+
+  @windowserver
+  Scenario: Stand-in waiting on WindowServer, never reached
+    When the stand-in app is launched
+
+  @windowserver
+  Scenario: Stand-in waiting on WindowServer, never reached either
+    When the stand-in app is launched

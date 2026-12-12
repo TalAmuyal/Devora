@@ -1,5 +1,6 @@
 /** Launching, quitting and killing the app under test. */
 
+import { AfterAll, Before } from '@cucumber/cucumber';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -29,10 +30,40 @@ export const LAUNCH_BUDGET_MS = Number(process.env.ACCEPTANCE_LAUNCH_BUDGET_SECO
 export const LAUNCH_TIMEOUT_MS = LAUNCH_BUDGET_MS + 15_000;
 /**
  * After this many failed launches in a row, the run stops: the app no longer comes up on this machine, and every
- * scenario left would fail the same way, one budget each, until the job's own time limit.
+ * scenario left would fail the same way, one budget each, until the job's own time limit. A launch that waited on
+ * WindowServer all along stops it at once: the runner's WindowServer stopped answering, and no later launch gets past it.
  */
 const LAUNCH_FAILURES_TO_STOP = 3;
 let launchFailuresInARow = 0;
+let launches = 0;
+let lastLaunchedAt: number | undefined;
+/** Why the run is being stopped, once it is: the scenarios left are skipped, and no app is launched. */
+let stoppedFor: string | undefined;
+/** How long the watchdog's evidence of a stop may take (its commands' deadlines, with room), before the run exits without it. */
+const STOP_EVIDENCE_MS = 120_000;
+
+/** Stops the run for `reason` (`hangWatchdog().stop`), with the verdict when the harness knows it. */
+function stopTheRun(reason: string, verdict?: 'runner' | 'test'): void {
+  stoppedFor = reason;
+  hangWatchdog().stop(reason, verdict);
+}
+
+// Registered before any other Before hook (support/hooks.ts imports this file before it registers its own), so that a
+// stopped run launches nothing: once a hook skips, Cucumber skips the Before hooks after it.
+Before(function () {
+  return stoppedFor === undefined ? undefined : 'skipped';
+});
+
+// Without it, the run would exit before the watchdog's evidence and verdict are written (its worker doesn't keep the run alive).
+AfterAll({ timeout: STOP_EVIDENCE_MS + 10_000 }, async function () {
+  if (stoppedFor === undefined) return;
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), STOP_EVIDENCE_MS); });
+  if (await Promise.race([hangWatchdog().stopped().then(() => false), timedOut])) {
+    fs.writeSync(2, `\nacceptance: the run's stop gathered no complete evidence within ${STOP_EVIDENCE_MS / 1000} s; exiting without it\n`);
+  }
+  clearTimeout(timer);
+});
 
 export interface LaunchedApp {
   app: ChildProcess;
@@ -46,13 +77,15 @@ export interface LaunchedApp {
  * The bridge comes up once the launch is done, or early when the app state couldn't be opened, so that the scenario can answer the startup problem.
  *
  * A launch that fails, for its budget or anything else, leaves its evidence (`captureLaunchFailure`, under `label`) and
- * stops the app it started, so that no app outlives its scenario; `LAUNCH_FAILURES_TO_STOP` in a row stop the run.
+ * stops the app it started, so that no app outlives its scenario; `LAUNCH_FAILURES_TO_STOP` in a row stop the run, as
+ * does one that waited on WindowServer all along.
  */
 export async function launch(configPath: string, stateDir: string | undefined, options: { binary?: string; home?: string; environment?: Record<string, string>; settle?: boolean; label?: string } = {}): Promise<LaunchedApp> {
-  if (launchFailuresInARow >= LAUNCH_FAILURES_TO_STOP) {
-    // The watchdog is stopping the run; an app launched meanwhile would only fail too, and could outlive the run.
-    throw new Error(`Not launched: the run is being stopped after ${launchFailuresInARow} failed launches in a row`);
+  if (stoppedFor !== undefined) {
+    // An app launched meanwhile would only fail too, and could outlive the run.
+    throw new Error(`Not launched: the run is being stopped: ${stoppedFor}`);
   }
+  launches += 1;
   // Only what a login session would provide, so the developer's environment (and a Devora app around the test run) doesn't leak into the app's terminals.
   const env: Record<string, string> = {};
   for (const key of ['HOME', 'SHELL', 'TMPDIR', 'USER', 'LANG']) {
@@ -123,17 +156,21 @@ export async function launch(configPath: string, stateDir: string | undefined, o
     }
     launched = true;
     launchFailuresInARow = 0;
+    lastLaunchedAt = Date.now();
     return { app, bridge };
   } catch (error) {
     const failure = new Error(
       `The app's launch failed waiting for ${waitingFor}, within its ${LAUNCH_BUDGET_MS / 1000} s budget: ${error instanceof Error ? error.message : String(error)}`,
     );
     const label = options.label ?? 'launch';
-    const evidence = captureLaunchFailure(label, failure, stderr.join(''), hasExited(app) ? undefined : app.pid);
-    failure.message += `\nIts stderr, log and threads: ${evidence}\nIts stderr's end:\n${stderr.join('').slice(-2000)}`;
+    const history = `This was the run's launch ${launches}; ${lastLaunchedAt === undefined ? 'none before it succeeded' : `the last that succeeded did ${Math.round((Date.now() - lastLaunchedAt) / 1000)} s ago`}.`;
+    const evidence = captureLaunchFailure(label, failure, stderr.join(''), hasExited(app) ? undefined : app.pid, history);
+    failure.message += `\nIts stderr, log and threads: ${evidence.file}\nIts stderr's end:\n${stderr.join('').slice(-2000)}`;
     launchFailuresInARow += 1;
-    if (launchFailuresInARow >= LAUNCH_FAILURES_TO_STOP) {
-      hangWatchdog().stop(`${launchFailuresInARow} launches of the app failed in a row, the latest for ${label}: ${failure.message.split('\n')[0]}`);
+    if (evidence.waitedOnWindowServer) {
+      stopTheRun(`runner problem, not the test: WindowServer stopped answering (the app's launch for ${label} waited on it in every sample)`, 'runner');
+    } else if (launchFailuresInARow >= LAUNCH_FAILURES_TO_STOP) {
+      stopTheRun(`${launchFailuresInARow} launches of the app failed in a row, the latest for ${label}: ${failure.message.split('\n')[0]}`);
     }
     throw failure;
   } finally {

@@ -1,0 +1,4 @@
+#!/bin/sh
+# On PATH for launch-failures.test.sh, so that a stopped run's evidence never captures the developer's screen.
+echo "screencapture: a stand-in, which captures nothing" >&2
+exit 1

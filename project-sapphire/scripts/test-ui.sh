@@ -77,6 +77,10 @@ fi
 if [ "$xcodebuild_failed" = true ]; then
 	passed=false
 	if [ -f "$hang/reason.txt" ]; then cat "$hang/reason.txt"; fi
+	# On the run's summary page too, where whoever looks at the failure sees it before the log.
+	if [ "${GITHUB_ACTIONS:-}" = true ] && jq -e '.verdict == "runner"' "$hang/verdict.json" >/dev/null 2>&1; then
+		echo "::warning title=Runner problem::$(head -1 "$hang/reason.txt")"
+	fi
 	# `-quiet` names the failing tests but not why they failed; the result bundle has the messages.
 	xcrun xcresulttool get test-results summary --path "$results" --compact |
 		jq -r '.testFailures[] | "\(.testIdentifierString): \(.failureText)"' || true

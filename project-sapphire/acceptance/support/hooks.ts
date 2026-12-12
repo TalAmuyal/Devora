@@ -48,6 +48,8 @@ AfterStep(async function (this: SapphireWorld, { result, pickle, pickleStep }) {
 
 /** As Ember's: an error no step expected fails the scenario; steps that expect one scrape it ("the recorded errors should include"). */
 After(async function (this: SapphireWorld) {
+  // Skipped before the launching hook ran (a stopped run, `app.ts`): nothing to check or clean up.
+  if (this.scenarioDir === undefined) return;
   try {
     const errors = [...this.unclaimedErrors, ...(this.app && !hasExited(this.app) ? await this.bridge.scrapeErrors() : [])];
     if (errors.length > 0) {

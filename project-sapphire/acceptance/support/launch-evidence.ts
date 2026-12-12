@@ -1,5 +1,4 @@
 /** What a failed launch leaves for whoever reads the run: the app's output, the end of its log and where it was stuck. */
-
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -39,12 +38,18 @@ function sample(pid: number): string {
   return result.stdout.split('\nBinary Images:')[0];
 }
 
+/** Whether the app's main thread waited on WindowServer in every one of a sample's samples (the shared rule). */
+function waitsOnWindowServer(sample: string): boolean {
+  return spawnSync(path.resolve(import.meta.dirname, '../../scripts/waits-on-windowserver.sh'), { input: sample }).status === 0;
+}
+
 /**
  * Writes a failed launch's evidence to `FAILURE_CAPTURE_DIR`, says on stderr at once which launch failed and where its
- * evidence is (a whole line, so a CI log shows it as it happens), and returns the file. `pid` is the app's while it still
- * runs, to sample where it's stuck.
+ * evidence is (a whole line, so a CI log shows it as it happens), and returns the file, and whether the app waited on
+ * WindowServer all along (a runner whose WindowServer stopped answering, `waits-on-windowserver.sh`). `pid` is the app's
+ * while it still runs, to sample where it's stuck; `launches` says how the run's launches went until then.
  */
-export function captureLaunchFailure(label: string, failure: Error, stderr: string, pid: number | undefined): string {
+export function captureLaunchFailure(label: string, failure: Error, stderr: string, pid: number | undefined, launches: string): { file: string; waitedOnWindowServer: boolean } {
   fs.mkdirSync(FAILURE_CAPTURE_DIR, { recursive: true });
   const file = path.join(FAILURE_CAPTURE_DIR, `${Date.now()}-${label.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 120)}.launch.txt`);
   const log = logPath(stderr);
@@ -54,12 +59,15 @@ export function captureLaunchFailure(label: string, failure: Error, stderr: stri
   } catch (error) {
     logText = `(${log} unreadable: ${error})`;
   }
+  const threads = pid === undefined ? '(the app had exited)' : sample(pid);
+  const waitedOnWindowServer = pid !== undefined && waitsOnWindowServer(threads);
   fs.writeFileSync(file, [
     `# ${failure.message.split('\n')[0]}`,
+    `## The run's launches\n${launches}`,
     `## The app's stderr\n${stderr}`,
     `## ${log ?? 'The app\'s log'} (its end)\n${logText}`,
-    `## The app's threads (sample, 3 s)\n${pid === undefined ? '(the app had exited)' : sample(pid)}`,
+    `## The app's threads (sample, 3 s)${waitedOnWindowServer ? ': its main thread waited on WindowServer in every sample' : ''}\n${threads}`,
   ].join('\n\n') + '\n');
   fs.writeSync(2, `\nacceptance: ${label}: ${failure.message.split('\n')[0]}; its evidence: ${file}\n`);
-  return file;
+  return { file, waitedOnWindowServer };
 }
