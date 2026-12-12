@@ -4,6 +4,46 @@ import Testing
 @testable import TranscriptKit
 
 struct MarkdownDocumentTests {
+	/// The runs of `source`'s blocks that are links, as (text, target), in order, at any depth.
+	private func links(_ source: String) -> [(String, String)] {
+		func runs(_ block: MarkdownBlock) -> [InlineRun] {
+			switch block {
+			case .heading(_, let runs), .paragraph(let runs): runs
+			case .list(_, let items): items.flatMap { $0.flatMap(runs) }
+			case .quote(let blocks): blocks.flatMap(runs)
+			case .table(_, let header, let rows): header.flatMap { $0 } + rows.flatMap { $0.flatMap { $0 } }
+			case .code, .thematicBreak: []
+			}
+		}
+		return MarkdownDocument(source).blocks.flatMap(runs).compactMap { run in run.link.map { (run.text, $0.absoluteString) } }
+	}
+
+	@Test func aWebAddressWrittenOutIsALinkWhereverTextIs() {
+		let url = "https://ci.example.com/runs/7"
+		for source in ["see \(url) now", "- see \(url)", "## see \(url)", "| a |\n| - |\n| \(url) |", "> see \(url)"] {
+			#expect(links(source).map(\.0) == [url], "\(source)")
+		}
+		#expect(MarkdownDocument("see **\(url) now**").blocks == [.paragraph([
+			InlineRun("see "), InlineRun(url, style: .strong, link: URL(string: url)), InlineRun(" now", style: .strong),
+		])], "it keeps the text's style")
+	}
+
+	@Test func aWebAddressLinksOnlyItself() {
+		// The parser may hand its text over in pieces (at an underscore); the address is still whole.
+		let query = "https://x.y/a_b_c?d=1&e=2"
+		#expect(links("see \(query) now").map(\.0) == [query])
+		#expect(links("see https://x.y/a.").map(\.0) == ["https://x.y/a"], "a sentence's period stays out")
+		#expect(links("(see https://x.y/a)").map(\.0) == ["https://x.y/a"], "so does the closing parenthesis")
+		#expect(links("see https://x.y/a\nand more").map(\.0) == ["https://x.y/a"], "the next line isn't part of it")
+	}
+
+	@Test func codeOtherSchemesAndLinksAreLeftAlone() {
+		for source in ["`https://x.y/a`", "```\nhttps://x.y/a\n```", "see example.com", "write to a@b.c or mailto:a@b.c", "see file:///etc/passwd"] {
+			#expect(links(source).isEmpty, "\(source)")
+		}
+		#expect(links("[https://shown.example](https://target.example)").map(\.1) == ["https://target.example"], "a link keeps its target")
+	}
+
 	@Test func blocksKeepTheirStructure() {
 		let document = MarkdownDocument("""
 			## Results

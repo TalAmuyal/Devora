@@ -106,7 +106,24 @@ struct MarkdownDocument: Equatable {
 	private static func inlines(_ markup: any Markup) -> [InlineRun] {
 		var runs: [InlineRun] = []
 		for child in markup.children { append(child, style: [], link: nil, to: &runs) }
-		return runs
+		return runs.flatMap(linkingWebAddresses)
+	}
+
+	/// A run of plain text with each web address in it (`WebLinks`) as a link of its own. It works on the merged run, not
+	/// the parser's text nodes, which may split an address (at an underscore, say). Code and a link stay as they are.
+	private static func linkingWebAddresses(_ run: InlineRun) -> [InlineRun] {
+		guard run.link == nil, !run.style.contains(.code) else { return [run] }
+		let found = WebLinks.find(in: run.text)
+		guard !found.isEmpty else { return [run] }
+		var pieces: [InlineRun] = []
+		var rest = run.text.startIndex
+		for (range, url) in found {
+			if rest < range.lowerBound { pieces.append(InlineRun(String(run.text[rest..<range.lowerBound]), style: run.style)) }
+			pieces.append(InlineRun(String(run.text[range]), style: run.style, link: url))
+			rest = range.upperBound
+		}
+		if rest < run.text.endIndex { pieces.append(InlineRun(String(run.text[rest...]), style: run.style)) }
+		return pieces
 	}
 
 	private static func append(_ markup: any Markup, style: InlineStyle, link: URL?, to runs: inout [InlineRun]) {

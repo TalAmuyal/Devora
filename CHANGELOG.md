@@ -101,6 +101,7 @@ Types of changes:
 
 ### Changed
 
+- Web addresses written out (with `http://` or `https://`) in an agent's chat messages and in the user inbox are links, as `[text](url)` links and `<url>` already were; addresses in code stay text
 - Devora Sapphire's agents no longer use Claude Code's worktree tools by default (helpers in their own git worktrees, and entering or leaving one), since a helper's worktree with changes was left in the repo's `.claude/worktrees` and nothing removed it; an agent that asks for one is told to run the helper without it, and Worktree tools, in Settings' Claude Code Tools card (global or per profile), turns them back on from an agent's next session
 - Devora Sapphire's agents no longer use the Claude Code tools that work around Devora or whose output it doesn't show: scheduled prompts (CronCreate, CronDelete, CronList, ScheduleWakeup), which a relaunch, refresh or pause loses; listing other Claude sessions (ListAgents); remote triggers (RemoteTrigger); workflows (Workflow); and review findings (ReportFindings). The Claude Code Tools card in Settings (global or per profile) turns each back on from an agent's next session. AskUserQuestion is off with no switch, since Devora can't answer it and the agent was always told that you didn't
 - The intro and custom sections set in Settings become prompt sections, linked from every agent that used them, at the first start after the upgrade, so no agent's instructions change; an older build no longer finds them, and a new agent starts with no intro and no sections
