@@ -11,9 +11,10 @@ func waitUntil(_ message: @autoclosure () -> String, timeout: TimeInterval, file
 	return false
 }
 
-/// Checks `condition` at once and then every 0.1 s until it holds or `timeout` passes; returns whether it held.
+/// Checks `condition` at once and then every 0.1 s until it holds or `timeout` passes; returns whether it held, without
+/// recording a failure: for a wait whose running out is a case the caller handles (`shiftShift`'s missing release).
 @MainActor
-private func poll(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+func poll(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
 	let deadline = Date.now.addingTimeInterval(timeout)
 	while !condition() {
 		guard Date.now < deadline else { return false }
