@@ -361,7 +361,7 @@ What it does:
 	- To list them, Devora starts Claude Code briefly in the background (no session, none of your hooks or MCP servers) and keeps the list for a day
 	- A model you already set there stays as it is
 	- The default model, and the effort level and permission mode below, are configurable too (globally and per profile)
-- **Effort level**: Sets the effort level to `xhigh` (extra-high) by default, so that Claude Code always tries to give a better result
+- **Effort level**: Sets the effort level to `medium` by default; a value in `config.json` that isn't an effort level is ignored, as if it weren't set
 - **Plan mode**: Claude Code starts in plan permission mode by default, which requires explicit approval before making changes -- the permission mode is configurable
 - **Plugins**: Auto-loads Devora plugins (including Judgess -- see below)
 - **Claude Code command**: Runs `claude` unless you set another command in the Claude Launch Settings, globally or per profile -- for example a wrapper script of yours that starts Claude Code through a gateway

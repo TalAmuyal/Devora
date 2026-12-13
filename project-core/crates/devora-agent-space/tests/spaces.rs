@@ -743,6 +743,19 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
     assert_eq!(options.program, fixture.root.path().join("bin/claude"));
     assert_eq!(options.model, model.unwrap());
     assert_eq!(options.effort, effort.value);
+
+    // Where the profile sets no effort ("none"), `ccc` passes none, but that agent launches with Devora's default
+    // rather than failing to.
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"name": "Work", "prepare-command": "true", "claude": {
+            "command": "claude-marker", "effort": null, "default-model": "marker-model"
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let options = legacy.session_options(&context).unwrap();
+    assert_eq!(options.effort.as_deref(), Some("medium"));
 }
 
 // An agent's one memory is its space's `memory/`: Claude Code's auto-memory is off at every launch, by the switch that
