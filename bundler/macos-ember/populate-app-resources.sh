@@ -200,6 +200,8 @@ copy_repo        "project-core/crates/debi/agent-shims"       "$RESOURCES_DIR/ag
 ensure_dir "$RESOURCES_DIR/themes"
 copy_repo        "themes/catppuccin-macchiato.conf"           "$RESOURCES_DIR/themes/catppuccin-macchiato.conf"
 
+# The embedded Neovim editor's vendored config and host plugin, which the core finds here (devora-nvim).
+copy_repo        "project-core/crates/devora-nvim/neovim"     "$RESOURCES_DIR/neovim"
 copy_repo        "USER_GUIDE.md"                              "$RESOURCES_DIR/."
 copy_repo        "CHANGELOG.md"                               "$RESOURCES_DIR/."
 copy_built       "project-status-line/cc-simple-statusline"   "$RESOURCES_DIR/cc-simple-statusline" "project-status-line"

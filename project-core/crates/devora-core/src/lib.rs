@@ -11,6 +11,7 @@ pub use devora_config::{
 };
 pub use devora_health as health;
 pub use devora_ipc as ipc;
+pub use devora_nvim as nvim;
 pub use devora_platform::credentials;
 pub use devora_pty as pty;
 pub use devora_state as state;

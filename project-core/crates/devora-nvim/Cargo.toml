@@ -1,0 +1,11 @@
+[package]
+name = "devora-nvim"
+description = "The embedded Neovim prompt editor's spawn spec and its vendored runtime files (ADR-010)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+tempfile.workspace = true
