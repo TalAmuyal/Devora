@@ -830,10 +830,13 @@ impl Space {
                 .clone()
                 .ok_or_else(|| format!("agent session requires explicit {key}"))
         };
-        Ok((
-            required(&launch.model, "default-model")?,
-            Some(required(&launch.effort.value, "effort")?),
-        ))
+        // A profile whose effort is "none" leaves `ccc` to Claude Code's default, but an agent from before efforts were chosen at creation launches with one: Devora's default.
+        let effort = launch
+            .effort
+            .value
+            .clone()
+            .unwrap_or_else(|| config::DEFAULT_CLAUDE_EFFORT.to_owned());
+        Ok((required(&launch.model, "default-model")?, Some(effort)))
     }
 
     fn claude_launch(

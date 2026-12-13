@@ -171,6 +171,10 @@ struct ClaudeSettingSpec {
 /// The command Devora runs as Claude Code when no level sets one.
 pub const DEFAULT_CLAUDE_COMMAND: &str = "claude";
 
+/// The effort `ccc` runs at when no level sets one, and the one an agent from before efforts were chosen at creation
+/// falls back to when its profile sets none.
+pub const DEFAULT_CLAUDE_EFFORT: &str = "medium";
+
 const CLAUDE_SETTINGS: [ClaudeSettingSpec; 7] = [
     ClaudeSettingSpec {
         key: "opus-model",
@@ -193,7 +197,7 @@ const CLAUDE_SETTINGS: [ClaudeSettingSpec; 7] = [
     ClaudeSettingSpec {
         key: "effort",
         env_var: "DEVORA_CCC_EFFORT",
-        default: Some("xhigh"),
+        default: Some(DEFAULT_CLAUDE_EFFORT),
         none_allowed: true,
     },
     ClaudeSettingSpec {
@@ -289,7 +293,7 @@ fn resolve_one(
 }
 
 /// Resolves one setting across profile → user, or `None` when neither sets it.
-/// A present non-empty string wins as a value; a present JSON `null` wins as None and stops the chain; an absent key, an empty/whitespace string, or any other malformed type falls through to the next level.
+/// A present non-empty string wins as a value; a present JSON `null` wins as None and stops the chain; an absent key, an empty/whitespace string, an effort that isn't a level, or any other malformed type falls through to the next level.
 fn resolve_stored(
     profile_cfg: Option<&Value>,
     user_cfg: Option<&Value>,
@@ -298,7 +302,10 @@ fn resolve_stored(
     let dot_path = format!("claude.{}", spec.key);
     for cfg in [profile_cfg, user_cfg].into_iter().flatten() {
         match get_value_by_dot_path(cfg, &dot_path) {
-            Some(Value::String(s)) if !s.trim().is_empty() => {
+            Some(Value::String(s))
+                if !s.trim().is_empty()
+                    && (spec.key != "effort" || CLAUDE_EFFORT_LEVELS.contains(&s.as_str())) =>
+            {
                 return Some(ResolvedSetting::Value(s.clone()));
             }
             Some(Value::Null) if spec.none_allowed => return Some(ResolvedSetting::None),
@@ -1269,7 +1276,7 @@ mod tests {
         assert!(!env.contains_key(opus));
         assert!(!env.contains_key(sonnet));
         assert!(!env.contains_key(haiku));
-        assert_eq!(get(&env, effort).as_deref(), Some("xhigh"));
+        assert_eq!(get(&env, effort).as_deref(), Some("medium"));
         assert_eq!(get(&env, default_model).as_deref(), Some("opusplan"));
         assert_eq!(get(&env, permission_mode).as_deref(), Some("plan"));
 
@@ -1293,7 +1300,7 @@ mod tests {
         assert_eq!(get(&env, opus).as_deref(), Some("claude-fable-5")); // a value set by the user is exported
         assert!(!env.contains_key(sonnet)); // absent everywhere -> no default -> omitted
         assert!(!env.contains_key(haiku)); // null -> None -> omitted
-        assert_eq!(get(&env, effort).as_deref(), Some("xhigh"));
+        assert_eq!(get(&env, effort).as_deref(), Some("medium"));
 
         // 3. Profile overrides user per key; profile-absent keys fall through to user.
         let profile_dir = tmp.path().join("profile");
@@ -1318,7 +1325,24 @@ mod tests {
         .unwrap();
         let env = claude_launch_env(None);
         assert!(!env.contains_key(opus));
-        assert_eq!(get(&env, effort).as_deref(), Some("xhigh"));
+        assert_eq!(get(&env, effort).as_deref(), Some("medium"));
+
+        // 4b. An effort that isn't a level (a hand edit) is malformed too: it falls through to the next level, then to the default, rather than reaching Claude Code.
+        fs::write(&global_config, r#"{"claude":{"effort":"turbo"}}"#).unwrap();
+        assert_eq!(
+            get(&claude_launch_env(None), effort).as_deref(),
+            Some("medium")
+        );
+        fs::write(&global_config, r#"{"claude":{"effort":"high"}}"#).unwrap();
+        fs::write(
+            profile_dir.join("config.json"),
+            r#"{"name":"p","claude":{"effort":"Max"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            get(&claude_launch_env(Some(&profile_path)), effort).as_deref(),
+            Some("high")
+        );
 
         // 5. read_claude_settings: `stored` distinguishes value / null / absent; `resolved` gives the effective value (string or null=None).
         fs::write(

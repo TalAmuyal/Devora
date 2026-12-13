@@ -2214,6 +2214,29 @@ fn an_agents_effort_is_one_its_model_takes_shown_with_those_levels_and_a_paused_
     block_on(f.core.shutdown_agents()).unwrap();
 }
 
+// An agent with no model chosen at creation (as every agent from before that choice) takes its profile's model and effort
+// at each launch; where the profile sets no effort, it launches with Devora's default rather than failing to launch.
+#[test]
+fn an_agent_with_no_model_of_its_own_launches_at_the_default_effort_where_its_profile_sets_none() {
+    let f = Fixture::new(false);
+    fs::write(
+        f.profile.path.join("config.json"),
+        r#"{"claude":{"default-model":"sonnet","effort":null}}"#,
+    )
+    .unwrap();
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.create("Legacy");
+    let tab = f.open("Legacy");
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    let args = latest_launch_args(&f);
+    let effort = args
+        .iter()
+        .position(|arg| arg == "--effort")
+        .map(|at| args[at + 1].as_str());
+    assert_eq!(effort, Some("medium"), "{args:?}");
+    block_on(f.core.shutdown_agents()).unwrap();
+}
+
 // Delete pauses an open agent at once, its turn interrupted (here one that ignores the interrupt, so its stop is forced
 // after the grace period), closes its tab, and deletes it: the steps the UI used to take itself.
 #[test]

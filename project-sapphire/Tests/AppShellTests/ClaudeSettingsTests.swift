@@ -7,7 +7,7 @@ import Testing
 @MainActor
 private final class ClaudeScope {
 	var stored: [String: ClaudeValue] = [:]
-	var inherited: [String: ClaudeValue] = ["default-model": .text(value: "opusplan"), "effort": .text(value: "xhigh")]
+	var inherited: [String: ClaudeValue] = ["default-model": .text(value: "opusplan"), "effort": .text(value: "medium")]
 	var writes: [(String, ClaudeValue?)] = []
 	var fail = false
 
