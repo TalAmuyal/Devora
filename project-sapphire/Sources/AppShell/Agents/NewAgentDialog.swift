@@ -458,20 +458,7 @@ struct NewAgentDialogView: View {
 	private var preview: some View {
 		VStack(alignment: .leading, spacing: 6) {
 			label("Preview")
-			ScrollView {
-				switch model.preview {
-				case .text(let text):
-					Text(text).font(.callout.monospaced()).textSelection(.enabled)
-						.frame(maxWidth: .infinity, alignment: .leading)
-				case .failure(let error):
-					Text(error).font(.callout).foregroundStyle(.red)
-						.frame(maxWidth: .infinity, alignment: .leading)
-				case nil:
-					ProgressView().controlSize(.small)
-				}
-			}
-			.padding(8)
-			.background(.background.secondary, in: .rect(cornerRadius: 6))
+			InstructionsPreview(preview: model.preview)
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("new-agent-preview")
