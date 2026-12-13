@@ -17,5 +17,3 @@ Categories:
 
 A released version is `changelog/<version>.md`.
 `cut-release.sh` writes it by merging the entry files (`scripts/changelog/entries.sh merge`) and deletes them.
-
-Until `CHANGELOG.md` is removed, its Unreleased section still holds entries from before the split.

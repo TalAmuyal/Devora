@@ -56,7 +56,7 @@ jobs:
             }
           fi
 
-          if printf '%s\n' "$CHANGED" | grep -E '^(changelog/|CHANGELOG\.md$)' | grep -Fvxq 'changelog/README.md'; then
+          if printf '%s\n' "$CHANGED" | grep -Eq '^changelog/unreleased/.+\.md$'; then
             echo "The PR touches the changelog."
             exit 0
           fi

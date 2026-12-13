@@ -113,13 +113,10 @@ $expected"
 rm -rf "$fixture"
 
 # What an app bundles must always run its jobs, so a file that starts being bundled can't skip them silently.
-# Two exceptions, both in `nothing`:
-# - CHANGELOG.md is packed, but neither app reads it at runtime or in a test, and nearly every pull request touches it.
-# - A file named exactly CLAUDE.md, inside a directory the bundler builds from (project-core/, project-debi/, ...), is
-#   agent documentation: no build, test or app reads it, and no built bundle contains one.
+# One exception, in `nothing`: a file named exactly CLAUDE.md, inside a directory the bundler builds from (project-core/, project-debi/, ...), is
+# agent documentation: no build, test or app reads it, and no built bundle contains one.
 for app in sapphire ember; do
 	while IFS= read -r source; do
-		[ "$source" = CHANGELOG.md ] && continue
 		while IFS= read -r file; do
 			[ "$(basename "$file")" = CLAUDE.md ] && continue
 			[ "$(printf '%s\n' "$file" | "$here/affected.sh" "$lock" | sed -n "s/^$app=//p")" = true ] ||
@@ -167,7 +164,7 @@ check sapphire false project-ember/src/main.ts
 check sapphire false project-ember/src-tauri/src/lib.rs project-ember/tests/steps/session.steps.ts
 check sapphire true project-judgess/src/lib.rs
 check sapphire false changelog/unreleased/x.md
-check sapphire false AGENTS.md CHANGELOG.md docs/adrs/ADR-010-sapphire-ui-stack.md project-core/CLAUDE.md
+check sapphire false AGENTS.md docs/adrs/ADR-010-sapphire-ui-stack.md project-core/CLAUDE.md
 check sapphire true bundler/macos-ember/bundle-fingerprint.sh
 check sapphire true bundler/macos-sapphire/bundle-sapphire.sh
 check sapphire true project-status-line/main.go
@@ -202,7 +199,7 @@ check ember true some-new-dir/file.txt
 check ember true project-sapphire/Sources/Store/Store.swift project-ember/src/main.ts
 check ember true
 check ember false project-sapphire/Sources/Store/Store.swift
-check ember false project-sapphire/App/project.yml CHANGELOG.md
+check ember false project-sapphire/App/project.yml
 check ember false docs/adrs/ADR-014-native-agent-transcript.md CLAUDE.md AGENTS.md README.md
 check ember false base-icon-sapphire.png
 check ember false .github/workflows/cd.yml

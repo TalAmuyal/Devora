@@ -1,19 +1,3 @@
-# Changelog
-
-All notable changes to Devora will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/).
-
-Types of changes:
-- `Added` for new features
-- `Changed` for changes in existing functionality
-- `Deprecated` for soon-to-be removed features
-- `Removed` for now removed features
-- `Fixed` for any bug fixes
-- `Security` in case of vulnerabilities
-
-## Unreleased
-
 ### Highlights
 
 - Devora is now the **Devora Sapphire** app: nightly and stable releases ship it, and Ember is deprecated and no longer built or published
@@ -223,4 +207,3 @@ Types of changes:
 - Commands chained with a newline or `&`, or hidden in a quoted `$(…)`, are no longer auto-approved
 - The app now loads its bundled color theme (it previously looked for the theme at a build-machine path)
 - `debi` shell completion now offers each spelling of a flag (e.g. `-p` and `--profile`) instead of a combined `-p, --profile` entry
-
