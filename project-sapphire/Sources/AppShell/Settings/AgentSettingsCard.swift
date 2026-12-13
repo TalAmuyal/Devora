@@ -50,9 +50,8 @@ struct AgentSettingsFields: View {
 		VStack(alignment: .leading, spacing: 6) {
 			Text("Preview of saved settings").font(.headline)
 			InstructionsPreview(
-				preview: model.preview, textIdentifier: "agent-settings-preview-text",
+				preview: model.preview, textHeight: 220, textIdentifier: "agent-settings-preview-text",
 				errorIdentifier: "agent-settings-preview-error")
-				.frame(height: 220)
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("agent-settings-preview")
