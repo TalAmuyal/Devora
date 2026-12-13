@@ -16,6 +16,9 @@ const INIT: &str = "init.lua";
 const HOST: &str = "host.lua";
 
 /// The XDG base directories pointed at Devora's own, so nothing the editor reads or writes is the user's Neovim's.
+///
+/// The editor's own child processes inherit them too (a `:!git` would miss `~/.config/git`), accepted for a prompt
+/// editor: Neovim reads them only at startup, so restoring them afterwards would move its `stdpath()`s.
 const XDG_HOMES: [(&str, &str); 4] = [
     ("XDG_CONFIG_HOME", "config"),
     ("XDG_DATA_HOME", "data"),
@@ -38,6 +41,10 @@ const REMOVED: [&str; 7] = [
     "VIM",
     "VIMRUNTIME",
 ];
+
+/// The host plugin's path, for `--cmd` to read: a path inside an Ex command would go through its parsing (`%`, `#`,
+/// `|`, spaces), and the installed app's has a space in it.
+const HOST_VARIABLE: &str = "DEVORA_NVIM_HOST";
 
 /// What the UI starts: `program` with `args`, in its own environment plus `env` and less `env_remove`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,13 +76,14 @@ pub fn spawn_spec(
             "--cmd".into(),
             "let g:devora_embedded = 1 | set nomore".into(),
             "--cmd".into(),
-            format!("luafile {}", path(HOST)),
+            format!("lua dofile(vim.env.{HOST_VARIABLE}); vim.env.{HOST_VARIABLE} = nil"),
             "-u".into(),
             path(INIT),
         ],
         env: XDG_HOMES
             .iter()
             .map(|(key, dir)| (key.to_string(), home.join(dir).display().to_string()))
+            .chain([(HOST_VARIABLE.to_string(), path(HOST))])
             .collect(),
         env_remove: REMOVED.iter().map(|key| key.to_string()).collect(),
     })

@@ -23,8 +23,8 @@ public struct NeovimSpawnSpec: Sendable, Equatable {
 public final class NeovimSession {
 	/// Each `redraw` notification's batches of UI events, in the order Neovim sent them.
 	public var onRedraw: (([MsgPack]) -> Void)?
-	/// Neovim exited without `shutdown` or `kill`, with this status.
-	public var onExit: ((Int32) -> Void)?
+	/// Neovim ended without `shutdown` or `kill`.
+	public var onExit: ((NeovimExit) -> Void)?
 	/// The modes (`nvim_get_mode`) of the prompts dismissed while Neovim started: a sign its config errored or asked
 	/// for input.
 	public private(set) var startupPrompts: [String] = []
@@ -37,7 +37,9 @@ public final class NeovimSession {
 
 	private enum Phase {
 		case idle, starting, ready
-		case exited(Int32)
+		/// The start failed: the first reason, which a later one (the kill that follows) doesn't replace.
+		case failed(Error)
+		case exited(NeovimExit)
 	}
 
 	public init(spec: NeovimSpawnSpec) {
@@ -45,17 +47,17 @@ public final class NeovimSession {
 	}
 
 	/// Starts Neovim with a `cols` by `rows` grid, and returns once its config has finished and the editor can be used.
-	/// A start that fails leaves no Neovim behind.
+	/// A start that fails, or doesn't finish within `timeout`, leaves no Neovim behind.
 	///
 	/// The UI draws the grid, command line, popup menu and messages itself (ADR-010). The messages are required:
 	/// without them, a burst of messages raises a press-enter prompt that blocks every RPC request.
-	public func start(cols: Int, rows: Int) async throws {
+	public func start(cols: Int, rows: Int, timeout: Duration = .seconds(10)) async throws {
 		precondition(client == nil, "a session starts once")
 		phase = .starting
 		let client = try NeovimClient(
 			spec: spec,
-			onExit: { [weak self] status in
-				DispatchQueue.main.async { MainActor.assumeIsolated { self?.exited(status: status) } }
+			onExit: { [weak self] exit in
+				DispatchQueue.main.async { MainActor.assumeIsolated { self?.exited(exit) } }
 			}
 		) { [weak self] method, params in
 			// DispatchQueue.main keeps the notifications in order, which a `Task { @MainActor in }` each doesn't.
@@ -66,11 +68,19 @@ public final class NeovimSession {
 			.init("rgb", true), .init("ext_linegrid", true), .init("ext_cmdline", true), .init("ext_popupmenu", true),
 			.init("ext_messages", true),
 		]
+		// A config stuck in anything but a prompt (a loop, a blocking call) would leave the start waiting forever.
+		let deadline = Task { [weak self] in
+			try await Task.sleep(for: timeout)
+			self?.failStart(NeovimRPCError(method: "start", payload: .string("nvim didn't start within \(timeout)")))
+			// Also fails a request still waiting, which no waiter covers.
+			client.kill(signal: SIGKILL)
+		}
+		defer { deadline.cancel() }
 		do {
 			_ = try await client.request("nvim_ui_attach", [.int(Int64(cols)), .int(Int64(rows)), .map(options)])
 			try await waitUntilReady(client)
 		} catch {
-			kill()
+			await kill()
 			throw error
 		}
 	}
@@ -107,7 +117,8 @@ public final class NeovimSession {
 		}
 		switch phase {
 		case .ready: return
-		case .exited(let status): throw Self.exitedDuringStartup(status)
+		case .failed(let error): throw error
+		case .exited(let exit): throw Self.exitedDuringStartup(exit)
 		case .idle, .starting: try await withCheckedThrowingContinuation { readyWaiters.append($0) }
 		}
 	}
@@ -132,21 +143,23 @@ public final class NeovimSession {
 		}
 	}
 
-	private func exited(status: Int32) {
+	private func exited(_ exit: NeovimExit) {
 		let wasRunning = client != nil
 		client = nil
-		phase = .exited(status)
-		failStart(Self.exitedDuringStartup(status))
-		if wasRunning { onExit?(status) }
+		failStart(Self.exitedDuringStartup(exit))
+		phase = .exited(exit)
+		if wasRunning { onExit?(exit) }
 	}
 
 	private func failStart(_ error: Error) {
+		guard case .starting = phase else { return }
+		phase = .failed(error)
 		for waiter in readyWaiters { waiter.resume(throwing: error) }
 		readyWaiters.removeAll()
 	}
 
-	private static func exitedDuringStartup(_ status: Int32) -> NeovimRPCError {
-		NeovimRPCError(method: "start", payload: .string("nvim exited with status \(status) while starting"))
+	private static func exitedDuringStartup(_ exit: NeovimExit) -> NeovimRPCError {
+		NeovimRPCError(method: "start", payload: .string("nvim ended while starting: \(exit)"))
 	}
 
 	/// Keys in Neovim's notation (`<C-x>`, `<lt>` for `<`). A notification, so typing never waits on a round trip.
@@ -171,10 +184,10 @@ public final class NeovimSession {
 	}
 
 	/// Kills Neovim at once, and waits until it has exited.
-	public func kill(signal: Int32 = SIGKILL) {
+	public func kill(signal: Int32 = SIGKILL) async {
 		guard let client else { return }
 		self.client = nil
 		client.kill(signal: signal)
-		client.waitUntilExit()
+		await client.waitUntilExit()
 	}
 }

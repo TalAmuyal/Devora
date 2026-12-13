@@ -8,7 +8,8 @@ private let nvim: String? = ProcessInfo.processInfo.environment["PATH"]?.split(s
 	.map { "\($0)/nvim" }
 	.first { FileManager.default.isExecutableFile(atPath: $0) }
 
-/// Drives a real `nvim --embed`, headless, with the vendored runtime files and the core's arguments (`devora-nvim`).
+/// Drives a real `nvim --embed`, headless, with the vendored runtime files. The spec mirrors the core's
+/// (`devora-nvim`), which this package can't link: the app's own tests start a session from the real one.
 @MainActor
 @Suite(.enabled(if: nvim != nil, "no nvim on PATH"), .timeLimit(.minutes(1)))
 struct NeovimSessionTests {
@@ -21,12 +22,12 @@ struct NeovimSessionTests {
 			program: try #require(nvim),
 			arguments: [
 				"--embed", "--cmd", "let g:devora_embedded = 1 | set nomore",
-				"--cmd", hostPlugin ? "luafile \(runtime.appending(path: "host.lua").path)" : "",
+				"--cmd", hostPlugin ? "lua dofile(vim.env.DEVORA_NVIM_HOST); vim.env.DEVORA_NVIM_HOST = nil" : "",
 				"-u", runtime.appending(path: "init.lua").path,
 			] + extraArguments,
-			environment: ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"].reduce(into: [:]) {
-				$0[$1] = home.appending(path: $1).path
-			},
+			environment: ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"].reduce(into: [
+				"DEVORA_NVIM_HOST": runtime.appending(path: "host.lua").path
+			]) { $0[$1] = home.appending(path: $1).path },
 			removedEnvironment: ["NVIM", "NVIM_LISTEN_ADDRESS"]
 		)
 		return NeovimSession(spec: spec)
@@ -41,7 +42,7 @@ struct NeovimSessionTests {
 		try await session.start(cols: 40, rows: 10)
 		session.input("ihello wörld 👋<Esc>")
 		try await eventually { await bufferLines(session) == ["hello wörld 👋"] }
-		session.kill()
+		await session.kill()
 	}
 
 	@Test func aConfigThatWaitsForAKeyDoesNotStallTheStart() async throws {
@@ -50,7 +51,7 @@ struct NeovimSessionTests {
 		#expect(!session.startupPrompts.isEmpty)
 		session.input("ihello<Esc>")
 		try await eventually { await bufferLines(session) == ["hello"] }
-		session.kill()
+		await session.kill()
 	}
 
 	/// Without the native messages, the burst would stop at a press-enter prompt that blocks every request.
@@ -64,7 +65,7 @@ struct NeovimSessionTests {
 		session.input(":for i in range(200) | echomsg i | endfor<CR>")
 		try await eventually { messages > 0 }
 		#expect(try await session.request("nvim_eval", ["1 + 1"]).int == 2)
-		session.kill()
+		await session.kill()
 	}
 
 	@Test func aNeovimThatExitsWhileStartingFailsTheStart() async throws {
@@ -75,6 +76,14 @@ struct NeovimSessionTests {
 	@Test func aNeovimWithoutTheHostPluginFailsTheStart() async throws {
 		let session = try makeSession(hostPlugin: false)
 		await #expect(throws: NeovimRPCError.self) { try await session.start(cols: 40, rows: 10) }
+		#expect(session.pid == nil)
+	}
+
+	@Test func aConfigStuckWithoutAPromptFailsTheStartAtItsDeadline() async throws {
+		let session = try makeSession(extraArguments: ["--cmd", "lua while true do end"])
+		await #expect(throws: NeovimRPCError.self) {
+			try await session.start(cols: 40, rows: 10, timeout: .milliseconds(500))
+		}
 		#expect(session.pid == nil)
 	}
 
@@ -89,12 +98,12 @@ struct NeovimSessionTests {
 
 	@Test func aNeovimThatDiesIsReportedAndAnswersNoMoreRequests() async throws {
 		let session = try makeSession()
-		var exitStatus: Int32?
-		session.onExit = { exitStatus = $0 }
+		var exit: NeovimExit?
+		session.onExit = { exit = $0 }
 		try await session.start(cols: 40, rows: 10)
 		Foundation.kill(try #require(session.pid), SIGKILL)
-		try await eventually { exitStatus != nil }
-		#expect(exitStatus == SIGKILL)
+		try await eventually { exit != nil }
+		#expect(exit == .killed(signal: SIGKILL))
 		await #expect(throws: NeovimRPCError.self) { try await session.request("nvim_eval", ["1"]) }
 	}
 }

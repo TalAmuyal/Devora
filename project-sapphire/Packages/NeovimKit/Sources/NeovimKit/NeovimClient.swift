@@ -1,6 +1,12 @@
 import Foundation
 import Synchronization
 
+/// How Neovim ended.
+public enum NeovimExit: Sendable, Equatable {
+	case exited(status: Int32)
+	case killed(signal: Int32)
+}
+
 public struct NeovimRPCError: Error, CustomStringConvertible {
 	public let method: String
 	public let payload: MsgPack
@@ -32,9 +38,9 @@ final class NeovimClient: Sendable {
 		var closed = false
 	}
 
-	/// `onExit` gets the exit status, on a thread of Foundation's.
+	/// `onExit` is called on a thread of Foundation's.
 	init(
-		spec: NeovimSpawnSpec, onExit: @escaping @Sendable (Int32) -> Void,
+		spec: NeovimSpawnSpec, onExit: @escaping @Sendable (NeovimExit) -> Void,
 		onNotification: @escaping NotificationHandler
 	) throws {
 		let process = Process()
@@ -48,9 +54,14 @@ final class NeovimClient: Sendable {
 		process.standardInput = input
 		process.standardOutput = output
 		process.standardError = FileHandle.nullDevice
-		// Writing to a Neovim that has exited would otherwise kill the whole app with SIGPIPE.
-		signal(SIGPIPE, SIG_IGN)
-		process.terminationHandler = { onExit($0.terminationStatus) }
+		// A write to a Neovim that has exited would otherwise kill the whole app with SIGPIPE. On this pipe alone:
+		// ignoring the signal app-wide would be inherited by every process the app starts afterwards.
+		_ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+		process.terminationHandler = { process in
+			onExit(
+				process.terminationReason == .uncaughtSignal
+					? .killed(signal: process.terminationStatus) : .exited(status: process.terminationStatus))
+		}
 		try process.run()
 
 		self.process = process
@@ -64,8 +75,15 @@ final class NeovimClient: Sendable {
 				let n = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
 				if n <= 0 { break }
 				decoder.append(chunk[0..<n])
-				while let message = try? decoder.next() {
-					self?.dispatch(message, onNotification)
+				do {
+					while let message = try decoder.next() {
+						self?.dispatch(message, onNotification)
+					}
+				} catch {
+					// The stream can't be resynchronised after a malformed message, so no response would ever
+					// arrive again: end the session as an exit does.
+					self?.kill(signal: SIGKILL)
+					break
 				}
 			}
 			self?.failAllPending()
@@ -106,8 +124,15 @@ final class NeovimClient: Sendable {
 		Foundation.kill(pid, signal)
 	}
 
-	func waitUntilExit() {
-		process.waitUntilExit()
+	/// Waits off the caller's thread: `Process.waitUntilExit` runs the run loop meanwhile, which on the main thread
+	/// would run the main queue's blocks in the middle of the caller.
+	func waitUntilExit() async {
+		await withCheckedContinuation { continuation in
+			DispatchQueue.global().async { [process] in
+				process.waitUntilExit()
+				continuation.resume()
+			}
+		}
 	}
 
 	/// Closes stdin, Neovim's cue to quit, then kills it after `grace`: Neovim stuck at a prompt on its way out
@@ -119,7 +144,7 @@ final class NeovimClient: Sendable {
 			try? await Task.sleep(for: .milliseconds(10))
 		}
 		if process.isRunning { Foundation.kill(pid, SIGKILL) }
-		process.waitUntilExit()
+		await waitUntilExit()
 	}
 
 	private func send(_ message: MsgPack) {
