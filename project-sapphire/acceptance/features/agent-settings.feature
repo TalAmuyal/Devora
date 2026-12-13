@@ -9,7 +9,7 @@ Feature: Agent settings at global and profile scopes
 
   Scenario: A typed percentage inherits and returns to its global value
     When the user opens the "User Defaults" settings detail
-    Then the setting "agent.compact-threshold" should show the hint "80 · Devora default"
+    Then the setting "agent.compact-threshold" should show the hint "40 · Devora default"
     When the user sets "agent.compact-threshold" to "65"
     Then the global config should store the Agent percentage 65
     When the user opens the "Work" settings detail

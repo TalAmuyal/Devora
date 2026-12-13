@@ -31,7 +31,7 @@ final class AgentContextUITests: XCTestCase {
 		// The middle of 10–90% in steps of 5 is 50%.
 		slider.adjust(toNormalizedSliderPosition: 0.5)
 		waitUntil("Releasing the slider gives this agent its own threshold", timeout: 15) {
-			(context.value as? String)?.contains("for this agent (profile: 80%)") == true
+			(context.value as? String)?.contains("for this agent (profile: 40%)") == true
 		}
 		// The popover stays open, still anchored where it was: the widget keeps its width as the glyph appears.
 		XCTAssertEqual(app.popovers.count, 1, "Setting the threshold must leave the popover open, and only it")
