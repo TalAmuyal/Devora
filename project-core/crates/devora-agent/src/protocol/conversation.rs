@@ -147,6 +147,21 @@ pub struct TurnResult {
 }
 
 impl TurnResult {
+    /// What the session has cost so far, by Claude Code's own count: a resumed session's includes what it cost before the resume, and subagents' cost is in it (the pinned CLI, 2.1.330).
+    pub fn total_cost_usd(&self) -> Option<f64> {
+        self.extra.get("total_cost_usd")?.as_f64()
+    }
+
+    /// The prices that cost is at, as every model's `costBasis` in `modelUsage` says it ("list", "managed"); None when none says, or when they differ.
+    pub fn cost_basis(&self) -> Option<&str> {
+        let models = self.extra.get("modelUsage")?.as_object()?;
+        let mut bases = models
+            .values()
+            .map(|usage| usage.get("costBasis").and_then(Value::as_str));
+        let first = bases.next()??;
+        bases.all(|basis| basis == Some(first)).then_some(first)
+    }
+
     /// Whether this result ends the user turn sent with `id`. The CLI also
     /// produces results nobody asked for: a turn it starts itself when
     /// background work finishes, and a zero-turn one on resume. Those name no

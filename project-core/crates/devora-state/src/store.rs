@@ -3,8 +3,8 @@
 use crate::feed::{feed, Feed, Subscription};
 use crate::persist::Db;
 use crate::{
-    AgentInbox, AppState, Chat, ChatCommand, ChatEvent, Command, Event, RunningAgents, State,
-    StateError,
+    AgentInbox, AppState, Chat, ChatCommand, ChatEvent, ChatSpend, Command, Event, RunningAgents,
+    SpendReport, State, StateError,
 };
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -26,6 +26,8 @@ struct Inner {
     running_agents: RunningAgents,
     inboxes: Vec<AgentInbox>,
     chat_subscribers: Vec<Feed<ChatEvent>>,
+    /// An in-memory store's spend ledger (`crate::spend`), made at its first use; a persistent store keeps it in `db`.
+    memory_ledger: Option<rusqlite::Connection>,
 }
 
 impl Store {
@@ -149,6 +151,24 @@ impl Store {
         Ok(())
     }
 
+    /// Counts what a result says its session spent since the ledger last counted it (`crate::spend::record`).
+    /// This is bookkeeping, not rendered app state, so it emits no events: the caller reads it back with [`Store::spend`].
+    pub fn record_spend(&self, report: &SpendReport) -> Result<(), StateError> {
+        let inner = &mut *lock(&self.inner);
+        crate::spend::record(ledger(inner)?, report).map_err(spend_error)
+    }
+
+    /// What `agent` and every agent of `profile_path` spent on `day` (the user's local date, "2026-12-12") and in its month; None while the ledger has no count of the agent's sessions.
+    pub fn spend(
+        &self,
+        profile_path: &str,
+        agent: &str,
+        day: &str,
+    ) -> Result<Option<ChatSpend>, StateError> {
+        let inner = &mut *lock(&self.inner);
+        crate::spend::read(ledger(inner)?, profile_path, agent, day).map_err(spend_error)
+    }
+
     pub fn snapshot(&self) -> AppState {
         lock(&self.inner).state.snapshot().clone()
     }
@@ -191,6 +211,25 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn ledger(inner: &mut Inner) -> Result<&mut rusqlite::Connection, StateError> {
+    if let Some(db) = &mut inner.db {
+        return Ok(db.ledger());
+    }
+    if inner.memory_ledger.is_none() {
+        let conn = rusqlite::Connection::open_in_memory().map_err(spend_error)?;
+        conn.execute_batch(crate::spend::SCHEMA)
+            .map_err(spend_error)?;
+        inner.memory_ledger = Some(conn);
+    }
+    Ok(inner.memory_ledger.as_mut().expect("made above"))
+}
+
+fn spend_error(error: rusqlite::Error) -> StateError {
+    StateError::Storage {
+        message: format!("couldn't update the spend ledger: {error}"),
+    }
 }
 
 #[cfg(test)]

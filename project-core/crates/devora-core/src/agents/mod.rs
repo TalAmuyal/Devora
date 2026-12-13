@@ -19,6 +19,7 @@ pub use user_inbox::{AgentMessages, Started};
 
 pub use command::CommandRefusal;
 pub use devora_agent::models::{same_model, ModelList, ModelRow, ModelSections};
+use devora_agent::protocol::{KnownMessage, Message, TurnResult};
 use devora_agent::session::SessionEvent;
 pub use devora_agent::session::{PermissionAnswer, Plugin};
 pub use devora_agent_space::github_identity::{GitHubIdentity, Secret, PASTED_SERVICE};
@@ -1867,21 +1868,26 @@ async fn run_session(
                     return Err(error);
                 }
                 let ready = matches!(&event, SpaceEvent::Session(SessionEvent::Ready { .. }));
-                if let SpaceEvent::Session(SessionEvent::Ready { capabilities, .. }) = &event {
+                if let SpaceEvent::Session(SessionEvent::Ready { capabilities, resumed, .. }) = &event {
                     let mut inner = lock(inner);
                     let offered = devora_agent::models::decode(capabilities);
                     inner.models.logged(&key.profile, &offered);
                     if let Some(owner) = inner.owners.get_mut(key).filter(|o| o.run_id == generation) {
                         owner.offered = Some(offered);
                         let before = owner.plan.clone();
-                        owner.plan.ready(plan::Account::of(capabilities));
-                        let after = owner.plan.clone();
-                        present_plans(&inner, state, key, &after);
-                        // The agents of the login it ran as before lose its windows.
-                        if before.account != after.account {
-                            present_plans(&inner, state, key, &before);
+                        owner.plan.ready(plan::Account::of(capabilities), *resumed);
+                        if owner.plan.spend.is_none() {
+                            owner.plan.spend = spend(state, log, key);
                         }
+                        let after = owner.plan.clone();
+                        // The agents of the login it ran as before lose its windows too.
+                        present_plans(&inner, state, |k, o| {
+                            k == key || o.plan.shares_with(&after) || o.plan.shares_with(&before)
+                        });
                     }
+                }
+                if let SpaceEvent::Session(SessionEvent::Message(Message::Known(KnownMessage::Result(result)))) = &event {
+                    spent(inner, state, log, key, generation, result);
                 }
                 match event {
                     SpaceEvent::Model(model) => {
@@ -1913,7 +1919,7 @@ async fn run_session(
                             owner.plan.reported(usage, sequence);
                         }
                         if let Some(owner) = inner.owners.get(key) {
-                            present_plans(&inner, state, key, &owner.plan);
+                            present_plans(&inner, state, |k, o| k == key || o.plan.shares_with(&owner.plan));
                         }
                     }
                     SpaceEvent::MemoryBudget(budget) => {
@@ -2068,11 +2074,10 @@ fn report_drift(
     }
 }
 
-/// Shows the Plan widget of the agent `key` and of every agent that shares its limits with `plan`, which a change of
-/// `key`'s can change.
-fn present_plans(inner: &Inner, state: &Store, key: &Key, plan: &plan::AgentPlan) {
+/// Shows the Plan widget of every agent `which` picks.
+fn present_plans(inner: &Inner, state: &Store, which: impl Fn(&Key, &Owner) -> bool) {
     for (other_key, owner) in &inner.owners {
-        if other_key != key && !owner.plan.shares_with(plan) {
+        if !which(other_key, owner) {
             continue;
         }
         if let Some(tab) = owner.tab {
@@ -2085,6 +2090,61 @@ fn present_plans(inner: &Inner, state: &Store, key: &Key, plan: &plan::AgentPlan
             events::update(state, tab, owner.generation, ChatUpdate::Plan { plan });
         }
     }
+}
+
+fn today() -> Option<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    devora_app::log::local_date(now.as_millis() as i64)
+}
+
+/// What the agent `key` and its profile's agents spent, as the ledger sums it today; logged and none when it can't.
+fn spend(state: &Store, log: &Log, key: &Key) -> Option<devora_state::ChatSpend> {
+    let day = today()?;
+    state
+        .spend(&key.profile.to_string_lossy(), &key.name, &day)
+        .inspect_err(|error| log.write(Level::Warn, &format!("{}: {error}", key.name)))
+        .ok()
+        .flatten()
+}
+
+/// Counts what `result` says the agent `key`'s session cost since the ledger last counted it, and shows the sums anew to every agent of its profile, whose "all agents" it changes.
+fn spent(
+    inner: &Mutex<Inner>,
+    state: &Store,
+    log: &Log,
+    key: &Key,
+    run_id: u64,
+    result: &TurnResult,
+) {
+    let (Some(total_usd), Some(day)) = (result.total_cost_usd(), today()) else {
+        return;
+    };
+    // The write and the reads stay under the registry's lock, deliberately: a result racing a restart must not count against the next run, and the sums presented must include this one.
+    let mut inner = lock(inner);
+    let Some(owner) = inner.owners.get(key).filter(|o| o.run_id == run_id) else {
+        return;
+    };
+    let report = devora_state::SpendReport {
+        profile_path: key.profile.to_string_lossy().into_owned(),
+        agent: key.name.clone(),
+        session_id: result.session_id.clone(),
+        total_usd,
+        cost_basis: result.cost_basis().map(str::to_owned),
+        resumed: owner.plan.resumed,
+        day,
+    };
+    if let Err(error) = state.record_spend(&report) {
+        log.write(Level::Warn, &format!("{}: {error}", key.name));
+        return;
+    }
+    for (other_key, owner) in inner.owners.iter_mut() {
+        if other_key.profile == key.profile {
+            owner.plan.spend = spend(state, log, other_key);
+        }
+    }
+    present_plans(&inner, state, |k, _| k.profile == key.profile);
 }
 
 /// A stop that had to kill Claude during shutdown is one of the shutdown's problems.

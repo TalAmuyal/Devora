@@ -38,9 +38,8 @@ struct AgentPlanPresentation {
 		}
 	}
 
-	/// Whether the widget shows at all: there is no plan to show where the CLI reports neither windows nor extra usage
-	/// (an API key, a provider with no limits of its own).
-	var shown: Bool { !plan.windows.isEmpty || plan.overage != nil }
+	/// Whether the widget shows at all: not until the agent's CLI has reported windows, extra usage or a cost.
+	var shown: Bool { !plan.windows.isEmpty || plan.overage != nil || plan.spend != nil }
 
 	var limited: Bool { windows.contains(where: \.limited) }
 
@@ -50,6 +49,7 @@ struct AgentPlanPresentation {
 	var text: String {
 		if limited { return "Limit reached" }
 		if let fullest { return "Plan \(fullest)%" }
+		if let spend { return "\(spend.agentToday) today" }
 		return "Extra usage"
 	}
 
@@ -68,9 +68,48 @@ struct AgentPlanPresentation {
 		return "\(state) · resets \(when(reset))"
 	}
 
-	/// Why there are no windows, on a plan with extra usage only (Claude Enterprise).
+	/// Why there are no windows, where the CLI reports none (Claude Enterprise, a provider with no limits of its own).
 	var note: String? {
 		plan.windows.isEmpty ? "Claude Code reports no limit windows for this plan" : nil
+	}
+
+	/// What this agent and its profile's agents spent, formatted.
+	/// The sums are for the day the core counted them on: on a later day they are no longer today's (nothing yet), and in a later month no longer this month's.
+	struct Spend: Equatable {
+		let agentToday: String
+		let agentMonth: String
+		let agentsToday: String
+		let agentsMonth: String
+		let basis: String
+	}
+
+	var spend: Spend? {
+		guard let spend = plan.spend else { return nil }
+		let today = now.formatted(Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day())
+		let sameDay = spend.day == today
+		let sameMonth = spend.day.prefix(7) == today.prefix(7)
+		// A past day's or month's sum is shown as nothing, and says nothing of the prices.
+		let shown = [
+			(spend.agentToday, sameDay), (spend.agentMonth, sameMonth), (spend.agentsToday, sameDay),
+			(spend.agentsMonth, sameMonth),
+		].map { amount, current in current ? amount : ChatSpendAmount(micros: 0, basis: amount.basis) }
+		let format = { (amount: ChatSpendAmount) in
+			(Double(amount.micros) / 1_000_000).formatted(.currency(code: "USD").locale(locale))
+		}
+		let spent = shown.filter { $0.micros > 0 }
+		let basis = spent.first.map { first in spent.allSatisfy { $0.basis == first.basis } ? first.basis : .estimated }
+			?? .estimated
+		return Spend(
+			agentToday: format(shown[0]), agentMonth: format(shown[1]), agentsToday: format(shown[2]),
+			agentsMonth: format(shown[3]), basis: Self.basis(basis))
+	}
+
+	static func basis(_ basis: SpendBasis) -> String {
+		switch basis {
+		case .listPrices: return "At API list prices"
+		case .organizationPrices: return "At your organization's prices"
+		case .estimated: return "Estimated by Claude Code"
+		}
 	}
 
 	var footer: String? {
@@ -83,6 +122,7 @@ struct AgentPlanPresentation {
 			[window.label, window.percent.map { "\($0)%" } ?? "reset"].joined(separator: " ")
 		}
 		if let overage { parts.append("Extra usage: \(overage)") }
+		if let spend { parts.append("This agent \(spend.agentToday) today") }
 		return parts.joined(separator: " · ")
 	}
 
@@ -114,9 +154,9 @@ extension AgentPlanPresentation.Tint {
 	}
 }
 
-/// Where the account stands against its plan's limits: the fullest window's share, "Limit reached", or on a plan with
-/// extra usage only, "Extra usage". A click opens the popover with each window. It reads the clock each minute, since a
-/// window whose reset time passes shows as reset.
+/// Where the account stands against its plan's limits: the fullest window's share, "Limit reached", or without windows, what the agent spent today, else "Extra usage".
+/// A click opens the popover.
+/// It reads the clock each minute, since a window whose reset time passes shows as reset, and a day's spend is no longer today's the next day.
 struct AgentPlanWidget: View {
 	let plan: ChatPlan
 
@@ -152,7 +192,7 @@ private struct PlanButton: View {
 	}
 }
 
-/// The Plan widget's popover: the plan, each window with its share and when it resets, and extra usage.
+/// The Plan widget's popover: the plan, each window with its share and when it resets, extra usage, and the spend.
 struct AgentPlanPopover: View {
 	let presentation: AgentPlanPresentation
 
@@ -191,6 +231,32 @@ struct AgentPlanPopover: View {
 				}
 				.accessibilityElement(children: .combine)
 				.accessibilityIdentifier("agent-plan-overage")
+			}
+			if let spend = presentation.spend {
+				Divider()
+				VStack(alignment: .leading, spacing: 4) {
+					Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+						GridRow {
+							Text("Spent").font(.subheadline.weight(.semibold))
+							Text("Today").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+							Text("This month").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+						}
+						GridRow {
+							Text("This agent")
+							Text(spend.agentToday).monospacedDigit()
+							Text(spend.agentMonth).monospacedDigit()
+						}
+						GridRow {
+							Text("All agents")
+							Text(spend.agentsToday).monospacedDigit()
+							Text(spend.agentsMonth).monospacedDigit()
+						}
+					}
+					Text("\(spend.basis). Claude Code's own count for Devora's agents in this profile, not a bill.")
+						.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+				}
+				.accessibilityElement(children: .combine)
+				.accessibilityIdentifier("agent-plan-spend")
 			}
 			if let footer = presentation.footer {
 				Divider()

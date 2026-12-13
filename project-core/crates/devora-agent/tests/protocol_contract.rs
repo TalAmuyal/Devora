@@ -482,3 +482,23 @@ fn a_get_usage_reply_decodes_with_or_without_limits() {
     .unwrap();
     assert_eq!(enterprise.rate_limits, None);
 }
+
+#[test]
+fn a_result_reports_its_sessions_cost_and_the_prices_it_is_at() {
+    let result = |model_usage: Value| -> TurnResult {
+        serde_json::from_value(json!({
+            "type": "result", "subtype": "success", "session_id": "s", "is_error": false, "num_turns": 1,
+            "usage": {"input_tokens": 1, "output_tokens": 1}, "total_cost_usd": 0.0607, "modelUsage": model_usage,
+        }))
+        .unwrap()
+    };
+    let one = result(json!({"claude-opus-5-5": {"costUSD": 0.06, "costBasis": "list"}}));
+    assert_eq!(one.total_cost_usd(), Some(0.0607));
+    assert_eq!(one.cost_basis(), Some("list"));
+    // A subagent on another model at the same prices, and one priced otherwise.
+    let agreeing = result(json!({"a": {"costBasis": "managed"}, "b": {"costBasis": "managed"}}));
+    assert_eq!(agreeing.cost_basis(), Some("managed"));
+    let mixed = result(json!({"a": {"costBasis": "list"}, "b": {"costBasis": "managed"}}));
+    assert_eq!(mixed.cost_basis(), None);
+    assert_eq!(result(json!({"a": {}})).cost_basis(), None);
+}

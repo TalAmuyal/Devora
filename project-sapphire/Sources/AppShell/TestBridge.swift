@@ -189,6 +189,12 @@ final class TestBridge {
 							"subscription": plan.plan.subscription ?? NSNull(),
 							"windows": plan.windows.map { ["label": $0.label, "percent": $0.percent.map { Int($0) as Any } ?? NSNull()] },
 							"overage": plan.overage ?? NSNull(), "note": plan.note ?? NSNull(),
+							"spend": plan.spend.map {
+								[
+									"agentToday": $0.agentToday, "agentMonth": $0.agentMonth, "agentsToday": $0.agentsToday,
+									"agentsMonth": $0.agentsMonth, "basis": $0.basis,
+								] as [String: Any]
+							} ?? NSNull(),
 						] as [String: Any]
 					} ?? NSNull()
 				let pause = panel.pausePresentation

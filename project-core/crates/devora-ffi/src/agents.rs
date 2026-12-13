@@ -8,9 +8,10 @@ use devora_core::agents::{
 use devora_core::state::{
     AgentActivity, AgentPause, Chat, ChatClaudeCommand, ChatContext, ChatEffort, ChatEvent,
     ChatInstructions, ChatMissingSection, ChatModel, ChatPhase, ChatPlan, ChatPlanOverage,
-    ChatPlanWindow, ChatStep, ChatUpdate, CompactionProgress, Delivery, ItemState, PauseView,
-    PermissionQuestion, RunningAgent, RunningAgents, StepActivity, Subscription, SystemKind,
-    ToolResult, ToolVerdict, TranscriptChange, TranscriptContent, TranscriptItem,
+    ChatPlanWindow, ChatSpend, ChatSpendAmount, ChatStep, ChatUpdate, CompactionProgress, Delivery,
+    ItemState, PauseView, PermissionQuestion, RunningAgent, RunningAgents, SpendBasis,
+    StepActivity, Subscription, SystemKind, ToolResult, ToolVerdict, TranscriptChange,
+    TranscriptContent, TranscriptItem,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -588,6 +589,26 @@ pub struct ChatPlan {
     pub subscription: Option<String>,
     pub windows: Vec<ChatPlanWindow>,
     pub overage: Option<ChatPlanOverage>,
+    pub spend: Option<ChatSpend>,
+}
+#[uniffi::remote(Record)]
+pub struct ChatSpend {
+    pub day: String,
+    pub agent_today: ChatSpendAmount,
+    pub agent_month: ChatSpendAmount,
+    pub agents_today: ChatSpendAmount,
+    pub agents_month: ChatSpendAmount,
+}
+#[uniffi::remote(Record)]
+pub struct ChatSpendAmount {
+    pub micros: u64,
+    pub basis: SpendBasis,
+}
+#[uniffi::remote(Enum)]
+pub enum SpendBasis {
+    ListPrices,
+    OrganizationPrices,
+    Estimated,
 }
 #[uniffi::remote(Record)]
 pub struct ChatPlanWindow {

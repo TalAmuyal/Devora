@@ -167,10 +167,26 @@ Then('the Plan widget should read {string}, for {string}, with the windows {stri
   assert.equal(chat.planWidget!.note, null);
 });
 
-Then('the Plan widget should read {string}, for {string}, with extra usage {string} and no windows', async function (this: SapphireWorld, text: string, subscription: string, overage: string) {
-  const chat = await this.bridge.waitFor(`the Plan widget reading ${text}`, () => this.bridge.agentChat(), (s) => s.planWidget?.text === text);
+Then('the Plan widget should show no windows, for {string}, with extra usage {string}', async function (this: SapphireWorld, subscription: string, overage: string) {
+  const chat = await this.bridge.waitFor(`the Plan widget for ${subscription}`, () => this.bridge.agentChat(), (s) => s.planWidget?.subscription === subscription && s.planWidget.overage !== null);
   assert.equal(chat.planWidget!.subscription, subscription);
   assert.deepEqual(chat.planWidget!.windows, []);
   assert.ok(chat.planWidget!.overage?.startsWith(overage), `extra usage: ${chat.planWidget!.overage}`);
   assert.equal(chat.planWidget!.note, 'Claude Code reports no limit windows for this plan');
+});
+
+/** Claude Code whose every turn costs `cost` dollars, reporting its session's total so far (`fake_cli.py`'s DEVORA_FAKE_COST). */
+Given('the command {string} is installed, each turn costing {string}', function (this: SapphireWorld, name: string, cost: string) {
+  install(this, name, `#!/bin/sh\npwd >> '${runsLog(this)}'\nDEVORA_FAKE_COST=${cost} exec "$DEVORA_TEST_CLAUDE_PROGRAM" "$@"\n`);
+});
+
+/** An amount's digits, whatever the user's locale writes around them ("$0.25", "US$ 0,25"). */
+const digits = (amount: string | undefined) => amount?.replace(/[^0-9]/g, '');
+
+// The widget reads what the agent spent today, which here is also its month's.
+Then('the Plan widget should show the agent spent {string} today and this month, {string}', async function (this: SapphireWorld, amount: string, basis: string) {
+  const chat = await this.bridge.waitFor(`the Plan widget showing ${amount} spent`, () => this.bridge.agentChat(), (s) =>
+    s.planWidget?.text.endsWith(' today') === true && digits(s.planWidget.text) === digits(amount) && digits(s.planWidget.spend?.agentMonth) === digits(amount));
+  assert.deepEqual(chat.planWidget!.windows, []);
+  assert.equal(chat.planWidget!.spend!.basis, basis);
 });

@@ -4557,6 +4557,11 @@ fn a_get_usage_that_is_never_answered_holds_up_no_turn_refresh_or_pause() {
     });
     assert_eq!(chat.plan.subscription.as_deref(), Some("Claude Max"));
     assert!(chat.plan.windows.is_empty(), "{:?}", chat.plan);
+    // The fake notes the request once it reads it, which can be after the chat shows the result.
+    let asked = std::time::Instant::now() + Duration::from_secs(10);
+    while usage_asked(&f) == 0 && std::time::Instant::now() < asked {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(usage_asked(&f), 1);
 
     block_on(f.core.ask_agent_session_refresh(tab, chat.generation)).unwrap();
@@ -4644,5 +4649,59 @@ fn agents_of_one_login_share_its_windows_but_not_with_one_whose_cli_reports_none
     assert!(chat.plan.windows.is_empty(), "{:?}", chat.plan);
     let chat = f.wait(&events, |c| c.tab == second);
     assert_eq!(plan_labels(&chat).first(), Some(&("5-hour".into(), 60)));
+    block_on(f.core.shutdown_agents()).unwrap();
+}
+
+fn spent_today(chat: &Chat) -> Option<(u64, u64)> {
+    chat.plan
+        .spend
+        .as_ref()
+        .map(|spend| (spend.agent_today.micros, spend.agents_today.micros))
+}
+
+// A session resumed after the app restarts reports its whole total again, and only the new part counts.
+// Every agent of the profile shows the profile's sum.
+#[test]
+fn spend_counts_each_sessions_cost_once_across_a_resume_and_sums_the_profiles_agents() {
+    let mut f = Fixture::new(true);
+    report_plans(&f, "DEVORA_FAKE_COST=0.25");
+    f.create("Echo");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Echo");
+    let turn = |f: &Fixture, events: &Arc<ChatSubscription>, tab: u64, spent: (u64, u64)| {
+        let chat = f.wait(events, |c| {
+            c.tab == tab && c.phase == ChatPhase::Running && !c.turn_running
+        });
+        block_on(f.core.send_agent_turn(tab, chat.generation, "hello".into())).unwrap();
+        f.wait(events, |c| c.tab == tab && spent_today(c) == Some(spent))
+    };
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    assert_eq!(chat.plan.spend, None, "nothing counted yet");
+    let chat = turn(&f, &events, tab, (250_000, 250_000));
+    let spend = chat.plan.spend.unwrap();
+    assert_eq!(spend.agent_today.basis, SpendBasis::ListPrices);
+    assert_eq!(spend.agent_month.micros, 250_000);
+    turn(&f, &events, tab, (500_000, 500_000));
+
+    f.create("Foxtrot");
+    let other = f.open("Foxtrot");
+    turn(&f, &events, other, (250_000, 750_000));
+    f.wait(&events, |c| {
+        c.tab == tab && spent_today(c) == Some((500_000, 750_000))
+    });
+
+    drop(events);
+    f.relaunch();
+    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    let events = f.core.subscribe_agent_chats().unwrap();
+    // Resumed, each agent is told Devora restarted, a turn of its own: its session reports its whole total again (Echo: 0.75), and only the new 0.25 counts.
+    let restored = f.wait(&events, |c| {
+        c.tab == tab
+            && c.phase == ChatPhase::Running
+            && !c.turn_running
+            && restart_notices(c) == 1
+            && spent_today(c) == Some((750_000, 1_250_000))
+    });
+    turn(&f, &events, restored.tab, (1_000_000, 1_500_000));
     block_on(f.core.shutdown_agents()).unwrap();
 }
