@@ -91,19 +91,7 @@ struct AgentInstructionsSheet: View {
 				.frame(width: 340)
 				VStack(alignment: .leading, spacing: 6) {
 					caption("Preview")
-					ScrollView {
-						switch model.preview {
-						case .text(let text):
-							Text(text).font(.callout.monospaced()).textSelection(.enabled)
-								.frame(maxWidth: .infinity, alignment: .leading)
-						case .failure(let error):
-							Text(error).font(.callout).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
-						case nil:
-							ProgressView().controlSize(.small)
-						}
-					}
-					.padding(8)
-					.background(.background.secondary, in: .rect(cornerRadius: 6))
+					InstructionsPreview(preview: model.preview)
 				}
 				.frame(width: 440)
 				.accessibilityIdentifier("agent-instructions-preview")

@@ -49,22 +49,9 @@ struct AgentSettingsFields: View {
 	private var promptPreview: some View {
 		VStack(alignment: .leading, spacing: 6) {
 			Text("Preview of saved settings").font(.headline)
-			ScrollView {
-				switch model.preview {
-				case .text(let text):
-					Text(text).font(.callout.monospaced()).textSelection(.enabled)
-						.frame(maxWidth: .infinity, alignment: .leading)
-						.accessibilityIdentifier("agent-settings-preview-text")
-				case .failure(let message):
-					Text(message).foregroundStyle(.red).textSelection(.enabled)
-						.frame(maxWidth: .infinity, alignment: .leading)
-						.accessibilityIdentifier("agent-settings-preview-error")
-				case nil:
-					ProgressView().controlSize(.small)
-				}
-			}
-			.frame(height: 220).padding(8)
-			.background(.background.secondary, in: .rect(cornerRadius: 6))
+			InstructionsPreview(
+				preview: model.preview, textHeight: 220, textIdentifier: "agent-settings-preview-text",
+				errorIdentifier: "agent-settings-preview-error")
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("agent-settings-preview")
