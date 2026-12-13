@@ -12,7 +12,7 @@ struct AgentSettingsTests {
 			AgentSettingEntry(key: "role", stored: stored, resolved: .text(value: "Inherited role"), source: .global),
 			AgentSettingEntry(
 				key: "compact-threshold", stored: threshold.map { .percent(value: $0.stored) },
-				resolved: .percent(value: threshold?.used ?? 80), source: threshold == nil ? .default : .global),
+				resolved: .percent(value: threshold?.used ?? 40), source: threshold == nil ? .default : .global),
 		], inputs: [], inputsCleared: false)
 	}
 
@@ -90,7 +90,7 @@ struct AgentSettingsTests {
 		#expect(model.mode("role") == .set)
 		#expect(model.input("role") == "")
 		#expect(model.showsSave(AgentSettingsField.all.first { $0.key == "role" }!))
-		#expect(model.hint(model.entry("compact-threshold")!) == "80 · Devora default")
+		#expect(model.hint(model.entry("compact-threshold")!) == "40 · Devora default")
 	}
 
 	@Test func failedWritesRetainFieldAndMapDraftsAndDoNotReload() async {

@@ -15,7 +15,7 @@ pub mod bases;
 pub mod sections;
 pub mod settings;
 
-pub const DEFAULT_COMPACT_THRESHOLD: u8 = 80;
+pub const DEFAULT_COMPACT_THRESHOLD: u8 = 40;
 
 /// The percentages an agent is compacted at: above 90 there's no room left for the sweep turn before the context is full, and 10 is a minimal floor.
 /// Every setter refuses a value outside it.
