@@ -144,6 +144,25 @@ copy_built() {
 	copy_required "$REPO_ROOT/$repo_rel_artifact" "$dest"
 }
 
+# The embedded prompt editor's Neovim, at the version mise.toml pins, without its man pages and desktop files.
+# devora-nvim runs it from here; it finds its runtime files relative to its binary.
+copy_nvim() {
+	local dest="$1"
+
+	# Ember has no prompt editor.
+	[[ "$APP" == sapphire ]] || return 0
+	if [[ "$LIST_SOURCES" -eq 1 ]]; then
+		echo "mise.toml"
+		return
+	fi
+	local dist
+	dist="$(cd "$REPO_ROOT" && mise install --quiet aqua:neovim/neovim && mise where aqua:neovim/neovim)/nvim-macos-arm64"
+	mkdir -p "$dest/share"
+	copy_required "$dist/bin" "$dest/bin"
+	copy_required "$dist/lib" "$dest/lib"
+	copy_required "$dist/share/nvim" "$dest/share/nvim"
+}
+
 # A symlink inside the bundle; its target is a bundled file, already a fingerprint source.
 link_in_bundle() {
 	local target="$1"
@@ -185,6 +204,7 @@ gen_app_icon() {
 copy_built       "project-core/target/release/debi"           "$BUNDLED_APPS_DIR/debi"          "project-core"
 copy_built       "project-debi/debi"                          "$BUNDLED_APPS_DIR/debi-go"       "project-debi"
 link_in_bundle   "debi"                                       "$BUNDLED_APPS_DIR/ccc"
+copy_nvim                                                     "$BUNDLED_APPS_DIR/nvim"
 
 # --- CC plugins ---
 

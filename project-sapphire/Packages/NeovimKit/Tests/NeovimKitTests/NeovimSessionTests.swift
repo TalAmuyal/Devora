@@ -3,7 +3,8 @@ import NeovimKit
 import Testing
 import TestSupport
 
-/// The first `nvim` on `PATH`; the tests that drive a real Neovim are skipped without one.
+/// The first `nvim` on `PATH`, where mise puts the pinned one. The tests that drive a real Neovim are skipped without
+/// one, except in CI, which has it: there they fail.
 private let nvim: String? = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":")
 	.map { "\($0)/nvim" }
 	.first { FileManager.default.isExecutableFile(atPath: $0) }
@@ -11,7 +12,9 @@ private let nvim: String? = ProcessInfo.processInfo.environment["PATH"]?.split(s
 /// Drives a real `nvim --embed`, headless, with the vendored runtime files. The spec mirrors the core's
 /// (`devora-nvim`), which this package can't link: the app's own tests start a session from the real one.
 @MainActor
-@Suite(.enabled(if: nvim != nil, "no nvim on PATH"), .timeLimit(.minutes(1)))
+@Suite(
+	.enabled(if: nvim != nil || ProcessInfo.processInfo.environment["CI"] != nil, "no nvim on PATH"),
+	.timeLimit(.minutes(1)))
 struct NeovimSessionTests {
 	let home = FileManager.default.temporaryDirectory.appending(path: "neovim-kit-tests-\(UUID().uuidString)")
 

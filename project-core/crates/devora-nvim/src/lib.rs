@@ -58,8 +58,9 @@ pub struct SpawnSpec {
 /// The spawn spec for an editor whose config, data, state and cache live under `home` (a directory of Devora's own,
 /// created by Neovim as it needs it).
 ///
-/// `resources_dir` is the app bundle's `Resources`, where the bundler copies [`RUNTIME_DIR`]; outside a bundle (a
-/// development run, a test) the files come from this crate. `search_path` is the `PATH` that [`program`] searches.
+/// `resources_dir` is the app bundle's `Resources`, where the bundler copies [`RUNTIME_DIR`] and Neovim; outside a
+/// bundle (a development run, a test) the files come from this crate. `search_path` is the `PATH` that [`program`]
+/// falls back to.
 pub fn spawn_spec(
     resources_dir: Option<&Path>,
     home: &Path,
@@ -68,7 +69,7 @@ pub fn spawn_spec(
     let runtime = runtime_dir(resources_dir)?;
     let path = |name: &str| runtime.join(name).display().to_string();
     Ok(SpawnSpec {
-        program: program(search_path)?,
+        program: program(resources_dir, search_path)?,
         args: vec![
             "--embed".into(),
             // Before anything else runs: `nomore`, since a `-- More --` prompt blocks every RPC request, and Neovim
@@ -89,14 +90,26 @@ pub fn spawn_spec(
     })
 }
 
-/// The one place that decides which `nvim` the editor runs: the first on `search_path`.
-pub fn program(search_path: Option<&OsStr>) -> Result<PathBuf, String> {
+/// Where the bundler puts Neovim, under the app bundle's `Resources`.
+const BUNDLED_PROGRAM: &str = "bundled-apps/nvim/bin/nvim";
+
+/// The one place that decides which `nvim` the editor runs: the bundle's, which is the version the vendored config is
+/// written for. Outside a bundle (a development run, a test) it is the first on `search_path`, where mise puts the
+/// same pinned version.
+pub fn program(
+    resources_dir: Option<&Path>,
+    search_path: Option<&OsStr>,
+) -> Result<PathBuf, String> {
+    let bundled = resources_dir.map(|dir| dir.join(BUNDLED_PROGRAM));
+    if let Some(bundled) = bundled.filter(|path| is_executable(path)) {
+        return Ok(bundled);
+    }
     search_path
         .into_iter()
         .flat_map(std::env::split_paths)
         .map(|dir| dir.join("nvim"))
         .find(|candidate| is_executable(candidate))
-        .ok_or_else(|| "Neovim (`nvim`) isn't on your login shell's PATH".to_string())
+        .ok_or_else(|| "Neovim (`nvim`) is neither in the app bundle nor on PATH".to_string())
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -158,16 +171,30 @@ mod tests {
         }
         let path = std::env::join_paths([&empty, &not_executable, &first, &second]).unwrap();
 
-        assert_eq!(program(Some(&path)).unwrap(), first.join("nvim"));
+        assert_eq!(program(None, Some(&path)).unwrap(), first.join("nvim"));
     }
 
     #[test]
     fn without_nvim_on_the_path_the_error_says_so() {
         let empty = tempfile::tempdir().unwrap();
 
-        let error = program(Some(empty.path().as_os_str())).unwrap_err();
+        let error = program(None, Some(empty.path().as_os_str())).unwrap_err();
 
         assert!(error.contains("`nvim`"), "{error}");
+    }
+
+    #[test]
+    fn the_bundled_program_wins_over_the_path() {
+        let resources = tempfile::tempdir().unwrap();
+        let bundled = resources.path().join(BUNDLED_PROGRAM);
+        fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        make_executable(&bundled);
+        let on_path = tempfile::tempdir().unwrap();
+        make_executable(&on_path.path().join("nvim"));
+
+        let program = program(Some(resources.path()), Some(on_path.path().as_os_str())).unwrap();
+
+        assert_eq!(program, bundled);
     }
 
     /// Marks an empty file executable; it is never run, so the "Text file busy" race `devora-test-programs` guards

@@ -1,6 +1,6 @@
 //! The spawn spec against a real Neovim, headless: it runs the vendored config in Devora's own directories, whatever
 //! the user's Neovim setup, from a bundle whose path has a space in it as the installed app's does. Skipped where there
-//! is no `nvim` on `PATH`.
+//! is no `nvim` on `PATH`, except in CI.
 
 use std::fs;
 use std::path::Path;
@@ -9,9 +9,14 @@ use std::process::Command;
 #[test]
 fn the_editor_runs_the_vendored_config_in_devoras_directories() {
     let path = std::env::var_os("PATH");
-    let Ok(nvim) = devora_nvim::program(path.as_deref()) else {
-        eprintln!("skipped: no nvim on PATH");
-        return;
+    let nvim = match devora_nvim::program(None, path.as_deref()) {
+        Ok(nvim) => nvim,
+        // CI has mise's pinned nvim, so there a missing one is a failure, never a skip.
+        Err(error) if std::env::var_os("CI").is_some() => panic!("{error}"),
+        Err(_) => {
+            eprintln!("skipped: no nvim on PATH");
+            return;
+        }
     };
     let user_home = tempfile::tempdir().unwrap();
     let user_config = user_home.path().join(".config/nvim");
