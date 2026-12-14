@@ -32,3 +32,8 @@ func testSpec(home: URL, hostPlugin: Bool = true, extraArguments: [String] = [])
 func temporaryHome() -> URL {
 	FileManager.default.temporaryDirectory.appending(path: "neovim-kit-tests-\(UUID().uuidString)")
 }
+
+extension NoticeLifetime {
+	/// Notices that stay while a test looks at them, however slow the machine.
+	static let untilCleared = NoticeLifetime(info: .seconds(3600), warningOrError: .seconds(3600))
+}

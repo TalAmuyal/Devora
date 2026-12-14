@@ -8,7 +8,7 @@ import Foundation
 /// as a crash the text itself provokes would) is given up, through `onFailure`.
 @MainActor
 public final class NeovimPromptEditor {
-	public let model = NeovimEditorModel()
+	public let model: NeovimEditorModel
 	/// The prompt's text, as Neovim last reported it.
 	public private(set) var text: String
 	/// The user changed the text in the editor.
@@ -34,7 +34,11 @@ public final class NeovimPromptEditor {
 	/// When Neovim ended on its own, within the last `restartWindow`.
 	private var recentEnds: [ContinuousClock.Instant] = []
 
-	public init(spec: NeovimSpawnSpec, text: String, restartLimit: Int = 3, restartWindow: Duration = .seconds(60)) {
+	public init(
+		spec: NeovimSpawnSpec, text: String, noticeLifetime: NoticeLifetime, restartLimit: Int = 3,
+		restartWindow: Duration = .seconds(60)
+	) {
+		model = NeovimEditorModel(noticeLifetime: noticeLifetime)
 		self.spec = spec
 		self.text = text
 		self.restartLimit = restartLimit
@@ -58,8 +62,9 @@ public final class NeovimPromptEditor {
 		}
 	}
 
-	/// Keys in Neovim's notation (`<C-x>`, `<lt>` for `<`).
+	/// Keys in Neovim's notation (`<C-x>`, `<lt>` for `<`). The key that closes the output panel may be spent on it.
 	public func input(_ keys: String) {
+		if model.keyPressed(keys) { return }
 		session?.input(keys)
 	}
 
@@ -83,6 +88,7 @@ public final class NeovimPromptEditor {
 	public func shutdown() async {
 		stopped = true
 		isReady = false
+		model.removeOverlays()
 		await session?.shutdown()
 		session = nil
 	}
@@ -93,6 +99,7 @@ public final class NeovimPromptEditor {
 		session.onRedraw = { [weak self] events in self?.model.apply(events) }
 		session.onNotification = { [weak self] method, params in self?.received(method, params) }
 		self.session = session
+		model.removeOverlays()
 		lines = []
 		requestedText = nil
 		do {
@@ -109,6 +116,7 @@ public final class NeovimPromptEditor {
 			await session.kill()
 			guard !stopped else { return }
 			self.session = nil
+			model.removeOverlays()
 			onFailure?(error)
 		}
 	}
@@ -120,6 +128,7 @@ public final class NeovimPromptEditor {
 		let now = ContinuousClock.now
 		recentEnds = recentEnds.filter { now - $0 < restartWindow } + [now]
 		guard recentEnds.count < restartLimit else {
+			model.removeOverlays()
 			onFailure?(NeovimRPCError(method: "start", payload: .string("nvim ended \(recentEnds.count) times within \(restartWindow)")))
 			return
 		}

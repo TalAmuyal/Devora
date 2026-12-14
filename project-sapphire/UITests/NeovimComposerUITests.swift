@@ -4,8 +4,9 @@ import XCTest
 /// Control+Return and Command+Return, discarding with `:q`, `u` bringing a sent or discarded prompt back, and the draft
 /// kept across a relaunch. A send is told from a discard by the prompt reaching the transcript.
 final class NeovimComposerUITests: XCTestCase {
+	/// Launches an agent whose prompt is in Neovim, and clicks into it.
 	@MainActor
-	func testSendDiscardUndoAndDraftRestore() throws {
+	private func launchWithNeovim() throws -> (XCUIApplication, XCUIElement) {
 		continueAfterFailure = false
 		let nvimDir = try XCTUnwrap(
 			ProcessInfo.processInfo.environment["SAPPHIRE_NVIM_DIR"], "scripts/test-ui.sh names the pinned nvim's directory")
@@ -15,6 +16,12 @@ final class NeovimComposerUITests: XCTestCase {
 		XCTAssertFalse(
 			app.staticTexts["agent-prompt-neovim-failure"].exists, "Neovim must start: \(app.debugDescription)")
 		editor.click()
+		return (app, editor)
+	}
+
+	@MainActor
+	func testSendDiscardUndoAndDraftRestore() throws {
+		let (app, editor) = try launchWithNeovim()
 		editor.typeText("ialpha")
 		editor.typeKey(.escape, modifierFlags: [])
 		waitUntil("Typing in Neovim reaches the draft", timeout: 10) { editor.value as? String == "alpha" }
@@ -57,5 +64,51 @@ final class NeovimComposerUITests: XCTestCase {
 		app.launch()
 		XCTAssertTrue(editor.waitToExist(timeout: 15), "Relaunch must restore the agent tab")
 		waitUntil("Neovim starts again with the draft", timeout: 15) { editor.value as? String == "keep this unsent" }
+	}
+
+	/// Neovim's command line, messages and listings, drawn natively: the messages in a window over the app's, shown
+	/// only while the editor is in front of the user with the focus.
+	@MainActor
+	func testCommandLineNoticesAndOutput() throws {
+		let (app, editor) = try launchWithNeovim()
+		func element(_ identifier: String) -> XCUIElement { app.descendants(matching: .any)[identifier].firstMatch }
+		let cmdline = element("agent-prompt-cmdline")
+		let output = element("agent-prompt-output")
+
+		editor.typeText(":echo 'shown'")
+		XCTAssertTrue(cmdline.waitToExist(timeout: 10), "`:` opens the command line bar")
+		waitUntil("The bar shows what is typed, not \(cmdline.label)", timeout: 10) { cmdline.label == ":echo 'shown'" }
+		editor.typeText("\r")
+		XCTAssertTrue(cmdline.waitToDisappear(timeout: 10), "Return runs the command and closes the bar")
+		let notice = app.staticTexts["shown"].firstMatch
+		XCTAssertTrue(notice.waitToExist(timeout: 10), "The message shows as a notice")
+		XCTAssertTrue(notice.waitToDisappear(timeout: 30), "The notice goes away by itself")
+
+		editor.typeText(":ls\r")
+		XCTAssertTrue(output.waitToExist(timeout: 10), "A listing shows in the output panel")
+		app.typeKey("s", modifierFlags: .control)
+		XCTAssertTrue(element("hub-header").waitToExist(timeout: 10), "Control+S opens the Workspace Hub")
+		XCTAssertTrue(output.waitToDisappear(timeout: 10), "The hub covering the composer hides the output panel")
+		app.typeKey(.escape, modifierFlags: [])
+		XCTAssertTrue(element("hub-header").waitToDisappear(timeout: 10))
+		editor.click()
+		XCTAssertTrue(output.waitToExist(timeout: 10), "Back in the editor, the panel is still waiting for its key")
+		XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Another app in front hides the output panel")
+		app.activate()
+		XCTAssertTrue(output.waitToExist(timeout: 10), "Back in the app, the panel shows again")
+		editor.typeText("\r")
+		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Return closes the output panel")
+
+		editor.typeText(":ls\r")
+		XCTAssertTrue(output.waitToExist(timeout: 10))
+		app.buttons["user-inbox-button"].firstMatch.click()
+		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Another tab hides the output panel")
+		app.typeKey(.leftArrow, modifierFlags: .control)
+		XCTAssertTrue(editor.waitToExist(timeout: 10), "Control+Left goes back to the agent's tab")
+		editor.click()
+		XCTAssertTrue(output.waitToExist(timeout: 10), "Back in the agent's tab, the panel shows again")
+		app.typeKey("m", modifierFlags: .command)
+		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Minimising the window hides the output panel")
 	}
 }

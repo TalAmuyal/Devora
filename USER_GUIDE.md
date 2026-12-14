@@ -200,6 +200,7 @@ In Neovim:
 - `:w` does nothing: the draft is kept as you type.
 - With several windows open, these commands close the current window, as in Vim.
 - Command+V pastes; the mouse doesn't place the cursor or scroll yet.
+- The command line shows over the editor's bottom row, and completion menus and messages show around the editor. Messages fade after a few seconds (errors and warnings after a few more); longer output, such as `:ls` or `:messages`, stays until the next key, and Return, Space or Escape only close it, as at Vim's press-enter prompt.
 - Escape stays in Neovim. In the User Inbox, Shift+Tab leaves a new message's body for its subject, where Escape cancels it; from the reply bar, Control+Left and Control+Right still switch tabs, and a click leaves it.
 
 If Neovim can't start, or keeps ending, the plain editor takes its place, keeping the draft, and says why.

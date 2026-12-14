@@ -42,7 +42,7 @@ struct NeovimComposerSpecTests {
 		let spec = NeovimSpawnSpec(
 			try promptEditorSpec(resourcesDir: nil, statePath: dir.appending(path: "state.db").path))
 		#expect(spec.environment["XDG_CONFIG_HOME"] == dir.appending(path: "neovim/config").path)
-		let editor = NeovimPromptEditor(spec: spec, text: "draft")
+		let editor = NeovimPromptEditor(spec: spec, text: "draft", noticeLifetime: .standard)
 		var sent: [String] = []
 		editor.onSend = { sent.append($0) }
 		editor.onFailure = { Issue.record("the editor failed: \($0)") }

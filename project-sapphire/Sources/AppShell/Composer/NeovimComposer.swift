@@ -16,7 +16,7 @@ final class NeovimComposerModel {
 
 	init(text: String, spec: () throws -> NeovimSpawnSpec) {
 		do {
-			let editor = NeovimPromptEditor(spec: try spec(), text: text)
+			let editor = NeovimPromptEditor(spec: try spec(), text: text, noticeLifetime: .standard)
 			editor.onFailure = { [weak self] in self?.fail($0) }
 			self.editor = editor
 		} catch {
@@ -59,8 +59,7 @@ struct NeovimComposer<Fallback: View>: View {
 	var body: some View {
 		Group {
 			if let editor = model.editor {
-				NeovimEditorView(editor: editor) { grid in
-					grid.setAccessibilityIdentifier(identifier)
+				NeovimEditorView(editor: editor, identifier: identifier) { grid in
 					focus.attach(grid)
 				}
 				.onAppear { connect(editor) }

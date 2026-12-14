@@ -11,11 +11,15 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 	private var lastSize = (cols: 0, rows: 0)
 	/// Where Command+V reads from; tests give it a pasteboard of their own, so they never touch the user's clipboard.
 	var pasteboard = NSPasteboard.general
+	private lazy var overlay = OverlayPresenter(
+		grid: self, model: editor.model, cell: fonts.cell, identifier: accessibilityIdentifier())
+	static let fontSize: CGFloat = 13
 
-	init(editor: NeovimPromptEditor, fontSize: CGFloat = 13) {
+	init(editor: NeovimPromptEditor, identifier: String) {
 		self.editor = editor
-		self.fonts = Fonts(size: fontSize)
+		self.fonts = Fonts(size: Self.fontSize)
 		super.init(frame: .zero)
+		setAccessibilityIdentifier(identifier)
 		// Since macOS 14 views don't clip by default, and draw(_:) can get a dirty rect past the bounds: the
 		// background fill painted over the neighbouring pane.
 		clipsToBounds = true
@@ -34,15 +38,41 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 	override public var acceptsFirstResponder: Bool { true }
 	override public var isOpaque: Bool { true }
 
-	// The cursor is drawn hollow without the focus.
+	// The cursor is drawn hollow without the focus, and the overlay window shows only with it.
 	override public func becomeFirstResponder() -> Bool {
-		needsDisplay = true
+		focusChanged()
 		return true
 	}
 
 	override public func resignFirstResponder() -> Bool {
-		needsDisplay = true
+		focusChanged()
 		return true
+	}
+
+	/// The window's first responder changes only once these return.
+	private func focusChanged() {
+		needsDisplay = true
+		Task { @MainActor [weak self] in self?.overlay.update() }
+	}
+
+	override public func viewDidMoveToWindow() {
+		super.viewDidMoveToWindow()
+		overlay.windowChanged()
+	}
+
+	override public func viewDidHide() {
+		super.viewDidHide()
+		overlay.update()
+	}
+
+	override public func viewDidUnhide() {
+		super.viewDidUnhide()
+		overlay.update()
+	}
+
+	/// Layout moved the grid within its window.
+	func overlayMoved() {
+		overlay.update()
 	}
 
 	override public func setFrameSize(_ newSize: NSSize) {

@@ -58,20 +58,45 @@ public struct CmdlineState: Sendable, Equatable {
 	/// Byte position of the cursor in `text`.
 	public var pos: Int
 	public var level: Int
+	public var indent: Int
 	public var specialChar: String?
 }
 
 public struct PopupState: Sendable, Equatable {
+	public static let visibleRows = 12
+
 	public var items: [PopupItem]
-	public var selected: Int
+	/// -1 when no item is selected.
+	public private(set) var selected: Int
 	public var row: Int
 	public var col: Int
-}
+	/// -1 for the command line's completion, anchored to the command line instead of the grid.
+	public var grid: Int
+	/// The first of the rows shown, which scroll only as far as it takes to keep the selection in view.
+	public private(set) var firstVisible = 0
 
-public struct MessageLine: Sendable, Equatable, Identifiable {
-	public var id: Int
-	public var kind: String
-	public var text: String
+	init(items: [PopupItem], selected: Int, row: Int, col: Int, grid: Int) {
+		self.items = items
+		self.row = row
+		self.col = col
+		self.grid = grid
+		self.selected = -1
+		select(selected)
+	}
+
+	public var visibleItems: ArraySlice<PopupItem> {
+		items[firstVisible..<min(items.count, firstVisible + Self.visibleRows)]
+	}
+
+	mutating func select(_ index: Int) {
+		selected = index
+		guard index >= 0 else { return }
+		if index < firstVisible {
+			firstVisible = index
+		} else if index >= firstVisible + Self.visibleRows {
+			firstVisible = index - Self.visibleRows + 1
+		}
+	}
 }
 
 /// Everything the editor pane renders. Grid changes are pushed to the grid view (`onGridFlush`) rather than observed,
@@ -79,10 +104,14 @@ public struct MessageLine: Sendable, Equatable, Identifiable {
 @MainActor
 @Observable
 public final class NeovimEditorModel {
-	public private(set) var cmdline: CmdlineState?
+	/// The command lines by level: Control+R `=` opens one inside another, and the innermost is the one shown.
+	private var cmdlines: [Int: CmdlineState] = [:]
+	/// The lines already entered of a multi-line command (`:function`, `:lua << EOF`).
+	public private(set) var cmdlineBlock: [String] = []
 	public private(set) var popup: PopupState?
-	public private(set) var messages: [MessageLine] = []
+	public private(set) var messages: MessageArea
 	public private(set) var showmode = ""
+	public private(set) var showcmd = ""
 	public private(set) var modeName = "normal"
 
 	@ObservationIgnored public private(set) var grid = Grid()
@@ -93,13 +122,56 @@ public final class NeovimEditorModel {
 	@ObservationIgnored public private(set) var modeIndex = 0
 	/// Rows changed since the last flush, or nil for "everything" (resize, clear, colors).
 	@ObservationIgnored private var dirtyRows: IndexSet? = IndexSet()
-	@ObservationIgnored private var nextMessageID = 0
+	/// The `msg_show` kinds of the batch so far: an `empty` message alone in its batch clears the notices.
+	@ObservationIgnored private var batchMessageKinds: [String] = []
+	@ObservationIgnored private var expiry: Task<Void, Never>?
+	@ObservationIgnored private var expiryDeadline: ContinuousClock.Instant?
 	@ObservationIgnored public var onGridFlush: ((IndexSet?) -> Void)?
 	@ObservationIgnored public var onFlush: (() -> Void)?
+	/// A notice that a screen reader should announce, since the overlay window it appears in is silent otherwise.
+	@ObservationIgnored public var onAnnouncement: ((Notice) -> Void)?
 
-	public init() {}
+	public init(noticeLifetime: NoticeLifetime) {
+		messages = MessageArea(lifetime: noticeLifetime)
+	}
 
 	public var cursorMode: CursorMode? { modeIndex < cursorModes.count ? cursorModes[modeIndex] : nil }
+
+	public var cmdline: CmdlineState? { cmdlines.max { $0.key < $1.key }?.value }
+
+	/// Anything for the overlay window to show.
+	public var hasOverlay: Bool { popup != nil || !messages.notices.isEmpty || messages.output != nil }
+
+	/// A key on its way to Neovim; returns whether it was spent closing the output panel.
+	func keyPressed(_ keys: String) -> Bool {
+		messages.keyPressed(keys)
+	}
+
+	/// Neovim went away (shut down, or starting again): nothing it showed stays, and no fade is pending.
+	func removeOverlays() {
+		cmdlines = [:]
+		cmdlineBlock = []
+		popup = nil
+		messages.removeAll()
+		showmode = ""
+		showcmd = ""
+		scheduleExpiry()
+	}
+
+	private func scheduleExpiry() {
+		let deadline = messages.nextDeadline
+		guard deadline != expiryDeadline else { return }
+		expiry?.cancel()
+		expiryDeadline = deadline
+		guard let deadline else { return }
+		expiry = Task { [weak self] in
+			try? await Task.sleep(until: deadline, clock: .continuous)
+			guard !Task.isCancelled, let self else { return }
+			self.expiryDeadline = nil
+			self.messages.expire(at: .now)
+			self.scheduleExpiry()
+		}
+	}
 
 	func apply(_ events: [RedrawEvent]) {
 		for event in events { apply(event) }
@@ -145,33 +217,51 @@ public final class NeovimEditorModel {
 			modeName = name
 			modeIndex = index
 			mark(cursor.row)
-		case .cmdlineShow(let content, let pos, let firstc, let prompt, _, let level):
-			cmdline = CmdlineState(
-				firstc: firstc, prompt: prompt, text: content.map(\.text).joined(), pos: pos, level: level)
-		case .cmdlinePos(let pos, _):
-			cmdline?.pos = pos
-			cmdline?.specialChar = nil
-		case .cmdlineSpecialChar(let char, _, _):
-			cmdline?.specialChar = char
-		case .cmdlineHide:
-			cmdline = nil
-		case .popupmenuShow(let items, let selected, let row, let col):
-			popup = PopupState(items: items, selected: selected, row: row, col: col)
+		case .cmdlineShow(let content, let pos, let firstc, let prompt, let indent, let level):
+			cmdlines[level] = CmdlineState(
+				firstc: firstc, prompt: prompt, text: content.map(\.text).joined(), pos: pos, level: level, indent: indent)
+		case .cmdlinePos(let pos, let level):
+			cmdlines[level]?.pos = pos
+			cmdlines[level]?.specialChar = nil
+		case .cmdlineSpecialChar(let char, _, let level):
+			cmdlines[level]?.specialChar = char
+		case .cmdlineHide(let level):
+			cmdlines[level] = nil
+			if cmdlines.isEmpty { messages.promptEnded() }
+		case .cmdlineBlockShow(let lines):
+			cmdlineBlock = lines
+		case .cmdlineBlockAppend(let line):
+			cmdlineBlock.append(line)
+		case .cmdlineBlockHide:
+			cmdlineBlock = []
+		case .popupmenuShow(let items, let selected, let row, let col, let grid):
+			popup = PopupState(items: items, selected: selected, row: row, col: col, grid: grid)
 		case .popupmenuSelect(let selected):
-			popup?.selected = selected
+			popup?.select(selected)
 		case .popupmenuHide:
 			popup = nil
-		case .msgShow(let kind, let content, let replaceLast):
-			if replaceLast, !messages.isEmpty { messages.removeLast() }
-			messages.append(MessageLine(id: nextMessageID, kind: kind, text: content.map(\.text).joined()))
-			nextMessageID += 1
+		case .msgShow(let kind, let content, let replaceLast, let append, let id):
+			batchMessageKinds.append(kind)
+			let before = messages.notices.map(\.id)
+			messages.show(
+				kind: kind, text: content.map(\.text).joined(), replaceLast: replaceLast, append: append, id: id, at: .now)
+			for notice in messages.notices where !before.contains(notice.id) && notice.severity != .info {
+				onAnnouncement?(notice)
+			}
 		case .msgClear:
-			messages.removeAll()
+			messages.clearNotices()
+		case .msgHistoryShow(let entries):
+			messages.showHistory(entries)
 		case .msgShowmode(let content):
 			showmode = content.map(\.text).joined()
-		case .msgShowcmd, .msgRuler:
+		case .msgShowcmd(let content):
+			showcmd = content.map(\.text).joined()
+		case .msgRuler:
 			break
 		case .flush:
+			if batchMessageKinds == ["empty"] { messages.clearNotices() }
+			batchMessageKinds = []
+			scheduleExpiry()
 			let dirty = dirtyRows
 			dirtyRows = IndexSet()
 			onGridFlush?(dirty)

@@ -14,11 +14,18 @@ public enum RedrawEvent: Sendable {
 	case cmdlinePos(pos: Int, level: Int)
 	case cmdlineSpecialChar(char: String, shift: Bool, level: Int)
 	case cmdlineHide(level: Int)
-	case popupmenuShow(items: [PopupItem], selected: Int, row: Int, col: Int)
+	case cmdlineBlockShow(lines: [String])
+	case cmdlineBlockAppend(line: String)
+	case cmdlineBlockHide
+	/// `grid` is -1 for the command line's completion, where `col` counts cells of the command line's text.
+	case popupmenuShow(items: [PopupItem], selected: Int, row: Int, col: Int, grid: Int)
 	case popupmenuSelect(selected: Int)
 	case popupmenuHide
-	case msgShow(kind: String, content: [StyledChunk], replaceLast: Bool)
+	/// `id` replaces a visible message with the same one; Neovim sends an integer or a string, kept here as text.
+	case msgShow(kind: String, content: [StyledChunk], replaceLast: Bool, append: Bool, id: String?)
 	case msgClear
+	/// `:messages`: the history, as (kind, text) entries.
+	case msgHistoryShow(entries: [(kind: String, text: String)])
 	case msgShowmode(content: [StyledChunk])
 	case msgShowcmd(content: [StyledChunk])
 	case msgRuler(content: [StyledChunk])
@@ -132,21 +139,35 @@ enum RedrawParser {
 			return .cmdlineSpecialChar(char: str(0), shift: a.count > 1 ? a[1].bool ?? false : false, level: int(2))
 		case "cmdline_hide":
 			return .cmdlineHide(level: int(0))
+		case "cmdline_block_show":
+			return .cmdlineBlockShow(lines: (a.first?.array ?? []).map { text(chunks($0)) })
+		case "cmdline_block_append":
+			return .cmdlineBlockAppend(line: text(chunks(a.first)))
+		case "cmdline_block_hide":
+			return .cmdlineBlockHide
 		case "popupmenu_show":
 			let items = (a.first?.array ?? []).enumerated().map { i, item in
 				let f = item.array ?? []
 				func s(_ j: Int) -> String { j < f.count ? f[j].string ?? "" : "" }
 				return PopupItem(id: i, word: s(0), kind: s(1), menu: s(2))
 			}
-			return .popupmenuShow(items: items, selected: int(1), row: int(2), col: int(3))
+			return .popupmenuShow(items: items, selected: int(1), row: int(2), col: int(3), grid: int(4))
 		case "popupmenu_select":
 			return .popupmenuSelect(selected: int(0))
 		case "popupmenu_hide":
 			return .popupmenuHide
 		case "msg_show":
-			return .msgShow(kind: str(0), content: chunks(a.count > 1 ? a[1] : nil), replaceLast: a.count > 2 ? a[2].bool ?? false : false)
+			func flag(_ i: Int) -> Bool { i < a.count ? a[i].bool ?? false : false }
+			let id: String? = a.count > 5 ? (a[5].string ?? a[5].int.map(String.init)) : nil
+			return .msgShow(kind: str(0), content: chunks(a.count > 1 ? a[1] : nil), replaceLast: flag(2), append: flag(4), id: id)
 		case "msg_clear":
 			return .msgClear
+		case "msg_history_show":
+			let entries = (a.first?.array ?? []).compactMap { entry -> (kind: String, text: String)? in
+				guard let fields = entry.array, fields.count >= 2 else { return nil }
+				return (fields[0].string ?? "", text(chunks(fields[1])))
+			}
+			return .msgHistoryShow(entries: entries)
 		case "msg_showmode":
 			return .msgShowmode(content: chunks(a.first))
 		case "msg_showcmd":
@@ -159,6 +180,8 @@ enum RedrawParser {
 			return nil
 		}
 	}
+
+	private static func text(_ chunks: [StyledChunk]) -> String { chunks.map(\.text).joined() }
 
 	private static func chunks(_ value: MsgPack?) -> [StyledChunk] {
 		(value?.array ?? []).compactMap { chunk in
