@@ -134,9 +134,6 @@ fi
 # Check that tag doesn't already exist
 git tag -l "v${NEW_VERSION}" | grep -q . && die "Tag v${NEW_VERSION} already exists"
 
-# CHANGELOG.md is being split into changelog/; a release can't be cut while it exists.
-[ ! -e "$REPO_ROOT/CHANGELOG.md" ] || die "The changelog is being split into changelog/. A release can be cut once CHANGELOG.md is gone (its remaining entries move to changelog/unreleased/ first)."
-
 # Collect the entry files, oldest first (by the date each was added to git, ties by name).
 ENTRY_FILES=()
 while IFS= read -r file; do

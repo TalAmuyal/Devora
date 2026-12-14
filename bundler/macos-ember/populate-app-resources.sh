@@ -201,7 +201,6 @@ ensure_dir "$RESOURCES_DIR/themes"
 copy_repo        "themes/catppuccin-macchiato.conf"           "$RESOURCES_DIR/themes/catppuccin-macchiato.conf"
 
 copy_repo        "USER_GUIDE.md"                              "$RESOURCES_DIR/."
-copy_repo        "CHANGELOG.md"                               "$RESOURCES_DIR/."
 copy_built       "project-status-line/cc-simple-statusline"   "$RESOURCES_DIR/cc-simple-statusline" "project-status-line"
 
 # --- App icon ---

@@ -96,7 +96,7 @@ Or equivalently:
 The script:
 1. Validates the working tree (clean, on `master`, up to date with remote)
 2. Computes the new version (date-based by default, with an incrementing patch number for same-day releases)
-3. Validates that `changelog/unreleased/` has entry files (and refuses while `CHANGELOG.md` still exists)
+3. Validates that `changelog/unreleased/` has entry files
 4. Merges the entry files into `changelog/<version>.md` (`scripts/changelog/entries.sh merge`) and deletes them
 5. Runs editorial cleanup on `changelog/<version>.md` via Claude Code (unless `--no-ai` is passed)
 6. Pauses for manual review -- edit `changelog/<version>.md` as needed, then press Enter to continue

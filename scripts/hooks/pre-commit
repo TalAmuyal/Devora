@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if git diff --cached --name-only | grep -Eq '^(changelog/unreleased/|CHANGELOG\.md$)'; then
+if git diff --cached --name-only | grep -Eq '^changelog/unreleased/'; then
 	exit 0
 fi
 

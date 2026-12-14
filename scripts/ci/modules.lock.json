@@ -6,7 +6,6 @@
       ".github/workflows/changelog.yml",
       ".github/workflows/rerun-runner-stalls.yml",
       "AGENTS.md",
-      "CHANGELOG.md",
       "CONTRIBUTING.md",
       "LICENSE",
       "README.md",
@@ -51,7 +50,6 @@
         "test-ember-unit"
       ],
       "inputs": [
-        "CHANGELOG.md",
         "USER_GUIDE.md",
         "VERSION",
         "acceptance/",
@@ -79,7 +77,6 @@
         "sapphire"
       ],
       "inputs": [
-        "CHANGELOG.md",
         "USER_GUIDE.md",
         "VERSION",
         "acceptance/",
