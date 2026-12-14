@@ -50,12 +50,11 @@ struct NeovimPromptEditorTests {
 		editor.input(keys)
 		try await eventually { editor.text == "" }
 		#expect(changes == [""])
+		// Waited for on its own: a message comes with Neovim's next redraw, after the lines event of the same change.
+		try await eventually { editor.model.messages.notices.contains { $0.text == "Draft discarded. Press u to bring it back." } }
 		editor.input("u")
 		try await eventually { editor.text == "hello\nworld" }
 		#expect(sent.texts.isEmpty)
-		// Messages come with Neovim's next redraw, which can follow the lines event of the keys typed after them.
-		try await eventually { editor.model.messages.notices.contains { $0.text == "Draft discarded. Press u to bring it back." } }
-		await editor.shutdown()
 	}
 
 	@Test func writingDoesNothing() async throws {
@@ -106,9 +105,9 @@ struct NeovimPromptEditorTests {
 		let pid = try #require(editor.pid)
 		editor.input(":cq<CR>")
 		try await eventually { editor.isReady && editor.pid != pid }
+		try await eventually { editor.model.messages.notices.contains { $0.text == "Neovim ended, and started again with your draft." } }
 		editor.input("GAy<Esc>")
 		try await eventually { editor.text == "hello\nworldxy" }
-		try await eventually { editor.model.messages.notices.contains { $0.text == "Neovim ended, and started again with your draft." } }
 		#expect(sent.texts.isEmpty)
 		await editor.shutdown()
 	}
