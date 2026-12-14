@@ -660,19 +660,17 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
     assert!(effort.stored);
     assert_eq!(model_tiers.len(), 3);
 
-    // `ccc`: the settings as its terminal exports them, read by `devora_agent::ccc`; the command and the models go to
-    // `debi` and Claude Code as they are (`debi/tests/ccc_golden.rs` runs the command).
-    let env = settings.env();
-    assert_eq!(env["DEVORA_CCC_COMMAND"], command);
-    assert_eq!(env["ANTHROPIC_MODEL"], model.clone().unwrap());
-    for (variable, value) in &model_tiers {
-        assert_eq!(&env[*variable], value);
-    }
+    // `ccc`: `debi` resolves this value at each run. It gives `devora_agent::ccc` the effort and the permission mode,
+    // and runs the command and sets the models on the process itself (`debi/tests/ccc_golden.rs` follows all of it).
     let plugins = fixture.root.path().join("cc-plugins");
     std::fs::create_dir_all(plugins.join("judgess")).unwrap();
-    let devora_agent::Ccc::Launch(ccc) =
-        devora_agent::ccc(&[], Some(&plugins), |name| env.get(name).cloned())
-    else {
+    let devora_agent::Ccc::Launch(ccc) = devora_agent::ccc(
+        &[],
+        Some(&plugins),
+        effort.value.as_deref(),
+        permission_mode.as_deref(),
+        |_| None,
+    ) else {
         panic!("not a launch");
     };
     let plugin_dir = plugins.join("judgess").display().to_string();
@@ -690,32 +688,24 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
     );
     let env_defaults = devora_agent::ENV_DEFAULTS.map(|(k, v)| (k.to_owned(), v.to_owned()));
     assert_eq!(ccc.env, env_defaults);
+    let models = settings.model_env();
+    assert_eq!(models["ANTHROPIC_MODEL"], model.clone().unwrap());
+    for (variable, value) in &model_tiers {
+        assert_eq!(&models[*variable], value);
+    }
+    assert_eq!(settings.command, command);
 
-    // An agent: the host's plugins and environment defaults (`devora-core`'s `agents::launch` takes them from the same
-    // `devora_agent::plugin_dirs` and `ENV_DEFAULTS`), the model tiers at every launch, and permission mode `auto`
-    // rather than the setting, since its prompts go to Devora.
-    let mut context = fixture.context();
-    context.plugins = vec![devora_agent::session::Plugin {
-        name: "code-cleanup".into(),
-        directory: plugins.join("code-cleanup"),
-    }];
-    context.settings = json!({"env": serde_json::Map::from_iter(
-        env_defaults.iter().map(|(k, v)| (k.clone(), json!(v)))
-    )});
+    // An agent: the model tiers at every launch, and permission mode `auto` rather than the setting, since its prompts
+    // go to Devora. Its plugins and environment defaults are its host's: `devora-core`'s `agents::launch` takes them
+    // from `devora_agent::plugin_dirs` and `ENV_DEFAULTS`, the sources `ccc` takes its own from.
+    let context = fixture.context();
     let agent_takes = |options: &devora_agent::session::SessionOptions| {
-        let directories = |plugins: &[devora_agent::session::Plugin]| {
-            plugins
-                .iter()
-                .map(|p| p.directory.clone())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(directories(&options.plugins), directories(&context.plugins));
-        let env = &options.settings["env"];
-        for (variable, value) in &env_defaults {
-            assert_eq!(env[variable], json!(value), "{variable}");
-        }
         for (variable, value) in &model_tiers {
-            assert_eq!(env[*variable], json!(value), "{variable}");
+            assert_eq!(
+                options.settings["env"][*variable],
+                json!(value),
+                "{variable}"
+            );
         }
         assert_eq!(options.permission_mode, "auto");
     };

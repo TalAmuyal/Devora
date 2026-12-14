@@ -5,7 +5,7 @@
 - Platform-specific behavior goes behind a trait in `devora-platform`, so the Linux track only adds implementations.
 - The facade's UniFFI side follows ADR-010's rules: every export returns `Result` (a panic in an infallible export is an uncatchable crash in Swift), events are pulled in batches through a subscription object, and cancellation is an explicit command.
 - A child process that can be stopped or time out is run with `devora-platform`'s `child::ChildRun`, and a file lock is taken with its `lock::FileLock`, since each handles a race that a plain `Command` or a bare `flock` gets wrong (a kill after the PID was reused; a lock inherited by a forked child).
-- The Claude Code command a profile runs is decided only by `config::claude_command`, so that agents, the model list and `ccc` can't disagree on it.
+- The Claude Code command a profile runs is decided only by the config's shared launch resolution (`config::claude_launch`, and `config::claude_command` for its command alone), so that agents, the model list and `ccc` can't disagree on it.
 - Each workspace belongs to exactly one profile, the one whose `workspaces/` holds it.
   Profile-scoped settings (Claude settings, `terminal.default-app`, git shortcuts, the prepare-command, and Debi's profile through `DEBI_PROFILE_PATH`) resolve through the workspace's own profile, carried by its session (`Session::profile_path`), never through the active profile.
 - Claude setting choices belong to `devora-config::config`, which both UIs read rather than keeping their own copy.

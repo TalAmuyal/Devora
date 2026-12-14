@@ -1,7 +1,7 @@
 //! Claude Code launch specifications and stream-json/control messages (ADR-007, ADR-009).
 //!
 //! [`ccc`] turns a `ccc` command line into what to run: Claude Code with Devora's plugins, the effort and permission mode Devora resolved for the session, and Devora's telemetry defaults.
-//! The session's settings arrive as `DEVORA_CCC_*` environment variables, which a session's terminal (Sapphire's or Ember's) exports from the user and profile config (`devora_config::config::ClaudeLaunchSettings`).
+//! The session's settings are resolved from the config at each run by `debi` (`devora_config::config::claude_launch_lenient`) and passed to [`ccc`] as parameters, so that a Settings change reaches the next run in an open terminal.
 
 /// The models Claude Code offers, from its initialize reply.
 pub mod models;
@@ -26,9 +26,6 @@ pub const ENV_DEFAULTS: [(&str, &str); 3] = [
     ("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "1"),
 ];
 
-const EFFORT_ENV: &str = "DEVORA_CCC_EFFORT";
-const PERMISSION_MODE_ENV: &str = "DEVORA_CCC_PERMISSION_MODE";
-
 /// What a `ccc` command line asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ccc {
@@ -49,12 +46,14 @@ pub struct LaunchSpec {
 ///
 /// - The user's arguments come first, unchanged.
 /// - Then one `--plugin-dir` per directory in `plugins_dir`, in name order.
-/// - Then `--effort` and `--permission-mode` from `DEVORA_CCC_EFFORT` / `DEVORA_CCC_PERMISSION_MODE`, unless the user passed their own (`--flag value` or `--flag=value`).
+/// - Then `--effort` and `--permission-mode` from `effort` and `permission_mode`, the launch's settings, unless the user passed their own (`--flag value` or `--flag=value`); a `None` adds no flag.
 ///
 /// `env_var` reads the launching environment; it is a parameter so the resolution is testable.
 pub fn ccc(
     user_args: &[OsString],
     plugins_dir: Option<&Path>,
+    effort: Option<&str>,
+    permission_mode: Option<&str>,
     env_var: impl Fn(&str) -> Option<String>,
 ) -> Ccc {
     let mut user_set_effort = false;
@@ -73,14 +72,14 @@ pub fn ccc(
         args.push("--plugin-dir".into());
         args.push(plugin);
     }
-    let non_empty = |name: &str| env_var(name).filter(|v| !v.is_empty());
-    if let Some(effort) = non_empty(EFFORT_ENV).filter(|_| !user_set_effort) {
+    if let Some(effort) = effort.filter(|_| !user_set_effort) {
         args.extend(["--effort".into(), effort.into()]);
     }
-    if let Some(mode) = non_empty(PERMISSION_MODE_ENV).filter(|_| !user_set_permission_mode) {
+    if let Some(mode) = permission_mode.filter(|_| !user_set_permission_mode) {
         args.extend(["--permission-mode".into(), mode.into()]);
     }
 
+    let non_empty = |name: &str| env_var(name).filter(|v| !v.is_empty());
     let env = ENV_DEFAULTS
         .iter()
         .filter(|(name, _)| non_empty(name).is_none())
@@ -119,12 +118,21 @@ mod tests {
         list.iter().map(OsString::from).collect()
     }
 
-    fn launch(user_args: &[&str], env: &[(&str, &str)]) -> LaunchSpec {
+    /// A launch with both settings, as a Devora terminal gives unless the user cleared one.
+    const SETTINGS: (Option<&str>, Option<&str>) = (Some("high"), Some("plan"));
+
+    fn launch(
+        user_args: &[&str],
+        (effort, permission_mode): (Option<&str>, Option<&str>),
+        env: &[(&str, &str)],
+    ) -> LaunchSpec {
         let env: HashMap<String, String> = env
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        match ccc(&args(user_args), None, |name| env.get(name).cloned()) {
+        match ccc(&args(user_args), None, effort, permission_mode, |name| {
+            env.get(name).cloned()
+        }) {
             Ccc::Launch(spec) => spec,
             Ccc::Update => panic!("expected a launch"),
         }
@@ -133,16 +141,13 @@ mod tests {
     #[test]
     fn update_wins_anywhere() {
         for line in [&["-u"][..], &["--update"], &["--resume", "update", "x"]] {
-            assert_eq!(ccc(&args(line), None, |_| None), Ccc::Update);
+            assert_eq!(ccc(&args(line), None, None, None, |_| None), Ccc::Update);
         }
     }
 
     #[test]
-    fn env_effort_and_mode_follow_user_args() {
-        let spec = launch(
-            &["-p", "hi"],
-            &[(EFFORT_ENV, "high"), (PERMISSION_MODE_ENV, "plan")],
-        );
+    fn effort_and_mode_follow_user_args() {
+        let spec = launch(&["-p", "hi"], SETTINGS, &[]);
         assert_eq!(
             spec.args,
             args(&["-p", "hi", "--effort", "high", "--permission-mode", "plan"])
@@ -150,19 +155,23 @@ mod tests {
     }
 
     #[test]
+    fn a_cleared_setting_adds_no_flag() {
+        assert_eq!(launch(&[], (None, None), &[]).args, Vec::<OsString>::new());
+    }
+
+    #[test]
     fn user_flags_win_in_both_forms() {
-        let env = [(EFFORT_ENV, "high"), (PERMISSION_MODE_ENV, "plan")];
         assert_eq!(
-            launch(&["--effort", "low"], &env).args,
+            launch(&["--effort", "low"], SETTINGS, &[]).args,
             args(&["--effort", "low", "--permission-mode", "plan"])
         );
         assert_eq!(
-            launch(&["--permission-mode=auto"], &env).args,
+            launch(&["--permission-mode=auto"], SETTINGS, &[]).args,
             args(&["--permission-mode=auto", "--effort", "high"])
         );
         // A flag that merely starts with the same letters is not the user's effort.
         assert_eq!(
-            launch(&["--effortless"], &env).args,
+            launch(&["--effortless"], SETTINGS, &[]).args,
             args(&[
                 "--effortless",
                 "--effort",
@@ -177,6 +186,7 @@ mod tests {
     fn telemetry_defaults_fill_only_unset_or_empty() {
         let spec = launch(
             &[],
+            (None, None),
             &[
                 ("CLAUDE_CODE_ENABLE_TELEMETRY", "1"),
                 ("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", ""),
@@ -204,7 +214,7 @@ mod tests {
             std::fs::create_dir(tmp.path().join(name)).unwrap();
         }
         std::fs::write(tmp.path().join("notes.txt"), "").unwrap();
-        let Ccc::Launch(spec) = ccc(&[], Some(tmp.path()), |_| None) else {
+        let Ccc::Launch(spec) = ccc(&[], Some(tmp.path()), None, None, |_| None) else {
             panic!("expected a launch")
         };
         let expected: Vec<OsString> = ["code-cleanup", "judgess"]

@@ -18,6 +18,59 @@ Given('the global config sets the Claude {string} to None', function (this: Sapp
   setClaude(this, key, null);
 });
 
+/** Where a scenario's stand-in for Claude Code is, and its note of each run `ccc` started. */
+function standIn(world: SapphireWorld): { dir: string; log: string } {
+  const dir = path.join(path.dirname(world.testConfigPath), 'stand-in');
+  return { dir, log: path.join(dir, 'launches.log') };
+}
+
+// A script standing in for Claude Code: it notes the name it was called by and its arguments, then exits.
+// It is installed under the command Devora runs when none is configured, and under the one a scenario configures.
+Given('a stand-in for Claude Code is installed', function (this: SapphireWorld) {
+  const { dir, log } = standIn(this);
+  fs.mkdirSync(dir, { recursive: true });
+  const script = `#!/bin/sh\nprintf '%s\\n' "$(basename "$0") $*" >> '${log}'\n`;
+  for (const name of ['claude', 'claude-gateway']) fs.writeFileSync(path.join(dir, name), script, { mode: 0o755 });
+});
+
+// The test bundle's `ccc`, run in the active session's terminal, where the stand-in is on the PATH.
+When('ccc is run in the terminal', async function (this: SapphireWorld) {
+  // The bridge answers 409 until the new tab has its terminal (as "is typed in the terminal" waits for).
+  await this.bridge.waitFor('the active tab to have its terminal', () => this.bridge.terminalText(), () => true);
+  const ccc = path.resolve(import.meta.dirname, '../../build/test-tools/ccc');
+  await this.bridge.typeLine(`PATH='${standIn(this).dir}':$PATH '${ccc}'`);
+});
+
+/** The stand-in's notes so far, one per run: none until it has run once. */
+function notes(log: string): string[] {
+  return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter((line) => line !== '') : [];
+}
+
+/** The first run of the stand-in after the ones this scenario has read: the name it was called by, then its arguments. */
+async function nextLaunch(world: SapphireWorld): Promise<string[]> {
+  const { log } = standIn(world);
+  const launches = await world.bridge.waitFor(`ccc launch ${world.cccLaunchesSeen + 1}`, () => (notes(log)), (lines) => lines.length > world.cccLaunchesSeen);
+  const launch = (launches[world.cccLaunchesSeen] ?? '').split(' ');
+  world.cccLaunchesSeen += 1;
+  return launch;
+}
+
+const has = (args: string[], expected: string[]): boolean =>
+  args.some((_, start) => JSON.stringify(args.slice(start, start + expected.length)) === JSON.stringify(expected));
+
+Then('Claude Code was started with {string}', async function (this: SapphireWorld, flags: string) {
+  const args = (await nextLaunch(this)).slice(1);
+  assert.ok(has(args, flags.split(' ')), `Claude Code was started with ${JSON.stringify(args)}, not ${flags}`);
+});
+Then('Claude Code was started without {string}', async function (this: SapphireWorld, flag: string) {
+  const args = (await nextLaunch(this)).slice(1);
+  assert.equal(args.some((arg) => arg === flag || arg.startsWith(`${flag}=`)), false, `Claude Code was started with ${JSON.stringify(args)}`);
+});
+Then('Claude Code was started as {string}', async function (this: SapphireWorld, name: string) {
+  const [started, ...args] = await nextLaunch(this);
+  assert.equal(started, name, `Claude Code was started as ${started}, with ${JSON.stringify(args)}`);
+});
+
 export async function waitForClaude(world: SapphireWorld): Promise<void> {
   await world.bridge.waitFor('Claude settings to load', () => world.bridge.state(), (s) => s.settings?.scope?.claude?.loaded === true);
 }
