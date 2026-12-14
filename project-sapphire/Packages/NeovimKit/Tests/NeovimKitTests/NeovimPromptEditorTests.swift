@@ -1,5 +1,6 @@
+import AppKit
 import Foundation
-import NeovimKit
+@testable import NeovimKit
 import Testing
 import TestSupport
 
@@ -111,6 +112,30 @@ struct NeovimPromptEditorTests {
 		await editor.shutdown()
 	}
 
+	@Test func aNeovimThatKeepsEndingIsGivenUpWithItsText() async throws {
+		let (editor, _) = try await startedEditor()
+		var failure: Error?
+		editor.onFailure = { failure = $0 }
+		editor.input("GAx<Esc>")
+		try await eventually { editor.text == "hello\nworldx" }
+		for end in 1...3 {
+			let pid = try #require(editor.pid)
+			editor.input(":cq<CR>")
+			if end < 3 { try await eventually { editor.isReady && editor.pid != pid } }
+		}
+		try await eventually { failure != nil }
+		#expect(editor.pid == nil)
+		#expect(editor.text == "hello\nworldx")
+	}
+
+	@Test func pastedTextGoesIntoThePrompt() async throws {
+		let (editor, _) = try await startedEditor(text: "")
+		editor.input("i")
+		editor.paste("pasted <text>\nover two lines")
+		try await eventually { editor.text == "pasted <text>\nover two lines" }
+		await editor.shutdown()
+	}
+
 	@Test func aNeovimThatCannotStartIsReported() async throws {
 		let editor = NeovimPromptEditor(spec: try testSpec(home: home, hostPlugin: false), text: "draft")
 		var failure: Error?
@@ -119,5 +144,25 @@ struct NeovimPromptEditorTests {
 		try await eventually { failure != nil }
 		#expect(editor.pid == nil)
 		#expect(editor.text == "draft")
+	}
+}
+
+/// The grid's Command+V, from a pasteboard of the test's own.
+@MainActor
+@Suite(.enabled(if: realNeovimAvailable, "no nvim on PATH"), .timeLimit(.minutes(1)))
+struct GridViewPasteTests {
+	@Test func pasteReadsThePasteboardIntoThePrompt() async throws {
+		let editor = NeovimPromptEditor(spec: try testSpec(home: temporaryHome()), text: "")
+		let grid = GridView(editor: editor)
+		let pasteboard = NSPasteboard(name: NSPasteboard.Name("neovim-kit-tests-\(UUID().uuidString)"))
+		defer { pasteboard.releaseGlobally() }
+		pasteboard.clearContents()
+		pasteboard.setString("from the pasteboard", forType: .string)
+		grid.pasteboard = pasteboard
+		grid.setFrameSize(NSSize(width: 400, height: 200))
+		try await eventually { editor.isReady }
+		grid.paste(nil)
+		try await eventually { editor.text == "from the pasteboard" }
+		await editor.shutdown()
 	}
 }

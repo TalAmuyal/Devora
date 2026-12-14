@@ -342,7 +342,8 @@ final class UserInboxModel {
 	func handle(_ key: KeyPress) -> Bool {
 		if key.keyCode == KeyCode.escape, key.modifiers.isEmpty { return escape() }
 		guard composing else { return composer.handle(key) }
-		if key.keyCode == KeyCode.tab, key.modifiers == .shift, newMessageComposer.isFocused, !newMessageComposer.keepsEscape {
+		// Also out of Neovim, which keeps Escape: from the subject, Escape cancels the new message.
+		if key.keyCode == KeyCode.tab, key.modifiers == .shift, newMessageComposer.isFocused, !newMessageComposer.isComposing {
 			subjectFocusRequests += 1
 			return true
 		}

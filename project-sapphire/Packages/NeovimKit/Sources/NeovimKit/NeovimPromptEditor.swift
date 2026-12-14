@@ -4,7 +4,8 @@ import Foundation
 /// Control+Return or Command+Return, and discarded with `:q` (the host plugin, `host.lua`, tells them apart).
 ///
 /// It starts on its first `resize`, the grid's first size. A Neovim that ends on its own (`:cq`, a crash) is started
-/// again with the text it last had, and says so.
+/// again with the text it last had, and says so; one that keeps ending (`restartLimit` times within `restartWindow`,
+/// as a crash the text itself provokes would) is given up, through `onFailure`.
 @MainActor
 public final class NeovimPromptEditor {
 	public let model = NeovimEditorModel()
@@ -15,7 +16,7 @@ public final class NeovimPromptEditor {
 	/// The user sent the prompt, with its text. The editor keeps it until the host empties it with `setText("")`, so a
 	/// prompt that can't be sent yet keeps its text.
 	public var onSend: ((String) -> Void)?
-	/// Neovim couldn't start, or start again: the editor is unusable.
+	/// Neovim couldn't start, or kept ending: the editor is unusable.
 	public var onFailure: ((Error) -> Void)?
 	public var pid: Int32? { session?.pid }
 	/// Neovim has started and holds the prompt; false again while it starts once more.
@@ -28,10 +29,22 @@ public final class NeovimPromptEditor {
 	/// What `setText` last asked Neovim for, until Neovim has it.
 	private var requestedText: String?
 	private var stopped = false
+	private let restartLimit: Int
+	private let restartWindow: Duration
+	/// When Neovim ended on its own, within the last `restartWindow`.
+	private var recentEnds: [ContinuousClock.Instant] = []
 
-	public init(spec: NeovimSpawnSpec, text: String) {
+	public init(spec: NeovimSpawnSpec, text: String, restartLimit: Int = 3, restartWindow: Duration = .seconds(60)) {
 		self.spec = spec
 		self.text = text
+		self.restartLimit = restartLimit
+		self.restartWindow = restartWindow
+	}
+
+	/// Pastes `text` as Neovim pastes from a terminal (`nvim_paste`): into the text in insert mode, after the cursor
+	/// in normal mode.
+	public func paste(_ pasted: String) {
+		session?.notify("nvim_paste", [.string(pasted), true, -1])
 	}
 
 	/// The grid's size in cells; the first starts Neovim.
@@ -104,6 +117,12 @@ public final class NeovimPromptEditor {
 		session = nil
 		isReady = false
 		guard !stopped else { return }
+		let now = ContinuousClock.now
+		recentEnds = recentEnds.filter { now - $0 < restartWindow } + [now]
+		guard recentEnds.count < restartLimit else {
+			onFailure?(NeovimRPCError(method: "start", payload: .string("nvim ended \(recentEnds.count) times within \(restartWindow)")))
+			return
+		}
 		Task { await start(notice: "Neovim ended, and started again with your draft.") }
 	}
 

@@ -83,6 +83,7 @@ end
 
 local function act(command)
 	if command.all then
+		vim.cmd("silent! tabonly!")
 		vim.cmd("silent! only!")
 	end
 	if command.action == "send" then

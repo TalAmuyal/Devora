@@ -9,6 +9,8 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 	private var markedText = ""
 	private var colorCache: [UInt32: CGColor] = [:]
 	private var lastSize = (cols: 0, rows: 0)
+	/// Where Command+V reads from; tests give it a pasteboard of their own, so they never touch the user's clipboard.
+	var pasteboard = NSPasteboard.general
 
 	init(editor: NeovimPromptEditor, fontSize: CGFloat = 13) {
 		self.editor = editor
@@ -212,6 +214,12 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 	}
 
 	// MARK: Input
+
+	/// Edit ▸ Paste and Command+V, which AppKit sends here as an action: Command chords never reach `keyDown`'s keys.
+	@objc public func paste(_ sender: Any?) {
+		guard let text = pasteboard.string(forType: .string) else { return }
+		editor.paste(text)
+	}
 
 	private func send(_ keys: String) {
 		editor.input(keys)

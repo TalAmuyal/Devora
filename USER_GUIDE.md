@@ -199,8 +199,10 @@ In Neovim:
 - `:q`, `:q!` and `ZQ` discard the draft; `u` brings it back, as it does a prompt you've just sent.
 - `:w` does nothing: the draft is kept as you type.
 - With several windows open, these commands close the current window, as in Vim.
+- Command+V pastes; the mouse doesn't place the cursor or scroll yet.
+- Escape stays in Neovim. In the User Inbox, Shift+Tab leaves a new message's body for its subject, where Escape cancels it; from the reply bar, Control+Left and Control+Right still switch tabs, and a click leaves it.
 
-If Neovim can't start, the plain editor takes its place and says why.
+If Neovim can't start, or keeps ending, the plain editor takes its place, keeping the draft, and says why.
 
 ## Agent context and compaction
 

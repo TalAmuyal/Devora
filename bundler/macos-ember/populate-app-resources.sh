@@ -149,8 +149,11 @@ copy_built() {
 # relative to its binary.
 #
 # mise downloads it by version alone, so the files are checked against bundler/neovim/tree.sha256, a digest of every
-# file's path and content: a different download fails the bundle. A new pin updates the digest
-# (`nvim_tree_digest "$(mise where aqua:neovim/neovim)/nvim-macos-arm64"`).
+# file's path and content: a different download fails the bundle. A new pin updates all three files in bundler/neovim:
+# - tree.sha256: `nvim_tree_digest "$(mise where aqua:neovim/neovim)/nvim-macos-arm64"`;
+# - LICENSE.txt: the release's own;
+# - THIRD_PARTY_NOTICES.txt: the licences of what the binary links and the parsers it ships, at the versions in that
+#   release's cmake.deps/deps.txt (`otool -L` and `strings` on bin/nvim show what is linked).
 copy_nvim() {
 	local dest="$1"
 

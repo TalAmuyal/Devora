@@ -110,6 +110,9 @@ struct PlainComposer: NSViewRepresentable {
 	/// Neovim has the focus.
 	var keepsEscape: Bool { editor?.keepsEscape == true }
 
+	/// Whether an input method is composing in it, which owns every key until it ends.
+	var isComposing: Bool { editor?.hasMarkedText() == true }
+
 	/// Sends on a send chord while the editor has the focus; any other key is left to the caller.
 	func handle(_ key: Layers.KeyPress) -> Bool {
 		guard isFocused, let editor else { return false }
@@ -127,6 +130,7 @@ struct PlainComposer: NSViewRepresentable {
 	/// Sends if `key` is a send chord; false leaves the key to the caller.
 	func send(_ key: Layers.KeyPress) -> Bool
 	var keepsEscape: Bool { get }
+	func hasMarkedText() -> Bool
 }
 
 /// Which keys send: Return and Shift+Return insert a newline; Command+Return and Control+Return send, and so does an
