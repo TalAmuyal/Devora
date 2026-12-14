@@ -55,6 +55,7 @@ struct NeovimPromptEditorTests {
 		editor.input("u")
 		try await eventually { editor.text == "hello\nworld" }
 		#expect(sent.texts.isEmpty)
+		await editor.shutdown()
 	}
 
 	@Test func writingDoesNothing() async throws {
