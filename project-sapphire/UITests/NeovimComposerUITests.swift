@@ -93,6 +93,8 @@ final class NeovimComposerUITests: XCTestCase {
 		XCTAssertTrue(element("hub-header").waitToDisappear(timeout: 10))
 		editor.click()
 		XCTAssertTrue(output.waitToExist(timeout: 10), "Back in the editor, the panel is still waiting for its key")
+		// Finder, to make the app inactive: it is always running and needs no window. The app is activated again below,
+		// before the test goes on.
 		XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
 		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Another app in front hides the output panel")
 		app.activate()
