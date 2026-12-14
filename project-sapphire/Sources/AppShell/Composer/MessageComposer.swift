@@ -1,20 +1,48 @@
 import AppKit
+import CoreBindings
 import Layers
+import NeovimKit
+import Store
 import SwiftUI
 
-/// Where the user writes a message to an agent: the agent chat's prompt, and any other place that takes the same editor. Its interface (the text,
-/// sending, focus and the keys the layer routes to it) is what an embedded editor (Neovim, as the prompt editor) is
-/// to implement: it replaces the view inside, and every composer gets it with no change of its own.
+/// Where the user writes a message to an agent: the agent chat's prompt, and any other place that takes the same editor:
+/// the plain one, or Neovim (`agent.prompt-editor`), which falls back to the plain one, saying why, when it can't start.
 ///
 /// The caller owns the rest: what the text is kept as (the chat's draft), the buttons around it, and its size.
-struct MessageComposer: NSViewRepresentable {
+struct MessageComposer: View {
 	@Binding var text: String
-	/// Whether an unmodified Return sends (`agent.enter-sends`).
+	/// Whether an unmodified Return sends (`agent.enter-sends`); Neovim keeps Return for itself.
 	let enterSends: Bool
 	let onSend: () -> Void
 	/// What UI tests and accessibility find it by.
 	let identifier: String
 	/// What accessibility reads it as; none leaves it to AppKit.
+	var label: String? = nil
+	let focus: ComposerFocus
+	var editor = PromptEditorChoice.plain
+	/// Where the Neovim editor's spec comes from; the core's unless a test says otherwise.
+	var neovimSpec: @MainActor () throws -> NeovimSpawnSpec = { try NeovimSpawnSpec.app() }
+
+	var body: some View {
+		switch editor {
+		case .plain:
+			plain
+		case .neovim:
+			NeovimComposer(text: $text, onSend: onSend, identifier: identifier, focus: focus, spec: neovimSpec) { plain }
+		}
+	}
+
+	private var plain: PlainComposer {
+		PlainComposer(text: $text, enterSends: enterSends, onSend: onSend, identifier: identifier, label: label, focus: focus)
+	}
+}
+
+/// AppKit's plain multi-line editor.
+struct PlainComposer: NSViewRepresentable {
+	@Binding var text: String
+	let enterSends: Bool
+	let onSend: () -> Void
+	let identifier: String
 	var label: String? = nil
 	let focus: ComposerFocus
 
@@ -50,8 +78,8 @@ struct MessageComposer: NSViewRepresentable {
 		editor.onSend = onSend
 	}
 	@MainActor final class Coordinator: NSObject, NSTextViewDelegate {
-		var parent: MessageComposer
-		init(_ parent: MessageComposer) { self.parent = parent }
+		var parent: PlainComposer
+		init(_ parent: PlainComposer) { self.parent = parent }
 		func textDidChange(_ notification: Notification) {
 			guard let editor = notification.object as? NSTextView else { return }
 			parent.text = editor.string
@@ -62,7 +90,7 @@ struct MessageComposer: NSViewRepresentable {
 /// A composer's focus, for its owner and its layer: focusing it, whether it has the focus, and the keys the layer
 /// hands it first, since AppKit takes Control+Return as a context menu before the editor's `keyDown`.
 @MainActor final class ComposerFocus {
-	private weak var editor: ComposerTextView?
+	private weak var editor: (any ComposerEditor)?
 	/// Called once the editor is in place, on the main actor's next turn.
 	var onReady: (() -> Void)?
 
@@ -78,8 +106,9 @@ struct MessageComposer: NSViewRepresentable {
 	/// Whether the editor is in place (its view is shown).
 	var isAttached: Bool { editor != nil }
 
-	/// Whether an input method is composing in it, which owns Return and Escape until it ends.
-	var isComposing: Bool { editor?.hasMarkedText() == true }
+	/// Whether the editor keeps Return and Escape for itself: while an input method composes in it, and always while
+	/// Neovim has the focus.
+	var keepsEscape: Bool { editor?.keepsEscape == true }
 
 	/// Sends on a send chord while the editor has the focus; any other key is left to the caller.
 	func handle(_ key: Layers.KeyPress) -> Bool {
@@ -87,10 +116,17 @@ struct MessageComposer: NSViewRepresentable {
 		return editor.send(key)
 	}
 
-	fileprivate func attach(_ editor: ComposerTextView) {
+	func attach(_ editor: any ComposerEditor) {
 		self.editor = editor
 		Task { onReady?() }
 	}
+}
+
+/// The view a composer types into.
+@MainActor protocol ComposerEditor: NSView {
+	/// Sends if `key` is a send chord; false leaves the key to the caller.
+	func send(_ key: Layers.KeyPress) -> Bool
+	var keepsEscape: Bool { get }
 }
 
 /// Which keys send: Return and Shift+Return insert a newline; Command+Return and Control+Return send, and so does an
@@ -104,7 +140,8 @@ enum ComposerKeys {
 }
 
 /// AppKit's plain multi-line editor, sending on `ComposerKeys`' chords.
-final class ComposerTextView: NSTextView {
+final class ComposerTextView: NSTextView, ComposerEditor {
+	var keepsEscape: Bool { hasMarkedText() }
 	var enterSends = false
 	var onSend: (() -> Void)?
 	func send(_ key: Layers.KeyPress) -> Bool {

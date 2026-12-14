@@ -39,6 +39,12 @@ mkdir -p "$(dirname "$gateway")"
 ln -sf "$PWD/../project-core/crates/devora-agent/tests/support/fake_cli.py" "$gateway"
 export TEST_RUNNER_SAPPHIRE_GATEWAY_CLAUDE="$gateway"
 export TEST_RUNNER_SAPPHIRE_TEST_DEBI="$PWD/build/test-tools/debi"
+# A development build has no bundled Neovim: the prompt editor's test hands the app the pinned one (the root mise.toml's)
+# on its PATH.
+if nvim="$(command -v nvim)"; then
+	TEST_RUNNER_SAPPHIRE_NVIM_DIR="$(dirname "$nvim")"
+	export TEST_RUNNER_SAPPHIRE_NVIM_DIR
+fi
 # The sandboxed runner receives the shared, sanitized fixture through its environment.
 TEST_RUNNER_DEVORA_HEALTH_FIXTURE_JSON="$(cat ../acceptance/fixtures/health-report.json)"
 export TEST_RUNNER_DEVORA_HEALTH_FIXTURE_JSON

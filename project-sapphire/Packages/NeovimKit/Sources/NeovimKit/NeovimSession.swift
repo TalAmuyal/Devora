@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// What runs as the editor: the core's spawn spec (`devora-nvim`).
 public struct NeovimSpawnSpec: Sendable, Equatable {
@@ -21,8 +22,10 @@ public struct NeovimSpawnSpec: Sendable, Equatable {
 /// stops at a prompt, and on the way out, a Neovim that ignores EOF and SIGTERM.
 @MainActor
 public final class NeovimSession {
-	/// Each `redraw` notification's batches of UI events, in the order Neovim sent them.
-	public var onRedraw: (([MsgPack]) -> Void)?
+	/// The UI events up to and including each `flush`, in the order Neovim sent them: what is drawn at once.
+	public var onRedraw: (([RedrawEvent]) -> Void)?
+	/// The notifications other than `redraw` and the start's own (`nvim_buf_lines_event`, the host plugin's `devora_*`).
+	public var onNotification: ((_ method: String, _ params: [MsgPack]) -> Void)?
 	/// Neovim ended without `shutdown` or `kill`.
 	public var onExit: ((NeovimExit) -> Void)?
 	/// The modes (`nvim_get_mode`) of the prompts dismissed while Neovim started: a sign its config errored or asked
@@ -54,14 +57,28 @@ public final class NeovimSession {
 	public func start(cols: Int, rows: Int, timeout: Duration = .seconds(10)) async throws {
 		precondition(client == nil, "a session starts once")
 		phase = .starting
+		let pending = Mutex<[RedrawEvent]>([])
 		let client = try NeovimClient(
 			spec: spec,
 			onExit: { [weak self] exit in
 				DispatchQueue.main.async { MainActor.assumeIsolated { self?.exited(exit) } }
 			}
 		) { [weak self] method, params in
-			// DispatchQueue.main keeps the notifications in order, which a `Task { @MainActor in }` each doesn't.
-			DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(method, params) } }
+			// Parsed on the reader thread, and handed to the main actor once per flush rather than per notification.
+			// DispatchQueue.main keeps them in order, which a `Task { @MainActor in }` each doesn't.
+			guard method == "redraw" else {
+				DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(method, params) } }
+				return
+			}
+			var parsed: [RedrawEvent] = []
+			RedrawParser.parse(params, into: &parsed)
+			let batch: [RedrawEvent]? = pending.withLock { buffer in
+				buffer.append(contentsOf: parsed)
+				guard parsed.contains(where: { if case .flush = $0 { true } else { false } }) else { return nil }
+				defer { buffer.removeAll(keepingCapacity: true) }
+				return buffer
+			}
+			if let batch { DispatchQueue.main.async { MainActor.assumeIsolated { self?.onRedraw?(batch) } } }
 		}
 		self.client = client
 		let options: [MsgPack.Pair] = [
@@ -131,15 +148,13 @@ public final class NeovimSession {
 
 	private func received(_ method: String, _ params: [MsgPack]) {
 		switch method {
-		case "redraw":
-			onRedraw?(params)
 		case "devora_ready":
 			guard case .starting = phase else { return }
 			phase = .ready
 			for waiter in readyWaiters { waiter.resume() }
 			readyWaiters.removeAll()
 		default:
-			break
+			onNotification?(method, params)
 		}
 	}
 
@@ -165,6 +180,11 @@ public final class NeovimSession {
 	/// Keys in Neovim's notation (`<C-x>`, `<lt>` for `<`). A notification, so typing never waits on a round trip.
 	public func input(_ keys: String) {
 		client?.notify("nvim_input", [.string(keys)])
+	}
+
+	/// A request that isn't waited for, sent in order with the input.
+	public func notify(_ method: String, _ params: [MsgPack] = []) {
+		client?.notify(method, params)
 	}
 
 	public func resize(cols: Int, rows: Int) {

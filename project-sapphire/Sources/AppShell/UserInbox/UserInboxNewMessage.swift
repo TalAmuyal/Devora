@@ -164,7 +164,8 @@ struct UserInboxNewMessagePane: View {
 			MessageComposer(
 				text: Binding(get: { model.newMessage.body }, set: { model.newMessage.body = $0 }),
 				enterSends: model.enterSends, onSend: { Task { await model.start() } },
-				identifier: "user-inbox-new-message-body", label: "Your message", focus: model.newMessageComposer)
+				identifier: "user-inbox-new-message-body", label: "Your message", focus: model.newMessageComposer,
+				editor: model.promptEditor)
 				.padding(8)
 			if let refusal = model.startRefusal {
 				Text(refusal).font(.callout).foregroundStyle(.red)

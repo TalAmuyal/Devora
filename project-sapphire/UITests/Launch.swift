@@ -3,7 +3,8 @@ import XCTest
 
 /// Writes a global config in `dir` with one empty profile, and returns its URL: with none, the Workspace Hub a launch opens is the first-run welcome, which can't be closed.
 /// `appearance` (`"light"` or `"dark"`) fixes the app's Appearance, for captures of a look the Mac isn't in.
-func writeConfigWithAProfile(in dir: URL, appearance: String? = nil) throws -> URL {
+/// `entries` are added to the global config, as JSON members followed by a comma (`"agent":{…},`).
+func writeConfigWithAProfile(in dir: URL, appearance: String? = nil, entries: String = "") throws -> URL {
 	let profile = dir.appending(path: "Work")
 	for subdirectory in ["repos", "workspaces"] {
 		try FileManager.default.createDirectory(at: profile.appending(path: subdirectory), withIntermediateDirectories: true)
@@ -11,21 +12,21 @@ func writeConfigWithAProfile(in dir: URL, appearance: String? = nil) throws -> U
 	try #"{"name": "Work"}"#.write(to: profile.appending(path: "config.json"), atomically: true, encoding: .utf8)
 	let config = dir.appending(path: "config.json")
 	let appearanceEntry = appearance.map { #""appearance": "\#($0)","# } ?? ""
-	try #"{\#(appearanceEntry)"repo-update":{"enabled":false},"profiles": ["\#(profile.path)"]}"#.write(to: config, atomically: true, encoding: .utf8)
+	try #"{\#(appearanceEntry)\#(entries)"repo-update":{"enabled":false},"profiles": ["\#(profile.path)"]}"#.write(to: config, atomically: true, encoding: .utf8)
 	return config
 }
 
 /// Launches the app over the fake CLI with a profile and a scratch state of its own, creates the agent "Echo" from the
 /// Workspace Hub's agents, and returns the app, the agent's prompt editor and the scratch directory (with the fake CLI's report).
 /// Quitting in teardown reaps the fake agent before the scratch directory goes.
-/// `environment` is added to the app's launch environment.
+/// `environment` is added to the app's launch environment, and `configEntries` to its global config.
 @MainActor
 func launchWithANewAgent(
-	_ test: XCTestCase, scratchName: String, environment: [String: String] = [:]
+	_ test: XCTestCase, scratchName: String, environment: [String: String] = [:], configEntries: String = ""
 ) throws -> (XCUIApplication, XCUIElement, URL) {
 	let scratch = FileManager.default.temporaryDirectory.appending(path: "\(scratchName)-\(UUID().uuidString)")
 	try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-	let config = try writeConfigWithAProfile(in: scratch)
+	let config = try writeConfigWithAProfile(in: scratch, entries: configEntries)
 	let app = XCUIApplication()
 	app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 	app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path

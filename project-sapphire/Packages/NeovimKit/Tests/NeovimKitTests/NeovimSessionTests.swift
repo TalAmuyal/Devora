@@ -3,37 +3,14 @@ import NeovimKit
 import Testing
 import TestSupport
 
-/// The first `nvim` on `PATH`, where mise puts the pinned one. The tests that drive a real Neovim are skipped without
-/// one, except in CI, which has it: there they fail.
-private let nvim: String? = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":")
-	.map { "\($0)/nvim" }
-	.first { FileManager.default.isExecutableFile(atPath: $0) }
-
-/// Drives a real `nvim --embed`, headless, with the vendored runtime files. The spec mirrors the core's
-/// (`devora-nvim`), which this package can't link: the app's own tests start a session from the real one.
+/// Drives a real `nvim --embed`, headless.
 @MainActor
-@Suite(
-	.enabled(if: nvim != nil || ProcessInfo.processInfo.environment["CI"] != nil, "no nvim on PATH"),
-	.timeLimit(.minutes(1)))
+@Suite(.enabled(if: realNeovimAvailable, "no nvim on PATH"), .timeLimit(.minutes(1)))
 struct NeovimSessionTests {
-	let home = FileManager.default.temporaryDirectory.appending(path: "neovim-kit-tests-\(UUID().uuidString)")
+	let home = temporaryHome()
 
 	func makeSession(hostPlugin: Bool = true, extraArguments: [String] = []) throws -> NeovimSession {
-		let runtime = URL(filePath: #filePath)
-			.appending(path: "../../../../../../project-core/crates/devora-nvim/neovim").standardizedFileURL
-		let spec = NeovimSpawnSpec(
-			program: try #require(nvim),
-			arguments: [
-				"--embed", "--cmd", "let g:devora_embedded = 1 | set nomore",
-				"--cmd", hostPlugin ? "lua dofile(vim.env.DEVORA_NVIM_HOST); vim.env.DEVORA_NVIM_HOST = nil" : "",
-				"-u", runtime.appending(path: "init.lua").path,
-			] + extraArguments,
-			environment: ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"].reduce(into: [
-				"DEVORA_NVIM_HOST": runtime.appending(path: "host.lua").path
-			]) { $0[$1] = home.appending(path: $1).path },
-			removedEnvironment: ["NVIM", "NVIM_LISTEN_ADDRESS"]
-		)
-		return NeovimSession(spec: spec)
+		NeovimSession(spec: try testSpec(home: home, hostPlugin: hostPlugin, extraArguments: extraArguments))
 	}
 
 	func bufferLines(_ session: NeovimSession) async -> [String]? {
@@ -61,8 +38,8 @@ struct NeovimSessionTests {
 	@Test func aBurstOfMessagesDoesNotBlockRequests() async throws {
 		let session = try makeSession()
 		var messages = 0
-		session.onRedraw = { batches in
-			messages += batches.count { $0.array?.first?.string == "msg_show" }
+		session.onRedraw = { events in
+			messages += events.count { if case .msgShow = $0 { true } else { false } }
 		}
 		try await session.start(cols: 40, rows: 10)
 		session.input(":for i in range(200) | echomsg i | endfor<CR>")

@@ -95,6 +95,12 @@ struct ConfigCard {
 
 	static let agent = ConfigCard(title: "Agent", fields: [
 		ConfigField(key: "agent.enter-sends", label: "Enter sends", hint: "Shift+Enter always inserts a newline", kind: .bool),
+		ConfigField(
+			key: "agent.prompt-editor", label: "Prompt editor", hint: "Plain unless set",
+			kind: .choice([
+				.init(label: "Default", value: nil), .init(label: "Plain", value: "plain"), .init(label: "Neovim", value: "neovim"),
+			]),
+			note: "In Neovim, :wq, Control+Return and Command+Return send, and :q discards the draft (u brings it back)."),
 	])
 
 	static let claudeTools = ConfigCard(title: "Claude Code Tools", fields: [

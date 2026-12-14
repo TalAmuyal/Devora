@@ -19,6 +19,21 @@ try {
     assert.ok(fs.existsSync(path.join(resources, item)), `Missing bundle resource: ${item}`);
   }
   assert.equal(fs.readlinkSync(path.join(resources, 'bundled-apps/ccc')), 'debi');
+  // The bundled Neovim, as the bundle script signed it: it starts, finds its own runtime and parsers, and runs Lua. Its
+  // JIT may be off under the hardened runtime, which is acceptable; a refused launch or a crash isn't.
+  for (const item of ['bundled-apps/nvim/LICENSE.txt', 'bundled-apps/nvim/THIRD_PARTY_NOTICES.txt']) {
+    assert.ok(fs.existsSync(path.join(resources, item)), `Missing bundle resource: ${item}`);
+  }
+  const { VIM: _vim, VIMRUNTIME: _vimruntime, ...nvimEnvironment } = process.env;
+  const nvim = JSON.parse(execFileSync(path.join(resources, 'bundled-apps/nvim/bin/nvim'), [
+    '--clean', '--headless',
+    '-c', 'lua io.stdout:write(vim.json.encode({ lua = 1 + 1, jit = { jit.status() }, runtime = vim.env.VIMRUNTIME, markdown = pcall(vim.treesitter.language.add, "markdown") }))',
+    '-c', 'qall!',
+  ], { encoding: 'utf8', env: nvimEnvironment, timeout: 30_000 }));
+  console.log(`Bundled Neovim: JIT ${nvim.jit[0] ? 'on' : 'off'}`);
+  assert.equal(nvim.lua, 2, 'The bundled Neovim runs Lua');
+  assert.equal(nvim.runtime, path.join(resources, 'bundled-apps/nvim/share/nvim/runtime'), 'The bundled Neovim uses its own runtime');
+  assert.equal(nvim.markdown, true, 'The bundled Neovim loads its Markdown parser');
   const version = fs.readFileSync(path.join(resources, 'VERSION'), 'utf8').trim();
   assert.ok(version.length > 0);
   // A unique document in the copy proves F1 reads Resources, not the checkout fallback.

@@ -19,7 +19,7 @@ public final class LayerRouter {
 	/// - Parameters:
 	///   - activeTabStack: the active tab's stack, resolved on each use so it can't go stale; nil without tabs.
 	///   - fallbackFocus: takes the focus away from whatever has it, for when there is nothing to focus; by default, the window's first responder is cleared, so keys reach no view.
-	///   - isEditingText: whether a text field or text view has the focus; by default, whether the window's first responder is one (a field editor included).
+	///   - isEditingText: whether a text field or text view has the focus; by default, whether the window's first responder is one (a field editor included) or a `TextEditingView`.
 	public init(
 		activeTabStack: @escaping @MainActor () -> LayerStack?,
 		fallbackFocus: (@MainActor () -> Void)? = nil,
@@ -106,6 +106,10 @@ private final class WindowFocus {
 
 	/// An `NSTextField` edits through its window's field editor, an `NSTextView`, so this covers both.
 	func isEditingText() -> Bool {
-		injectedIsEditingText?() ?? (window?.firstResponder is NSTextView)
+		injectedIsEditingText?() ?? (window?.firstResponder is NSTextView || window?.firstResponder is TextEditingView)
 	}
 }
+
+/// A view that edits text without being an `NSTextView` (the Neovim prompt editor's grid): while it has the focus, the
+/// layers leave it `q` and Escape, as they do a text view. Not every `NSTextInputClient`: the terminal is one too.
+@MainActor public protocol TextEditingView: NSView {}
