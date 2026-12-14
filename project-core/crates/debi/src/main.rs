@@ -56,7 +56,11 @@ fn own_dir() -> Option<PathBuf> {
 fn launch() -> config::ClaudeLaunchSettings {
     let (launch, unreadable) = config::claude_launch_lenient(
         config::global_config_path().ok().as_deref(),
-        std::env::var("DEBI_PROFILE_PATH").ok().as_deref(),
+        // An empty variable names no profile: left in, it would make the profile's config a file of the current directory.
+        std::env::var("DEBI_PROFILE_PATH")
+            .ok()
+            .filter(|path| !path.is_empty())
+            .as_deref(),
     );
     if let Some(unreadable) = unreadable {
         eprintln!("ccc: a config can't be read, so its settings count as unset: {unreadable}");

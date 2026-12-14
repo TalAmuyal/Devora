@@ -41,10 +41,15 @@ When('ccc is run in the terminal', async function (this: SapphireWorld) {
   await this.bridge.typeLine(`PATH='${standIn(this).dir}':$PATH '${ccc}'`);
 });
 
+/** The stand-in's notes so far, one per run: none until it has run once. */
+function notes(log: string): string[] {
+  return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter((line) => line !== '') : [];
+}
+
 /** The first run of the stand-in after the ones this scenario has read: the name it was called by, then its arguments. */
 async function nextLaunch(world: SapphireWorld): Promise<string[]> {
   const { log } = standIn(world);
-  const launches = await world.bridge.waitFor(`ccc launch ${world.cccLaunchesSeen + 1}`, () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trimEnd().split('\n') : []), (lines) => lines.length > world.cccLaunchesSeen);
+  const launches = await world.bridge.waitFor(`ccc launch ${world.cccLaunchesSeen + 1}`, () => (notes(log)), (lines) => lines.length > world.cccLaunchesSeen);
   const launch = (launches[world.cccLaunchesSeen] ?? '').split(' ');
   world.cccLaunchesSeen += 1;
   return launch;

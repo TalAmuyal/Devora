@@ -170,10 +170,11 @@ impl Bundle {
         self.write_config(&self.root.join("profile/config.json"), config);
     }
 
-    /// Runs `ccc` with `env` on top of a bare environment; what the fake `claude` printed, `ccc`'s stderr and its exit code.
+    /// Runs `ccc` from the bundle's root with `env` on top of a bare environment; what the fake `claude` printed, `ccc`'s stderr and its exit code.
     fn ccc(&self, args: &[&str], env: &[(&str, &str)]) -> (String, String, i32) {
         let mut command = Command::new(self.root.join("bundled-apps/ccc"));
         command
+            .current_dir(&self.root)
             .args(args)
             .env_clear()
             .env(
@@ -336,6 +337,23 @@ fn an_unreadable_config_still_launches_and_says_so() {
         "{error}"
     );
     assert!(error.contains("config.json"), "{error}");
+}
+
+// A terminal without a profile has no `DEBI_PROFILE_PATH`. An empty one must not name the profile of the current
+// directory, whose config Claude Code would then be started with.
+#[test]
+fn an_empty_profile_variable_names_no_profile() {
+    let bundle = Bundle::new(true);
+    bundle.write_config(
+        &bundle.root.join("config.json"),
+        r#"{"claude":{"effort":"max"}}"#,
+    );
+    let (launched, error, code) = bundle.ccc(&[], &[("DEBI_PROFILE_PATH", "")]);
+    assert_eq!((code, error.as_str()), (0, ""));
+    assert_eq!(
+        printed(&launched)["args"],
+        json!(["--effort", "medium", "--permission-mode", "plan"])
+    );
 }
 #[test]
 fn other_commands_are_delegated_to_debi_go() {

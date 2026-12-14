@@ -220,9 +220,11 @@ const launchesSeen = new WeakMap<EmberWorld, number>();
 
 // A script standing in for Claude Code: it notes the name it was called by and its arguments, then exits.
 // It is installed under the command Devora runs when none is configured, and under the one a scenario configures.
+// The note starts over with each scenario: the scenarios share one directory, so an earlier scenario's runs must not be read as this one's.
 Given('a stand-in for Claude Code is installed', function (this: EmberWorld) {
   const { dir, log } = standIn(this);
   fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(log, '');
   const script = `#!/bin/sh\nprintf '%s\\n' "$(basename "$0") $*" >> '${log}'\n`;
   for (const name of ['claude', 'claude-gateway']) {
     fs.writeFileSync(join(dir, name), script, { mode: 0o755 });
@@ -233,13 +235,18 @@ When('ccc is run in the terminal', async function (this: EmberWorld) {
   await writeToTerminal(this.driver, `PATH='${standIn(this).dir}':$PATH ccc`);
 });
 
+/** The stand-in's notes so far, one per run: none until it has run once. */
+function notes(log: string): string[] {
+  return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter((line) => line !== '') : [];
+}
+
 /** The first note after the ones this scenario has read. */
 async function nextLaunch(world: EmberWorld): Promise<string[]> {
   const { log } = standIn(world);
   const seen = launchesSeen.get(world) ?? 0;
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    const lines = fs.existsSync(log) ? (fs.readFileSync(log, 'utf8').trimEnd().split('\n')) : [];
+    const lines = notes(log);
     if (lines.length > seen) {
       launchesSeen.set(world, seen + 1);
       return lines[seen].split(' ');
