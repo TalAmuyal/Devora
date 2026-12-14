@@ -1,7 +1,9 @@
 import assert from 'node:assert';
 import * as fs from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DataTable, Given, When, Then } from '@cucumber/cucumber';
 import { EmberWorld } from '../support/world';
+import { writeToTerminal } from '../support/terminal-helper';
 
 // Merges a single `claude.<key>` override into the global test config.
 // The Rust backend reads this file fresh on each create_pty, and the After hook resets it, so the override is scoped to the scenario.
@@ -201,4 +203,66 @@ Then('Claude {string} should suggest the model IDs, in order:', async function (
     JSON.stringify(expected),
     30_000,
   );
+});
+
+// ---------------------------------------------------------------------------
+// What `ccc` starts Claude Code with, in a terminal that is already open
+// ---------------------------------------------------------------------------
+
+/** Where a scenario's stand-in for Claude Code is, and its note of each run `ccc` started. */
+function standIn(world: EmberWorld): { dir: string; log: string } {
+  const dir = join(dirname(world.testConfigPath!), 'stand-in');
+  return { dir, log: join(dir, 'launches.log') };
+}
+
+/** How many runs of the stand-in each scenario has read. */
+const launchesSeen = new WeakMap<EmberWorld, number>();
+
+// A script standing in for Claude Code: it notes the name it was called by and its arguments, then exits.
+// It is installed under the command Devora runs when none is configured, and under the one a scenario configures.
+Given('a stand-in for Claude Code is installed', function (this: EmberWorld) {
+  const { dir, log } = standIn(this);
+  fs.mkdirSync(dir, { recursive: true });
+  const script = `#!/bin/sh\nprintf '%s\\n' "$(basename "$0") $*" >> '${log}'\n`;
+  for (const name of ['claude', 'claude-gateway']) {
+    fs.writeFileSync(join(dir, name), script, { mode: 0o755 });
+  }
+});
+
+When('ccc is run in the terminal', async function (this: EmberWorld) {
+  await writeToTerminal(this.driver, `PATH='${standIn(this).dir}':$PATH ccc`);
+});
+
+/** The first note after the ones this scenario has read. */
+async function nextLaunch(world: EmberWorld): Promise<string[]> {
+  const { log } = standIn(world);
+  const seen = launchesSeen.get(world) ?? 0;
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const lines = fs.existsSync(log) ? (fs.readFileSync(log, 'utf8').trimEnd().split('\n')) : [];
+    if (lines.length > seen) {
+      launchesSeen.set(world, seen + 1);
+      return lines[seen].split(' ');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`ccc didn't start the stand-in of Claude Code for the ${seen + 1}th time`);
+}
+
+const has = (launch: string[], expected: string[]): boolean => {
+  const args = launch.slice(1);
+  return args.some((_, start) => JSON.stringify(args.slice(start, start + expected.length)) === JSON.stringify(expected));
+};
+
+Then('Claude Code was started with {string}', async function (this: EmberWorld, flags: string) {
+  const launch = await nextLaunch(this);
+  assert.ok(has(launch, flags.split(' ')), `Claude Code was started with ${JSON.stringify(launch.slice(1))}, not ${flags}`);
+});
+Then('Claude Code was started without {string}', async function (this: EmberWorld, flag: string) {
+  const launch = await nextLaunch(this);
+  assert.equal(launch.slice(1).some((arg) => arg === flag || arg.startsWith(`${flag}=`)), false, `Claude Code was started with ${JSON.stringify(launch.slice(1))}`);
+});
+Then('Claude Code was started as {string}', async function (this: EmberWorld, name: string) {
+  const launch = await nextLaunch(this);
+  assert.equal(launch[0], name, `Claude Code was started as ${launch[0]}, with ${JSON.stringify(launch.slice(1))}`);
 });

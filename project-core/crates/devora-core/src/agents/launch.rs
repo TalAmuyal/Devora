@@ -37,7 +37,8 @@ const REMOVED: [&str; 11] = [
     "DEVORA_EMBER",
     "DEVORA_SAPPHIRE",
 ];
-/// Prefixes of inherited variables a terminal's `ccc` session sets for itself.
+/// Prefixes of inherited variables that a terminal exported for `ccc` before `ccc` read the config itself, which a
+/// terminal opened before then still holds: an agent's settings come from the config at its own launch.
 const REMOVED_PREFIXES: [&str; 1] = ["DEVORA_CCC_"];
 /// The bundled plugin an agent is launched without.
 const CCC_ONLY_PLUGIN: &str = "detached-flow";

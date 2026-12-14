@@ -1,8 +1,11 @@
 @claude-config
 Feature: Claude launch configuration
-  Devora resolves the Claude Code default model, model tiers, effort level, permission mode, and command from user/profile config (profile → user → Devora default, per key) and injects them into session shells as environment variables: the ANTHROPIC_* vars (default model + model tiers) are read by Claude Code natively, while the DEVORA_CCC_* vars are for `ccc`, which turns the effort and permission mode into `--effort` / `--permission-mode` flags and runs the command in place of `claude`.
-  A setting can be a value, None (omit the var so Claude Code uses its default), or unset (fall through).
-  Values use a `:value:` sentinel so an omitted var shows as `::`.
+  Devora resolves the Claude Code default model, model tiers, effort level, permission mode and command from user/profile config (profile → user → Devora default, per key).
+  A session's terminal exports the model settings as the ANTHROPIC_* variables Claude Code reads itself, when the terminal opens.
+  `ccc` reads the settings from the config at each run: the effort and the permission mode become --effort / --permission-mode flags, the command runs in place of `claude`, and the model settings are set afresh on the process, so a Settings change reaches the next `ccc` in a terminal that is already open.
+  A setting can be a value, None (omit it, so Claude Code uses its default), or unset (fall through).
+  Values in the terminal use a `:value:` sentinel so an omitted variable shows as `::`.
+  What `ccc` starts is checked through a stand-in for Claude Code, which notes each run with the name it was called by and its arguments.
   The settings are edited in the Settings Hub through the "Claude Launch Settings" card.
 
   Background:
@@ -14,55 +17,77 @@ Feature: Claude launch configuration
     And "echo OPUS=:$ANTHROPIC_DEFAULT_OPUS_MODEL:" is typed in the terminal
     Then the terminal should contain "OPUS=:claude-fable-5:"
 
-  Scenario: The configured effort level is exported for ccc
-    Given the global config sets the Claude "effort" to "max"
-    When a new session is created
-    And "echo EFFORT=:$DEVORA_CCC_EFFORT:" is typed in the terminal
-    Then the terminal should contain "EFFORT=:max:"
-
   Scenario: A model tier set to None is left unset
     Given the global config sets the Claude "haiku-model" to None
     When a new session is created
     And "echo HAIKU=:$ANTHROPIC_DEFAULT_HAIKU_MODEL:" is typed in the terminal
     Then the terminal should contain "HAIKU=::"
 
-  Scenario: Unset settings fall back to the Devora defaults, and leave the model tiers to Claude Code
-    When a new session is created
-    And "echo DEFAULTS=:$ANTHROPIC_DEFAULT_OPUS_MODEL:$DEVORA_CCC_EFFORT:" is typed in the terminal
-    Then the terminal should contain "DEFAULTS=::medium:"
-
   Scenario: The default model is exported as opusplan by default
     When a new session is created
     And "echo MODEL=:$ANTHROPIC_MODEL:" is typed in the terminal
     Then the terminal should contain "MODEL=:opusplan:"
 
-  Scenario: The permission mode is exported for ccc, defaulting to plan
+  Scenario: Unset model tiers are left to Claude Code
     When a new session is created
-    And "echo PM=:$DEVORA_CCC_PERMISSION_MODE:" is typed in the terminal
-    Then the terminal should contain "PM=:plan:"
+    And "echo OPUS=:$ANTHROPIC_DEFAULT_OPUS_MODEL:" is typed in the terminal
+    Then the terminal should contain "OPUS=::"
 
-  Scenario: A configured permission mode is exported for ccc
-    Given the global config sets the Claude "permission-mode" to "acceptEdits"
+  Scenario: The configured effort level reaches Claude Code
+    Given a stand-in for Claude Code is installed
+    And the global config sets the Claude "effort" to "max"
     When a new session is created
-    And "echo PM=:$DEVORA_CCC_PERMISSION_MODE:" is typed in the terminal
-    Then the terminal should contain "PM=:acceptEdits:"
+    And ccc is run in the terminal
+    Then Claude Code was started with "--effort max"
 
-  Scenario: A permission mode set to None is left unset
-    Given the global config sets the Claude "permission-mode" to None
+  Scenario: An unset effort level starts Claude Code at Devora's default
+    Given a stand-in for Claude Code is installed
     When a new session is created
-    And "echo PM=:$DEVORA_CCC_PERMISSION_MODE:" is typed in the terminal
-    Then the terminal should contain "PM=::"
+    And ccc is run in the terminal
+    Then Claude Code was started with "--effort medium"
 
-  Scenario: The Claude Code command is exported for ccc, defaulting to claude
+  Scenario: The permission mode reaches Claude Code, defaulting to plan
+    Given a stand-in for Claude Code is installed
     When a new session is created
-    And "echo COMMAND=:$DEVORA_CCC_COMMAND:" is typed in the terminal
-    Then the terminal should contain "COMMAND=:claude:"
+    And ccc is run in the terminal
+    Then Claude Code was started with "--permission-mode plan"
 
-  Scenario: A configured Claude Code command is exported for ccc
-    Given the global config sets the Claude "command" to "claude-gateway"
+  Scenario: A configured permission mode reaches Claude Code
+    Given a stand-in for Claude Code is installed
+    And the global config sets the Claude "permission-mode" to "acceptEdits"
     When a new session is created
-    And "echo COMMAND=:$DEVORA_CCC_COMMAND:" is typed in the terminal
-    Then the terminal should contain "COMMAND=:claude-gateway:"
+    And ccc is run in the terminal
+    Then Claude Code was started with "--permission-mode acceptEdits"
+
+  Scenario: A permission mode set to None starts Claude Code with no permission mode
+    Given a stand-in for Claude Code is installed
+    And the global config sets the Claude "permission-mode" to None
+    When a new session is created
+    And ccc is run in the terminal
+    Then Claude Code was started without "--permission-mode"
+
+  Scenario: The Claude Code command defaults to claude
+    Given a stand-in for Claude Code is installed
+    When a new session is created
+    And ccc is run in the terminal
+    Then Claude Code was started as "claude"
+
+  Scenario: A configured Claude Code command is what ccc runs
+    Given a stand-in for Claude Code is installed
+    And the global config sets the Claude "command" to "claude-gateway"
+    When a new session is created
+    And ccc is run in the terminal
+    Then Claude Code was started as "claude-gateway"
+
+  Scenario: A Settings change reaches the next ccc in a terminal that is already open
+    Given a stand-in for Claude Code is installed
+    And the global config sets the Claude "effort" to "max"
+    When a new session is created
+    And ccc is run in the terminal
+    Then Claude Code was started with "--effort max"
+    When the global config sets the Claude "effort" to "low"
+    And ccc is run in the terminal
+    Then Claude Code was started with "--effort low"
 
   Scenario: A model tier suggests every model Claude Code offers by its version, newest major first, then by tier
     Given a profile "Work" with 1 active workspaces

@@ -73,7 +73,8 @@ pub struct TerminalSettings {
     pub git_shortcuts: bool,
     /// `terminal.default-app`; `None` (or `shell`) runs a bare login shell.
     pub default_app: Option<String>,
-    /// The resolved Claude launch variables (`devora_config::config::claude_launch_env`).
+    /// The model settings a terminal exports for the `claude` started in it (`devora_config::config::claude_model_env`):
+    /// the default model and the model tiers, as Claude Code reads them itself.
     pub claude_env: HashMap<String, String>,
 }
 
@@ -92,7 +93,7 @@ impl TerminalSettings {
         Self {
             git_shortcuts: config::get_git_shortcuts_enabled(profile_path),
             default_app,
-            claude_env: config::claude_launch_env(profile_path),
+            claude_env: config::claude_model_env(profile_path),
         }
     }
 }
@@ -369,7 +370,7 @@ mod tests {
     #[test]
     fn the_profile_and_claude_settings_reach_the_environment() {
         let settings = TerminalSettings {
-            claude_env: HashMap::from([("DEVORA_CCC_EFFORT".to_string(), "high".to_string())]),
+            claude_env: HashMap::from([("ANTHROPIC_MODEL".to_string(), "opusplan".to_string())]),
             ..Default::default()
         };
         let request = TerminalRequest {
@@ -378,8 +379,8 @@ mod tests {
         };
         let s = build(&request, &host(None), &settings, 1, &inherited);
         assert_eq!(
-            s.env.get("DEVORA_CCC_EFFORT").map(String::as_str),
-            Some("high")
+            s.env.get("ANTHROPIC_MODEL").map(String::as_str),
+            Some("opusplan")
         );
         assert_eq!(
             s.env.get("DEBI_PROFILE_PATH").map(String::as_str),

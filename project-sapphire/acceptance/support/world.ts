@@ -40,6 +40,8 @@ export class SapphireWorld extends World {
   pastedAccounts: string[] = [];
   /** Each tab's PTY size, in tab order, as `stty size` reported it. */
   recordedSizes?: { rows: number; cols: number }[];
+  /** How many runs of the Claude Code stand-in this scenario has read (each `ccc` run in a terminal starts one). */
+  cccLaunchesSeen = 0;
   failureCapture?: FailureCapture;
   workspacePath?: string;
   hookLogPath?: string;

@@ -1,5 +1,6 @@
-//! `ccc` must launch Claude exactly as the `ccc.sh` script it replaced did.
+//! `ccc` must launch Claude as the `ccc.sh` script it replaced did, for everything but its settings.
 //! `fixtures/ccc_golden.json` was recorded from `ccc.sh` (arguments and environment a fake `claude` received, and the exit code) before the script was removed.
+//! Its cases were kept up to date as `ccc` changed: its effort and permission mode come from the config now (each case's `config` is User Defaults), so a case with none launches with Devora's defaults, as in a Devora terminal.
 //! Each case runs the real `debi` binary, through a `ccc` symlink in a fake app bundle, against the same fake `claude`.
 
 use std::os::unix::fs::symlink;
@@ -16,6 +17,14 @@ const ENV_KEYS: [&str; 3] = [
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
 ];
 
+/// The variables a launch's model settings reach Claude Code as.
+const MODEL_KEYS: [&str; 4] = [
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+];
+
 /// The `debi` under test, copied to `dest`.
 fn copy_debi(dest: &Path) {
     copy_program(Path::new(env!("CARGO_BIN_EXE_debi")), dest);
@@ -23,9 +32,14 @@ fn copy_debi(dest: &Path) {
 
 /// A fake `claude` that prints the arguments and the relevant environment it received as JSON.
 fn write_fake_claude(dir: &Path) {
+    write_fake_claude_recording(dir, &ENV_KEYS);
+}
+
+/// A fake `claude` that records the environment variables named in `keys`.
+fn write_fake_claude_recording(dir: &Path, keys: &[&str]) {
     let script = format!(
         "#!/usr/bin/env python3\nimport json, os, sys\nkeys = {keys:?}\nprint(json.dumps({{\"args\": sys.argv[1:], \"env\": {{k: os.environ.get(k) for k in keys}}}}))\nsys.exit(int(os.environ.get(\"FAKE_CLAUDE_EXIT\", \"0\")))\n",
-        keys = ENV_KEYS
+        keys = keys
     );
     write_program(&dir.join("claude"), &script);
 }
@@ -51,6 +65,11 @@ fn run_case(case: &Value, via_symlink: bool) -> Value {
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     write_fake_claude(&bin);
+    if let Some(config) = case.get("config") {
+        let user_config = root.join(".config/devora");
+        std::fs::create_dir_all(&user_config).unwrap();
+        std::fs::write(user_config.join("config.json"), config.to_string()).unwrap();
+    }
 
     let user_args: Vec<&str> = case["args"]
         .as_array()
@@ -109,49 +128,126 @@ fn ccc_matches_the_recorded_ccc_sh_behavior() {
     }
 }
 
-// A session's terminal exports its Claude Code command (`DEVORA_CCC_COMMAND`), and `ccc` runs that in place of `claude`.
-#[test]
-fn ccc_runs_the_sessions_claude_code_command() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
-    fake_bundle(&root, true);
-    let bin = root.join("bin");
-    std::fs::create_dir_all(root.join("tools")).unwrap();
-    std::fs::create_dir(&bin).unwrap();
-    write_fake_claude(&bin);
-    write_program(
-        &bin.join("claude-gateway"),
-        "#!/bin/sh\necho on-path \"$@\"\n",
-    );
-    write_program(
-        &root.join("tools/gateway"),
-        "#!/bin/sh\necho in-home \"$@\"\n",
-    );
-    let ccc = |command: &str, args: &[&str]| {
-        let output = Command::new(root.join("bundled-apps/ccc"))
+/// A fake bundle to run `ccc` in more than once, as in a terminal that stays open while its config changes.
+struct Bundle {
+    _tmp: tempfile::TempDir,
+    root: std::path::PathBuf,
+    /// The value of `DEBI_PROFILE_PATH` for a terminal of the profile whose config `set_profile_config` writes.
+    profile: String,
+}
+
+impl Bundle {
+    fn new(no_plugins: bool) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fake_bundle(&root, no_plugins);
+        let bin = root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let mut keys: Vec<&str> = ENV_KEYS.to_vec();
+        keys.extend(MODEL_KEYS);
+        write_fake_claude_recording(&bin, &keys);
+        let profile = root.join("profile").display().to_string();
+        Self {
+            _tmp: tmp,
+            root,
+            profile,
+        }
+    }
+
+    /// Writes a config file, creating its directory.
+    fn write_config(&self, file: &Path, config: &str) {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, config).unwrap();
+    }
+
+    /// User Defaults, the config a terminal without a profile reads.
+    fn set_user_config(&self, config: &str) {
+        self.write_config(&self.root.join(".config/devora/config.json"), config);
+    }
+
+    /// The config of the profile `DEBI_PROFILE_PATH` can name.
+    fn set_profile_config(&self, config: &str) {
+        self.write_config(&self.root.join("profile/config.json"), config);
+    }
+
+    /// Runs `ccc` with `env` on top of a bare environment; what the fake `claude` printed, `ccc`'s stderr and its exit code.
+    fn ccc(&self, args: &[&str], env: &[(&str, &str)]) -> (String, String, i32) {
+        let mut command = Command::new(self.root.join("bundled-apps/ccc"));
+        command
             .args(args)
             .env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-            .env("HOME", &root)
-            .env("DEVORA_CCC_EFFORT", "high")
-            .env("DEVORA_CCC_COMMAND", command)
-            .output()
-            .unwrap();
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.root.join("bin").display()),
+            )
+            .env("HOME", &self.root);
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let output = command.output().unwrap();
         (
             String::from_utf8_lossy(&output.stdout).trim().to_owned(),
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             output.status.code().unwrap(),
         )
-    };
+    }
 
-    let (launched, _, code) = ccc("claude-gateway", &["--resume"]);
-    assert_eq!(launched, "on-path --resume --effort high");
+    fn profile_env(&self) -> (&'static str, &str) {
+        ("DEBI_PROFILE_PATH", self.profile.as_str())
+    }
+}
+
+/// What the fake `claude` printed, as JSON.
+fn printed(output: &str) -> Value {
+    serde_json::from_str(output).unwrap()
+}
+
+/// The model variables the fake `claude` was started with.
+fn models(output: &str) -> serde_json::Map<String, Value> {
+    MODEL_KEYS
+        .iter()
+        .map(|key| ((*key).to_owned(), printed(output)["env"][*key].clone()))
+        .collect()
+}
+
+// A launch's settings come from the config at each run: the command a profile or User Defaults sets is what runs in
+// place of `claude`.
+#[test]
+fn ccc_runs_the_configured_claude_code_command() {
+    let bundle = Bundle::new(true);
+    std::fs::create_dir_all(bundle.root.join("tools")).unwrap();
+    bundle.set_user_config(r#"{"claude":{"command":"claude-gateway","effort":"high"}}"#);
+    write_program(
+        &bundle.root.join("bin/claude-gateway"),
+        "#!/bin/sh\necho on-path \"$@\"\n",
+    );
+    write_program(
+        &bundle.root.join("tools/gateway"),
+        "#!/bin/sh\necho in-home \"$@\"\n",
+    );
+    let (launched, _, code) = bundle.ccc(&["--resume"], &[]);
+    assert_eq!(
+        launched,
+        "on-path --resume --effort high --permission-mode plan"
+    );
     assert_eq!(code, 0);
-    assert_eq!(ccc("claude-gateway", &["--update"]).0, "on-path --update");
-    assert_eq!(ccc("~/tools/gateway", &["--update"]).0, "in-home --update");
-    // Unset in a terminal from before the setting, or empty: `claude`, as ever.
-    assert!(ccc("", &[]).0.contains("\"args\""), "the fake claude ran");
-    let (_, error, code) = ccc("claude-missing", &[]);
+    assert_eq!(
+        bundle.ccc(&["--update"], &[]).0,
+        "on-path --update",
+        "an update runs the same command"
+    );
+    bundle.set_user_config(r#"{"claude":{"command":"~/tools/gateway"}}"#);
+    assert_eq!(bundle.ccc(&["--update"], &[]).0, "in-home --update");
+
+    // With no command configured, `claude` runs, as ever.
+    bundle.set_user_config("{}");
+    assert_eq!(
+        printed(&bundle.ccc(&[], &[]).0)["args"],
+        json!(["--effort", "medium", "--permission-mode", "plan"])
+    );
+
+    bundle.set_user_config(r#"{"claude":{"command":"claude-missing"}}"#);
+    let (_, error, code) = bundle.ccc(&[], &[]);
     assert!(
         error.starts_with("debi: cannot run claude-missing: "),
         "{error}"
@@ -159,6 +255,88 @@ fn ccc_runs_the_sessions_claude_code_command() {
     assert_eq!(code, 127);
 }
 
+// What this item is for: a setting changed in the config after the terminal opened is what the next `ccc` uses, in an
+// environment that still holds what the terminal exported when it opened.
+#[test]
+fn a_settings_change_reaches_the_next_ccc_in_an_open_terminal() {
+    let bundle = Bundle::new(true);
+    bundle.set_user_config(
+        r#"{"claude":{"effort":"high","permission-mode":"acceptEdits","default-model":"opus","opus-model":"claude-opus-5-5"}}"#,
+    );
+    // What the terminal exported when it opened, and variables from before `ccc` read the config itself.
+    let exported = [
+        ("ANTHROPIC_MODEL", "opusplan"),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-5"),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", "stale-sonnet"),
+        ("DEVORA_CCC_EFFORT", "max"),
+    ];
+    let (first, error, _) = bundle.ccc(&[], &exported);
+    assert_eq!(error, "");
+    assert_eq!(
+        printed(&first)["args"],
+        json!(["--effort", "high", "--permission-mode", "acceptEdits"])
+    );
+    assert_eq!(
+        models(&first),
+        json!({
+            "ANTHROPIC_MODEL": "opus",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": null,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": null,
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    );
+
+    // The user changes the settings while the terminal is open: none of the stale exports survive.
+    bundle.set_user_config(
+        r#"{"claude":{"effort":"low","permission-mode":null,"default-model":null,"opus-model":null}}"#,
+    );
+    let (second, error, _) = bundle.ccc(&[], &exported);
+    assert_eq!(error, "");
+    assert_eq!(printed(&second)["args"], json!(["--effort", "low"]));
+    assert!(
+        models(&second).values().all(Value::is_null),
+        "{}",
+        Value::Object(models(&second))
+    );
+}
+
+// A terminal of a profile resolves its profile's settings over User Defaults; a terminal without a profile has User Defaults alone.
+#[test]
+fn a_profiles_settings_win_over_user_defaults() {
+    let bundle = Bundle::new(true);
+    bundle.set_user_config(r#"{"claude":{"effort":"high"}}"#);
+    bundle.set_profile_config(r#"{"claude":{"effort":"max"}}"#);
+    assert_eq!(
+        printed(&bundle.ccc(&[], &[bundle.profile_env()]).0)["args"],
+        json!(["--effort", "max", "--permission-mode", "plan"])
+    );
+    assert_eq!(
+        printed(&bundle.ccc(&[], &[]).0)["args"],
+        json!(["--effort", "high", "--permission-mode", "plan"])
+    );
+}
+
+// A config that can't be read doesn't stop the user's command: the launch goes on with what the other levels say, and says what it couldn't read.
+#[test]
+fn an_unreadable_config_still_launches_and_says_so() {
+    let bundle = Bundle::new(true);
+    bundle.set_user_config("{not json");
+    bundle.set_profile_config(r#"{"claude":{"effort":"max"}}"#);
+    let (launched, error, code) = bundle.ccc(&[], &[bundle.profile_env()]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        printed(&launched)["args"],
+        json!(["--effort", "max", "--permission-mode", "plan"])
+    );
+    assert!(
+        error.starts_with("ccc: a config can't be read, so its settings count as unset: "),
+        "{error}"
+    );
+    assert!(error.contains("config.json"), "{error}");
+}
 #[test]
 fn other_commands_are_delegated_to_debi_go() {
     let tmp = tempfile::tempdir().unwrap();

@@ -13,7 +13,11 @@
           "--plugin-dir",
           "<root>/cc-plugins/detached-flow",
           "--plugin-dir",
-          "<root>/cc-plugins/judgess"
+          "<root>/cc-plugins/judgess",
+          "--effort",
+          "medium",
+          "--permission-mode",
+          "plan"
         ],
         "env": {
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -46,7 +50,11 @@
           "--plugin-dir",
           "<root>/cc-plugins/detached-flow",
           "--plugin-dir",
-          "<root>/cc-plugins/judgess"
+          "<root>/cc-plugins/judgess",
+          "--effort",
+          "medium",
+          "--permission-mode",
+          "plan"
         ],
         "env": {
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -58,11 +66,14 @@
   },
   {
     "name": "effort-and-mode-from-env",
-    "args": [],
-    "env": {
-      "DEVORA_CCC_EFFORT": "high",
-      "DEVORA_CCC_PERMISSION_MODE": "plan"
+    "config": {
+      "claude": {
+        "effort": "high",
+        "permission-mode": "plan"
+      }
     },
+    "args": [],
+    "env": {},
     "no_plugins": false,
     "expected": {
       "exit_code": 0,
@@ -89,14 +100,17 @@
   },
   {
     "name": "user-effort-wins",
+    "config": {
+      "claude": {
+        "effort": "high",
+        "permission-mode": "plan"
+      }
+    },
     "args": [
       "--effort",
       "low"
     ],
-    "env": {
-      "DEVORA_CCC_EFFORT": "high",
-      "DEVORA_CCC_PERMISSION_MODE": "plan"
-    },
+    "env": {},
     "no_plugins": false,
     "expected": {
       "exit_code": 0,
@@ -123,14 +137,17 @@
   },
   {
     "name": "user-equals-forms-win",
+    "config": {
+      "claude": {
+        "effort": "high",
+        "permission-mode": "plan"
+      }
+    },
     "args": [
       "--effort=max",
       "--permission-mode=auto"
     ],
-    "env": {
-      "DEVORA_CCC_EFFORT": "high",
-      "DEVORA_CCC_PERMISSION_MODE": "plan"
-    },
+    "env": {},
     "no_plugins": false,
     "expected": {
       "exit_code": 0,
@@ -154,12 +171,15 @@
     }
   },
   {
-    "name": "empty-env-values-ignored",
-    "args": [],
-    "env": {
-      "DEVORA_CCC_EFFORT": "",
-      "DEVORA_CCC_PERMISSION_MODE": ""
+    "name": "cleared-settings-add-no-flag",
+    "config": {
+      "claude": {
+        "effort": null,
+        "permission-mode": null
+      }
     },
+    "args": [],
+    "env": {},
     "no_plugins": false,
     "expected": {
       "exit_code": 0,
@@ -198,7 +218,11 @@
           "--plugin-dir",
           "<root>/cc-plugins/detached-flow",
           "--plugin-dir",
-          "<root>/cc-plugins/judgess"
+          "<root>/cc-plugins/judgess",
+          "--effort",
+          "medium",
+          "--permission-mode",
+          "plan"
         ],
         "env": {
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "0",
@@ -226,7 +250,11 @@
           "--plugin-dir",
           "<root>/cc-plugins/detached-flow",
           "--plugin-dir",
-          "<root>/cc-plugins/judgess"
+          "<root>/cc-plugins/judgess",
+          "--effort",
+          "medium",
+          "--permission-mode",
+          "plan"
         ],
         "env": {
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -259,12 +287,15 @@
   },
   {
     "name": "update-long",
+    "config": {
+      "claude": {
+        "effort": "high"
+      }
+    },
     "args": [
       "--update"
     ],
-    "env": {
-      "DEVORA_CCC_EFFORT": "high"
-    },
+    "env": {},
     "no_plugins": false,
     "expected": {
       "exit_code": 0,
@@ -324,7 +355,11 @@
           "--plugin-dir",
           "<root>/cc-plugins/detached-flow",
           "--plugin-dir",
-          "<root>/cc-plugins/judgess"
+          "<root>/cc-plugins/judgess",
+          "--effort",
+          "medium",
+          "--permission-mode",
+          "plan"
         ],
         "env": {
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -342,7 +377,12 @@
     "expected": {
       "exit_code": 0,
       "claude": {
-        "args": [],
+        "args": [
+          "--effort",
+          "medium",
+          "--permission-mode",
+          "plan"
+        ],
         "env": {
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",

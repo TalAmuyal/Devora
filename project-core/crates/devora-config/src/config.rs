@@ -155,15 +155,15 @@ pub fn get_git_shortcuts_enabled(profile_path: Option<&str>) -> bool {
 //
 // `ccc` launches Claude Code with various configurations.
 // Each is resolved per key with the precedence profile → user → Devora default, where a level may hold an explicit string (a value), JSON `null` (= "None": impose nothing, so Claude Code falls back to its own default), or omit the key (fall through to the next level).
-// The resolved values (`ClaudeLaunchSettings`) are read by an agent's launch directly, and injected into a terminal as environment variables: the `ANTHROPIC_*` vars are read by Claude Code natively, while `DEVORA_CCC_*` vars are turned into CLI flags by `ccc` (`devora-agent`).
+// The resolved values (`ClaudeLaunchSettings`) are read at each launch: by an agent's launch directly, and by `ccc` (`devora-agent`, run by `debi`), which reads the config at each run so that a change reaches the next run in an open terminal.
+// A terminal exports only the model settings, as the `ANTHROPIC_*` variables Claude Code reads itself ([`claude_model_env`]).
 
-/// One configurable Claude launch setting: its kebab-case config key (under the top-level `claude` object), the environment variable the PTY exports, and the Devora default value.
+/// One configurable Claude launch setting: its kebab-case config key (under the top-level `claude` object) and the Devora default value.
 /// The model tiers have no Devora default: unset at every scope, their variable isn't exported, and Claude Code picks the model.
 /// `none_allowed` is false for a setting Devora always needs a value of (the command): None is refused when written, and
 /// a stored `null` falls through as if absent.
 struct ClaudeSettingSpec {
     key: &'static str,
-    env_var: &'static str,
     default: Option<&'static str>,
     none_allowed: bool,
 }
@@ -178,43 +178,36 @@ pub const DEFAULT_CLAUDE_EFFORT: &str = "medium";
 const CLAUDE_SETTINGS: [ClaudeSettingSpec; 7] = [
     ClaudeSettingSpec {
         key: "opus-model",
-        env_var: "ANTHROPIC_DEFAULT_OPUS_MODEL",
         default: None,
         none_allowed: true,
     },
     ClaudeSettingSpec {
         key: "sonnet-model",
-        env_var: "ANTHROPIC_DEFAULT_SONNET_MODEL",
         default: None,
         none_allowed: true,
     },
     ClaudeSettingSpec {
         key: "haiku-model",
-        env_var: "ANTHROPIC_DEFAULT_HAIKU_MODEL",
         default: None,
         none_allowed: true,
     },
     ClaudeSettingSpec {
         key: "effort",
-        env_var: "DEVORA_CCC_EFFORT",
         default: Some(DEFAULT_CLAUDE_EFFORT),
         none_allowed: true,
     },
     ClaudeSettingSpec {
         key: "default-model",
-        env_var: "ANTHROPIC_MODEL",
         default: Some("opusplan"),
         none_allowed: true,
     },
     ClaudeSettingSpec {
         key: "permission-mode",
-        env_var: "DEVORA_CCC_PERMISSION_MODE",
         default: Some("plan"),
         none_allowed: true,
     },
     ClaudeSettingSpec {
         key: "command",
-        env_var: "DEVORA_CCC_COMMAND",
         default: Some(DEFAULT_CLAUDE_COMMAND),
         none_allowed: false,
     },
@@ -329,7 +322,7 @@ pub fn check_claude_command(command: &str) -> Result<(), String> {
 
 /// The command Devora runs as Claude Code for `profile` (profile → User Defaults → `claude`), as configured: a name, or a
 /// path with `~/` still unexpanded. The one place that decides it, for agents (stored when each is created), the model
-/// list and `ccc` (`DEVORA_CCC_COMMAND`).
+/// list and `ccc`.
 pub fn claude_command(global_config: &Path, profile: Option<&str>) -> String {
     let user = read_config_lenient(global_config);
     let profile = profile.and_then(|p| read_config_lenient(&profile_config_path(p)));
@@ -353,12 +346,12 @@ pub struct Resolved<T> {
 }
 
 /// The Claude Code launch settings a terminal's `ccc` and an agent's session share, each resolved profile → User
-/// Defaults → Devora's default, where a stored `null` is None (impose nothing). `ccc` gets them as the environment
-/// variables its terminal exports ([`ClaudeLaunchSettings::env`]); an agent's launch reads them directly.
+/// Defaults → Devora's default, where a stored `null` is None (impose nothing). Each launch resolves them when it runs:
+/// `ccc` at each run ([`claude_launch_lenient`]), an agent's launch when the agent starts.
 ///
 /// What each launch adds:
-/// - `ccc` (`devora_agent::ccc`): the user's arguments, whose `--effort` and `--permission-mode` win over these; every
-///   bundled plugin; the environment defaults (`devora_agent::ENV_DEFAULTS`).
+/// - `ccc` (`devora_agent::ccc`): the user's arguments, whose `--effort`, `--permission-mode` and `--model` win over
+///   these; every bundled plugin; the environment defaults (`devora_agent::ENV_DEFAULTS`).
 /// - An agent (`devora_agent_space`): the model and effort chosen at its creation, which win over these (and `opus`,
 ///   not [`ClaudeLaunchSettings::model`], is the model a new agent starts with); permission mode `auto`, since its
 ///   prompts go to Devora; the command stored at its creation; the plugins and settings its host chose; and the
@@ -376,8 +369,15 @@ pub struct ClaudeLaunchSettings {
     pub model_tiers: Vec<(&'static str, String)>,
 }
 
-/// The settings whose values are [`ClaudeLaunchSettings::model_tiers`].
-const MODEL_TIERS: [&str; 3] = ["opus-model", "sonnet-model", "haiku-model"];
+/// The settings whose values are [`ClaudeLaunchSettings::model_tiers`], each with the variable Claude Code reads it from.
+const MODEL_TIERS: [(&str, &str); 3] = [
+    ("opus-model", "ANTHROPIC_DEFAULT_OPUS_MODEL"),
+    ("sonnet-model", "ANTHROPIC_DEFAULT_SONNET_MODEL"),
+    ("haiku-model", "ANTHROPIC_DEFAULT_HAIKU_MODEL"),
+];
+
+/// The variable Claude Code reads the default model from.
+pub const DEFAULT_MODEL_VAR: &str = "ANTHROPIC_MODEL";
 
 fn spec(key: &str) -> &'static ClaudeSettingSpec {
     CLAUDE_SETTINGS
@@ -402,35 +402,39 @@ impl ClaudeLaunchSettings {
             model: value("default-model"),
             model_tiers: MODEL_TIERS
                 .iter()
-                .filter_map(|key| Some((spec(key).env_var, value(key)?)))
+                .filter_map(|(key, variable)| Some((*variable, value(key)?)))
                 .collect(),
         }
     }
 
-    /// The settings as the environment variables a terminal exports: `DEVORA_CCC_*` for `ccc`, `ANTHROPIC_*` for
-    /// Claude Code itself. A None is left out.
-    pub fn env(&self) -> HashMap<String, String> {
-        let Self {
-            command,
-            effort,
-            permission_mode,
-            model,
-            model_tiers,
-        } = self;
-        [
-            ("command", Some(command)),
-            ("effort", effort.value.as_ref()),
-            ("permission-mode", permission_mode.as_ref()),
-            ("default-model", model.as_ref()),
-        ]
-        .into_iter()
-        .filter_map(|(key, value)| Some((spec(key).env_var.to_owned(), value?.clone())))
-        .chain(
-            model_tiers
+    /// The model settings by the variable Claude Code reads each from: the default model ([`DEFAULT_MODEL_VAR`]) and
+    /// the three tiers. A None is a setting that resolves to None: Claude Code is left to pick its own.
+    ///
+    /// A terminal exports these for a `claude` started in it, when the terminal opens. `ccc` sets them afresh on the
+    /// process it starts at each run, and removes the ones that are None, since the terminal's export of one may be
+    /// stale.
+    pub fn model_vars(&self) -> Vec<(&'static str, Option<&str>)> {
+        let tier = |variable: &str| {
+            self.model_tiers
                 .iter()
-                .map(|(variable, value)| ((*variable).to_owned(), value.clone())),
-        )
-        .collect()
+                .find(|(name, _)| *name == variable)
+                .map(|(_, value)| value.as_str())
+        };
+        std::iter::once((DEFAULT_MODEL_VAR, self.model.as_deref()))
+            .chain(
+                MODEL_TIERS
+                    .iter()
+                    .map(|(_, variable)| (*variable, tier(variable))),
+            )
+            .collect()
+    }
+
+    /// [`Self::model_vars`] without the Nones.
+    pub fn model_env(&self) -> HashMap<String, String> {
+        self.model_vars()
+            .into_iter()
+            .filter_map(|(variable, value)| Some((variable.to_owned(), value?.to_owned())))
+            .collect()
     }
 }
 
@@ -450,14 +454,37 @@ pub fn claude_launch(
     ))
 }
 
-/// The variables a session's terminal exports ([`ClaudeLaunchSettings::env`]). A terminal opens even when a config
-/// can't be read, as if that config were absent.
-pub fn claude_launch_env(profile_path: Option<&str>) -> HashMap<String, String> {
-    let user_cfg = global_config_path()
-        .ok()
-        .and_then(|p| read_config_lenient(&p));
-    let profile_cfg = profile_path.and_then(|p| read_config_lenient(&profile_config_path(p)));
-    ClaudeLaunchSettings::resolve(profile_cfg.as_ref(), user_cfg.as_ref()).env()
+/// [`claude_launch`] for a launch that must still start when a config can't be read, as a terminal's must: each
+/// unreadable config counts as absent, and what couldn't be read is returned beside the settings for the launcher to
+/// tell the user. `global_config` is `None` when there is no user config to look for (no home directory).
+pub fn claude_launch_lenient(
+    global_config: Option<&Path>,
+    profile: Option<&str>,
+) -> (ClaudeLaunchSettings, Option<String>) {
+    let mut unreadable = Vec::new();
+    let user_cfg = global_config.and_then(|path| {
+        read_config_opt(path).unwrap_or_else(|error| {
+            unreadable.push(error);
+            None
+        })
+    });
+    let profile_cfg = profile.and_then(|p| {
+        read_config_opt(&profile_config_path(p)).unwrap_or_else(|error| {
+            unreadable.push(error);
+            None
+        })
+    });
+    let settings = ClaudeLaunchSettings::resolve(profile_cfg.as_ref(), user_cfg.as_ref());
+    let unreadable = (!unreadable.is_empty()).then(|| unreadable.join("; "));
+    (settings, unreadable)
+}
+
+/// The model settings a session's terminal exports for the `claude` started in it ([`ClaudeLaunchSettings::model_env`]).
+/// A terminal opens even when a config can't be read, as if that config were absent.
+pub fn claude_model_env(profile_path: Option<&str>) -> HashMap<String, String> {
+    claude_launch_lenient(global_config_path().ok().as_deref(), profile_path)
+        .0
+        .model_env()
 }
 
 /// Reads the Claude settings for the Settings Hub UI at the given scope (a profile path, or `None` for the user-level/global scope): the raw stored values at that scope plus the effective values after full resolution.
@@ -1208,9 +1235,9 @@ mod tests {
         .unwrap();
         assert_eq!(command(Some(profile)), "claude-work");
         assert_eq!(command(None), "~/bin/gateway");
-        // A terminal's `ccc` gets it as the settings export it.
+        // `ccc` resolves the same command at each of its runs.
         assert_eq!(
-            claude_launch_env(Some(profile))["DEVORA_CCC_COMMAND"],
+            claude_launch(&global, Some(profile)).unwrap().command,
             "claude-work"
         );
         write_claude_setting_in(&global, Some(profile), "command", "default", None).unwrap();
@@ -1266,19 +1293,28 @@ mod tests {
         let opus = "ANTHROPIC_DEFAULT_OPUS_MODEL";
         let sonnet = "ANTHROPIC_DEFAULT_SONNET_MODEL";
         let haiku = "ANTHROPIC_DEFAULT_HAIKU_MODEL";
-        let effort = "DEVORA_CCC_EFFORT";
         let default_model = "ANTHROPIC_MODEL";
-        let permission_mode = "DEVORA_CCC_PERMISSION_MODE";
         let get = |env: &HashMap<String, String>, k: &str| env.get(k).cloned();
+        // What a launch reads at each run, and what a terminal exports of it for Claude Code itself.
+        let launch = |profile: Option<&str>| claude_launch(&global_config, profile).unwrap();
+        let exported = |profile: Option<&str>| launch(profile).model_env();
 
         // 1. No config anywhere -> Devora's defaults are set; the model tiers have none, so Claude Code picks them.
-        let env = claude_launch_env(None);
+        let env = exported(None);
         assert!(!env.contains_key(opus));
         assert!(!env.contains_key(sonnet));
         assert!(!env.contains_key(haiku));
-        assert_eq!(get(&env, effort).as_deref(), Some("medium"));
         assert_eq!(get(&env, default_model).as_deref(), Some("opusplan"));
-        assert_eq!(get(&env, permission_mode).as_deref(), Some("plan"));
+        let settings = launch(None);
+        assert_eq!(settings.effort.value.as_deref(), Some("medium"));
+        assert!(
+            !settings.effort.stored,
+            "the default isn't the user's choice"
+        );
+        assert_eq!(settings.permission_mode.as_deref(), Some("plan"));
+        assert_eq!(settings.command, "claude");
+        // Only what Claude Code reads itself is exported: the rest reaches it as `ccc`'s flags.
+        assert_eq!(env.keys().collect::<Vec<_>>(), vec![default_model]);
 
         // 1b. The default model (None -> omitted) and permission mode (any free-text value, unvalidated) resolve like the other keys.
         fs::write(
@@ -1286,21 +1322,20 @@ mod tests {
             r#"{"claude":{"default-model":null,"permission-mode":"acceptEdits"}}"#,
         )
         .unwrap();
-        let env = claude_launch_env(None);
-        assert!(!env.contains_key(default_model)); // null -> None -> omitted
-        assert_eq!(get(&env, permission_mode).as_deref(), Some("acceptEdits"));
+        assert!(!exported(None).contains_key(default_model)); // null -> None -> omitted
+        assert_eq!(launch(None).permission_mode.as_deref(), Some("acceptEdits"));
 
-        // 2. User-level: a value wins; null = None (env var omitted); absent = default.
+        // 2. User-level: a value wins; null = None (variable omitted); absent = default.
         fs::write(
             &global_config,
             r#"{"claude":{"opus-model":"claude-fable-5","haiku-model":null}}"#,
         )
         .unwrap();
-        let env = claude_launch_env(None);
+        let env = exported(None);
         assert_eq!(get(&env, opus).as_deref(), Some("claude-fable-5")); // a value set by the user is exported
         assert!(!env.contains_key(sonnet)); // absent everywhere -> no default -> omitted
         assert!(!env.contains_key(haiku)); // null -> None -> omitted
-        assert_eq!(get(&env, effort).as_deref(), Some("medium"));
+        assert_eq!(launch(None).effort.value.as_deref(), Some("medium"));
 
         // 3. Profile overrides user per key; profile-absent keys fall through to user.
         let profile_dir = tmp.path().join("profile");
@@ -1311,9 +1346,11 @@ mod tests {
             r#"{"name":"p","claude":{"opus-model":null,"effort":"max"}}"#,
         )
         .unwrap();
-        let env = claude_launch_env(Some(&profile_path));
+        let env = exported(Some(&profile_path));
         assert!(!env.contains_key(opus)); // profile null wins -> None
-        assert_eq!(get(&env, effort).as_deref(), Some("max"));
+        let settings = launch(Some(&profile_path));
+        assert_eq!(settings.effort.value.as_deref(), Some("max"));
+        assert!(settings.effort.stored);
         assert!(!env.contains_key(haiku)); // profile absent -> user null -> None
         assert!(!env.contains_key(sonnet)); // both absent -> no default -> omitted
 
@@ -1323,16 +1360,12 @@ mod tests {
             r#"{"claude":{"opus-model":42,"effort":"   "}}"#,
         )
         .unwrap();
-        let env = claude_launch_env(None);
-        assert!(!env.contains_key(opus));
-        assert_eq!(get(&env, effort).as_deref(), Some("medium"));
+        assert!(!exported(None).contains_key(opus));
+        assert_eq!(launch(None).effort.value.as_deref(), Some("medium"));
 
         // 4b. An effort that isn't a level (a hand edit) is malformed too: it falls through to the next level, then to the default, rather than reaching Claude Code.
         fs::write(&global_config, r#"{"claude":{"effort":"turbo"}}"#).unwrap();
-        assert_eq!(
-            get(&claude_launch_env(None), effort).as_deref(),
-            Some("medium")
-        );
+        assert_eq!(launch(None).effort.value.as_deref(), Some("medium"));
         fs::write(&global_config, r#"{"claude":{"effort":"high"}}"#).unwrap();
         fs::write(
             profile_dir.join("config.json"),
@@ -1340,9 +1373,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            get(&claude_launch_env(Some(&profile_path)), effort).as_deref(),
+            launch(Some(&profile_path)).effort.value.as_deref(),
             Some("high")
         );
+
+        // 4c. A config that can't be read is an error for a launch that resolves strictly, and counts as absent for
+        // one that reads leniently, which is told what it couldn't read.
+        fs::write(&global_config, "{not json").unwrap();
+        assert!(claude_launch(&global_config, None).is_err());
+        let (settings, unreadable) = claude_launch_lenient(Some(&global_config), None);
+        assert_eq!(
+            settings,
+            claude_launch(&tmp.path().join("absent"), None).unwrap()
+        );
+        assert!(unreadable
+            .unwrap()
+            .contains(&global_config.display().to_string()));
+        assert_eq!(claude_launch_lenient(None, None).1, None);
 
         // 5. read_claude_settings: `stored` distinguishes value / null / absent; `resolved` gives the effective value (string or null=None).
         fs::write(
