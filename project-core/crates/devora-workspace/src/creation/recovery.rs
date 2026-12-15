@@ -1,11 +1,16 @@
 //! Ownership-checked recovery of an interrupted workspace creation.
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RecoveryDescriptor {
     path: PathBuf,
     repos: Vec<String>,
+    /// Each worktree's source repo, by name, to deregister it from (`remove_added_worktree`); empty in a record from
+    /// before it was kept.
+    #[serde(default)]
+    sources: BTreeMap<String, String>,
     fresh: bool,
     token: String,
 }
@@ -18,10 +23,11 @@ impl RecoveryDescriptor {
         serde_json::from_str(encoded).map_err(|e| e.to_string())
     }
 
-    pub(super) fn new(path: &Path, repos: &[String], fresh: bool) -> Self {
+    pub(super) fn new(path: &Path, repos: &[RepoSpec], fresh: bool) -> Self {
         Self {
             path: path.into(),
-            repos: repos.into(),
+            repos: repos.iter().map(|repo| repo.name.clone()).collect(),
+            sources: sources(repos),
             fresh,
             token: uuid::Uuid::new_v4().to_string(),
         }
@@ -87,25 +93,35 @@ pub fn recover(descriptor: &RecoveryDescriptor) -> Result<Option<String>, String
             descriptor.path.display()
         )));
     }
-    cleanup_path(&descriptor.path, &descriptor.repos, descriptor.fresh)?;
+    cleanup_path(
+        &descriptor.path,
+        &descriptor.repos,
+        &descriptor.sources,
+        descriptor.fresh,
+    )?;
     Ok(None)
 }
 
-pub(super) fn cleanup_path(path: &Path, repos: &[String], fresh: bool) -> Result<(), String> {
+/// Each repo's source, by its worktree's name.
+pub(super) fn sources(repos: &[RepoSpec]) -> BTreeMap<String, String> {
+    repos
+        .iter()
+        .map(|repo| (repo.name.clone(), repo.source.clone()))
+        .collect()
+}
+
+pub(super) fn cleanup_path(
+    path: &Path,
+    repos: &[String],
+    sources: &BTreeMap<String, String>,
+    fresh: bool,
+) -> Result<(), String> {
     let mut errors = Vec::new();
     if fresh {
         for repo in repos {
-            let worktree = path.join(repo);
-            if worktree.join(".git").exists() {
-                match Command::new("git")
-                    .args(["worktree", "remove", "--force", "."])
-                    .current_dir(&worktree)
-                    .output()
-                {
-                    Ok(output) if output.status.success() => {}
-                    Ok(output) => errors.push(String::from_utf8_lossy(&output.stderr).into_owned()),
-                    Err(error) => errors.push(error.to_string()),
-                }
+            let source = sources.get(repo).map(Path::new);
+            if let Err(error) = remove_added_worktree(source, &path.join(repo)) {
+                errors.push(error);
             }
         }
         if let Err(error) = fs::remove_dir_all(path) {
@@ -119,6 +135,93 @@ pub(super) fn cleanup_path(path: &Path, repos: &[String], fresh: bool) -> Result
     } else {
         Err(errors.join("; "))
     }
+}
+
+/// Removes a worktree a creation added, and its registration in `source`, whatever state its `git worktree add` reached.
+/// A cancel kills git outright, so the add can stop after git registered the worktree, locked as "initializing", and
+/// before it wrote the target's `.git` file. Git won't deregister a directory that lacks that file, nor a locked worktree
+/// without `--force` twice, so the directory goes first, and git then drops the entry by the path it recorded.
+/// A registration still there afterwards is an error naming the command that clears it, so a later add of the same
+/// name, which git would refuse, is explained.
+/// Without `source` (a recovery record from before sources were kept), git is asked from inside the worktree instead.
+pub(super) fn remove_added_worktree(source: Option<&Path>, target: &Path) -> Result<(), String> {
+    let Some(source) = source else {
+        let mut errors = Vec::new();
+        if target.join(".git").exists() {
+            match Command::new("git")
+                .args(["worktree", "remove", "--force", "--force", "."])
+                .current_dir(target)
+                .output()
+            {
+                Ok(output) if output.status.success() => {}
+                Ok(output) => errors.push(String::from_utf8_lossy(&output.stderr).into_owned()),
+                Err(error) => errors.push(error.to_string()),
+            }
+        }
+        if let Err(error) = remove_dir_if_present(target) {
+            errors.push(error);
+        }
+        return if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        };
+    };
+    remove_dir_if_present(target)?;
+    if !source.exists() {
+        return Ok(());
+    }
+    // Its failure says nothing: git refuses a path it never registered, the usual case for an add stopped early; what
+    // matters is whether the registration is gone, checked next.
+    let _ = Command::new("git")
+        .args(["worktree", "remove", "--force", "--force"])
+        .arg(target)
+        .current_dir(source)
+        .output();
+    if registers(source, target)? {
+        return Err(format!(
+            "{} is still registered as a worktree of {}: `git -C '{}' worktree remove --force --force '{}'` clears it",
+            target.display(),
+            source.display(),
+            source.display(),
+            target.display()
+        ));
+    }
+    Ok(())
+}
+
+fn remove_dir_if_present(dir: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("failed to remove {}: {error}", dir.display())),
+    }
+}
+
+/// Whether `source` still registers a worktree at `target`, by the path git recorded: its real path, which differs from
+/// `target` as text where a parent is a symlink (macOS's temporary directory is under `/private`).
+fn registers(source: &Path, target: &Path) -> Result<bool, String> {
+    let output = Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(source)
+        .output()
+        .map_err(|error| format!("git worktree list in {}: {error}", source.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git worktree list in {}: {}",
+            source.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let real = target
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+        .zip(target.file_name())
+        .map(|(parent, name)| parent.join(name));
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .any(|path| Path::new(path) == target || Some(Path::new(path)) == real.as_deref()))
 }
 
 #[cfg(test)]
@@ -161,7 +264,13 @@ mod tests {
                 .status
                 .success());
         }
-        assert!(cleanup_path(&ws, &["broken".into(), "good".into()], true).is_err());
+        assert!(cleanup_path(
+            &ws,
+            &["broken".into(), "good".into()],
+            &BTreeMap::new(),
+            true
+        )
+        .is_err());
         assert!(!ws.exists());
         let output = Command::new("git")
             .args(["worktree", "list", "--porcelain"])
@@ -208,5 +317,16 @@ mod tests {
         assert_eq!(recover(&descriptor).unwrap(), None);
         assert!(!descriptor.staging().unwrap().exists());
         assert!(!descriptor.path.exists());
+    }
+
+    /// A record journaled before sources were kept still decodes, and recovers by asking git from inside the worktree.
+    #[test]
+    fn a_record_without_sources_still_decodes() {
+        let descriptor = RecoveryDescriptor::decode(
+            r#"{"path":"/w/ws-1","repos":["source"],"fresh":true,"token":"t"}"#,
+        )
+        .unwrap();
+        assert_eq!(descriptor.repos, ["source"]);
+        assert!(descriptor.sources.is_empty());
     }
 }
