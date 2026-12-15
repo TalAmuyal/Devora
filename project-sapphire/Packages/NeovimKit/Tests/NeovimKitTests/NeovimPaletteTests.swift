@@ -118,6 +118,21 @@ struct NeovimEditorPaletteTests {
 		await editor.shutdown()
 	}
 
+	@Test func aFencedCodeBlockIsInOneColourWhateverItsLanguage() async throws {
+		let editor = NeovimPromptEditor(
+			spec: try testSpec(home: home), text: "```lua\nlocal s = \"quoted\"\n```", noticeLifetime: .untilCleared)
+		editor.onFailure = { Issue.record("the editor failed: \($0)") }
+		editor.setPalette(dark)
+		editor.resize(cols: 40, rows: 10)
+		let model = editor.model
+		// `local` is a keyword and `"quoted"` a string to Lua's parser, which Neovim bundles.
+		func foreground(row: Int, col: Int) -> UInt32? { model.highlights[model.grid[row, col].hl]?.fg }
+		try await eventually { model.grid.rowText(1).hasPrefix("local s = \"quoted\"") && foreground(row: 1, col: 0) != nil }
+		#expect(foreground(row: 1, col: 0) == dark.orange.packed)
+		#expect(foreground(row: 1, col: 10) == dark.orange.packed)
+		await editor.shutdown()
+	}
+
 	@Test func theCursorTakesTheAccentColour() async throws {
 		let editor = try await startedEditor(palette: dark)
 		let model = editor.model
@@ -125,5 +140,36 @@ struct NeovimEditorPaletteTests {
 		let attr = try #require(model.cursorMode.flatMap { model.highlights[$0.attrID] })
 		#expect(attr.bg == dark.accent.packed)
 		await editor.shutdown()
+	}
+}
+
+/// What makes the grid ask for new colours: its appearance, and the system's colours changing under it (the accent
+/// colour, Increase Contrast), which the tests announce themselves rather than change the Mac's settings.
+@MainActor
+struct GridViewPaletteTests {
+	let editor = NeovimPromptEditor(
+		spec: NeovimSpawnSpec(program: "/usr/bin/false", arguments: [], environment: [:], removedEnvironment: []),
+		text: "", noticeLifetime: .untilCleared)
+
+	@Test func theEditorsColoursFollowTheGridsAppearance() {
+		let grid = GridView(editor: editor, identifier: "editor")
+		for name in [NSAppearance.Name.darkAqua, .aqua] {
+			let appearance = NSAppearance(named: name)!
+			grid.appearance = appearance
+			#expect(editor.palette == NeovimPalette.resolved(for: appearance))
+		}
+	}
+
+	@Test(arguments: [
+		(NotificationCenter.default, NSColor.systemColorsDidChangeNotification),
+		(NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
+	])
+	func theEditorsColoursFollowTheSystemsColours(center: NotificationCenter, name: Notification.Name) {
+		let grid = GridView(editor: editor, identifier: "editor")
+		var changed = NeovimPalette.resolved(for: NSAppearance(named: .aqua)!)
+		changed.accent = NeovimPalette.RGB(red: 1, green: 0, blue: 1)
+		grid.resolvePalette = { _ in changed }
+		center.post(name: name, object: nil)
+		#expect(editor.palette == changed)
 	}
 }

@@ -11,6 +11,9 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 	private var lastSize = (cols: 0, rows: 0)
 	/// Where Command+V reads from; tests give it a pasteboard of their own, so they never touch the user's clipboard.
 	var pasteboard = NSPasteboard.general
+	/// The editor's colours for an appearance; tests stand in for the system's, since the accent colour and Increase
+	/// Contrast are the user's settings.
+	var resolvePalette: @MainActor (NSAppearance) -> NeovimPalette = NeovimPalette.resolved
 	private lazy var overlay = OverlayPresenter(
 		grid: self, model: editor.model, cell: fonts.cell, identifier: accessibilityIdentifier())
 	static let fontSize: CGFloat = 13
@@ -35,7 +38,7 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 	/// The editor's colours follow this view's own appearance, which Devora's Appearance setting can make differ from
 	/// the system's.
 	private func updatePalette() {
-		editor.setPalette(.resolved(for: effectiveAppearance))
+		editor.setPalette(resolvePalette(effectiveAppearance))
 	}
 
 	@objc private func systemColorsChanged(_ notification: Notification) {
@@ -104,7 +107,9 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		let rows = Int(newSize.height / fonts.cell.height)
 		if (cols, rows) != lastSize {
 			lastSize = (cols, rows)
-			// Before the first size, which starts Neovim: it starts in these colours.
+			// Before the first size, which starts Neovim: it starts in these colours. Out of a window too, the effective
+			// appearance is the window's, since Devora's Appearance setting is the app's (`NSApp.appearance`), which
+			// views and windows inherit alike.
 			updatePalette()
 			editor.resize(cols: cols, rows: rows)
 		}

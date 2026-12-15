@@ -206,16 +206,18 @@ function M.apply_palette(palette)
 	hi("@punctuation.special", { fg = palette.tertiary })
 	hi("@conceal", { fg = palette.tertiary })
 	hi("@label", { fg = palette.secondary })
-	-- Code in fenced blocks: a few quiet tints, the rest in the text colour.
-	for _, group in ipairs({ "@variable", "@operator", "@constant", "@property", "@punctuation" }) do
-		hi(group, { fg = palette.fg })
-	end
-	hi("@keyword", { fg = palette.purple })
-	hi("@string", { fg = palette.red })
-	hi("@number", { fg = palette.indigo })
-	hi("@function", { fg = palette.teal })
-	hi("@type", { fg = palette.teal })
 end
+
+-- A fenced code block is in `@markup.raw.block`'s one colour, whatever its language: the bundled parsers (Lua, C, Vim)
+-- would otherwise colour some languages' blocks token by token, in the default scheme's colours, and others not at all.
+-- Only the inline Markdown is injected; the other languages Neovim's query injects (HTML, YAML, TOML) aren't bundled.
+vim.treesitter.query.set("markdown", "injections", [[
+([
+  (inline)
+  (pipe_table_cell)
+] @injection.content
+  (#set! injection.language "markdown_inline"))
+]])
 
 -- The cursor takes the `Cursor` group's colours (the accent), which the host reads from each mode's `attr_id`.
 vim.o.guicursor = "n-v-c-sm:block-Cursor,i-ci-ve:ver25-Cursor,r-cr-o:hor20-Cursor"

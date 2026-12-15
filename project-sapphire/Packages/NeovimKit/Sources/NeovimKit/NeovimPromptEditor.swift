@@ -34,7 +34,7 @@ public final class NeovimPromptEditor {
 	/// When Neovim ended on its own, within the last `restartWindow`.
 	private var recentEnds: [ContinuousClock.Instant] = []
 	/// The colours for the current appearance, and those the running Neovim has.
-	private var palette: NeovimPalette?
+	private(set) var palette: NeovimPalette?
 	private var appliedPalette: NeovimPalette?
 
 	public init(
