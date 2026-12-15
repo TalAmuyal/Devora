@@ -18,7 +18,7 @@ final class ErrorBannerUITests: XCTestCase {
 	func testClickingTheCrossDismissesTheBanner() throws {
 		let config = scratch.appending(path: "config.json")
 		try "{not json".write(to: config, atomically: true, encoding: .utf8)
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 

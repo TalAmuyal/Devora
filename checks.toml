@@ -36,6 +36,7 @@ set -e
 bash scripts/lint-shell.sh
 bash scripts/ci/lint-swift-indentation.sh
 bash scripts/ci/lint-ui-waits.sh
+bash scripts/ci/lint-ui-launches.sh
 mise run -C project-core lint
 mise run -C project-judgess lint
 """

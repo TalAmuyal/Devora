@@ -39,7 +39,7 @@ final class WorkspaceOperationsUITests: XCTestCase {
 		let config = scratch.appending(path: "config.json")
 		let paths = profiles.map { "\"\($0.path)\"" }.joined(separator: ", ")
 		try #"{"repo-update":{"enabled":false},"profiles": [\#(paths)]}"#.write(to: config, atomically: true, encoding: .utf8)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launch()

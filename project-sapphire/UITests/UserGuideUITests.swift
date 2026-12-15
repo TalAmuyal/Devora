@@ -8,7 +8,7 @@ final class UserGuideUITests: XCTestCase {
 		try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
 		defer { try? FileManager.default.removeItem(at: scratch) }
 		let config = try writeConfigWithAProfile(in: scratch)
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_TEST_MODE"] = "1"
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path

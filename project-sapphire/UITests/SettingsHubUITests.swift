@@ -19,7 +19,7 @@ final class SettingsHubUITests: XCTestCase {
 	@MainActor
 	func testTypingIntoACardInputCommitsOnEnterAndNeverReachesTheList() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
@@ -59,7 +59,7 @@ final class SettingsHubUITests: XCTestCase {
 	@MainActor
 	func testTypingACustomClaudeModelCommitsToTheSelectedProfile() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
@@ -100,7 +100,7 @@ final class SettingsHubUITests: XCTestCase {
 	@MainActor
 	func testTheDetailStaysInItsPaneWhenACustomFieldOpens() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
@@ -140,11 +140,9 @@ final class SettingsHubUITests: XCTestCase {
 	@MainActor
 	func testOpeningOnNewProfileGivesTheSplitAProfileNeeds() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
-		let inputTrace = scratch.appending(path: "input-trace.log")
-		app.launchEnvironment["DEVORA_INPUT_TRACE"] = inputTrace.path
 		app.allowSlowShiftDoubleTaps()
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
@@ -154,7 +152,7 @@ final class SettingsHubUITests: XCTestCase {
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(app.hubHeader.waitToDisappear(timeout: 5), "Escape closes the launch's Workspace Hub")
 		shiftShift(
-			in: app, typing: "New Profile", opens: element("command-palette-search"), inputTrace: inputTrace,
+			in: app, typing: "New Profile", opens: element("command-palette-search"),
 			failure: "Shift-Shift must open the command palette")
 		app.typeKey(.return, modifierFlags: [])
 		XCTAssertTrue(element("profile-form-name").waitToExist(timeout: 10), "The palette's New Profile opens its page")
@@ -175,7 +173,7 @@ final class SettingsHubUITests: XCTestCase {
 	@MainActor
 	func testTheListStartsAtItsSetWidthAndTheDividerStopsWhereTheDetailNeedsIt() throws {
 		let config = try writeConfigWithProfiles(["Work", "Client Projects — Payments Platform Team"])
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
@@ -244,7 +242,7 @@ final class SettingsHubUITests: XCTestCase {
 	@MainActor
 	func testTheModelSheetKeepsTheHubsKeysAndReturnSavesAndEscapeClosesOnlyTheSheet() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
