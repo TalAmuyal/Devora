@@ -177,9 +177,9 @@ struct AgentChatPanel: View {
 			MessageComposer(
 				text: Binding(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
 				settings: model.chat.composerSettings, onSend: { Task { await model.chat.send() } },
-				identifier: "agent-prompt", focus: model.composer
+				identifier: "agent-prompt", focus: model.composer, editorHeight: .init(min: 85, ideal: 110, max: 180)
 			)
-			.frame(minHeight: 85, idealHeight: 110, maxHeight: 180).padding(8)
+			.padding(8)
 			AgentWidgetBar(
 				command: AgentCommandPresentation(model.chat.chat?.command),
 				onCommand: AgentCommandActions(set: { await model.chat.setCommand($0) }, offerSwitch: model.offerCommandSwitch),

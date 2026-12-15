@@ -10,7 +10,7 @@ import SwiftUI
 ///
 /// It is a field of its own: a rounded fill with the editor inside, whichever editor it is, so the setting never changes
 /// how the field looks. The caller owns the rest: what the text is kept as (the chat's draft), the buttons around it,
-/// and its size.
+/// and the editor's height.
 struct MessageComposer: View {
 	/// The field's fill, which the editors leave showing: the system's faint fill (as behind a search field), so the
 	/// field stands out from the window by the same soft step in light and dark.
@@ -26,13 +26,30 @@ struct MessageComposer: View {
 	/// What accessibility reads it as; none leaves it to AppKit.
 	var label: String? = nil
 	let focus: ComposerFocus
+	/// The editor's own height, which the field's inset adds to; none fills what the caller gives.
+	var editorHeight: EditorHeight? = nil
 	/// Where the Neovim editor's spec comes from; the core's unless a test says otherwise.
 	var neovimSpec: @MainActor () throws -> NeovimSpawnSpec = { try NeovimSpawnSpec.app() }
 
+	struct EditorHeight {
+		var min: CGFloat
+		var ideal: CGFloat
+		var max: CGFloat
+	}
+
+	@Environment(\.colorSchemeContrast) private var contrast
+
 	var body: some View {
 		editor
+			.frame(minHeight: editorHeight?.min, idealHeight: editorHeight?.ideal, maxHeight: editorHeight?.max)
 			.padding(Self.inset)
-			.background(RoundedRectangle(cornerRadius: Self.cornerRadius).fill(Color(nsColor: Self.fill)))
+			.background {
+				let shape = RoundedRectangle(cornerRadius: Self.cornerRadius)
+				shape.fill(Color(nsColor: Self.fill))
+				// Increase Contrast barely strengthens the fill, so the field gets the edge native text fields gain
+				// under it. Behind the editor, whose background is undrawn: an overlay would take its clicks.
+				if contrast == .increased { shape.strokeBorder(Color(nsColor: .separatorColor)) }
+			}
 	}
 
 	@ViewBuilder private var editor: some View {
@@ -80,6 +97,8 @@ struct PlainComposer: NSViewRepresentable {
 		editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
 		editor.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
 		editor.textContainer?.widthTracksTextView = true
+		// The text starts at the field's inset, as Neovim's grid does.
+		editor.textContainer?.lineFragmentPadding = 0
 		editor.delegate = context.coordinator
 		editor.setAccessibilityIdentifier(identifier)
 		if let label { editor.setAccessibilityLabel(label) }

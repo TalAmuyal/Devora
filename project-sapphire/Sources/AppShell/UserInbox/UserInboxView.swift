@@ -364,8 +364,8 @@ private struct UserInboxConversationView: View {
 					MessageComposer(
 						text: Binding(get: { model.draft }, set: { model.draft = $0 }),
 						settings: model.composerSettings, onSend: { Task { await model.send() } },
-						identifier: "user-inbox-reply", label: "Reply to \(agent)", focus: model.composer)
-						.frame(minHeight: 58, idealHeight: 70, maxHeight: 160)
+						identifier: "user-inbox-reply", label: "Reply to \(agent)", focus: model.composer,
+						editorHeight: .init(min: 58, ideal: 70, max: 160))
 					Button("Send") { Task { await model.send() } }
 						.disabled(!model.canSend)
 						.accessibilityIdentifier("user-inbox-send")
