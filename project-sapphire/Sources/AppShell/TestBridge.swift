@@ -164,7 +164,7 @@ final class TestBridge {
 					"compactsAt": compaction.compactsAt, "thresholdEnabled": compaction.unavailableReason == nil,
 					"thresholdNote": compaction.unavailableReason ?? compaction.thresholdNote,
 				] as [String: Any]
-				observation["enterSends"] = panel.chat.enterSends
+				observation["enterSends"] = panel.chat.composerSettings.enterSends
 				observation["globallyPaused"] = panel.chat.globallyPaused
 				observation["globallyHeld"] = panel.chat.pauseState?.globallyHeld ?? false
 				observation["running"] = panel.chat.chat?.turnRunning ?? false

@@ -4,6 +4,9 @@ import Foundation
 import Testing
 import TestSupport
 
+/// What the editor is drawn on in the app: the composer's translucent fill.
+var field: NSColor { .quaternarySystemFill }
+
 struct NeovimPaletteTests {
 	typealias RGB = NeovimPalette.RGB
 	let white = RGB(red: 1, green: 1, blue: 1)
@@ -31,17 +34,29 @@ struct NeovimPaletteTests {
 
 	@MainActor
 	@Test func eachAppearanceResolvesToItsOwnColours() throws {
-		let light = NeovimPalette.resolved(for: try #require(NSAppearance(named: .aqua)))
-		let darkPalette = NeovimPalette.resolved(for: try #require(NSAppearance(named: .darkAqua)))
+		let light = NeovimPalette.resolved(for: try #require(NSAppearance(named: .aqua)), background: field)
+		let darkPalette = NeovimPalette.resolved(for: try #require(NSAppearance(named: .darkAqua)), background: field)
 		#expect(!light.isDark)
 		#expect(darkPalette.isDark)
-		#expect(light.bg.luminance > 0.9)
+		#expect(light.bg.luminance > 0.8)
 		#expect(darkPalette.bg.luminance < 0.1)
+		// The tints are legible against the field as it is drawn: its fill over the window's background.
 		for palette in [light, darkPalette] {
 			for tint in [palette.link, palette.orange, palette.teal, palette.purple, palette.indigo] {
 				#expect(tint.contrast(with: palette.bg) >= NeovimPalette.textContrast - 0.01)
 			}
 			#expect(palette.fg.contrast(with: palette.bg) > 10)
+		}
+	}
+
+	@MainActor
+	@Test func aTranslucentBackgroundIsTakenOverTheWindowsBackground() throws {
+		for name in [NSAppearance.Name.aqua, .darkAqua] {
+			let appearance = try #require(NSAppearance(named: name))
+			let onWindow = NeovimPalette.resolved(for: appearance, background: .windowBackgroundColor)
+			let onField = NeovimPalette.resolved(for: appearance, background: field)
+			#expect(onField.bg != onWindow.bg, "the fill shows on the window")
+			#expect(onField.bg.contrast(with: onWindow.bg) < 1.2, "a faint step, not a different colour")
 		}
 	}
 }
@@ -51,8 +66,8 @@ struct NeovimPaletteTests {
 @Suite(.enabled(if: realNeovimAvailable, "no nvim on PATH"), .timeLimit(.minutes(1)))
 struct NeovimEditorPaletteTests {
 	let home = temporaryHome()
-	let light = NeovimPalette.resolved(for: NSAppearance(named: .aqua)!)
-	let dark = NeovimPalette.resolved(for: NSAppearance(named: .darkAqua)!)
+	let light = NeovimPalette.resolved(for: NSAppearance(named: .aqua)!, background: field)
+	let dark = NeovimPalette.resolved(for: NSAppearance(named: .darkAqua)!, background: field)
 
 	func startedEditor(palette: NeovimPalette) async throws -> NeovimPromptEditor {
 		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: "hello", noticeLifetime: .untilCleared)
@@ -152,11 +167,11 @@ struct GridViewPaletteTests {
 		text: "", noticeLifetime: .untilCleared)
 
 	@Test func theEditorsColoursFollowTheGridsAppearance() {
-		let grid = GridView(editor: editor, identifier: "editor")
+		let grid = GridView(editor: editor, identifier: "editor", background: field)
 		for name in [NSAppearance.Name.darkAqua, .aqua] {
 			let appearance = NSAppearance(named: name)!
 			grid.appearance = appearance
-			#expect(editor.palette == NeovimPalette.resolved(for: appearance))
+			#expect(editor.palette == NeovimPalette.resolved(for: appearance, background: field))
 		}
 	}
 
@@ -165,8 +180,8 @@ struct GridViewPaletteTests {
 		(NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
 	])
 	func theEditorsColoursFollowTheSystemsColours(center: NotificationCenter, name: Notification.Name) {
-		let grid = GridView(editor: editor, identifier: "editor")
-		var changed = NeovimPalette.resolved(for: NSAppearance(named: .aqua)!)
+		let grid = GridView(editor: editor, identifier: "editor", background: field)
+		var changed = NeovimPalette.resolved(for: NSAppearance(named: .aqua)!, background: field)
 		changed.accent = NeovimPalette.RGB(red: 1, green: 0, blue: 1)
 		grid.resolvePalette = { _ in changed }
 		center.post(name: name, object: nil)

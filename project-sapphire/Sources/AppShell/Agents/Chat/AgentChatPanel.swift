@@ -174,11 +174,10 @@ struct AgentChatPanel: View {
 					instructions: instructions, canAsk: model.contextPresentation.unavailableReason == nil
 				) { Task { await model.chat.askSessionRefresh() } }
 			}
-			Divider()
 			MessageComposer(
 				text: Binding(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
-				enterSends: model.chat.enterSends, onSend: { Task { await model.chat.send() } },
-				identifier: "agent-prompt", focus: model.composer, editor: model.chat.promptEditor
+				settings: model.chat.composerSettings, onSend: { Task { await model.chat.send() } },
+				identifier: "agent-prompt", focus: model.composer
 			)
 			.frame(minHeight: 85, idealHeight: 110, maxHeight: 180).padding(8)
 			AgentWidgetBar(
@@ -193,7 +192,7 @@ struct AgentChatPanel: View {
 				onModel: { picked in Task { await model.chat.setModel(picked) } },
 				effort: model.effortPresentation,
 				onEffort: { picked in Task { await model.chat.setEffort(picked) } },
-				enterSends: model.chat.enterSends,
+				enterSends: model.chat.composerSettings.enterSends,
 				showsSystem: model.chat.showsSystem, onShowsSystem: { model.chat.setShowsSystem($0) },
 				pause: model.pausePresentation,
 				compaction: model.contextPresentation,

@@ -61,18 +61,25 @@ public struct NeovimPalette: Sendable, Equatable {
 	/// (orange and teal on white) are too light to read as text.
 	static let textContrast = 4.5
 
-	/// The palette for `appearance`.
+	/// Behind inline code: translucent, so the grid draws it over what is behind it.
+	static let fill = NSColor.quaternarySystemFill
+
+	/// The palette for `appearance`, on `background` (translucent ones composited over the window's background).
+	///
+	/// The tints are made legible against that colour, which is what the editor is drawn on in light. In dark, macOS
+	/// tints the window behind a translucent background by the wallpaper, a few levels off the window's own colour, which
+	/// no app can read: the check runs against the untinted colour, the nearest one known.
 	@MainActor
-	public static func resolved(for appearance: NSAppearance) -> NeovimPalette {
+	public static func resolved(for appearance: NSAppearance, background: NSColor) -> NeovimPalette {
 		var palette: NeovimPalette!
 		appearance.performAsCurrentDrawingAppearance {
-			let bg = rgb(.textBackgroundColor, over: nil)
+			let bg = rgb(background, over: rgb(.windowBackgroundColor, over: nil))
 			func over(_ color: NSColor) -> RGB { rgb(color, over: bg) }
 			func text(_ color: NSColor) -> RGB { legible(over(color), on: bg) }
 			palette = NeovimPalette(
 				isDark: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
 				bg: bg, fg: over(.labelColor), secondary: over(.secondaryLabelColor), tertiary: over(.tertiaryLabelColor),
-				fill: over(.quaternarySystemFill), selection: over(.selectedTextBackgroundColor),
+				fill: over(fill), selection: over(.selectedTextBackgroundColor),
 				accent: over(.controlAccentColor), link: text(.linkColor), red: text(.systemRed),
 				orange: text(.systemOrange), teal: text(.systemTeal), purple: text(.systemPurple),
 				indigo: text(.systemIndigo), find: over(NSColor.findHighlightColor.withAlphaComponent(0.4)))

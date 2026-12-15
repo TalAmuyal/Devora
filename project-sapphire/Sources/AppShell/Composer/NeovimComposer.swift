@@ -41,17 +41,20 @@ struct NeovimComposer<Fallback: View>: View {
 	let onSend: () -> Void
 	let identifier: String
 	let focus: ComposerFocus
+	/// What the editor is drawn on, which it leaves showing.
+	let background: NSColor
 	@ViewBuilder let fallback: () -> Fallback
 	@State private var model: NeovimComposerModel
 
 	init(
-		text: Binding<String>, onSend: @escaping () -> Void, identifier: String, focus: ComposerFocus,
+		text: Binding<String>, onSend: @escaping () -> Void, identifier: String, focus: ComposerFocus, background: NSColor,
 		spec: @MainActor () throws -> NeovimSpawnSpec, @ViewBuilder fallback: @escaping () -> Fallback
 	) {
 		_text = text
 		self.onSend = onSend
 		self.identifier = identifier
 		self.focus = focus
+		self.background = background
 		self.fallback = fallback
 		_model = State(initialValue: NeovimComposerModel(text: text.wrappedValue, spec: spec))
 	}
@@ -59,7 +62,7 @@ struct NeovimComposer<Fallback: View>: View {
 	var body: some View {
 		Group {
 			if let editor = model.editor {
-				NeovimEditorView(editor: editor, identifier: identifier) { grid in
+				NeovimEditorView(editor: editor, identifier: identifier, background: background) { grid in
 					focus.attach(grid)
 				}
 				.onAppear { connect(editor) }

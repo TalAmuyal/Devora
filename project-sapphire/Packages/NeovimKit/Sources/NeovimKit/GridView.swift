@@ -13,14 +13,16 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 	var pasteboard = NSPasteboard.general
 	/// The editor's colours for an appearance; tests stand in for the system's, since the accent colour and Increase
 	/// Contrast are the user's settings.
-	var resolvePalette: @MainActor (NSAppearance) -> NeovimPalette = NeovimPalette.resolved
+	var resolvePalette: @MainActor (NSAppearance) -> NeovimPalette
 	private lazy var overlay = OverlayPresenter(
 		grid: self, model: editor.model, cell: fonts.cell, identifier: accessibilityIdentifier())
 	static let fontSize: CGFloat = 13
 
-	init(editor: NeovimPromptEditor, identifier: String) {
+	/// `background`: what the grid is drawn on, which it leaves showing where Neovim's own background would be.
+	init(editor: NeovimPromptEditor, identifier: String, background: NSColor) {
 		self.editor = editor
 		self.fonts = Fonts(size: Self.fontSize)
+		resolvePalette = { NeovimPalette.resolved(for: $0, background: background) }
 		super.init(frame: .zero)
 		setAccessibilityIdentifier(identifier)
 		// Since macOS 14 views don't clip by default, and draw(_:) can get a dirty rect past the bounds: the
@@ -60,7 +62,9 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 
 	override public var isFlipped: Bool { true }
 	override public var acceptsFirstResponder: Bool { true }
-	override public var isOpaque: Bool { true }
+	// Neovim's background isn't drawn: what is behind the grid shows instead, which in dark is the window tinted by the
+	// wallpaper, a colour no palette can know.
+	override public var isOpaque: Bool { false }
 
 	// The cursor is drawn hollow without the focus, and the overlay window shows only with it.
 	override public func becomeFirstResponder() -> Bool {
@@ -152,8 +156,6 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		let model = editor.model
 		let grid = model.grid
 		let cell = fonts.cell
-		ctx.setFillColor(color(model.defaultColors.bg))
-		ctx.fill(dirtyRect.intersection(bounds))
 		ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
 
 		let firstRow = max(0, Int(dirtyRect.minY / cell.height))
@@ -179,7 +181,8 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		let cell = fonts.cell
 		let (fg, bg, attr) = colors(hl)
 		if bg != editor.model.defaultColors.bg {
-			ctx.setFillColor(color(bg))
+			// The palette's fill is translucent, and drawn so, over what is behind the grid, as the default background is.
+			ctx.setFillColor(bg == editor.palette?.fill.packed ? NeovimPalette.fill.cgColor : color(bg))
 			ctx.fill(CGRect(x: CGFloat(from) * cell.width, y: y, width: CGFloat(to - from) * cell.width, height: cell.height))
 		}
 		let font = fonts.font(bold: attr.bold, italic: attr.italic)
