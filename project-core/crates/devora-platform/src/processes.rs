@@ -19,8 +19,8 @@ pub enum Signal {
 pub trait ProcessTable {
     /// Every process this user can see.
     fn list(&self) -> Result<Vec<ProcessInfo>, String>;
-    /// One process, if it is still running. A zombie, dead but not yet reaped
-    /// by its parent, isn't.
+    /// One process, if it is still running. A dead one isn't, though its pid
+    /// stays visible while it's a zombie (not yet reaped) and while it's reaped.
     fn get(&self, pid: u32) -> Option<ProcessInfo>;
     fn signal(&self, pid: u32, signal: Signal) -> Result<(), String>;
 }
@@ -117,10 +117,20 @@ fn pids() -> Result<Vec<u32>, String> {
 
 #[cfg(target_os = "linux")]
 fn info(pid: u32) -> Option<ProcessInfo> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_stat(
+        pid,
+        &std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?,
+    )
+}
+
+/// A process from its `/proc/<pid>/stat` line, unless it's dead: `Z` (a
+/// zombie) or `X` (being reaped), which the line still shows until the reaping
+/// ends, by then with a ppid of 0, since its pid is already unhashed.
+#[cfg(any(target_os = "linux", test))]
+fn parse_stat(pid: u32, stat: &str) -> Option<ProcessInfo> {
     // The command name, in parentheses, may itself contain spaces or parentheses.
     let fields: Vec<&str> = stat[stat.rfind(')')? + 2..].split(' ').collect();
-    if fields.first() == Some(&"Z") {
+    if matches!(fields.first(), Some(&"Z" | &"X")) {
         return None;
     }
     Some(ProcessInfo {
@@ -166,6 +176,28 @@ mod tests {
         assert_eq!(table.get(child.id()), None);
         // Signalling a process that is gone is not an error.
         table.signal(child.id(), Signal::Kill).unwrap();
+    }
+
+    #[test]
+    fn a_stat_line_is_a_running_process_unless_dead() {
+        // The fields after the name, up to the start time (the 22nd field), as Linux writes them.
+        let line = |state: &str, ppid: u32| {
+            format!("15433 (python3 (x) y) {state} {ppid} 15433 15433 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 14855 1 2")
+        };
+        let process = ProcessInfo {
+            pid: 15433,
+            ppid: 15432,
+            started: 14855,
+        };
+        assert_eq!(parse_stat(15433, &line("S", 15432)), Some(process));
+        assert_eq!(parse_stat(15433, &line("T", 15432)), Some(process));
+        assert_eq!(parse_stat(15433, &line("Z", 1)), None, "a zombie is dead");
+        // As a test saw it once: reaped by init after its parent was killed, its pid already unhashed.
+        assert_eq!(
+            parse_stat(15433, &line("X", 0)),
+            None,
+            "a process being reaped is dead"
+        );
     }
 
     #[test]
