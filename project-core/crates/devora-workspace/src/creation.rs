@@ -146,17 +146,16 @@ pub fn create_with_claim(
             .map_err(|e| format!("failed to create workspaces dir: {e}"))?;
 
         let repos = resolve_repos(repo_paths, source_workspace_path)?;
-        let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
 
         on_event(CreationEvent::Step {
             label: "Resolving workspace".to_string(),
         });
 
         let (ws_path, ws_name, mode) =
-            select_workspace(&workspaces_dir, &repo_names, task_name, on_claim)?;
-        Ok((repos, repo_names, ws_path, ws_name, mode))
+            select_workspace(&workspaces_dir, &repos, task_name, on_claim)?;
+        Ok((repos, ws_path, ws_name, mode))
     })();
-    let (repos, repo_names, ws_path, ws_name, mode) = match claimed {
+    let (repos, ws_path, ws_name, mode) = match claimed {
         Ok(claimed) => claimed,
         Err(message) => return Ending::Failed(message),
     };
@@ -174,10 +173,7 @@ pub fn create_with_claim(
                 warnings,
             )
         },
-        || {
-            cleanup_aborted(&ws_path, &repo_names, &mode);
-            Ok(())
-        },
+        || cleanup_aborted(&ws_path, &repos, &mode),
         OnFailure::RollBack,
     )
     .and_then(|()| {
@@ -317,8 +313,8 @@ pub fn add_repo_with_kind(
             )
         },
         || {
-            cleanup_added_worktree(&target);
-            Ok(())
+            let source = config::expand_tilde(source_repo_path).ok();
+            recovery::remove_added_worktree(source.as_deref().map(Path::new), &target)
         },
         OnFailure::Keep,
     )
@@ -497,7 +493,7 @@ fn clone_and_detach(
 /// The lock is held only here (~ms) so concurrent creations cannot select the same workspace, then released for the slow git/prepare work.
 fn select_workspace(
     workspaces_dir: &Path,
-    repo_names: &[String],
+    repos: &[RepoSpec],
     task_name: &str,
     on_claim: &dyn Fn(&RecoveryDescriptor) -> Result<(), String>,
 ) -> Result<(PathBuf, String, Mode), String> {
@@ -512,9 +508,10 @@ fn select_workspace(
         .map_err(|e| format!("failed to acquire creation lock: {e}"))?;
 
     let result = (|| {
-        if let Some(reused) = find_reusable_workspace(workspaces_dir, repo_names) {
+        let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
+        if let Some(reused) = find_reusable_workspace(workspaces_dir, &repo_names) {
             // Claim immediately so a concurrent creation's search skips this now-active workspace.
-            let descriptor = RecoveryDescriptor::new(&reused, repo_names, false);
+            let descriptor = RecoveryDescriptor::new(&reused, repos, false);
             on_claim(&descriptor)?;
             descriptor.claim(task_name)?;
             let name = reused
@@ -525,7 +522,7 @@ fn select_workspace(
         } else {
             let name = workspace::find_next_workspace_id(workspaces_dir)?;
             let path = workspaces_dir.join(&name);
-            let descriptor = RecoveryDescriptor::new(&path, repo_names, true);
+            let descriptor = RecoveryDescriptor::new(&path, repos, true);
             on_claim(&descriptor)?;
             descriptor.claim_fresh(task_name)?;
             Ok((path, name, Mode::Fresh))
@@ -902,20 +899,14 @@ fn copy_source_claude_md(src_ws: &Path, dst_ws: &Path) -> Result<(), String> {
 
 /// Undo a creation that was cancelled or failed.
 /// A fresh workspace is removed entirely (worktrees deregistered, then directory deleted); a reused workspace reverts to inactive by dropping the claim (`task.json`) while keeping its cached worktrees.
-fn cleanup_aborted(ws_path: &Path, repo_names: &[String], mode: &Mode) {
-    let _ = recovery::cleanup_path(ws_path, repo_names, matches!(mode, Mode::Fresh));
-}
-
-/// Roll back a single added worktree (used when an add-repo is cancelled): deregister it from its source repo, then remove the directory.
-/// The surrounding workspace pre-exists and is left intact.
-fn cleanup_added_worktree(target: &Path) {
-    if target.join(".git").exists() {
-        let _ = Command::new("git")
-            .args(["worktree", "remove", "--force", "."])
-            .current_dir(target)
-            .output();
-    }
-    let _ = fs::remove_dir_all(target);
+fn cleanup_aborted(ws_path: &Path, repos: &[RepoSpec], mode: &Mode) -> Result<(), String> {
+    let names: Vec<String> = repos.iter().map(|repo| repo.name.clone()).collect();
+    recovery::cleanup_path(
+        ws_path,
+        &names,
+        &recovery::sources(repos),
+        matches!(mode, Mode::Fresh),
+    )
 }
 
 /// Run a subprocess, streaming each stdout/stderr line as a `Log` event, while keeping the child killable for cancellation.
@@ -978,6 +969,7 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -1551,36 +1543,102 @@ mod tests {
         );
     }
 
-    #[test]
-    fn cleanup_added_worktree_removes_and_deregisters() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
+    /// A worktree of `source` at `ws-1/source`, as far as `git worktree add` got when a cancel killed it: `locked`
+    /// leaves git's "initializing" lock in place, which git holds until the add finishes; `without_git_file` also takes
+    /// away the target's `.git` file, which git writes after registering the worktree.
+    fn half_added_worktree(root: &Path, without_git_file: bool) -> (PathBuf, PathBuf) {
         let source = make_origin_and_source(root);
-
-        let ws = root.join("ws-1");
-        fs::create_dir_all(&ws).unwrap();
-        let target = ws.join("source");
-        create_worktree_for_repo(
+        let target = root.join("ws-1").join("source");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        git(
             &source,
-            "source",
-            &target,
-            "origin/main",
-            true,
-            &noop_channel(),
-            &CreationHandle::new(),
-            &mut Vec::new(),
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                target.to_str().unwrap(),
+                "origin/main",
+            ],
+        );
+        fs::write(
+            source.join(".git/worktrees/source/locked"),
+            "initializing\n",
         )
         .unwrap();
-        assert!(target.exists());
+        if without_git_file {
+            fs::remove_file(target.join(".git")).unwrap();
+        }
+        (source, target)
+    }
 
-        cleanup_added_worktree(&target);
-
-        assert!(!target.exists(), "added worktree dir should be removed");
-        let list = String::from_utf8_lossy(&git(&source, &["worktree", "list"]).stdout).to_string();
-        assert!(
-            !list.contains(target.to_str().unwrap()),
-            "worktree should be deregistered from the source repo: {list}"
+    #[test]
+    fn the_rollback_removes_and_deregisters_a_finished_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = make_origin_and_source(tmp.path());
+        let target = tmp.path().join("ws-1").join("source");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        git(
+            &source,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                target.to_str().unwrap(),
+                "origin/main",
+            ],
         );
+
+        recovery::remove_added_worktree(Some(&source), &target).unwrap();
+
+        assert!(!target.exists());
+        assert!(!registered_worktrees(&source).contains("ws-1"));
+    }
+
+    /// What a cancel in "Creating worktree" left on CI: the worktree still registered, so adding it again failed.
+    #[test]
+    fn the_rollback_deregisters_an_add_a_cancel_stopped_midway() {
+        for without_git_file in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (source, target) = half_added_worktree(tmp.path(), without_git_file);
+
+            recovery::remove_added_worktree(Some(&source), &target).unwrap();
+
+            assert!(!target.exists(), "without .git: {without_git_file}");
+            assert!(
+                !registered_worktrees(&source).contains("ws-1"),
+                "without .git: {without_git_file}"
+            );
+            let again = Command::new("git")
+                .args([
+                    "worktree",
+                    "add",
+                    "--detach",
+                    target.to_str().unwrap(),
+                    "origin/main",
+                ])
+                .current_dir(&source)
+                .output()
+                .unwrap();
+            assert!(
+                again.status.success(),
+                "adding it again: {}",
+                String::from_utf8_lossy(&again.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn a_cancelled_creation_deregisters_its_half_added_worktrees() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (source, target) = half_added_worktree(tmp.path(), false);
+        let ws = target.parent().unwrap();
+        let sources =
+            BTreeMap::from([("source".to_string(), source.to_string_lossy().into_owned())]);
+
+        recovery::cleanup_path(ws, &["source".to_string()], &sources, true).unwrap();
+
+        assert!(!ws.exists());
+        assert!(!registered_worktrees(&source).contains("ws-1"));
     }
 
     #[test]

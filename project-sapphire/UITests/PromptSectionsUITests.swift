@@ -20,7 +20,7 @@ final class PromptSectionsUITests: XCTestCase {
 	@MainActor
 	func testASectionTypedOnThePageIsAskedAboutOnEscapeAndSaved() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
