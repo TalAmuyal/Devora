@@ -180,7 +180,7 @@ pub(super) fn remove_added_worktree(source: Option<&Path>, target: &Path) -> Res
         .output();
     if registers(source, target)? {
         return Err(format!(
-            "{} is still registered as a worktree of {}: `git -C {} worktree remove --force --force {}` clears it",
+            "{} is still registered as a worktree of {}: `git -C '{}' worktree remove --force --force '{}'` clears it",
             target.display(),
             source.display(),
             source.display(),
