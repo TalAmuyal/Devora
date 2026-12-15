@@ -224,6 +224,61 @@ struct Command {
     action: Action,
     reply: oneshot::Sender<Result<Value, String>>,
 }
+
+impl Action {
+    /// A command that starts a turn, which the actor refuses while it is pausing.
+    fn starts_turn(&self) -> bool {
+        matches!(
+            self,
+            Action::Turn { .. } | Action::RestartNotice { .. } | Action::Handoff { .. }
+        )
+    }
+}
+
+/// The actor's commands: its channel, behind those it has already taken from it but not handled. The actor reads them
+/// only through `next`, so that none is overtaken by a later one.
+struct Commands {
+    taken: std::collections::VecDeque<Command>,
+    channel: mpsc::UnboundedReceiver<Command>,
+}
+
+impl Commands {
+    fn new(channel: mpsc::UnboundedReceiver<Command>) -> Self {
+        Self {
+            taken: Default::default(),
+            channel,
+        }
+    }
+
+    async fn next(&mut self) -> Option<Command> {
+        match self.taken.pop_front() {
+            Some(command) => Some(command),
+            None => self.channel.recv().await,
+        }
+    }
+
+    /// At a turn's end: the reply of a pause the user asked for before the actor read the turn's result, which applies
+    /// at this boundary, as it would have had the actor read it first (its `select!` takes the session's events before
+    /// commands, so a pause asked for in the turn's last instant is still queued). Only when no command that starts a
+    /// turn is queued ahead of it: that turn was asked for first, so it runs, and the pause applies after it, as before.
+    /// Every other command stays queued, in order.
+    fn take_pause_at_turn_end(&mut self) -> Option<oneshot::Sender<Result<Value, String>>> {
+        while let Ok(command) = self.channel.try_recv() {
+            self.taken.push_back(command);
+        }
+        let mut index = None;
+        for (at, command) in self.taken.iter().enumerate() {
+            if command.action.starts_turn() {
+                break;
+            }
+            if matches!(command.action, Action::PauseAfterTurn) {
+                index = Some(at);
+                break;
+            }
+        }
+        self.taken.remove(index?).map(|command| command.reply)
+    }
+}
 struct Completion {
     sequence: u64,
     /// A turn that failed to send never runs, so it never ends with a result.
@@ -1070,7 +1125,7 @@ async fn pump(
     transcript: &mut Transcript,
     compaction: &mut Compaction,
     events: &mpsc::UnboundedSender<SpaceEvent>,
-    mut commands: mpsc::UnboundedReceiver<Command>,
+    commands: mpsc::UnboundedReceiver<Command>,
     globally_paused: GlobalPauseCheck,
     launch_model: &str,
     quiet: std::time::Duration,
@@ -1087,6 +1142,7 @@ async fn pump(
         log: log.clone(),
         name: space.identity.name.clone(),
     };
+    let mut commands = Commands::new(commands);
     let (completed, mut completions) = mpsc::unbounded_channel::<Completion>();
     let mut pending = 0usize;
     // The turn running, Devora's or the CLI's own, which a pause waits for.
@@ -1255,6 +1311,9 @@ async fn pump(
             && turn_running.is_none()
             && !stopping
             && compaction.context().progress == Progress::Idle;
+        // In this order: the session's events before commands, so that a turn that just ended counts as ended when the
+        // next command is handled (a Turn sent as one ends isn't refused as "already running"). A pause queued meanwhile
+        // still applies at that turn's end (`Commands::take_pause_at_turn_end`).
         tokio::select! {
             biased;
             _ = events.closed() => {
@@ -1494,6 +1553,12 @@ async fn pump(
                     countdown.event(tokio::time::Instant::now());
                     inbox_changed = true;
                 }
+                if finished.is_some() {
+                    if let Some(reply) = commands.take_pause_at_turn_end() {
+                        stop_log.asked("asked to pause after its turn", stopping, &turn_running, agents_turn_opened, &notice_turn);
+                        pause_after_turn = Some(reply);
+                    }
+                }
                 if finished.is_some() && refresh_after_turn {
                     // The session the agent ended stops as a pause does; the registry launches the new one.
                     relaunching = true;
@@ -1530,7 +1595,7 @@ async fn pump(
                     return Ok(stop);
                 }
             }
-            command = commands.recv() => {
+            command = commands.next() => {
                 inbox_changed = true;
                 match command {
                     Some(Command { action: Action::PauseAfterTurn, reply }) => {
@@ -2082,6 +2147,8 @@ fn finish(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn only_claude_codes_compact_counts_as_one() {
         for typed in [
@@ -2095,5 +2162,74 @@ mod tests {
         for typed in ["/compactly", "/compact-notes", "compact", "please /compact"] {
             assert!(!super::is_compact_command(typed), "{typed:?}");
         }
+    }
+
+    fn queued(actions: Vec<Action>) -> Commands {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        for action in actions {
+            sender
+                .send(Command {
+                    action,
+                    reply: oneshot::channel().0,
+                })
+                .unwrap();
+        }
+        Commands::new(receiver)
+    }
+
+    fn turn() -> Action {
+        Action::Turn {
+            id: "t".into(),
+            text: "hello".into(),
+        }
+    }
+
+    /// The commands left, by kind, in the order the actor will handle them.
+    async fn left(mut commands: Commands) -> Vec<&'static str> {
+        let mut kinds = Vec::new();
+        while let Ok(Some(command)) =
+            tokio::time::timeout(std::time::Duration::ZERO, commands.next()).await
+        {
+            kinds.push(match command.action {
+                Action::Turn { .. } => "turn",
+                Action::PauseAfterTurn => "pause",
+                Action::GlobalPauseChanged => "global pause",
+                _ => "other",
+            });
+        }
+        kinds
+    }
+
+    #[tokio::test]
+    async fn a_pause_queued_as_the_turn_ended_applies_at_its_end() {
+        let mut commands = queued(vec![Action::PauseAfterTurn]);
+        assert!(commands.take_pause_at_turn_end().is_some());
+        assert!(left(commands).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pause_behind_other_commands_applies_and_they_keep_their_order() {
+        let mut commands = queued(vec![
+            Action::GlobalPauseChanged,
+            Action::PauseAfterTurn,
+            Action::Interrupt,
+        ]);
+        assert!(commands.take_pause_at_turn_end().is_some());
+        assert_eq!(left(commands).await, ["global pause", "other"]);
+    }
+
+    /// A turn the user sent before the pause runs first, and the pause applies after it, as it always did.
+    #[tokio::test]
+    async fn a_pause_behind_a_turn_waits_for_that_turn() {
+        let mut commands = queued(vec![turn(), Action::PauseAfterTurn]);
+        assert!(commands.take_pause_at_turn_end().is_none());
+        assert_eq!(left(commands).await, ["turn", "pause"]);
+    }
+
+    #[tokio::test]
+    async fn with_nothing_queued_no_pause_applies() {
+        let mut commands = queued(vec![]);
+        assert!(commands.take_pause_at_turn_end().is_none());
+        assert!(left(commands).await.is_empty());
     }
 }
