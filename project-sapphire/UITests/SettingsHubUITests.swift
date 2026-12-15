@@ -121,7 +121,16 @@ final class SettingsHubUITests: XCTestCase {
 		segments.radioButtons["Custom"].click()
 		XCTAssertTrue(element("claude-input-opus-model").waitToExist(timeout: 5), "Custom reveals the field")
 		XCTAssertEqual(detail.frame, opened, "Opening a Custom field must not move or widen the detail")
+		// The field's suggestions menu opens by itself once the field has the focus and the model list has loaded,
+		// whichever comes second: on a cold lookup, seconds after Custom. While it's open, XCUITest clicks nothing in the
+		// window, and only Escape closes it, so the test waits for it before the Escape. It is found by its section's title,
+		// the menu's own content: XCUITest sees the menu as a window locally, but CI reported it as an `Other`. By label,
+		// of any type: `staticTexts` doesn't match it, though the tree's description calls it a StaticText.
+		// The budget is past the core's 30 s for the model lookup (`PROBE_TIMEOUT`).
+		let menu = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Model IDs")).firstMatch
+		XCTAssertTrue(menu.waitToExist(timeout: 35), "The Custom field's suggestions menu didn't open")
 		app.typeKey(.escape, modifierFlags: [])
+		XCTAssertTrue(menu.waitToDisappear(timeout: 5), "Escape closes the suggestions menu")
 		segments.radioButtons["Default"].click()
 		XCTAssertTrue(element("claude-input-opus-model").waitToDisappear(timeout: 5), "Default hides the field")
 		XCTAssertEqual(detail.frame, opened, "Closing it must not either")
