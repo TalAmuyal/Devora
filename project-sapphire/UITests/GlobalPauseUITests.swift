@@ -9,7 +9,7 @@ final class GlobalPauseUITests: XCTestCase {
 		let scratch = FileManager.default.temporaryDirectory.appending(path: "sapphire-global-pause-\(UUID().uuidString)")
 		try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
 		let config = try writeConfigWithAProfile(in: scratch)
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launch()

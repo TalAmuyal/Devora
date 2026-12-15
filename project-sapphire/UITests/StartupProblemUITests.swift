@@ -21,7 +21,7 @@ final class StartupProblemUITests: XCTestCase {
 		let stateDir = scratch.appending(path: "state")
 		let corrupt = Data(repeating: 0x5a, count: 8192)
 		try corrupt.write(to: stateDir.appending(path: "state.db"))
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = stateDir.path
 

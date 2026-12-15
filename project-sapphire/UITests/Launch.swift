@@ -27,7 +27,7 @@ func launchWithANewAgent(
 	let scratch = FileManager.default.temporaryDirectory.appending(path: "\(scratchName)-\(UUID().uuidString)")
 	try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
 	let config = try writeConfigWithAProfile(in: scratch, entries: configEntries)
-	let app = XCUIApplication()
+	let app = XCUIApplication.underTest()
 	app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 	app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 	try app.useTheFakeClaude(reportingIn: scratch)

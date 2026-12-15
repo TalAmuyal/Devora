@@ -27,11 +27,12 @@ extension XCTestCase {
 	/// When a release never reached the app, or the system still has Shift down, the gesture is sent once more (without the
 	/// text, which would go elsewhere), which posts a missing release first; the retry is printed and attached ("Shift retry: …"),
 	/// so a runner that needs it often shows.
-	/// On failure, it attaches what the app made of the taps (`DEVORA_INPUT_TRACE`): whether they arrived, for which window, and how the double tap read them, with whether the system still has Shift down.
+	/// On failure, the app's input trace (`XCUIApplication.underTest()`) shows what it made of the taps: whether they arrived,
+	/// for which window, and how the double tap read them; the failure says whether the system still has Shift down.
 	@MainActor
-	func shiftShift(in app: XCUIApplication, typing text: String, opens field: XCUIElement, inputTrace: URL, failure: String, file: StaticString = #filePath, line: UInt = #line) {
+	func shiftShift(in app: XCUIApplication, typing text: String, opens field: XCUIElement, failure: String, file: StaticString = #filePath, line: UInt = #line) {
 		func traceLines() -> [Substring] {
-			((try? String(contentsOf: inputTrace, encoding: .utf8)) ?? "").split(separator: "\n")
+			((try? String(contentsOf: app.inputTrace, encoding: .utf8)) ?? "").split(separator: "\n")
 		}
 		var retried = false
 		while true {
@@ -45,7 +46,6 @@ extension XCTestCase {
 				opened = field.waitToExist(timeout: 5)
 			}
 			let shiftDown = CGEventSource.flagsState(.combinedSessionState).contains(.maskShift)
-			let appTrace = (try? String(contentsOf: inputTrace, encoding: .utf8)) ?? "(no input trace)"
 			switch ShiftShiftCheck.after(opened: opened, releasesArrived: releasesArrived, systemShiftDown: shiftDown, retried: retried) {
 			case .opened:
 				return
@@ -55,17 +55,13 @@ extension XCTestCase {
 					: "the app saw \(ShiftShiftCheck.releases(in: traceLines().dropFirst(mark))) of the gesture's 2 Shift releases within 5 s"
 				let note = "Shift retry: \(failure): \(why)"
 				print(note)
-				let attachment = XCTAttachment(string: "\(note)\n\(appTrace)")
+				let attachment = XCTAttachment(string: "\(note)\n\(traceLines().joined(separator: "\n"))")
 				attachment.name = note
 				attachment.lifetime = .keepAlways
 				add(attachment)
 				retried = true
 			case .failed:
-				let trace = XCTAttachment(string: "\(appTrace)system now: Shift down \(shiftDown)\n")
-				trace.name = "The app's shortcut decisions"
-				trace.lifetime = .keepAlways
-				add(trace)
-				XCTFail("\(failure)\n\(app.debugDescription)", file: file, line: line)
+				XCTFail("\(failure) (the system has Shift down now: \(shiftDown))\n\(app.debugDescription)", file: file, line: line)
 				return
 			}
 		}

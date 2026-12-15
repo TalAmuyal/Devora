@@ -30,7 +30,7 @@ final class NewTaskDialogUITests: XCTestCase {
 		try #"{"name": "Work"}"#.write(to: profile.appending(path: "config.json"), atomically: true, encoding: .utf8)
 		let config = scratch.appending(path: "config.json")
 		try #"{"repo-update":{"enabled":false},"profiles": ["\#(profile.path)"]}"#.write(to: config, atomically: true, encoding: .utf8)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launch()

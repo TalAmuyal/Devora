@@ -20,7 +20,7 @@ final class ProfileUITests: XCTestCase {
 	private func launchWithNoProfiles() throws -> XCUIElement {
 		let config = scratch.appending(path: "config.json")
 		try #"{"repo-update":{"enabled":false},"profiles": []}"#.write(to: config, atomically: true, encoding: .utf8)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launch()

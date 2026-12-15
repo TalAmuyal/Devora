@@ -17,7 +17,7 @@ final class WindowCloseUITests: XCTestCase {
 	@MainActor
 	func testClosingTheWindowQuitsAndKeepsTheTabs() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launch()

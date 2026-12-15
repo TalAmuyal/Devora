@@ -75,7 +75,7 @@ final class NewAgentDialogUITests: XCTestCase {
 		for repo in repos {
 			try FileManager.default.copyItem(at: URL(filePath: template), to: scratch.appending(path: "Work/repos/\(repo)"))
 		}
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)

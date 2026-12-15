@@ -17,7 +17,7 @@ final class TerminalFocusUITests: XCTestCase {
 	@MainActor
 	func testTypedKeysFollowTheActiveTab() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		// A fresh app state, so the developer's own tabs stay out of the test.
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path

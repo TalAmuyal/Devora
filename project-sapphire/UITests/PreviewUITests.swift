@@ -21,7 +21,7 @@ final class PreviewUITests: XCTestCase {
 		let first = scratch.appending(path: "first.md"), second = scratch.appending(path: "second.md")
 		try "# First pane\n".write(to: first, atomically: true, encoding: .utf8)
 		try "# Second pane\n".write(to: second, atomically: true, encoding: .utf8)
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		// The shell expands these, so a command names its files without typing their long paths: XCUITest types each
@@ -90,7 +90,7 @@ final class PreviewUITests: XCTestCase {
 		let config = try writeConfigWithAProfile(in: scratch)
 		let file = scratch.appending(path: "preview.\(suffix)")
 		try contents.write(to: file, atomically: true, encoding: .utf8)
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launchEnvironment["UITEST_OUT"] = scratch.path

@@ -11,9 +11,6 @@ final class KeyRoutingUITests: XCTestCase {
 		try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
 	}
 
-	/// What the app-wide shortcuts made of each modifier event (`InputTrace`).
-	private var inputTrace: URL { scratch.appending(path: "input-trace.log") }
-
 	override func tearDownWithError() throws {
 		try? FileManager.default.removeItem(at: scratch)
 	}
@@ -22,12 +19,11 @@ final class KeyRoutingUITests: XCTestCase {
 	@MainActor
 	private func launch() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
-		app = XCUIApplication()
+		app = XCUIApplication.underTest()
 		app.allowSlowShiftDoubleTaps()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launchEnvironment["UITEST_OUT"] = scratch.path
-		app.launchEnvironment["DEVORA_INPUT_TRACE"] = inputTrace.path
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		app.openFirstShell()
@@ -73,11 +69,11 @@ final class KeyRoutingUITests: XCTestCase {
 	func testShiftShiftOpensAndReopensThePaletteWithRealModifierEvents() throws {
 		try launch()
 		let field = app.descendants(matching: .any)["command-palette-search"].firstMatch
-		shiftShift(in: app, typing: "q", opens: field, inputTrace: inputTrace, failure: "Shift-Shift must open the command palette")
+		shiftShift(in: app, typing: "q", opens: field, failure: "Shift-Shift must open the command palette")
 		XCTAssertEqual(field.value as? String, "q")
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(field.waitToDisappear(timeout: 5))
-		shiftShift(in: app, typing: "", opens: field, inputTrace: inputTrace, failure: "Shift-Shift must reopen the command palette after Escape closed it")
+		shiftShift(in: app, typing: "", opens: field, failure: "Shift-Shift must reopen the command palette after Escape closed it")
 	}
 
 	/// Types a command and Return, then waits for the file it writes in `UITEST_OUT` and returns its contents.

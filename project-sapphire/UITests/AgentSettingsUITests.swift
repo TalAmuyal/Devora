@@ -10,7 +10,7 @@ final class AgentSettingsUITests: XCTestCase {
 		let profileConfig = scratch.appending(path: "Work/config.json")
 		// Made by scripts/test-ui.sh in a small directory, so the picker's tree stays small: in the runner's container, Go to Folder would list all of ~/Library on the way.
 		let template = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["SAPPHIRE_AGENT_TEMPLATE"]))
-		let app = XCUIApplication()
+		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
