@@ -148,18 +148,16 @@ pub(crate) fn render(
             text: text.clone(),
         })
     };
-    let from_form = [
-        own("intro", "the intro"),
-        own("custom.sections", "the sections"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
-    let texts = if texts.is_empty() {
-        &from_form[..]
-    } else {
-        texts
-    };
+    // What the links hold nothing of comes from the form: an intro written for this agent alone when it has no intro
+    // entry, and, for a form from before the links, the profile's sections.
+    let mut all = texts.to_vec();
+    if !all.iter().any(|text| text.is_intro) {
+        all.extend(own("intro", "the intro"));
+    }
+    if texts.is_empty() {
+        all.extend(own("custom.sections", "the sections"));
+    }
+    let texts = &all[..];
     let mut intro = None;
     let mut sections = vec![];
     for text in texts {
@@ -244,11 +242,14 @@ pub fn preview(
         form.name = "<name>".into();
     }
     let space = crate::agent_spaces(&profile)?.join(&form.name);
+    let mut texts = vec![];
     if form.sections.version >= crate::sections::VERSION {
-        form = crate::sections::render(&form.sections, &profile, global_config, &|_, _| Ok(None))?
-            .fill(&form);
+        let rendered =
+            crate::sections::render(&form.sections, &profile, global_config, &|_, _| Ok(None))?;
+        form = rendered.fill(&form);
+        texts = rendered.texts;
     }
-    render(prefilled(&profile, global_config)?, &form, &space, &[]).map(|(_, text)| text)
+    render(prefilled(&profile, global_config)?, &form, &space, &texts).map(|(_, text)| text)
 }
 
 /// The template's placeholders for the creation form: the ones only the form can

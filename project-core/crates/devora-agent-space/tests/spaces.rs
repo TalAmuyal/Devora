@@ -5666,6 +5666,37 @@ fn link(scope: SectionScope, name: &str) -> SectionLink {
     }
 }
 
+// An intro written for an agent alone takes its values too, whether or not the agent links a section.
+#[test]
+fn an_agents_own_intro_takes_its_values_beside_a_linked_section() {
+    let fixture = Fixture::new();
+    with_sections_template(&fixture);
+    let profile = inventory::folder(&fixture.profile);
+    inventory::save(&profile, "Quoted", "## Quoted\n\nRead it whole.\n").unwrap();
+    for links in [false, true] {
+        let mut form = fixture.form(if links { "Delta" } else { "Echo" });
+        form.inputs = BTreeMap::from([("intro".into(), "You work with {{agent.name}}.".into())]);
+        form.sections = Sections {
+            list: if links {
+                vec![link(SectionScope::Profile, "Quoted")]
+            } else {
+                vec![]
+            },
+            ..Sections::new()
+        };
+        let name = form.name.clone();
+        let instructions = fixture.create(form).unwrap().instructions().to_owned();
+        assert!(
+            instructions.starts_with(&format!("You work with {name}.")),
+            "{instructions}"
+        );
+        assert!(
+            !instructions.contains("{{agent.name}}"),
+            "the intro.s placeholder is filled: {instructions}"
+        );
+    }
+}
+
 // The intro and a section take the agent's values, under the rule for text a user wrote: a well-formed name Devora
 // doesn't know is an error naming it, and braces that aren't a placeholder are copied as written.
 #[test]
