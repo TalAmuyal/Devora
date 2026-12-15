@@ -100,11 +100,20 @@ pub struct Problem {
 /// What an agent's links render to.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Rendered {
-    pub intro: Option<String>,
-    pub sections: String,
+    /// The intro entry's text, then each section's, in order.
+    pub texts: Vec<Text>,
     pub problems: Vec<Problem>,
     /// The entries read this time, by scope and name's key, for the space to keep (`keep`).
     pub read: Vec<(Scope, String, String)>,
+}
+
+/// A text that goes between the template's other text: an agent's intro or one of its sections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Text {
+    /// What to call it when it can't be rendered: "the intro", or `the section "Name"`.
+    pub name: String,
+    pub is_intro: bool,
+    pub text: String,
 }
 
 impl Rendered {
@@ -113,13 +122,21 @@ impl Rendered {
     pub(crate) fn fill(&self, form: &CreationForm) -> CreationForm {
         let mut form = form.clone();
         let intro = self
-            .intro
-            .clone()
+            .texts
+            .iter()
+            .find(|text| text.is_intro)
+            .map(|text| text.text.clone())
             .or_else(|| form.inputs.get("intro").cloned())
             .unwrap_or_default();
         form.inputs.insert("intro".into(), intro);
+        let sections: Vec<&str> = self
+            .texts
+            .iter()
+            .filter(|text| !text.is_intro)
+            .map(|text| text.text.as_str())
+            .collect();
         form.inputs
-            .insert("custom.sections".into(), self.sections.clone());
+            .insert("custom.sections".into(), sections.join("\n\n"));
         form
     }
 
@@ -194,16 +211,23 @@ pub(crate) fn render(
         }
     };
     if let Some(intro) = &sections.intro {
-        rendered.intro = Some(read(intro, &mut rendered)?);
+        let text = read(intro, &mut rendered)?;
+        rendered.texts.push(Text {
+            name: "the intro".into(),
+            is_intro: true,
+            text,
+        });
     }
-    let mut texts = vec![];
     for link in &sections.list {
         let text = read(link, &mut rendered)?;
         if !text.trim().is_empty() {
-            texts.push(text.trim_end().to_owned());
+            rendered.texts.push(Text {
+                name: format!("the section {:?}", link.name),
+                is_intro: false,
+                text: text.trim_end().to_owned(),
+            });
         }
     }
-    rendered.sections = texts.join("\n\n");
     Ok(rendered)
 }
 

@@ -5,5 +5,3 @@ Once you are ready to submit a PR, use `submit_pr` with the worktree's directory
 The message is the commit's message, the PR's title and the branch's name; you may also give the PR a description, or open it as a draft.
 Once you are done with a PR (either it is merged or we've closed it), run `debi pr close` in the worktree.
 It completes the tracker task, deletes the local and remote branch, fetches, and checks out the latest `origin/<default branch>` as a detached HEAD.
-
-{{custom.sections}}

@@ -84,7 +84,7 @@ final class PromptSectionsUITests: XCTestCase {
 		app.scrollSettingsDetail(to: open)
 		open.click()
 
-		for name in ["The workspace", "Memory", "Our relationship", "Proactiveness", "Devora's tools", "Version control"] {
+		for name in ["The Workspace", "Memory", "Our relationship", "Proactiveness", "Devora's tools", "Version Control"] {
 			XCTAssertTrue(element("prompt-section-builtin-\(name)").waitToExist(timeout: 5), "\(name) is listed")
 		}
 		let memory = element("prompt-section-builtin-Memory")

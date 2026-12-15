@@ -138,7 +138,8 @@ copy_built() {
 	local repo_rel_sources="$3"
 
 	if [[ "$LIST_SOURCES" -eq 1 ]]; then
-		echo "$repo_rel_sources"
+		# One source tree per line; several are separated by spaces.
+		echo "$repo_rel_sources" | tr ' ' '\n'
 		return
 	fi
 	copy_required "$REPO_ROOT/$repo_rel_artifact" "$dest"
@@ -223,7 +224,8 @@ gen_app_icon() {
 # --- Bundled apps ---
 
 # `debi` is the Rust CLI from project-core: it runs `ccc` itself (also as the `ccc` symlink) and hands every other command to the Go CLI, bundled next to it as `debi-go`.
-copy_built       "project-core/target/release/debi"           "$BUNDLED_APPS_DIR/debi"          "project-core"
+# `prompt-sections` is compiled into the core from outside `project-core` (devora-config's build script).
+copy_built       "project-core/target/release/debi"           "$BUNDLED_APPS_DIR/debi"          "project-core prompt-sections"
 copy_built       "project-debi/debi"                          "$BUNDLED_APPS_DIR/debi-go"       "project-debi"
 link_in_bundle   "debi"                                       "$BUNDLED_APPS_DIR/ccc"
 copy_nvim                                                     "$BUNDLED_APPS_DIR/nvim"

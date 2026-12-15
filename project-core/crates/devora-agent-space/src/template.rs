@@ -147,12 +147,12 @@ mod tests {
     }
 
     // Until a template is what brings a section in, the default template holds the built-in sections' text as well:
-    // the two can't drift apart.
+    // the two can't drift apart. What separates two sections in the template isn't part of either.
     #[test]
     fn every_built_in_section_is_still_in_the_default_template() {
         for (name, text) in devora_config::agent::sections::builtins() {
             assert!(
-                DEFAULT.contains(text),
+                DEFAULT.contains(text.trim_end()),
                 "the built-in section {name:?} isn't in the default template as it is"
             );
         }

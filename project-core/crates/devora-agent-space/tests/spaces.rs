@@ -5717,7 +5717,13 @@ fn an_intros_and_a_sections_placeholders_take_the_agents_values() {
     inventory::save(&profile, "Quoted", "## Quoted\n\n{{agent.nmae}}\n").unwrap();
     assert_eq!(
         space.current_instructions(&fixture.global, &log),
-        Err("missing template value: agent.nmae".into())
+        Err("In the section \"Quoted\": missing template value: agent.nmae".into())
+    );
+    inventory::save(&profile, "Quoted", "## Quoted\n\nRead it whole.\n").unwrap();
+    inventory::save(&global, "Intro", "{{agent.nmae}}\n").unwrap();
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log),
+        Err("In the intro: missing template value: agent.nmae".into())
     );
     assert_eq!(space.instructions(), instructions, "it keeps what it has");
 }

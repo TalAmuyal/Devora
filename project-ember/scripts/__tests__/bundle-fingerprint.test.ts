@@ -178,6 +178,8 @@ describe('populate-app-resources.sh --list-sources', () => {
     const sources = listSources();
     expect(sources.length).toBeGreaterThan(0);
     expect(sources).toContain('project-core');
+    // The built-in prompt sections are compiled into the core from outside it.
+    expect(sources).toContain('prompt-sections');
     expect(sources).toContain('project-debi');
   });
 

@@ -193,8 +193,10 @@ final class PromptSectionsModel {
 		return store.checkPromptSectionName(profilePath: draft.profilePath, name: draft.name, previous: draft.original)
 	}
 
+	/// Saves the draft. A built-in section is never saved: its draft names no scope, so saving it would write a
+	/// global section over the user's own of that name.
 	func save() {
-		guard let draft, nameRefusal == nil else { return }
+		guard let draft, !draft.readOnly, nameRefusal == nil else { return }
 		Task {
 			refusal = nil
 			unreached = []
@@ -219,8 +221,9 @@ final class PromptSectionsModel {
 		}
 	}
 
+	/// Removes the selected section. A built-in one is never removed, whatever the user has of the same name.
 	func removeSelected() {
-		guard let selected, let entry = entry(selected) else { return }
+		guard let selected, !selected.builtin, let entry = entry(selected) else { return }
 		let used = entry.usedBy.count
 		let confirmation = Confirmation(
 			title: "Remove \"\(entry.name)\"?",
