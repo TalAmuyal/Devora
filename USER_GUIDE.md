@@ -193,6 +193,7 @@ debi completion zsh > ~/.zsh/completions/_debi
 
 The Agent card's **Prompt editor** setting (`agent.prompt-editor`, global and per profile) chooses where you write to agents and in the User Inbox: the plain editor (the default), or Neovim.
 The Neovim editor ships with Devora and runs a config of Devora's own, never yours.
+Its colours are the system's, light or dark with the app's appearance, with your accent colour for the cursor.
 
 In Neovim:
 - `:wq`, `:x`, `ZZ`, Control+Return and Command+Return (in any mode) send the prompt.

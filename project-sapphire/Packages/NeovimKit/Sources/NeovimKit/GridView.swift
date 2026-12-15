@@ -24,6 +24,27 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		// background fill painted over the neighbouring pane.
 		clipsToBounds = true
 		editor.model.onGridFlush = { [weak self] dirty in self?.gridFlushed(dirty) }
+		// The accent colour and Increase Contrast change the system's colours without changing the appearance.
+		NotificationCenter.default.addObserver(
+			self, selector: #selector(systemColorsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
+		NSWorkspace.shared.notificationCenter.addObserver(
+			self, selector: #selector(systemColorsChanged),
+			name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+	}
+
+	/// The editor's colours follow this view's own appearance, which Devora's Appearance setting can make differ from
+	/// the system's.
+	private func updatePalette() {
+		editor.setPalette(.resolved(for: effectiveAppearance))
+	}
+
+	@objc private func systemColorsChanged(_ notification: Notification) {
+		updatePalette()
+	}
+
+	override public func viewDidChangeEffectiveAppearance() {
+		super.viewDidChangeEffectiveAppearance()
+		updatePalette()
 	}
 
 	@available(*, unavailable)
@@ -83,6 +104,8 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		let rows = Int(newSize.height / fonts.cell.height)
 		if (cols, rows) != lastSize {
 			lastSize = (cols, rows)
+			// Before the first size, which starts Neovim: it starts in these colours.
+			updatePalette()
 			editor.resize(cols: cols, rows: rows)
 		}
 	}
@@ -207,15 +230,19 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		guard row < model.grid.height, col < model.grid.width else { return }
 		let cell = fonts.cell
 		let rect = CGRect(x: CGFloat(col) * cell.width, y: CGFloat(row) * cell.height, width: cell.width, height: cell.height)
-		let (fg, bg, _) = colors(model.grid[row, col].hl)
+		let (cellFg, cellBg, _) = colors(model.grid[row, col].hl)
+		// The mode's cursor highlight (the accent), when it has one; else the cell's colours, reversed.
+		let cursorAttr = model.cursorMode.flatMap { $0.attrID == 0 ? nil : model.highlights[$0.attrID] }
+		let fg = cursorAttr?.bg ?? cellFg
+		let bg = cursorAttr?.fg ?? cellBg
 
 		if !markedText.isEmpty {
 			// IME preedit is drawn natively at the cursor, underlined, until the input method commits it.
 			let width = CGFloat(max(1, markedText.count)) * cell.width * 2
-			ctx.setFillColor(color(bg))
+			ctx.setFillColor(color(cellBg))
 			ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: width, height: cell.height))
-			drawText(ctx, markedText, font: fonts.font(bold: false, italic: false), fg: fg, x: rect.minX, baseline: rect.minY + fonts.ascent)
-			ctx.setStrokeColor(color(fg))
+			drawText(ctx, markedText, font: fonts.font(bold: false, italic: false), fg: cellFg, x: rect.minX, baseline: rect.minY + fonts.ascent)
+			ctx.setStrokeColor(color(cellFg))
 			ctx.move(to: CGPoint(x: rect.minX, y: rect.maxY - 1))
 			ctx.addLine(to: CGPoint(x: rect.minX + width, y: rect.maxY - 1))
 			ctx.strokePath()

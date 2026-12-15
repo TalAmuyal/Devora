@@ -137,6 +137,13 @@ public final class NeovimEditorModel {
 
 	public var cursorMode: CursorMode? { modeIndex < cursorModes.count ? cursorModes[modeIndex] : nil }
 
+	/// The palette's colours, drawn with until Neovim sends its own (the same ones), so that the grid's first frame, and
+	/// the one after a change of appearance, isn't in the previous colours.
+	func assumeDefaultColors(fg: UInt32, bg: UInt32) {
+		defaultColors = (fg, bg, defaultColors.sp)
+		onGridFlush?(nil)
+	}
+
 	public var cmdline: CmdlineState? { cmdlines.max { $0.key < $1.key }?.value }
 
 	/// Anything for the overlay window to show.
