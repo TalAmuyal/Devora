@@ -154,7 +154,7 @@ struct NeovimPromptEditorTests {
 struct GridViewPasteTests {
 	@Test func pasteReadsThePasteboardIntoThePrompt() async throws {
 		let editor = NeovimPromptEditor(spec: try testSpec(home: temporaryHome()), text: "", noticeLifetime: .untilCleared)
-		let grid = GridView(editor: editor, identifier: "editor")
+		let grid = GridView(editor: editor, identifier: "editor", background: field)
 		let pasteboard = NSPasteboard(name: NSPasteboard.Name("neovim-kit-tests-\(UUID().uuidString)"))
 		defer { pasteboard.releaseGlobally() }
 		pasteboard.clearContents()

@@ -8,32 +8,64 @@ import SwiftUI
 /// Where the user writes a message to an agent: the agent chat's prompt, and any other place that takes the same editor:
 /// the plain one, or Neovim (`agent.prompt-editor`), which falls back to the plain one, saying why, when it can't start.
 ///
-/// The caller owns the rest: what the text is kept as (the chat's draft), the buttons around it, and its size.
+/// It is a field of its own: a rounded fill with the editor inside, whichever editor it is, so the setting never changes
+/// how the field looks. The caller owns the rest: what the text is kept as (the chat's draft), the buttons around it,
+/// and the editor's height.
 struct MessageComposer: View {
+	/// The field's fill, which the editors leave showing: the system's faint fill (as behind a search field), so the
+	/// field stands out from the window by the same soft step in light and dark.
+	static let fill = NSColor.quaternarySystemFill
+	static let cornerRadius: CGFloat = 10
+	static let inset: CGFloat = 8
+
 	@Binding var text: String
-	/// Whether an unmodified Return sends (`agent.enter-sends`); Neovim keeps Return for itself.
-	let enterSends: Bool
+	let settings: ComposerSettings
 	let onSend: () -> Void
 	/// What UI tests and accessibility find it by.
 	let identifier: String
 	/// What accessibility reads it as; none leaves it to AppKit.
 	var label: String? = nil
 	let focus: ComposerFocus
-	var editor = PromptEditorChoice.plain
+	/// The editor's own height, which the field's inset adds to; none fills what the caller gives.
+	var editorHeight: EditorHeight? = nil
 	/// Where the Neovim editor's spec comes from; the core's unless a test says otherwise.
 	var neovimSpec: @MainActor () throws -> NeovimSpawnSpec = { try NeovimSpawnSpec.app() }
 
+	struct EditorHeight {
+		var min: CGFloat
+		var ideal: CGFloat
+		var max: CGFloat
+	}
+
+	@Environment(\.colorSchemeContrast) private var contrast
+
 	var body: some View {
-		switch editor {
+		editor
+			.frame(minHeight: editorHeight?.min, idealHeight: editorHeight?.ideal, maxHeight: editorHeight?.max)
+			.padding(Self.inset)
+			.background {
+				let shape = RoundedRectangle(cornerRadius: Self.cornerRadius)
+				shape.fill(Color(nsColor: Self.fill))
+				// Increase Contrast barely strengthens the fill, so the field gets the edge native text fields gain
+				// under it. Behind the editor, whose background is undrawn: an overlay would take its clicks.
+				if contrast == .increased { shape.strokeBorder(Color(nsColor: .separatorColor)) }
+			}
+	}
+
+	@ViewBuilder private var editor: some View {
+		switch settings.editor {
 		case .plain:
 			plain
 		case .neovim:
-			NeovimComposer(text: $text, onSend: onSend, identifier: identifier, focus: focus, spec: neovimSpec) { plain }
+			NeovimComposer(
+				text: $text, onSend: onSend, identifier: identifier, focus: focus, background: Self.fill, spec: neovimSpec
+			) { plain }
 		}
 	}
 
 	private var plain: PlainComposer {
-		PlainComposer(text: $text, enterSends: enterSends, onSend: onSend, identifier: identifier, label: label, focus: focus)
+		PlainComposer(
+			text: $text, enterSends: settings.enterSends, onSend: onSend, identifier: identifier, label: label, focus: focus)
 	}
 }
 
@@ -56,13 +88,17 @@ struct PlainComposer: NSViewRepresentable {
 		editor.isAutomaticDashSubstitutionEnabled = false
 		editor.font = .systemFont(ofSize: 14)
 		editor.textColor = .textColor
-		editor.backgroundColor = .textBackgroundColor
+		// The composer's fill shows through.
+		editor.drawsBackground = false
+		scroll.drawsBackground = false
 		editor.autoresizingMask = [.width]
 		editor.isVerticallyResizable = true
 		editor.isHorizontallyResizable = false
 		editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
 		editor.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
 		editor.textContainer?.widthTracksTextView = true
+		// The text starts at the field's inset, as Neovim's grid does.
+		editor.textContainer?.lineFragmentPadding = 0
 		editor.delegate = context.coordinator
 		editor.setAccessibilityIdentifier(identifier)
 		if let label { editor.setAccessibilityLabel(label) }

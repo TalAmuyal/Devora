@@ -164,4 +164,70 @@ function M.setup_prompt(text, notice)
 	end
 end
 
+-- The editor's colours: the system's, resolved by the host for the current appearance (`NeovimPalette`), so that the
+-- editor looks like the native views around it and follows the appearance, the accent colour and Increase Contrast.
+-- `palette` maps each name to "#rrggbb", and `background` to "light" or "dark".
+function M.apply_palette(palette)
+	-- `background` first: setting it reloads the default highlights, which the groups below then replace.
+	vim.o.background = palette.background
+	vim.g.colors_name = "devora"
+	local function hi(group, spec)
+		vim.api.nvim_set_hl(0, group, spec)
+	end
+	hi("Normal", { fg = palette.fg, bg = palette.bg })
+	hi("NormalNC", { link = "Normal" })
+	hi("NonText", { fg = palette.tertiary })
+	hi("EndOfBuffer", { fg = palette.bg })
+	hi("Visual", { bg = palette.selection })
+	hi("Search", { bg = palette.find })
+	hi("CurSearch", { bg = palette.find, bold = true })
+	hi("IncSearch", { link = "CurSearch" })
+	hi("MatchParen", { bg = palette.fill, bold = true })
+	hi("Cursor", { fg = palette.bg, bg = palette.accent })
+	hi("lCursor", { link = "Cursor" })
+	hi("SpellBad", { undercurl = true, sp = palette.red })
+	hi("SpellCap", { undercurl = true, sp = palette.accent })
+	hi("SpellRare", { undercurl = true, sp = palette.purple })
+	hi("SpellLocal", { undercurl = true, sp = palette.teal })
+	hi("Comment", { fg = palette.secondary, italic = true })
+	hi("Special", { fg = palette.purple })
+	hi("Title", { fg = palette.indigo, bold = true })
+	hi("@markup.heading", { fg = palette.indigo, bold = true })
+	hi("@markup.strong", { bold = true })
+	hi("@markup.italic", { italic = true })
+	hi("@markup.strikethrough", { strikethrough = true })
+	hi("@markup.raw", { fg = palette.orange, bg = palette.fill })
+	hi("@markup.raw.block", { fg = palette.orange })
+	hi("@markup.link", { fg = palette.link })
+	hi("@markup.link.label", { fg = palette.link })
+	hi("@markup.link.url", { fg = palette.link, underline = true })
+	hi("@markup.list", { fg = palette.teal })
+	hi("@markup.quote", { fg = palette.secondary, italic = true })
+	hi("@punctuation.special", { fg = palette.tertiary })
+	hi("@conceal", { fg = palette.tertiary })
+	hi("@label", { fg = palette.secondary })
+end
+
+-- A fenced code block is in `@markup.raw.block`'s one colour, whatever its language: the bundled parsers (Lua, C, Vim)
+-- would otherwise colour some languages' blocks token by token, in the default scheme's colours, and others not at all.
+-- Only the inline Markdown is injected; the other languages Neovim's query injects (HTML, YAML, TOML) aren't bundled.
+vim.treesitter.query.set("markdown", "injections", [[
+([
+  (inline)
+  (pipe_table_cell)
+] @injection.content
+  (#set! injection.language "markdown_inline"))
+]])
+
+-- The cursor takes the `Cursor` group's colours (the accent), which the host reads from each mode's `attr_id`.
+vim.o.guicursor = "n-v-c-sm:block-Cursor,i-ci-ve:ver25-Cursor,r-cr-o:hor20-Cursor"
+-- A text field shows nothing past the end of its text.
+vim.opt.fillchars:append({ eob = " " })
+
+-- The palette at the start comes in the environment, so that the editor's first redraw already has it.
+if vim.env.DEVORA_NVIM_PALETTE then
+	M.apply_palette(vim.json.decode(vim.env.DEVORA_NVIM_PALETTE))
+	vim.env.DEVORA_NVIM_PALETTE = nil
+end
+
 DevoraHost = M

@@ -11,19 +11,45 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 	private var lastSize = (cols: 0, rows: 0)
 	/// Where Command+V reads from; tests give it a pasteboard of their own, so they never touch the user's clipboard.
 	var pasteboard = NSPasteboard.general
+	/// The editor's colours for an appearance; tests stand in for the system's, since the accent colour and Increase
+	/// Contrast are the user's settings.
+	var resolvePalette: @MainActor (NSAppearance) -> NeovimPalette
 	private lazy var overlay = OverlayPresenter(
 		grid: self, model: editor.model, cell: fonts.cell, identifier: accessibilityIdentifier())
 	static let fontSize: CGFloat = 13
 
-	init(editor: NeovimPromptEditor, identifier: String) {
+	/// `background`: what the grid is drawn on, which it leaves showing where Neovim's own background would be.
+	init(editor: NeovimPromptEditor, identifier: String, background: NSColor) {
 		self.editor = editor
 		self.fonts = Fonts(size: Self.fontSize)
+		resolvePalette = { NeovimPalette.resolved(for: $0, background: background) }
 		super.init(frame: .zero)
 		setAccessibilityIdentifier(identifier)
 		// Since macOS 14 views don't clip by default, and draw(_:) can get a dirty rect past the bounds: the
 		// background fill painted over the neighbouring pane.
 		clipsToBounds = true
 		editor.model.onGridFlush = { [weak self] dirty in self?.gridFlushed(dirty) }
+		// The accent colour and Increase Contrast change the system's colours without changing the appearance.
+		NotificationCenter.default.addObserver(
+			self, selector: #selector(systemColorsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
+		NSWorkspace.shared.notificationCenter.addObserver(
+			self, selector: #selector(systemColorsChanged),
+			name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+	}
+
+	/// The editor's colours follow this view's own appearance, which Devora's Appearance setting can make differ from
+	/// the system's.
+	private func updatePalette() {
+		editor.setPalette(resolvePalette(effectiveAppearance))
+	}
+
+	@objc private func systemColorsChanged(_ notification: Notification) {
+		updatePalette()
+	}
+
+	override public func viewDidChangeEffectiveAppearance() {
+		super.viewDidChangeEffectiveAppearance()
+		updatePalette()
 	}
 
 	@available(*, unavailable)
@@ -36,7 +62,9 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 
 	override public var isFlipped: Bool { true }
 	override public var acceptsFirstResponder: Bool { true }
-	override public var isOpaque: Bool { true }
+	// Neovim's background isn't drawn: what is behind the grid shows instead, which in dark is the window tinted by the
+	// wallpaper, a colour no palette can know.
+	override public var isOpaque: Bool { false }
 
 	// The cursor is drawn hollow without the focus, and the overlay window shows only with it.
 	override public func becomeFirstResponder() -> Bool {
@@ -83,6 +111,10 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		let rows = Int(newSize.height / fonts.cell.height)
 		if (cols, rows) != lastSize {
 			lastSize = (cols, rows)
+			// Before the first size, which starts Neovim: it starts in these colours. Out of a window too, the effective
+			// appearance is the window's, since Devora's Appearance setting is the app's (`NSApp.appearance`), which
+			// views and windows inherit alike.
+			updatePalette()
 			editor.resize(cols: cols, rows: rows)
 		}
 	}
@@ -124,8 +156,6 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		let model = editor.model
 		let grid = model.grid
 		let cell = fonts.cell
-		ctx.setFillColor(color(model.defaultColors.bg))
-		ctx.fill(dirtyRect.intersection(bounds))
 		ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
 
 		let firstRow = max(0, Int(dirtyRect.minY / cell.height))
@@ -151,7 +181,8 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		let cell = fonts.cell
 		let (fg, bg, attr) = colors(hl)
 		if bg != editor.model.defaultColors.bg {
-			ctx.setFillColor(color(bg))
+			// The palette's fill is translucent, and drawn so, over what is behind the grid, as the default background is.
+			ctx.setFillColor(bg == editor.palette?.fill.packed ? NeovimPalette.fill.cgColor : color(bg))
 			ctx.fill(CGRect(x: CGFloat(from) * cell.width, y: y, width: CGFloat(to - from) * cell.width, height: cell.height))
 		}
 		let font = fonts.font(bold: attr.bold, italic: attr.italic)
@@ -207,15 +238,19 @@ public final class GridView: NSView, @preconcurrency NSTextInputClient {
 		guard row < model.grid.height, col < model.grid.width else { return }
 		let cell = fonts.cell
 		let rect = CGRect(x: CGFloat(col) * cell.width, y: CGFloat(row) * cell.height, width: cell.width, height: cell.height)
-		let (fg, bg, _) = colors(model.grid[row, col].hl)
+		let (cellFg, cellBg, _) = colors(model.grid[row, col].hl)
+		// The mode's cursor highlight (the accent), when it has one; else the cell's colours, reversed.
+		let cursorAttr = model.cursorMode.flatMap { $0.attrID == 0 ? nil : model.highlights[$0.attrID] }
+		let fg = cursorAttr?.bg ?? cellFg
+		let bg = cursorAttr?.fg ?? cellBg
 
 		if !markedText.isEmpty {
 			// IME preedit is drawn natively at the cursor, underlined, until the input method commits it.
 			let width = CGFloat(max(1, markedText.count)) * cell.width * 2
-			ctx.setFillColor(color(bg))
+			ctx.setFillColor(color(cellBg))
 			ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: width, height: cell.height))
-			drawText(ctx, markedText, font: fonts.font(bold: false, italic: false), fg: fg, x: rect.minX, baseline: rect.minY + fonts.ascent)
-			ctx.setStrokeColor(color(fg))
+			drawText(ctx, markedText, font: fonts.font(bold: false, italic: false), fg: cellFg, x: rect.minX, baseline: rect.minY + fonts.ascent)
+			ctx.setStrokeColor(color(cellFg))
 			ctx.move(to: CGPoint(x: rect.minX, y: rect.maxY - 1))
 			ctx.addLine(to: CGPoint(x: rect.minX + width, y: rect.maxY - 1))
 			ctx.strokePath()

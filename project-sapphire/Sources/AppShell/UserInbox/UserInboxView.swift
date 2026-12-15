@@ -360,17 +360,12 @@ private struct UserInboxConversationView: View {
 					.accessibilityIdentifier("user-inbox-reply-refusal")
 			}
 			if let agent = model.replyTo {
-				Divider()
 				HStack(alignment: .bottom, spacing: 8) {
 					MessageComposer(
 						text: Binding(get: { model.draft }, set: { model.draft = $0 }),
-						enterSends: model.enterSends, onSend: { Task { await model.send() } },
+						settings: model.composerSettings, onSend: { Task { await model.send() } },
 						identifier: "user-inbox-reply", label: "Reply to \(agent)", focus: model.composer,
-						editor: model.promptEditor)
-						.frame(minHeight: 58, idealHeight: 70, maxHeight: 160)
-						// The border goes behind it: an overlay on the editor would take its clicks.
-						.padding(1)
-						.background(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+						editorHeight: .init(min: 58, ideal: 70, max: 160))
 					Button("Send") { Task { await model.send() } }
 						.disabled(!model.canSend)
 						.accessibilityIdentifier("user-inbox-send")

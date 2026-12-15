@@ -23,7 +23,7 @@ public final class NeovimPromptEditor {
 	public private(set) var isReady = false
 
 	private let spec: NeovimSpawnSpec
-	private var session: NeovimSession?
+	private(set) var session: NeovimSession?
 	private var size: (cols: Int, rows: Int)?
 	private var lines: [String] = []
 	/// What `setText` last asked Neovim for, until Neovim has it.
@@ -33,6 +33,9 @@ public final class NeovimPromptEditor {
 	private let restartWindow: Duration
 	/// When Neovim ended on its own, within the last `restartWindow`.
 	private var recentEnds: [ContinuousClock.Instant] = []
+	/// The colours for the current appearance, and those the running Neovim has.
+	public private(set) var palette: NeovimPalette?
+	private var appliedPalette: NeovimPalette?
 
 	public init(
 		spec: NeovimSpawnSpec, text: String, noticeLifetime: NoticeLifetime, restartLimit: Int = 3,
@@ -49,6 +52,24 @@ public final class NeovimPromptEditor {
 	/// in normal mode.
 	public func paste(_ pasted: String) {
 		session?.notify("nvim_paste", [.string(pasted), true, -1])
+	}
+
+	/// Where Neovim finds the palette it starts with: the host plugin applies it before Neovim's first redraw.
+	static let paletteEnvironmentKey = "DEVORA_NVIM_PALETTE"
+
+	/// The colours for the current appearance. Set before the first `resize`, Neovim starts with them, so its first
+	/// redraw is already in them; a later one reaches Neovim as soon as it can take it, a restart included.
+	public func setPalette(_ newPalette: NeovimPalette) {
+		guard newPalette != palette else { return }
+		palette = newPalette
+		model.assumeDefaultColors(fg: newPalette.fg.packed, bg: newPalette.bg.packed)
+		sendPaletteIfNeeded()
+	}
+
+	private func sendPaletteIfNeeded() {
+		guard isReady, let palette, palette != appliedPalette else { return }
+		appliedPalette = palette
+		session?.notify("nvim_exec_lua", ["DevoraHost.apply_palette(vim.json.decode(...))", [.string(palette.json)]])
 	}
 
 	/// The grid's size in cells; the first starts Neovim.
@@ -95,6 +116,9 @@ public final class NeovimPromptEditor {
 
 	private func start(notice: String?) async {
 		guard let size, !stopped else { return }
+		var spec = spec
+		appliedPalette = palette
+		if let palette { spec.environment[Self.paletteEnvironmentKey] = palette.json }
 		let session = NeovimSession(spec: spec)
 		session.onRedraw = { [weak self] events in self?.model.apply(events) }
 		session.onNotification = { [weak self] method, params in self?.received(method, params) }
@@ -112,6 +136,8 @@ public final class NeovimPromptEditor {
 			// Only once it has started: a Neovim that ends while starting would otherwise be started again forever.
 			session.onExit = { [weak self] _ in self?.exited() }
 			isReady = true
+			// The appearance changed while Neovim was starting.
+			sendPaletteIfNeeded()
 		} catch {
 			await session.kill()
 			guard !stopped else { return }

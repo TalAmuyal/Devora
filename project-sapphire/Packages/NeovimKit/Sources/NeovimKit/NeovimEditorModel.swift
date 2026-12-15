@@ -137,6 +137,15 @@ public final class NeovimEditorModel {
 
 	public var cursorMode: CursorMode? { modeIndex < cursorModes.count ? cursorModes[modeIndex] : nil }
 
+	/// The palette's colours, drawn with until Neovim sends its own (the same ones), so that the grid's first frame, and
+	/// the one after a change of appearance, isn't in the previous colours.
+	/// Cells with highlights of their own keep the old colours until Neovim redraws them, a frame or two of mixed colours
+	/// on an appearance switch, which is accepted: waiting for Neovim instead would show the old background as long.
+	func assumeDefaultColors(fg: UInt32, bg: UInt32) {
+		defaultColors = (fg, bg, defaultColors.sp)
+		onGridFlush?(nil)
+	}
+
 	public var cmdline: CmdlineState? { cmdlines.max { $0.key < $1.key }?.value }
 
 	/// Anything for the overlay window to show.

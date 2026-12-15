@@ -69,6 +69,8 @@ public struct CursorMode: Sendable, Equatable {
 	public var shape: Shape
 	/// Percentage of the cell the cursor covers for `horizontal` and `vertical`.
 	public var cellPercentage: Int
+	/// The highlight the cursor takes its colours from (`guicursor`'s group), or 0 for the cell's own, reversed.
+	public var attrID: Int
 }
 
 enum RedrawParser {
@@ -125,7 +127,8 @@ enum RedrawParser {
 				default: .block
 				}
 				return CursorMode(
-					name: info["name"]?.string ?? "", shape: shape, cellPercentage: info["cell_percentage"]?.int ?? 100)
+					name: info["name"]?.string ?? "", shape: shape, cellPercentage: info["cell_percentage"]?.int ?? 100,
+					attrID: info["attr_id"]?.int ?? 0)
 			}
 			return .modeInfoSet(cursorStyleEnabled: a.first?.bool ?? true, modes: modes)
 		case "mode_change":

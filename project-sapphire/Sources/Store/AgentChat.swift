@@ -26,9 +26,8 @@ public final class AgentChat {
 	public private(set) var hasOlder = true
 	public private(set) var loadingOlder = false
 	public private(set) var sending = false
-	public private(set) var enterSends = false
-	/// The editor its composer shows, as the agent's owning profile resolves `agent.prompt-editor`.
-	public private(set) var promptEditor = PromptEditorChoice.plain
+	/// Its composer's settings, as the agent's owning profile resolves them.
+	public private(set) var composerSettings = ComposerSettings.standard
 	public private(set) var error: String?
 	/// The store the chat belongs to, for what is set on the agent beside its chat (its GitHub identity).
 	@ObservationIgnored public private(set) weak var store: Store?
@@ -83,8 +82,7 @@ public final class AgentChat {
 
 	public func refreshSettings() async {
 		guard let settings = await store?.configSettings(profilePath: profile) else { return }
-		if case .bool(let value)? = settings.resolved["agent.enter-sends"] { enterSends = value }
-		promptEditor = PromptEditorChoice(settings)
+		composerSettings = ComposerSettings(settings)
 	}
 
 	public var globallyPaused: Bool { store?.app.globalPaused == true }

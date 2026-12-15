@@ -50,8 +50,7 @@ final class UserInboxModel {
 	private(set) var sending = false
 	/// The global `agent.enter-sends` and `agent.prompt-editor`, which the composers follow: the inbox has no profile.
 	/// Read again on each focus.
-	private(set) var enterSends = false
-	private(set) var promptEditor = PromptEditorChoice.plain
+	private(set) var composerSettings = ComposerSettings.standard
 	/// What the delete alert asks about; nil while it's closed.
 	var confirming: Deletion?
 
@@ -213,8 +212,7 @@ final class UserInboxModel {
 	func focus() {
 		Task {
 			guard let settings = await store.configSettings(profilePath: nil) else { return }
-			if case .bool(let value)? = settings.resolved["agent.enter-sends"] { enterSends = value }
-			promptEditor = PromptEditorChoice(settings)
+			composerSettings = ComposerSettings(settings)
 		}
 		// Without a reply bar, nothing of the tab's takes the keys, which mustn't reach another tab's terminal; the new
 		// message's view focuses its own fields.

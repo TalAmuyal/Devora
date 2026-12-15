@@ -7,20 +7,25 @@ import SwiftUI
 public struct NeovimEditorView: View {
 	let editor: NeovimPromptEditor
 	let identifier: String
+	/// What the editor is drawn on: the grid leaves its own background showing it, and reads its colours against it.
+	let background: NSColor
 	/// The grid view once it's made, for its owner to focus and route keys to.
 	let onGridView: (GridView) -> Void
 	@State private var grid = GridReference()
 
-	public init(editor: NeovimPromptEditor, identifier: String, onGridView: @escaping (GridView) -> Void) {
+	public init(
+		editor: NeovimPromptEditor, identifier: String, background: NSColor, onGridView: @escaping (GridView) -> Void
+	) {
 		self.editor = editor
 		self.identifier = identifier
+		self.background = background
 		self.onGridView = onGridView
 	}
 
 	public var body: some View {
 		let model = editor.model
 		ZStack(alignment: .bottomLeading) {
-			GridRepresentable(editor: editor, identifier: identifier) { view in
+			GridRepresentable(editor: editor, identifier: identifier, background: background) { view in
 				grid.view = view
 				onGridView(view)
 			}
@@ -48,10 +53,11 @@ private final class GridReference {
 private struct GridRepresentable: NSViewRepresentable {
 	let editor: NeovimPromptEditor
 	let identifier: String
+	let background: NSColor
 	let onGridView: (GridView) -> Void
 
 	func makeNSView(context: Context) -> GridView {
-		let view = GridView(editor: editor, identifier: identifier)
+		let view = GridView(editor: editor, identifier: identifier, background: background)
 		onGridView(view)
 		return view
 	}
