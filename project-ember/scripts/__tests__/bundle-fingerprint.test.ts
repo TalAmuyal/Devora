@@ -191,8 +191,16 @@ describe('populate-app-resources.sh --list-sources', () => {
     expect(listSources()).toEqual(listSources());
   });
 
-  it('uses the same resource-source manifest for Sapphire, with its own base icon', () => {
+  it('uses the same resource-source manifest for Sapphire, with its own base icon and its pinned Neovim', () => {
     const sapphire = execFileSync(POPULATE_SCRIPT, ['--app', 'sapphire', '--list-sources'], { encoding: 'utf8' }).trim().split('\n');
-    expect(sapphire).toEqual(listSources().map((source) => (source === 'base-icon-ember.png' ? 'base-icon-sapphire.png' : source)));
+    // The Neovim that only Sapphire bundles: mise.toml pins it, and bundler/neovim holds its digest and notices.
+    const neovim = ['mise.toml', 'bundler/neovim'];
+    for (const source of neovim) {
+      expect(listSources()).not.toContain(source);
+      expect(sapphire).toContain(source);
+    }
+    expect(sapphire.filter((source) => !neovim.includes(source))).toEqual(
+      listSources().map((source) => (source === 'base-icon-ember.png' ? 'base-icon-sapphire.png' : source)),
+    );
   });
 });

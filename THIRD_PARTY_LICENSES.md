@@ -36,6 +36,15 @@ Devora bundles and depends on the following third-party software and assets.
 - **Source:** https://github.com/ghostty-org/ghostty
 - **Note:** libghostty is built from source at a pinned commit and linked into Devora Sapphire; `project-sapphire/Sources/TerminalKit/TerminalView.swift` adapts the keyboard and IME handling of Ghostty's macOS app.
 
+### Neovim
+
+- **License:** Apache 2.0, and the Vim license for the code taken from Vim
+- **Source:** https://github.com/neovim/neovim (its macOS arm64 release, at the version pinned in `mise.toml`)
+- **Note:** bundled with Devora Sapphire, unmodified, as the embedded prompt editor (ADR-010), in `Contents/Resources/bundled-apps/nvim`, with its licence (`LICENSE.txt`) and the notices of what it contains (`THIRD_PARTY_NOTICES.txt`), both kept in `bundler/neovim`:
+	- statically linked into `nvim`: libuv (MIT), LuaJIT (MIT), luv (Apache 2.0), LPeg (MIT), lua-compat-5.3 (MIT), unibilium (LGPL-3.0-or-later), utf8proc (MIT and the Unicode data licence) and tree-sitter (MIT);
+	- the tree-sitter parsers in `lib/nvim/parser`: C, Lua, Vim and Markdown (MIT), Vimdoc and Query (Apache 2.0);
+	- the runtime files, under the Vim license, with netrw's own licence among them.
+
 ### swift-markdown
 
 - **License:** Apache 2.0

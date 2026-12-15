@@ -48,8 +48,10 @@ final class UserInboxModel {
 	/// Why the last reply was refused (its agent deleted since); cleared by the next send or selection.
 	private(set) var replyRefusal: String?
 	private(set) var sending = false
-	/// The global `agent.enter-sends`, which the reply bar follows: the inbox has no profile. Read again on each focus.
+	/// The global `agent.enter-sends` and `agent.prompt-editor`, which the composers follow: the inbox has no profile.
+	/// Read again on each focus.
 	private(set) var enterSends = false
+	private(set) var promptEditor = PromptEditorChoice.plain
 	/// What the delete alert asks about; nil while it's closed.
 	var confirming: Deletion?
 
@@ -210,9 +212,9 @@ final class UserInboxModel {
 	/// The tab has the keys again: the settings may have changed since.
 	func focus() {
 		Task {
-			if let settings = await store.configSettings(profilePath: nil), case .bool(let value)? = settings.resolved["agent.enter-sends"] {
-				enterSends = value
-			}
+			guard let settings = await store.configSettings(profilePath: nil) else { return }
+			if case .bool(let value)? = settings.resolved["agent.enter-sends"] { enterSends = value }
+			promptEditor = PromptEditorChoice(settings)
 		}
 		// Without a reply bar, nothing of the tab's takes the keys, which mustn't reach another tab's terminal; the new
 		// message's view focuses its own fields.
@@ -318,15 +320,15 @@ final class UserInboxModel {
 	}
 
 	/// Escape: clears the "New" divider, marking the conversation read, then closes the right pane; from the reply bar
-	/// too, since its draft is kept with its conversation. False once there's nothing left to close, or while an input
-	/// method composes in the reply bar.
+	/// too, since its draft is kept with its conversation. False once there's nothing left to close, or while the reply
+	/// bar keeps Escape (an input method composing in it, or Neovim).
 	func escape() -> Bool {
 		if composing {
-			if newMessageComposer.isComposing { return false }
+			if newMessageComposer.keepsEscape { return false }
 			cancelCompose()
 			return true
 		}
-		if composer.isComposing { return false }
+		if composer.keepsEscape { return false }
 		if newFrom != nil {
 			newFrom = nil
 			Task { await markRead(true) }
@@ -340,6 +342,7 @@ final class UserInboxModel {
 	func handle(_ key: KeyPress) -> Bool {
 		if key.keyCode == KeyCode.escape, key.modifiers.isEmpty { return escape() }
 		guard composing else { return composer.handle(key) }
+		// Also out of Neovim, which keeps Escape: from the subject, Escape cancels the new message.
 		if key.keyCode == KeyCode.tab, key.modifiers == .shift, newMessageComposer.isFocused, !newMessageComposer.isComposing {
 			subjectFocusRequests += 1
 			return true

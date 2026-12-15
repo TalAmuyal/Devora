@@ -247,3 +247,27 @@ struct LayerRoutingTests {
 		#expect(cleaned == ["b", "a", "d", "c"])
 	}
 }
+
+/// What the router takes for text being edited, in a real window.
+@MainActor
+struct LayerRoutingEditingTests {
+	final class Editor: NSView, TextEditingView {
+		override var acceptsFirstResponder: Bool { true }
+	}
+
+	@Test(arguments: [KeyCode.escape, 0x0C])
+	func aTextEditingViewKeepsQAndEscapeFromADismissibleLayer(keyCode: UInt16) {
+		let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [], backing: .buffered, defer: true)
+		let editor = Editor(frame: window.contentLayoutRect)
+		window.contentView = editor
+		let router = LayerRouter(activeTabStack: { nil })
+		router.install(in: window)
+		defer { router.uninstall() }
+		router.windowStack.push(LayerSpec(name: "dismissible") { EmptyView() })
+		#expect(window.makeFirstResponder(editor))
+
+		let key = KeyPress(keyCode: keyCode, characters: keyCode == KeyCode.escape ? "\u{1B}" : "q")
+		#expect(router.windowStack.route(key) == .blocked)
+		#expect(router.windowStack.layers.count == 1, "the layer stays")
+	}
+}

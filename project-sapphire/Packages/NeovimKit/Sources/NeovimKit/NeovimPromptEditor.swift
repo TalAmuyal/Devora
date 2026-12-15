@@ -1,0 +1,165 @@
+import Foundation
+
+/// Neovim as a prompt editor: one prompt buffer whose text is mirrored to the host, sent with `:wq`, `ZZ`,
+/// Control+Return or Command+Return, and discarded with `:q` (the host plugin, `host.lua`, tells them apart).
+///
+/// It starts on its first `resize`, the grid's first size. A Neovim that ends on its own (`:cq`, a crash) is started
+/// again with the text it last had, and says so; one that keeps ending (`restartLimit` times within `restartWindow`,
+/// as a crash the text itself provokes would) is given up, through `onFailure`.
+@MainActor
+public final class NeovimPromptEditor {
+	public let model: NeovimEditorModel
+	/// The prompt's text, as Neovim last reported it.
+	public private(set) var text: String
+	/// The user changed the text in the editor.
+	public var onTextChange: ((String) -> Void)?
+	/// The user sent the prompt, with its text. The editor keeps it until the host empties it with `setText("")`, so a
+	/// prompt that can't be sent yet keeps its text.
+	public var onSend: ((String) -> Void)?
+	/// Neovim couldn't start, or kept ending: the editor is unusable.
+	public var onFailure: ((Error) -> Void)?
+	public var pid: Int32? { session?.pid }
+	/// Neovim has started and holds the prompt; false again while it starts once more.
+	public private(set) var isReady = false
+
+	private let spec: NeovimSpawnSpec
+	private var session: NeovimSession?
+	private var size: (cols: Int, rows: Int)?
+	private var lines: [String] = []
+	/// What `setText` last asked Neovim for, until Neovim has it.
+	private var requestedText: String?
+	private var stopped = false
+	private let restartLimit: Int
+	private let restartWindow: Duration
+	/// When Neovim ended on its own, within the last `restartWindow`.
+	private var recentEnds: [ContinuousClock.Instant] = []
+
+	public init(
+		spec: NeovimSpawnSpec, text: String, noticeLifetime: NoticeLifetime, restartLimit: Int = 3,
+		restartWindow: Duration = .seconds(60)
+	) {
+		model = NeovimEditorModel(noticeLifetime: noticeLifetime)
+		self.spec = spec
+		self.text = text
+		self.restartLimit = restartLimit
+		self.restartWindow = restartWindow
+	}
+
+	/// Pastes `text` as Neovim pastes from a terminal (`nvim_paste`): into the text in insert mode, after the cursor
+	/// in normal mode.
+	public func paste(_ pasted: String) {
+		session?.notify("nvim_paste", [.string(pasted), true, -1])
+	}
+
+	/// The grid's size in cells; the first starts Neovim.
+	public func resize(cols: Int, rows: Int) {
+		let first = size == nil
+		size = (cols, rows)
+		if first {
+			Task { await start(notice: nil) }
+		} else {
+			session?.resize(cols: cols, rows: rows)
+		}
+	}
+
+	/// Keys in Neovim's notation (`<C-x>`, `<lt>` for `<`). The key that closes the output panel may be spent on it.
+	public func input(_ keys: String) {
+		if model.keyPressed(keys) { return }
+		session?.input(keys)
+	}
+
+	/// The text changed outside the editor (the prompt was sent and emptied, or its draft replaced): Neovim takes it as
+	/// one change, which `u` undoes.
+	///
+	/// `text` follows once Neovim has it: keys typed meanwhile can reach it first, since Neovim takes input ahead of
+	/// other requests.
+	public func setText(_ newText: String) {
+		guard newText != (requestedText ?? text) else { return }
+		// Before the prompt is set up, it starts with the new text.
+		guard isReady else {
+			text = newText
+			return
+		}
+		requestedText = newText
+		// Its answer isn't needed: the lines event that follows is what tells it took.
+		session?.notify("nvim_exec_lua", ["DevoraHost.set_text(...)", [.string(newText)]])
+	}
+
+	public func shutdown() async {
+		stopped = true
+		isReady = false
+		model.removeOverlays()
+		await session?.shutdown()
+		session = nil
+	}
+
+	private func start(notice: String?) async {
+		guard let size, !stopped else { return }
+		let session = NeovimSession(spec: spec)
+		session.onRedraw = { [weak self] events in self?.model.apply(events) }
+		session.onNotification = { [weak self] method, params in self?.received(method, params) }
+		self.session = session
+		model.removeOverlays()
+		lines = []
+		requestedText = nil
+		do {
+			try await session.start(cols: size.cols, rows: size.rows)
+			_ = try await session.request("nvim_exec_lua", [
+				"DevoraHost.setup_prompt(...)", [.string(text), notice.map(MsgPack.string) ?? .nil],
+			])
+			// `send_buffer` makes the first lines event the whole text, so the mirror starts in sync.
+			_ = try await session.request("nvim_buf_attach", [0, true, .map([])])
+			// Only once it has started: a Neovim that ends while starting would otherwise be started again forever.
+			session.onExit = { [weak self] _ in self?.exited() }
+			isReady = true
+		} catch {
+			await session.kill()
+			guard !stopped else { return }
+			self.session = nil
+			model.removeOverlays()
+			onFailure?(error)
+		}
+	}
+
+	private func exited() {
+		session = nil
+		isReady = false
+		guard !stopped else { return }
+		let now = ContinuousClock.now
+		recentEnds = recentEnds.filter { now - $0 < restartWindow } + [now]
+		guard recentEnds.count < restartLimit else {
+			model.removeOverlays()
+			onFailure?(NeovimRPCError(method: "start", payload: .string("nvim ended \(recentEnds.count) times within \(restartWindow)")))
+			return
+		}
+		Task { await start(notice: "Neovim ended, and started again with your draft.") }
+	}
+
+	private func received(_ method: String, _ params: [MsgPack]) {
+		switch method {
+		case "nvim_buf_lines_event":
+			applyLines(params)
+		case "devora_send":
+			onSend?(params.first?.string ?? text)
+		default:
+			break
+		}
+	}
+
+	/// `[buf, changedtick, firstline, lastline, linedata, more]`: lines `firstline..<lastline` (`-1`: to the end) are
+	/// replaced with `linedata`.
+	private func applyLines(_ params: [MsgPack]) {
+		guard params.count >= 5, let first = params[2].int, let last = params[3].int else { return }
+		let data = (params[4].array ?? []).map { $0.string ?? "" }
+		let end = last == -1 ? lines.count : min(last, lines.count)
+		lines.replaceSubrange(min(first, lines.count)..<end, with: data)
+		let newText = lines.joined(separator: "\n")
+		guard newText != text else { return }
+		text = newText
+		if newText == requestedText {
+			requestedText = nil
+		} else {
+			onTextChange?(newText)
+		}
+	}
+}

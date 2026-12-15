@@ -387,6 +387,7 @@ jobs:
           results: |
             swift-testing=project-sapphire/build/test-outcomes/unit.jsonl
             swift-testing=project-sapphire/build/test-outcomes/transcript.jsonl
+            swift-testing=project-sapphire/build/test-outcomes/neovim.jsonl
             rust=${{ runner.temp }}/sapphire-tests.log
             rust=${{ runner.temp }}/core-tests.log
 

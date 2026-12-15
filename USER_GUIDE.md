@@ -189,6 +189,22 @@ mkdir -p ~/.zsh/completions
 debi completion zsh > ~/.zsh/completions/_debi
 ```
 
+## Prompt editor
+
+The Agent card's **Prompt editor** setting (`agent.prompt-editor`, global and per profile) chooses where you write to agents and in the User Inbox: the plain editor (the default), or Neovim.
+The Neovim editor ships with Devora and runs a config of Devora's own, never yours.
+
+In Neovim:
+- `:wq`, `:x`, `ZZ`, Control+Return and Command+Return (in any mode) send the prompt.
+- `:q`, `:q!` and `ZQ` discard the draft; `u` brings it back, as it does a prompt you've just sent.
+- `:w` does nothing: the draft is kept as you type.
+- With several windows open, these commands close the current window, as in Vim.
+- Command+V pastes; the mouse doesn't place the cursor or scroll yet.
+- The command line shows over the editor's bottom row, and completion menus and messages show around the editor. Messages fade after a few seconds (errors and warnings after a few more); longer output, such as `:ls` or `:messages`, stays until the next key, and Return, Space or Escape only close it, as at Vim's press-enter prompt.
+- Escape stays in Neovim. In the User Inbox, Shift+Tab leaves a new message's body for its subject, where Escape cancels it; from the reply bar, Control+Left and Control+Right still switch tabs, and a click leaves it.
+
+If Neovim can't start, or keeps ending, the plain editor takes its place, keeping the draft, and says why.
+
 ## Agent context and compaction
 
 The Context widget below an agent's prompt shows how full its context is.

@@ -82,6 +82,7 @@
         "acceptance/",
         "base-icon-sapphire.png",
         "bundler/",
+        "mise.toml",
         "project-code-cleanup/",
         "project-core/",
         "project-debi/",

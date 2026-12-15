@@ -1,6 +1,6 @@
 # Devora Sapphire
 
-- `Packages/TranscriptKit` is a local package of its own, not a target of the root one, because SwiftPM checks the binary targets (the core's and Ghostty's xcframeworks) of every target of a package: a separate package builds and tests (`mise run test-transcript`) without them.
+- `Packages/TranscriptKit` and `Packages/NeovimKit` are local packages of their own, not targets of the root one, because SwiftPM checks the binary targets (the core's and Ghostty's xcframeworks) of every target of a package: a separate package builds and tests (`mise run test-transcript`, `mise run test-neovim`) without them.
 - Ask before running `mise run ghostty-prereqs` on a developer's Mac: it installs Homebrew packages system-wide, and is meant for CI.
 - `Store(configPath:)` overrides `DEVORA_CONFIG_PATH` for tests, except in terminal specs, whose settings `devora-config` reads through `DEVORA_CONFIG_PATH` alone.
 

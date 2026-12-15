@@ -526,6 +526,7 @@ dependencies = [
  "devora-config",
  "devora-health",
  "devora-ipc",
+ "devora-nvim",
  "devora-platform",
  "devora-pty",
  "devora-state",
@@ -573,6 +574,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "devora-nvim"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

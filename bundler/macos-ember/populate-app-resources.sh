@@ -144,6 +144,47 @@ copy_built() {
 	copy_required "$REPO_ROOT/$repo_rel_artifact" "$dest"
 }
 
+# The embedded prompt editor's Neovim, at the version mise.toml pins, without its man pages and desktop files, and with
+# its licence and its third-party notices (bundler/neovim). devora-nvim runs it from here; it finds its runtime files
+# relative to its binary.
+#
+# mise downloads it by version alone, so the files are checked against bundler/neovim/tree.sha256, a digest of every
+# file's path and content: a different download fails the bundle. A new pin updates all three files in bundler/neovim:
+# - tree.sha256: `nvim_tree_digest "$(mise where aqua:neovim/neovim)/nvim-macos-arm64"`;
+# - LICENSE.txt: the release's own;
+# - THIRD_PARTY_NOTICES.txt: the licences of what the binary links and the parsers it ships, at the versions in that
+#   release's cmake.deps/deps.txt (`otool -L` and `strings` on bin/nvim show what is linked).
+copy_nvim() {
+	local dest="$1"
+
+	# Ember has no prompt editor.
+	[[ "$APP" == sapphire ]] || return 0
+	if [[ "$LIST_SOURCES" -eq 1 ]]; then
+		echo "mise.toml"
+		echo "bundler/neovim"
+		return
+	fi
+	local dist expected actual
+	dist="$(cd "$REPO_ROOT" && mise install --quiet aqua:neovim/neovim && mise where aqua:neovim/neovim)/nvim-macos-arm64"
+	expected="$(cat "$REPO_ROOT/bundler/neovim/tree.sha256")"
+	actual="$(nvim_tree_digest "$dist")"
+	if [[ "$actual" != "$expected" ]]; then
+		echo "Error: Neovim at $dist has digest $actual, not bundler/neovim/tree.sha256's $expected"
+		exit 1
+	fi
+	mkdir -p "$dest/share"
+	copy_required "$dist/bin" "$dest/bin"
+	copy_required "$dist/lib" "$dest/lib"
+	copy_required "$dist/share/nvim" "$dest/share/nvim"
+	copy_required "$REPO_ROOT/bundler/neovim/LICENSE.txt" "$dest/LICENSE.txt"
+	copy_required "$REPO_ROOT/bundler/neovim/THIRD_PARTY_NOTICES.txt" "$dest/THIRD_PARTY_NOTICES.txt"
+}
+
+# The digest of what copy_nvim bundles from a Neovim release tree: each file's SHA-256 and path, in a fixed order.
+nvim_tree_digest() {
+	(cd "$1" && find bin lib share/nvim -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) | shasum -a 256 | cut -c1-64
+}
+
 # A symlink inside the bundle; its target is a bundled file, already a fingerprint source.
 link_in_bundle() {
 	local target="$1"
@@ -185,6 +226,7 @@ gen_app_icon() {
 copy_built       "project-core/target/release/debi"           "$BUNDLED_APPS_DIR/debi"          "project-core"
 copy_built       "project-debi/debi"                          "$BUNDLED_APPS_DIR/debi-go"       "project-debi"
 link_in_bundle   "debi"                                       "$BUNDLED_APPS_DIR/ccc"
+copy_nvim                                                     "$BUNDLED_APPS_DIR/nvim"
 
 # --- CC plugins ---
 
@@ -200,6 +242,8 @@ copy_repo        "project-core/crates/debi/agent-shims"       "$RESOURCES_DIR/ag
 ensure_dir "$RESOURCES_DIR/themes"
 copy_repo        "themes/catppuccin-macchiato.conf"           "$RESOURCES_DIR/themes/catppuccin-macchiato.conf"
 
+# The embedded Neovim editor's vendored config and host plugin, which the core finds here (devora-nvim).
+copy_repo        "project-core/crates/devora-nvim/neovim"     "$RESOURCES_DIR/neovim"
 copy_repo        "USER_GUIDE.md"                              "$RESOURCES_DIR/."
 copy_built       "project-status-line/cc-simple-statusline"   "$RESOURCES_DIR/cc-simple-statusline" "project-status-line"
 

@@ -365,7 +365,8 @@ private struct UserInboxConversationView: View {
 					MessageComposer(
 						text: Binding(get: { model.draft }, set: { model.draft = $0 }),
 						enterSends: model.enterSends, onSend: { Task { await model.send() } },
-						identifier: "user-inbox-reply", label: "Reply to \(agent)", focus: model.composer)
+						identifier: "user-inbox-reply", label: "Reply to \(agent)", focus: model.composer,
+						editor: model.promptEditor)
 						.frame(minHeight: 58, idealHeight: 70, maxHeight: 160)
 						// The border goes behind it: an overlay on the editor would take its clicks.
 						.padding(1)

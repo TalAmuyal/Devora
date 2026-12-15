@@ -142,6 +142,7 @@ set -euo pipefail
 mkdir -p build/test-outcomes
 swift test --event-stream-output-path build/test-outcomes/unit.jsonl --event-stream-version 0
 mise run test-transcript
+mise run test-neovim
 """
 
 [tasks.test-transcript]
@@ -150,6 +151,11 @@ depends = ["web-renderer"]
 # The event stream's path is absolute: with `--package-path`, Swift 6.3 (Xcode 26) resolves a relative one against the
 # package's directory, and Xcode 27's against the working directory.
 run = "mkdir -p build/test-outcomes && swift test --package-path Packages/TranscriptKit --event-stream-output-path '{{config_root}}/build/test-outcomes/transcript.jsonl' --event-stream-version 0"
+
+[tasks.test-neovim]
+description = "Run the embedded Neovim editor's Swift tests, which need neither the core nor Ghostty"
+# Its tests drive the `nvim` on PATH, and are skipped without one. The event stream's path is absolute, as above.
+run = "mkdir -p build/test-outcomes && swift test --package-path Packages/NeovimKit --event-stream-output-path '{{config_root}}/build/test-outcomes/neovim.jsonl' --event-stream-version 0"
 
 [tasks.npm-install]
 description = "Install the acceptance tests' npm dependencies when package.json or the lock file changed"

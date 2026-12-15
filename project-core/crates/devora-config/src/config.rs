@@ -699,6 +699,13 @@ const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
         user_defaults_only: false,
     },
     ConfigFieldSpec {
+        key: "agent.prompt-editor",
+        // Both, so a profile can keep the plain editor when the global setting is Neovim.
+        kind: ConfigFieldKind::Choice(&["plain", "neovim"]),
+        builtin_default: BuiltinDefault::None, // absent = plain
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
         key: "agent.worktree-tools",
         kind: ConfigFieldKind::Bool,
         builtin_default: BuiltinDefault::Bool(false),

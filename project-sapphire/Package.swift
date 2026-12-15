@@ -7,8 +7,11 @@ let package = Package(
 	products: [
 		.library(name: "AppShell", targets: ["AppShell"]),
 	],
-	// The native agent transcript (ADR-014), whose entry point is `TranscriptView`, and what the test targets share.
-	dependencies: [.package(path: "Packages/TranscriptKit"), .package(path: "Packages/TestSupport")],
+	// The native agent transcript (ADR-014), whose entry point is `TranscriptView`, the embedded Neovim prompt editor,
+	// and what the test targets share.
+	dependencies: [
+		.package(path: "Packages/TranscriptKit"), .package(path: "Packages/NeovimKit"), .package(path: "Packages/TestSupport"),
+	],
 	targets: [
 		// Built by `mise run core` and `mise run ghostty-build`; neither is checked in.
 		.binaryTarget(name: "DevoraCoreFFI", path: "build/DevoraCoreFFI.xcframework"),
@@ -30,13 +33,17 @@ let package = Package(
 			name: "AppShell",
 			dependencies: [
 				"Store", "TerminalKit", "Layers", .product(name: "TranscriptKit", package: "TranscriptKit"),
-				.product(name: "WebRendering", package: "TranscriptKit"),
+				.product(name: "WebRendering", package: "TranscriptKit"), .product(name: "NeovimKit", package: "NeovimKit"),
 			]
 		),
 
 		.testTarget(name: "StoreTests", dependencies: ["Store", "CoreBindings", "TestSupport"]),
 		.testTarget(name: "TerminalKitTests", dependencies: ["TerminalKit"]),
 		.testTarget(name: "LayersTests", dependencies: ["Layers"]),
-		.testTarget(name: "AppShellTests", dependencies: ["AppShell", "Layers", "Store", "CoreBindings", "TestSupport"]),
+		.testTarget(
+			name: "AppShellTests",
+			dependencies: [
+				"AppShell", "Layers", "Store", "CoreBindings", "TestSupport", .product(name: "NeovimKit", package: "NeovimKit"),
+			]),
 	]
 )

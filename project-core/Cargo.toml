@@ -15,6 +15,7 @@ devora-config = { path = "crates/devora-config" }
 devora-core = { path = "crates/devora-core" }
 devora-health = { path = "crates/devora-health" }
 devora-ipc = { path = "crates/devora-ipc" }
+devora-nvim = { path = "crates/devora-nvim" }
 devora-platform = { path = "crates/devora-platform" }
 devora-pty = { path = "crates/devora-pty" }
 devora-sqlite = { path = "crates/devora-sqlite" }

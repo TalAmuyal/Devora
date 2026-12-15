@@ -4,6 +4,9 @@ experimental = true # Required for the 'deps' feature in sub-project tasks (mise
 [tools]
 shellcheck = "0.11.0"
 rust = { version = "1.99.1", components = "rustfmt,clippy" }
+# The embedded prompt editor's Neovim: bundled with Sapphire, and what the tests run, so both meet the one version the
+# vendored config is written for.
+"aqua:neovim/neovim" = "0.12.7"
 
 # The checks only CI's Linux job runs (`test`, `lint`, ...) live in checks.toml, so changing one doesn't run the apps' jobs.
 [task_config]
