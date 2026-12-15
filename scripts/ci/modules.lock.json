@@ -63,6 +63,7 @@
         "project-judgess/",
         "project-status-line/",
         "project-team-work/",
+        "prompt-sections/",
         "scripts/",
         "themes/",
         "web-renderer/"
@@ -92,6 +93,7 @@
         "project-sapphire/",
         "project-status-line/",
         "project-team-work/",
+        "prompt-sections/",
         "scripts/",
         "themes/",
         "web-renderer/"

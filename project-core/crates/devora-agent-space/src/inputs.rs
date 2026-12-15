@@ -130,6 +130,19 @@ pub(crate) fn render(
     if role.trim().is_empty() {
         return Err("agent role cannot be empty".into());
     }
+    // The intro and the sections take the agent's values under the rule for text a user wrote (`template::render_section`),
+    // with every value but each other: one that quotes another tool's braces isn't a placeholder.
+    for key in template::OPTIONAL {
+        if let Some(text) = inputs.get(key).cloned() {
+            let others: BTreeMap<String, String> = inputs
+                .iter()
+                .filter(|(name, _)| !template::OPTIONAL.contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            let rendered = template::render_section(&text, &others)?;
+            inputs.insert(key.into(), rendered);
+        }
+    }
     let text = template::tidy(&template::render(&prefilled.template, &inputs)?);
     Ok((role, text))
 }

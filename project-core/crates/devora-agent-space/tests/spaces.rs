@@ -1697,7 +1697,7 @@ async fn pause_after_turn_waits_for_the_turn_and_wins_over_compaction() {
 fn the_built_in_template_needs_only_a_name_and_leaves_no_gaps_for_unset_sections() {
     let fixture = Fixture::new();
     let space = fixture.create(fixture.form("Echo")).unwrap();
-    let instructions = space.instructions();
+    let instructions = space.instructions().to_owned();
     assert!(
         instructions.starts_with(
             "Hi,\n\nYou are Echo and you are working with me as a general-purpose assistant.\n"
@@ -5664,6 +5664,62 @@ fn link(scope: SectionScope, name: &str) -> SectionLink {
         scope,
         name: name.into(),
     }
+}
+
+// The intro and a section take the agent's values, under the rule for text a user wrote: a well-formed name Devora
+// doesn't know is an error naming it, and braces that aren't a placeholder are copied as written.
+#[test]
+fn an_intros_and_a_sections_placeholders_take_the_agents_values() {
+    let fixture = Fixture::new();
+    let log = Log::open(&fixture.root.path().join("log")).unwrap();
+    with_sections_template(&fixture);
+    let global = inventory::global_folder(&fixture.global);
+    let profile = inventory::folder(&fixture.profile);
+    inventory::save(
+        &global,
+        "Intro",
+        "You work with {{agent.name}} in {{space.path}}.\n{{knowledge.lesson}}\n",
+    )
+    .unwrap();
+    inventory::save(
+        &profile,
+        "Quoted",
+        "## Quoted\n\n- ${{ secrets.TOKEN }}\n- {{ agent.nmae }}\n- {{agent.name}} again\n",
+    )
+    .unwrap();
+
+    let mut form = fixture.form("Delta");
+    form.sections = Sections {
+        intro: Some(link(SectionScope::Global, "Intro")),
+        list: vec![link(SectionScope::Profile, "Quoted")],
+        ..Sections::new()
+    };
+    let mut space = fixture.create(form).unwrap();
+    let instructions = space.instructions().to_owned();
+    assert!(
+        instructions.starts_with("You work with Delta in "),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains(
+            "profile/agent-spaces/Delta.
+|"
+        ),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("- ${{ secrets.TOKEN }}\n- {{ agent.nmae }}\n- Delta again"),
+        "{instructions}"
+    );
+
+    // A name Devora doesn't know is an error naming it: an edit that puts one in an entry leaves the agent on the
+    // instructions it has.
+    inventory::save(&profile, "Quoted", "## Quoted\n\n{{agent.nmae}}\n").unwrap();
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log),
+        Err("missing template value: agent.nmae".into())
+    );
+    assert_eq!(space.instructions(), instructions, "it keeps what it has");
 }
 
 #[test]

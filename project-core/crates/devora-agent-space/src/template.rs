@@ -11,12 +11,28 @@ pub const OPTIONAL: [&str; 2] = ["intro", "custom.sections"];
 /// Missing keys, stray delimiters and malformed keys are errors.
 /// A line of nothing but placeholders that are all empty goes, so an optional item in a list leaves no gap in it; a line with text of its own stays.
 pub fn render(template: &str, inputs: &BTreeMap<String, String>) -> Result<String, String> {
+    render_lines(template, inputs, false)
+}
+
+/// [`render`] for the text of a prompt section or an intro, which its writer may have written to quote another tool's
+/// braces: a well-formed placeholder takes its value or is an error naming it (a typo is caught), and anything else
+/// between double braces is copied as written, as are braces that don't close or have no opening (`${{ secrets.TOKEN }}`,
+/// a Jinja or Handlebars example).
+pub fn render_section(text: &str, inputs: &BTreeMap<String, String>) -> Result<String, String> {
+    render_lines(text, inputs, true)
+}
+
+fn render_lines(
+    template: &str,
+    inputs: &BTreeMap<String, String>,
+    quoted: bool,
+) -> Result<String, String> {
     let mut output = String::new();
     for line in template.split_inclusive('\n') {
         let mut rendered = String::new();
         let mut only_empty_placeholders = true;
         let mut placeholders = 0;
-        walk(line, |piece| {
+        walk(line, quoted, |piece| {
             match piece {
                 Piece::Text(text) => {
                     only_empty_placeholders &= text.trim().is_empty();
@@ -63,7 +79,7 @@ pub fn tidy(rendered: &str) -> String {
 /// The template's placeholders, in order of first appearance, under the same syntax rules as [`render`].
 pub fn placeholders(template: &str) -> Result<Vec<String>, String> {
     let mut keys: Vec<String> = vec![];
-    walk(template, |piece| {
+    walk(template, false, |piece| {
         if let Piece::Placeholder(key) = piece {
             if !keys.iter().any(|k| k == key) {
                 keys.push(key.into());
@@ -79,27 +95,41 @@ enum Piece<'a> {
     Placeholder(&'a str),
 }
 
+/// `quoted`: the text is a section's, where braces that don't make a placeholder are text, not an error.
 fn walk<'a>(
     template: &'a str,
+    quoted: bool,
     mut visit: impl FnMut(Piece<'a>) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut rest = template;
     while let Some(start) = rest.find("{{") {
         let before = &rest[..start];
-        if before.contains("}}") {
+        if !quoted && before.contains("}}") {
             return Err("unmatched template closing delimiter".into());
         }
         visit(Piece::Text(before))?;
         rest = &rest[start + 2..];
-        let end = rest.find("}}").ok_or("unclosed template placeholder")?;
+        let Some(end) = rest.find("}}") else {
+            if !quoted {
+                return Err("unclosed template placeholder".into());
+            }
+            // The text goes on from just after the opening braces.
+            visit(Piece::Text("{{"))?;
+            continue;
+        };
         let key = &rest[..end];
         if !devora_config::agent::valid_placeholder_key(key) {
-            return Err(format!("invalid template placeholder: {key}"));
+            if !quoted {
+                return Err(format!("invalid template placeholder: {key}"));
+            }
+            // Same: what follows the opening braces is text until the next pair of braces.
+            visit(Piece::Text("{{"))?;
+            continue;
         }
         visit(Piece::Placeholder(key))?;
         rest = &rest[end + 2..];
     }
-    if rest.contains("}}") {
+    if !quoted && rest.contains("}}") {
         return Err("unmatched template closing delimiter".into());
     }
     visit(Piece::Text(rest))
@@ -114,6 +144,49 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    // Until a template is what brings a section in, the default template holds the built-in sections' text as well:
+    // the two can't drift apart.
+    #[test]
+    fn every_built_in_section_is_still_in_the_default_template() {
+        for (name, text) in devora_config::agent::sections::builtins() {
+            assert!(
+                DEFAULT.contains(text),
+                "the built-in section {name:?} isn't in the default template as it is"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sections_placeholders_take_values_and_a_well_formed_unknown_one_is_an_error() {
+        let values = inputs(&[("agent.name", "Vitus")]);
+        assert_eq!(
+            render_section("Hi {{agent.name}}", &values).unwrap(),
+            "Hi Vitus"
+        );
+        assert_eq!(
+            render_section("{{agent.nmae}}", &values).unwrap_err(),
+            "missing template value: agent.nmae"
+        );
+    }
+
+    #[test]
+    fn braces_that_arent_a_placeholder_are_copied_as_written_in_a_section() {
+        let values = inputs(&[]);
+        for quoted in [
+            "${{ secrets.TOKEN }}",
+            "{{ name }}",
+            "{{user.name | upper}}",
+            "{{ not closed",
+            "no opening }}",
+            "{{ }}",
+        ] {
+            assert_eq!(render_section(quoted, &values).unwrap(), quoted, "{quoted}");
+        }
+        // The template itself still refuses them.
+        assert!(render("{{ name }}", &values).is_err());
+        assert!(render("{{ not closed", &values).is_err());
     }
 
     #[test]

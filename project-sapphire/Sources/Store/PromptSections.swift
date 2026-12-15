@@ -111,3 +111,16 @@ extension Store {
 public struct PromptSectionRefusal: Error, Equatable {
 	public let message: String
 }
+
+extension Store {
+	/// The sections Devora ships, in name order.
+	public func builtinPromptSections() -> [BuiltinSection]? {
+		core?.builtinPromptSections()
+	}
+
+	/// A built-in section's text.
+	public func builtinPromptSectionContent(name: String) async -> String? {
+		guard let core else { return nil }
+		return try? await call("read_builtin_prompt_section") { try core.readBuiltinPromptSection(name: name) }
+	}
+}

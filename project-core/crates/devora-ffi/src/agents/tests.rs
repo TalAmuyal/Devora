@@ -4728,3 +4728,31 @@ fn spend_counts_each_sessions_cost_once_across_a_resume_and_sums_the_profiles_ag
     turn(&f, &events, restored.tab, (1_000_000, 1_500_000));
     block_on(f.core.shutdown_agents()).unwrap();
 }
+
+// The sections Devora ships are listed in name order and read by name, whatever its case; there is no writing one.
+#[test]
+fn the_built_in_sections_are_listed_and_read() {
+    let f = Fixture::new(false);
+    let listed = f.core.builtin_prompt_sections();
+    assert!(!listed.is_empty());
+    let mut keys: Vec<String> = listed.iter().map(|section| section.key.clone()).collect();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), listed.len(), "no two share a name");
+    for section in &listed {
+        let text = f
+            .core
+            .read_builtin_prompt_section(section.name.clone())
+            .unwrap();
+        assert_eq!(text.len() as u64, section.size);
+        assert_eq!(
+            f.core
+                .read_builtin_prompt_section(section.name.to_uppercase())
+                .unwrap(),
+            text,
+            "a name matches whatever its case"
+        );
+    }
+    let missing = f.core.read_builtin_prompt_section("No such section".into());
+    assert!(missing.is_err());
+}
