@@ -113,4 +113,42 @@ final class NeovimComposerUITests: XCTestCase {
 		app.typeKey("m", modifierFlags: .command)
 		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Minimising the window hides the output panel")
 	}
+
+	/// Control+h/j/k/l at the editor's edge: in the agent's chat nothing is on the other side, so the key is spent and the
+	/// focus stays; in a new message, Control+k goes up to Subject and Control+j comes back down.
+	@MainActor
+	func testControlHJKLLeaveTheEditorOnlyWhereSomethingIsOnThatSide() throws {
+		let (app, editor) = try launchWithNeovim()
+		editor.typeText("ialpha")
+		editor.typeKey(.escape, modifierFlags: [])
+		editor.typeKey("l", modifierFlags: .control)
+		editor.typeText("x")
+		waitUntil("After Control+l at the edge, the editor still has the keys", timeout: 10) { editor.value as? String == "alph" }
+
+		app.buttons["user-inbox-button"].firstMatch.click()
+		let newMessage = app.buttons["user-inbox-new-message"].firstMatch
+		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "The empty pane must offer New Message…")
+		newMessage.click()
+		let subject = app.textFields["user-inbox-new-message-subject"].firstMatch
+		let body = app.descendants(matching: .any)["user-inbox-new-message-body"].firstMatch
+		XCTAssertTrue(body.waitToExist(timeout: 10), "The new message must have its editor. \(app.debugDescription)")
+		XCTAssertFalse(
+			app.staticTexts["user-inbox-new-message-body-neovim-failure"].exists, "Neovim must start: \(app.debugDescription)")
+		body.click()
+		app.typeText("ihi")
+		app.typeKey(.escape, modifierFlags: [])
+		waitUntil("Typing reaches the message", timeout: 10) { body.value as? String == "hi" }
+
+		app.typeKey("k", modifierFlags: .control)
+		waitUntil("Control+k at the editor's top moves to Subject", timeout: 10) { subject.matches("hasKeyboardFocus == true") }
+		app.typeText("Notes")
+		waitUntil("Subject takes the typing", timeout: 10) { subject.value as? String == "Notes" }
+
+		app.typeKey("j", modifierFlags: .control)
+		app.typeText("A!")
+		app.typeKey(.escape, modifierFlags: [])
+		waitUntil("Control+j in Subject moves back into the editor", timeout: 10) {
+			body.value as? String == "hi!" && subject.value as? String == "Notes"
+		}
+	}
 }

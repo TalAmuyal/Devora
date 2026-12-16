@@ -62,7 +62,8 @@ final class UserInboxModel {
 	private(set) var startRefusal: String?
 	/// Cancel's question, with something written: keep it as a draft, or discard it.
 	var confirmingCancel = false
-	/// Bumped by Shift+Tab in the new message's text, for the pane to focus Subject.
+	/// Bumped by Shift+Tab in the new message's text, and by Control+k at the top of its Neovim editor, for the pane to
+	/// focus Subject.
 	private(set) var subjectFocusRequests = 0
 	/// Whether an arrow key moved through To's suggestions since To was last edited (`UserInboxRecipient.tabCompletion`).
 	@ObservationIgnored private var toArrowed = false
@@ -85,6 +86,9 @@ final class UserInboxModel {
 	init(store: Store) {
 		self.store = store
 		subscriptions = UserSubscriptionsModel(store: store)
+		newMessageComposer.onEdge = { [weak self] direction in
+			if direction == .up { self?.subjectFocusRequests += 1 }
+		}
 		follow()
 		Task { await store.readUserInboxDrafts() }
 		Task { await reload() }

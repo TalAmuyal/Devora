@@ -1,5 +1,10 @@
 import Foundation
 
+/// A direction as Vim names it: Control+h/j/k/l's.
+public enum NeovimDirection: String, Sendable {
+	case left = "h", down = "j", up = "k", right = "l"
+}
+
 /// Neovim as a prompt editor: one prompt buffer whose text is mirrored to the host, sent with `:wq`, `ZZ`,
 /// Control+Return or Command+Return, and discarded with `:q` (the host plugin, `host.lua`, tells them apart).
 ///
@@ -16,6 +21,9 @@ public final class NeovimPromptEditor {
 	/// The user sent the prompt, with its text. The editor keeps it until the host empties it with `setText("")`, so a
 	/// prompt that can't be sent yet keeps its text.
 	public var onSend: ((String) -> Void)?
+	/// Control+h/j/k/l found no Neovim window that way: the focus may leave the editor for the host's view on that side.
+	/// Without one the key is spent, silently.
+	public var onEdge: ((NeovimDirection) -> Void)?
 	/// Neovim couldn't start, or kept ending: the editor is unusable.
 	public var onFailure: ((Error) -> Void)?
 	public var pid: Int32? { session?.pid }
@@ -96,6 +104,11 @@ public final class NeovimPromptEditor {
 	public func input(_ keys: String) {
 		if model.keyPressed(keys) { return }
 		session?.input(keys)
+	}
+
+	/// The focus comes into the editor from the host's view on `side`: it lands in the nearest window on that side.
+	public func enter(from side: NeovimDirection) {
+		session?.notify("nvim_exec_lua", ["DevoraHost.enter(...)", [.string(side.rawValue)]])
 	}
 
 	/// The text changed outside the editor (the prompt was sent and emptied, or its draft replaced): Neovim takes it as
@@ -217,6 +230,8 @@ public final class NeovimPromptEditor {
 			if let message = params.first?.string { Self.logWarning("Neovim prompt editor: \(message)") }
 		case "devora_complete":
 			complete(params)
+		case "devora_edge":
+			if let direction = params.first?.string.flatMap(NeovimDirection.init(rawValue:)) { onEdge?(direction) }
 		default:
 			break
 		}
