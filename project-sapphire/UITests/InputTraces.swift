@@ -4,9 +4,16 @@ extension XCUIApplication {
 	/// The app every UI test launches: it traces the input it receives (the app's `InputTrace`) to a fresh file of its own,
 	/// which the test's first failure attaches, so that a click, hover or key that "did nothing" shows whether the app got it.
 	/// `scripts/ci/lint-ui-launches.sh` refuses a bare `XCUIApplication()`, whose failure would show nothing of the kind.
+	///
+	/// It also runs without AppKit's AutoFill heuristics. With them, a text field taking the focus starts macOS's AutoFill
+	/// helper, whose hidden window holds the keyboard focus for an instant now and then, and a key XCUITest posts then
+	/// goes to that helper instead of the app: CI runners' logs showed WindowServer deliver an Escape and a Return to it,
+	/// and the tests failed as if the app had ignored them. The keys are undocumented: AppKit reads `NSAutoFillHeuristicsEnabled`,
+	/// and older AppKit `NSAutoFillHeuristicControllerEnabled`.
 	@MainActor
 	static func underTest() -> XCUIApplication {
 		let app = XCUIApplication()
+		app.launchArguments += ["-NSAutoFillHeuristicsEnabled", "NO", "-NSAutoFillHeuristicControllerEnabled", "NO"]
 		let trace = FileManager.default.temporaryDirectory.appending(path: "input-trace-\(UUID().uuidString).log")
 		app.launchEnvironment["DEVORA_INPUT_TRACE"] = trace.path
 		InputTraces.shared.add(trace)
