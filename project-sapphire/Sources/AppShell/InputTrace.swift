@@ -4,6 +4,7 @@ import AppKit
 /// file to a failure, so that a click, hover or key that "did nothing" in CI shows whether the app received the event, in
 /// which window, and what it landed on. The app-wide shortcuts add what they decided for each modifier event.
 /// Without the variable, nothing is written and no monitor is installed.
+/// The variable is for tests only: the file gets every key the app receives, so with it set, it holds whatever was typed.
 enum InputTrace {
 	private static let file: FileHandle? = {
 		guard let path = ProcessInfo.processInfo.environment["DEVORA_INPUT_TRACE"] else { return nil }
@@ -26,6 +27,8 @@ enum InputTrace {
 
 	/// Traces the app's mouse and key events, when the trace is on: called after the window's own monitors are installed,
 	/// since AppKit calls the latest monitor first, and an event one consumes (a key the router handles) reaches no earlier one.
+	/// A new monitor that consumes events is installed before this call, which then reinstalls the trace's after it:
+	/// installed later, it would hide what it consumes from the trace, with nothing to show they ever arrived.
 	/// Hover reaches views as mouse entered and exited, through their tracking areas, and as mouse moved only in a window
 	/// that accepts moves, so all three are traced.
 	@MainActor
