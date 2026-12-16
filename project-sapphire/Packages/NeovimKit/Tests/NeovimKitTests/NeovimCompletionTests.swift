@@ -92,6 +92,9 @@ struct NeovimCompletionTests {
 		try await eventually { menu(editor) == paths }
 		editor.input("<C-n><C-n><C-n><C-y>")
 		try await eventually { editor.text == "@\"my notes.txt\"" }
+		// The next menu lists the same paths, so the wait for it would pass on this one if its closing hadn't reached
+		// the model yet (the text comes ahead of the redraw), and Control+N would go to Vim's own completion instead.
+		try await eventually { editor.model.popup == nil }
 		editor.input(" @my")
 		try await eventually { menu(editor) == paths }
 		editor.input("<C-n><C-y>")
