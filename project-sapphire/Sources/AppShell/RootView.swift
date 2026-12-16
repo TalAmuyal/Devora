@@ -1,6 +1,7 @@
 import AppKit
 import CoreBindings
 import Layers
+import NeovimKit
 import Store
 import SwiftUI
 import TerminalKit
@@ -52,6 +53,7 @@ public struct RootView: View {
 	public init() {
 		let log = Self.sessionLog
 		TerminalRuntime.logWarning = { message in try? log.write(level: .warn, message: message) }
+		NeovimPromptEditor.logWarning = { message in try? log.write(level: .warn, message: message) }
 		let store = Store(configPath: nil, state: .app, log: log)
 		// SwiftUI builds the window's content as the app finishes launching, before it shows the window.
 		let appearance = AppAppearance()

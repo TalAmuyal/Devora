@@ -21,6 +21,10 @@ public final class NeovimPromptEditor {
 	public var pid: Int32? { session?.pid }
 	/// Neovim has started and holds the prompt; false again while it starts once more.
 	public private(set) var isReady = false
+	/// The draft the prompt is, whose undo history and cursor Neovim keeps between runs (none: they aren't kept).
+	public private(set) var draftKey: String?
+	/// Where what the editor notices but the user needn't see goes (the app's log, once the app sets it).
+	public static var logWarning: (String) -> Void = { NSLog("%@", $0) }
 
 	private let spec: NeovimSpawnSpec
 	private(set) var session: NeovimSession?
@@ -38,12 +42,13 @@ public final class NeovimPromptEditor {
 	private var appliedPalette: NeovimPalette?
 
 	public init(
-		spec: NeovimSpawnSpec, text: String, noticeLifetime: NoticeLifetime, restartLimit: Int = 3,
+		spec: NeovimSpawnSpec, text: String, draftKey: String?, noticeLifetime: NoticeLifetime, restartLimit: Int = 3,
 		restartWindow: Duration = .seconds(60)
 	) {
 		model = NeovimEditorModel(noticeLifetime: noticeLifetime)
 		self.spec = spec
 		self.text = text
+		self.draftKey = draftKey
 		self.restartLimit = restartLimit
 		self.restartWindow = restartWindow
 	}
@@ -106,12 +111,48 @@ public final class NeovimPromptEditor {
 		session?.notify("nvim_exec_lua", ["DevoraHost.set_text(...)", [.string(newText)]])
 	}
 
+	/// The prompt is now another draft, holding `newText` (its text is the host's to keep): the current draft's history
+	/// is saved, and the new one starts with its own, not the previous draft's.
+	public func switchDraft(to key: String?, text newText: String) {
+		guard key != draftKey else { return setText(newText) }
+		draftKey = key
+		guard isReady else {
+			text = newText
+			return
+		}
+		requestedText = newText
+		session?.notify("nvim_exec_lua", ["DevoraHost.switch_draft(...)", [key.map(MsgPack.string) ?? .nil, .string(newText)]])
+	}
+
 	public func shutdown() async {
 		stopped = true
+		// The draft's history and cursor, written while Neovim still has its buffer, which its exit unloads first.
+		if isReady, draftKey != nil, let session { await Self.saveDraft(session, within: .milliseconds(500)) }
 		isReady = false
 		model.removeOverlays()
 		await session?.shutdown()
 		session = nil
+	}
+
+	/// Asks the host to save the draft, waiting at most `limit`: a Neovim stuck at a prompt answers nothing, and the
+	/// shutdown that follows mustn't wait on it. The request left behind fails once Neovim is gone.
+	private static func saveDraft(_ session: NeovimSession, within limit: Duration) async {
+		await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+			var resumed = false
+			func finish() {
+				guard !resumed else { return }
+				resumed = true
+				finished.resume()
+			}
+			Task { @MainActor in
+				_ = try? await session.request("nvim_exec_lua", ["DevoraHost.save_draft()", []])
+				finish()
+			}
+			Task { @MainActor in
+				try? await Task.sleep(for: limit)
+				finish()
+			}
+		}
 	}
 
 	private func start(notice: String?) async {
@@ -129,7 +170,8 @@ public final class NeovimPromptEditor {
 		do {
 			try await session.start(cols: size.cols, rows: size.rows)
 			_ = try await session.request("nvim_exec_lua", [
-				"DevoraHost.setup_prompt(...)", [.string(text), notice.map(MsgPack.string) ?? .nil],
+				"DevoraHost.setup_prompt(...)",
+				[.string(text), notice.map(MsgPack.string) ?? .nil, draftKey.map(MsgPack.string) ?? .nil],
 			])
 			// `send_buffer` makes the first lines event the whole text, so the mirror starts in sync.
 			_ = try await session.request("nvim_buf_attach", [0, true, .map([])])
@@ -167,6 +209,8 @@ public final class NeovimPromptEditor {
 			applyLines(params)
 		case "devora_send":
 			onSend?(params.first?.string ?? text)
+		case "devora_log":
+			if let message = params.first?.string { Self.logWarning("Neovim prompt editor: \(message)") }
 		default:
 			break
 		}

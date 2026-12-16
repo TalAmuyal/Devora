@@ -10,7 +10,7 @@ struct NeovimMessagesTests {
 	let home = temporaryHome()
 
 	func startedEditor() async throws -> NeovimPromptEditor {
-		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: "one\ntwo\nthree", noticeLifetime: .untilCleared)
+		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: "one\ntwo\nthree", draftKey: nil, noticeLifetime: .untilCleared)
 		editor.onFailure = { Issue.record("the editor failed: \($0)") }
 		editor.resize(cols: 40, rows: 10)
 		try await eventually { editor.isReady }

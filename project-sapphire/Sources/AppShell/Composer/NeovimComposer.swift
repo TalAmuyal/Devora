@@ -14,9 +14,9 @@ final class NeovimComposerModel {
 	/// Why the plain editor is in Neovim's place.
 	private(set) var failure: String?
 
-	init(text: String, spec: () throws -> NeovimSpawnSpec) {
+	init(text: String, draftKey: String?, spec: () throws -> NeovimSpawnSpec) {
 		do {
-			let editor = NeovimPromptEditor(spec: try spec(), text: text, noticeLifetime: .standard)
+			let editor = NeovimPromptEditor(spec: try spec(), text: text, draftKey: draftKey, noticeLifetime: .standard)
 			editor.onFailure = { [weak self] in self?.fail($0) }
 			self.editor = editor
 		} catch {
@@ -38,6 +38,7 @@ final class NeovimComposerModel {
 
 struct NeovimComposer<Fallback: View>: View {
 	@Binding var text: String
+	let draftKey: String?
 	let onSend: () -> Void
 	let identifier: String
 	let focus: ComposerFocus
@@ -47,16 +48,17 @@ struct NeovimComposer<Fallback: View>: View {
 	@State private var model: NeovimComposerModel
 
 	init(
-		text: Binding<String>, onSend: @escaping () -> Void, identifier: String, focus: ComposerFocus, background: NSColor,
+		text: Binding<String>, draftKey: String?, onSend: @escaping () -> Void, identifier: String, focus: ComposerFocus, background: NSColor,
 		spec: @MainActor () throws -> NeovimSpawnSpec, @ViewBuilder fallback: @escaping () -> Fallback
 	) {
 		_text = text
+		self.draftKey = draftKey
 		self.onSend = onSend
 		self.identifier = identifier
 		self.focus = focus
 		self.background = background
 		self.fallback = fallback
-		_model = State(initialValue: NeovimComposerModel(text: text.wrappedValue, spec: spec))
+		_model = State(initialValue: NeovimComposerModel(text: text.wrappedValue, draftKey: draftKey, spec: spec))
 	}
 
 	var body: some View {
@@ -66,7 +68,9 @@ struct NeovimComposer<Fallback: View>: View {
 					focus.attach(grid)
 				}
 				.onAppear { connect(editor) }
-				.onChange(of: text) { _, new in editor.setText(new) }
+				// One change: a reply composer moving to another conversation gets the other draft's key and text together,
+				// and the text set before the key would be a change to the previous draft.
+				.onChange(of: Draft(key: draftKey, text: text)) { _, new in editor.switchDraft(to: new.key, text: new.text) }
 			} else {
 				VStack(alignment: .leading, spacing: 4) {
 					if let failure = model.failure {
@@ -78,6 +82,11 @@ struct NeovimComposer<Fallback: View>: View {
 			}
 		}
 		.onDisappear { model.shutdown() }
+	}
+
+	private struct Draft: Equatable {
+		var key: String?
+		var text: String
 	}
 
 	/// The binding and `onSend` are the latest view's, read when the editor reports.
