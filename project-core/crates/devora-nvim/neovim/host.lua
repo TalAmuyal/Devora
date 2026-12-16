@@ -61,17 +61,22 @@ local drafts_dir = vim.fn.stdpath("state") .. "/drafts"
 -- The current draft's files, and the `changedtick` its history was last written at.
 local draft
 local draft_timer
+-- How long typing stops before the change being typed is closed and written (`save_draft`): every pause that closed it
+-- would make `u` undo a sentence a few words at a time, while a crash within this of the last key, in the middle of an
+-- insert, is rare, and loses that draft's history only, never its text.
+local TYPING_QUIET_MS = 2000
+local typing_timer
 
 local function log(message)
 	vim.rpcnotify(0, "devora_log", message)
 end
 
 -- Writes the cursor, and the history if the text changed since it was last written: `:wundo` rewrites the whole
--- history, which a cursor move alone doesn't need. In insert or replace mode the change being typed is closed first
--- (setting 'undolevels' to itself breaks the undo sequence, as `<C-g>u` does): unclosed, it isn't in the history
--- written, whose text then isn't the one the host keeps, and Neovim would refuse the whole history after a crash. So a
--- pause in typing ends an undo step.
-local function save_draft()
+-- history, which a cursor move alone doesn't need. In insert or replace mode, the history only when `close_typing`
+-- says so, closing the change being typed first (setting 'undolevels' to itself breaks the undo sequence, as `<C-g>u`
+-- does): unclosed, it isn't in the history written, whose text then isn't the one the host keeps, and Neovim would
+-- refuse the whole history after a crash.
+local function save_draft(close_typing)
 	-- Neovim ending on its own unloads the buffer before VimLeavePre: its history would be written empty.
 	if not draft or not vim.api.nvim_buf_is_loaded(prompt) then
 		return
@@ -83,9 +88,10 @@ local function save_draft()
 		vim.fn.writefile({ vim.json.encode({ line = cursor[1], col = cursor[2] }) }, draft.cursor)
 	end
 	local tick = vim.api.nvim_buf_get_changedtick(prompt)
-	if tick ~= draft.tick then
+	local typing = vim.api.nvim_get_mode().mode:match("^[iR]")
+	if tick ~= draft.tick and (close_typing or not typing) then
 		vim.api.nvim_buf_call(prompt, function()
-			if vim.api.nvim_get_mode().mode:match("^[iR]") then
+			if typing then
 				vim.cmd("let &l:undolevels = &l:undolevels")
 			end
 			vim.cmd("wundo! " .. vim.fn.fnameescape(draft.undo))
@@ -96,21 +102,34 @@ end
 
 -- A save that fails is logged, not raised: a Lua error would show as output, and the host spends the next key (an
 -- Escape leaving insert mode, say) on closing it.
-local function save_draft_logged()
-	local ok, error = pcall(save_draft)
+local function save_draft_logged(close_typing)
+	local ok, error = pcall(save_draft, close_typing)
 	if not ok then
 		log("couldn't keep the prompt draft's undo history and cursor: " .. tostring(error))
 	end
 end
 
+-- Saves everything, the change being typed included: the last chance to.
+local function save_draft_all()
+	save_draft_logged(true)
+end
+
 -- The host saves before it shuts Neovim down, since VimLeavePre comes too late.
-M.save_draft = save_draft_logged
+M.save_draft = save_draft_all
 
 -- After the last change or move, so typing writes once it pauses; a kill loses at most that pause, as the text does.
+-- In insert or replace mode, the change being typed waits for `TYPING_QUIET_MS` without a key.
 local function save_draft_soon()
 	draft_timer = draft_timer or vim.uv.new_timer()
 	draft_timer:stop()
-	draft_timer:start(250, 0, vim.schedule_wrap(save_draft_logged))
+	draft_timer:start(250, 0, vim.schedule_wrap(function()
+		save_draft_logged(false)
+	end))
+	typing_timer = typing_timer or vim.uv.new_timer()
+	typing_timer:stop()
+	if vim.api.nvim_get_mode().mode:match("^[iR]") then
+		typing_timer:start(TYPING_QUIET_MS, 0, vim.schedule_wrap(save_draft_all))
+	end
 end
 
 -- Makes `key` the current draft, and brings back its history and cursor if it has them. Neovim refuses a history
@@ -174,7 +193,7 @@ end
 -- The prompt is now the draft `key` (none: no draft is kept), holding `text`: the current draft's files are written
 -- first, and the new one starts with its own history, not the previous draft's.
 function M.switch_draft(key, text)
-	save_draft_logged()
+	save_draft_all()
 	draft = nil
 	start_text(text)
 	if key ~= nil and key ~= vim.NIL then
@@ -281,10 +300,10 @@ function M.setup_prompt(text, notice, key)
 	})
 	vim.api.nvim_create_autocmd("VimLeavePre", {
 		callback = function()
-			if draft_timer then
-				draft_timer:stop()
+			for _, timer in ipairs({ draft_timer, typing_timer }) do
+				timer:stop()
 			end
-			save_draft_logged()
+			save_draft_all()
 		end,
 	})
 

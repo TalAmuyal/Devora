@@ -87,6 +87,20 @@ struct NeovimDraftTests {
 		await second.shutdown()
 	}
 
+	@Test func aShortPauseInTypingDoesntEndAnUndoStep() async throws {
+		let editor = try await startedEditor(key: "agent:work/echo", text: "start")
+		editor.input("A one")
+		try await eventually { editor.text == "start one" }
+		// The cursor's file written in insert mode: the pause outlasted the save's delay, not the typing's quiet.
+		let cursorFile = drafts.appending(path: "\(hex("agent:work/echo")).cursor")
+		try await eventually { (try? String(contentsOf: cursorFile, encoding: .utf8))?.contains("\"col\":9") == true }
+		editor.input(" two<Esc>")
+		try await eventually { editor.text == "start one two" }
+		editor.input("u")
+		try await eventually { editor.text == "start" }
+		await editor.shutdown()
+	}
+
 	@Test func aKeyHoldingALongProfilePathIsKept() async throws {
 		let key = "agent:/Users/someone/Library/Containers/dev.devora.sapphire.uitests.xctrunner/Data/tmp/"
 			+ String(repeating: "a-long-profile-directory/", count: 8) + "Work/Echo"
