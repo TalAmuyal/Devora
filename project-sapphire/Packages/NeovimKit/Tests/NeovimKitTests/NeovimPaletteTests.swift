@@ -70,7 +70,7 @@ struct NeovimEditorPaletteTests {
 	let dark = NeovimPalette.resolved(for: NSAppearance(named: .darkAqua)!, background: field)
 
 	func startedEditor(palette: NeovimPalette) async throws -> NeovimPromptEditor {
-		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: "hello", noticeLifetime: .untilCleared)
+		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: "hello", draftKey: nil, noticeLifetime: .untilCleared)
 		editor.onFailure = { Issue.record("the editor failed: \($0)") }
 		editor.setPalette(palette)
 		editor.resize(cols: 40, rows: 10)
@@ -135,7 +135,7 @@ struct NeovimEditorPaletteTests {
 
 	@Test func aFencedCodeBlockIsInOneColourWhateverItsLanguage() async throws {
 		let editor = NeovimPromptEditor(
-			spec: try testSpec(home: home), text: "```lua\nlocal s = \"quoted\"\n```", noticeLifetime: .untilCleared)
+			spec: try testSpec(home: home), text: "```lua\nlocal s = \"quoted\"\n```", draftKey: nil, noticeLifetime: .untilCleared)
 		editor.onFailure = { Issue.record("the editor failed: \($0)") }
 		editor.setPalette(dark)
 		editor.resize(cols: 40, rows: 10)
@@ -164,7 +164,7 @@ struct NeovimEditorPaletteTests {
 struct GridViewPaletteTests {
 	let editor = NeovimPromptEditor(
 		spec: NeovimSpawnSpec(program: "/usr/bin/false", arguments: [], environment: [:], removedEnvironment: []),
-		text: "", noticeLifetime: .untilCleared)
+		text: "", draftKey: nil, noticeLifetime: .untilCleared)
 
 	@Test func theEditorsColoursFollowTheGridsAppearance() {
 		let grid = GridView(editor: editor, identifier: "editor", background: field)

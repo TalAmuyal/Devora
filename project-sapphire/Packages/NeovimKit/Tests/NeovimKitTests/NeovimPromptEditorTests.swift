@@ -13,7 +13,7 @@ struct NeovimPromptEditorTests {
 	let home = temporaryHome()
 
 	func startedEditor(text: String = "hello\nworld") async throws -> (NeovimPromptEditor, Sent) {
-		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: text, noticeLifetime: .untilCleared)
+		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: text, draftKey: nil, noticeLifetime: .untilCleared)
 		let sent = Sent()
 		editor.onSend = { sent.texts.append($0) }
 		editor.onFailure = { Issue.record("the editor failed: \($0)") }
@@ -138,7 +138,7 @@ struct NeovimPromptEditorTests {
 	}
 
 	@Test func aNeovimThatCannotStartIsReported() async throws {
-		let editor = NeovimPromptEditor(spec: try testSpec(home: home, hostPlugin: false), text: "draft", noticeLifetime: .untilCleared)
+		let editor = NeovimPromptEditor(spec: try testSpec(home: home, hostPlugin: false), text: "draft", draftKey: nil, noticeLifetime: .untilCleared)
 		var failure: Error?
 		editor.onFailure = { failure = $0 }
 		editor.resize(cols: 40, rows: 10)
@@ -153,7 +153,7 @@ struct NeovimPromptEditorTests {
 @Suite(.enabled(if: realNeovimAvailable, "no nvim on PATH"), .timeLimit(.minutes(1)))
 struct GridViewPasteTests {
 	@Test func pasteReadsThePasteboardIntoThePrompt() async throws {
-		let editor = NeovimPromptEditor(spec: try testSpec(home: temporaryHome()), text: "", noticeLifetime: .untilCleared)
+		let editor = NeovimPromptEditor(spec: try testSpec(home: temporaryHome()), text: "", draftKey: nil, noticeLifetime: .untilCleared)
 		let grid = GridView(editor: editor, identifier: "editor", background: field)
 		let pasteboard = NSPasteboard(name: NSPasteboard.Name("neovim-kit-tests-\(UUID().uuidString)"))
 		defer { pasteboard.releaseGlobally() }

@@ -11,14 +11,14 @@ struct NeovimComposerTests {
 	private struct NoSpec: Error {}
 
 	@Test func withoutASpecTheComposerFallsBackToThePlainEditor() {
-		let model = NeovimComposerModel(text: "draft") { throw NoSpec() }
+		let model = NeovimComposerModel(text: "draft", draftKey: nil) { throw NoSpec() }
 		#expect(model.editor == nil)
 		#expect(model.failure?.hasPrefix("Neovim couldn't start") == true)
 	}
 
 	@Test(arguments: ["/usr/bin/false", "/nonexistent/nvim"])
 	func aNeovimThatCannotStartFallsBackToThePlainEditor(program: String) async throws {
-		let model = NeovimComposerModel(text: "draft") {
+		let model = NeovimComposerModel(text: "draft", draftKey: nil) {
 			NeovimSpawnSpec(program: program, arguments: [], environment: [:], removedEnvironment: [])
 		}
 		let editor = try #require(model.editor)
@@ -42,7 +42,7 @@ struct NeovimComposerSpecTests {
 		let spec = NeovimSpawnSpec(
 			try promptEditorSpec(resourcesDir: nil, statePath: dir.appending(path: "state.db").path))
 		#expect(spec.environment["XDG_CONFIG_HOME"] == dir.appending(path: "neovim/config").path)
-		let editor = NeovimPromptEditor(spec: spec, text: "draft", noticeLifetime: .standard)
+		let editor = NeovimPromptEditor(spec: spec, text: "draft", draftKey: nil, noticeLifetime: .standard)
 		var sent: [String] = []
 		editor.onSend = { sent.append($0) }
 		editor.onFailure = { Issue.record("the editor failed: \($0)") }

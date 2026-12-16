@@ -42,6 +42,143 @@ function M.set_text(text)
 	vim.api.nvim_buf_set_lines(prompt, 0, -1, false, vim.split(text, "\n", { plain = true }))
 end
 
+-- Sets `text` as where the prompt starts: not a change, so `u` doesn't take it away, and any history before it is gone.
+local function start_text(text)
+	local undolevels = vim.bo[prompt].undolevels
+	vim.bo[prompt].undolevels = -1
+	M.set_text(text)
+	vim.bo[prompt].undolevels = undolevels
+	vim.bo[prompt].modified = false
+end
+
+-- A draft's undo history and cursor, kept between runs of the editor so that a draft comes back from a crash or a
+-- relaunch with them; its text is the host's to keep. One pair of files per draft, named by its key's SHA-256: a key
+-- holds a profile's path, which encoded in full outgrew the file system's 255-byte names, and characters replaced
+-- would make two keys share a history. They hold what the user deleted and sent too, and are deleted once unused for
+-- `DRAFT_DAYS`.
+local DRAFT_DAYS = 30
+local drafts_dir = vim.fn.stdpath("state") .. "/drafts"
+-- The current draft's files, and the `changedtick` its history was last written at.
+local draft
+local draft_timer
+
+local function log(message)
+	vim.rpcnotify(0, "devora_log", message)
+end
+
+-- Writes the cursor, and the history if the text changed since it was last written: `:wundo` rewrites the whole
+-- history, which a cursor move alone doesn't need. Not the history in insert or replace mode, whose change Neovim
+-- hasn't closed yet: written then, it lacks that change, and leaving the mode changes no text to write it again. So
+-- leaving it saves, and a crash in the middle of an insert loses that one undo step, not the text.
+local function save_draft()
+	-- Neovim ending on its own unloads the buffer before VimLeavePre: its history would be written empty.
+	if not draft or not vim.api.nvim_buf_is_loaded(prompt) then
+		return
+	end
+	vim.fn.mkdir(drafts_dir, "p")
+	local window = vim.fn.bufwinid(prompt)
+	if window ~= -1 then
+		local cursor = vim.api.nvim_win_get_cursor(window)
+		vim.fn.writefile({ vim.json.encode({ line = cursor[1], col = cursor[2] }) }, draft.cursor)
+	end
+	local tick = vim.api.nvim_buf_get_changedtick(prompt)
+	local mode = vim.api.nvim_get_mode().mode
+	if tick ~= draft.tick and not mode:match("^[iR]") then
+		vim.api.nvim_buf_call(prompt, function()
+			vim.cmd("silent! wundo! " .. vim.fn.fnameescape(draft.undo))
+		end)
+		draft.tick = tick
+	end
+end
+
+-- A save that fails is logged, not raised: a Lua error would show as output, and the host spends the next key (an
+-- Escape leaving insert mode, say) on closing it.
+local function save_draft_logged()
+	local ok, error = pcall(save_draft)
+	if not ok then
+		log("couldn't keep the prompt draft's undo history and cursor: " .. tostring(error))
+	end
+end
+
+-- The host saves before it shuts Neovim down, since VimLeavePre comes too late.
+M.save_draft = save_draft_logged
+
+-- After the last change or move, so typing writes once it pauses; a kill loses at most that pause, as the text does.
+local function save_draft_soon()
+	draft_timer = draft_timer or vim.uv.new_timer()
+	draft_timer:stop()
+	draft_timer:start(250, 0, vim.schedule_wrap(save_draft_logged))
+end
+
+-- Makes `key` the current draft, and brings back its history and cursor if it has them. Neovim refuses a history
+-- whose text isn't the buffer's (it checks a hash of it), which a crash between the host's save of the text and this
+-- one's of the history can cause: the draft then starts with its text alone, and the log says so, since a refusal
+-- every time would mean the text doesn't come back as it was written.
+local function load_draft(key)
+	local name = vim.fn.sha256(key)
+	draft = { undo = drafts_dir .. "/" .. name .. ".undo", cursor = drafts_dir .. "/" .. name .. ".cursor" }
+	if vim.fn.filereadable(draft.undo) == 1 then
+		vim.api.nvim_buf_call(prompt, function()
+			vim.cmd("silent! rundo " .. vim.fn.fnameescape(draft.undo))
+		end)
+		-- `:wundo` writes nothing without a history, so a file that loaded leaves one.
+		if vim.fn.undotree(prompt).seq_last == 0 then
+			log("the prompt draft's undo history doesn't match its text, so it starts without one")
+			-- Its cursor was for that other text too.
+			draft.tick = vim.api.nvim_buf_get_changedtick(prompt)
+			return
+		end
+	end
+	local ok, saved = pcall(function()
+		return vim.json.decode(table.concat(vim.fn.readfile(draft.cursor), ""))
+	end)
+	local window = vim.fn.bufwinid(prompt)
+	if ok and type(saved) == "table" and window ~= -1 then
+		local line = math.min(math.max(tonumber(saved.line) or 1, 1), vim.api.nvim_buf_line_count(prompt))
+		local length = #vim.api.nvim_buf_get_lines(prompt, line - 1, line, false)[1]
+		vim.api.nvim_win_set_cursor(window, { line, math.min(math.max(tonumber(saved.col) or 0, 0), length) })
+	end
+	draft.tick = vim.api.nvim_buf_get_changedtick(prompt)
+end
+
+-- Deletes the drafts' files unused for `DRAFT_DAYS`: only those, directly in the drafts directory, and never through
+-- a link, since it runs on the user's own app state at each start. A draft's two go together, once both are that old,
+-- since moving the cursor rewrites only one of them.
+local function prune_drafts()
+	if vim.fn.isdirectory(drafts_dir) == 0 then
+		return
+	end
+	local oldest = os.time() - DRAFT_DAYS * 86400
+	local drafts = {}
+	for name, kind in vim.fs.dir(drafts_dir) do
+		local base = kind == "file" and (name:match("^(.*)%.undo$") or name:match("^(.*)%.cursor$"))
+		local stat = base and vim.uv.fs_lstat(drafts_dir .. "/" .. name)
+		if stat and stat.type == "file" then
+			drafts[base] = drafts[base] or { paths = {}, newest = 0 }
+			table.insert(drafts[base].paths, drafts_dir .. "/" .. name)
+			drafts[base].newest = math.max(drafts[base].newest, stat.mtime.sec)
+		end
+	end
+	for _, files in pairs(drafts) do
+		if files.newest < oldest then
+			for _, path in ipairs(files.paths) do
+				os.remove(path)
+			end
+		end
+	end
+end
+
+-- The prompt is now the draft `key` (none: no draft is kept), holding `text`: the current draft's files are written
+-- first, and the new one starts with its own history, not the previous draft's.
+function M.switch_draft(key, text)
+	save_draft_logged()
+	draft = nil
+	start_text(text)
+	if key ~= nil and key ~= vim.NIL then
+		load_draft(key)
+	end
+end
+
 -- Whether a command that closes the current window would end the editor: the last window of the last tab page.
 -- Floating windows don't count, and closing one never ends it.
 local function closing_ends_editor()
@@ -115,22 +252,38 @@ local function on_cmdline_leave()
 	end)
 end
 
--- Makes the current buffer the prompt, holding `text`, and tells the user `notice` if there is one.
+-- Makes the current buffer the prompt, holding `text`, as the draft `key` (none: no draft is kept), and tells the user
+-- `notice` if there is one.
 --
 -- `:w` only marks the buffer as saved (`acwrite`, whose write is ours): the host keeps the draft as it changes.
-function M.setup_prompt(text, notice)
+function M.setup_prompt(text, notice, key)
 	prompt = vim.api.nvim_get_current_buf()
 	vim.api.nvim_buf_set_name(prompt, "Devora prompt")
 	vim.bo[prompt].buftype = "acwrite"
 	vim.bo[prompt].bufhidden = "hide"
 	vim.bo[prompt].swapfile = false
 	vim.bo[prompt].filetype = "markdown"
-	-- The text the editor starts with isn't a change: `u` doesn't take it away.
-	local undolevels = vim.bo[prompt].undolevels
-	vim.bo[prompt].undolevels = -1
-	M.set_text(text)
-	vim.bo[prompt].undolevels = undolevels
-	vim.bo[prompt].modified = false
+	start_text(text)
+	prune_drafts()
+	if key ~= nil and key ~= vim.NIL then
+		load_draft(key)
+	end
+	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "CursorMoved", "CursorMovedI", "InsertLeave" }, {
+		buffer = prompt,
+		callback = function()
+			if draft then
+				save_draft_soon()
+			end
+		end,
+	})
+	vim.api.nvim_create_autocmd("VimLeavePre", {
+		callback = function()
+			if draft_timer then
+				draft_timer:stop()
+			end
+			save_draft_logged()
+		end,
+	})
 
 	vim.api.nvim_create_autocmd("BufWriteCmd", {
 		buffer = prompt,

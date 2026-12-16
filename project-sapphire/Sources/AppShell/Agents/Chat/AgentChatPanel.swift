@@ -176,7 +176,7 @@ struct AgentChatPanel: View {
 			}
 			MessageComposer(
 				text: Binding(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
-				settings: model.chat.composerSettings, onSend: { Task { await model.chat.send() } },
+				draftKey: "agent:\(model.chat.profile)/\(model.chat.name)", settings: model.chat.composerSettings, onSend: { Task { await model.chat.send() } },
 				identifier: "agent-prompt", focus: model.composer, editorHeight: .init(min: 85, ideal: 110, max: 180)
 			)
 			.padding(8)
