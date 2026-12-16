@@ -92,6 +92,8 @@ struct NeovimCompletionTests {
 		try await eventually { menu(editor) == paths }
 		editor.input("<C-n><C-n><C-n><C-y>")
 		try await eventually { editor.text == "@\"my notes.txt\"" }
+		// The next menu holds the same paths: until this one is gone, the wait for it would see this one.
+		try await eventually { menu(editor) == nil }
 		editor.input(" @my")
 		try await eventually { menu(editor) == paths }
 		editor.input("<C-n><C-y>")
