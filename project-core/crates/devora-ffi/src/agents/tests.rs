@@ -7,6 +7,12 @@ use std::fs;
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// How long a test waits for the agent to do what it expects (an event, a report, a file). Generous: the whole binary on
+/// the efficiency cores alone (`taskpolicy -c background`, as a busy runner gets) took up to 18.6 s between two chat
+/// events, each test launching fake CLIs and their scripts beside the others, and a deadline costs time only when the test
+/// fails anyway.
+const WAIT: Duration = Duration::from_secs(60);
+
 /// Held by the Global Pause, as the chat shows it.
 fn is_held(chat: &Chat) -> bool {
     matches!(chat.pause, AgentPause::Held { .. })
@@ -245,7 +251,7 @@ impl Fixture {
             let worker = std::thread::spawn(move || {
                 let _ = sent.send(block_on(subscription.next_batch(100)));
             });
-            let received = receive.recv_timeout(Duration::from_secs(12));
+            let received = receive.recv_timeout(WAIT);
             if received.is_err() {
                 events.close().unwrap();
             }
@@ -303,7 +309,7 @@ impl Fixture {
             let worker = std::thread::spawn(move || {
                 let _ = sent.send(block_on(subscription.next_batch(100)));
             });
-            let received = receive.recv_timeout(Duration::from_secs(12));
+            let received = receive.recv_timeout(WAIT);
             if received.is_err() {
                 events.close().unwrap();
             }
@@ -860,7 +866,7 @@ fn accepted_turn_clears_its_draft_even_when_the_callers_wait_is_cancelled() {
                 .send_agent_turn(tab, chat.generation, "submitted".into()));
         let _ = block_on(poll_once(turn.as_mut()));
     }
-    let deadline = std::time::Instant::now() + Duration::from_secs(12);
+    let deadline = std::time::Instant::now() + WAIT;
     while !f.core.snapshot().unwrap().agent_views[0].draft.is_empty() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -2384,7 +2390,7 @@ fn a_cli_that_exits_before_it_is_ready_after_its_tab_closed_is_reported_once() {
 
     let tab = f.open("Echo");
     f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Opening);
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + WAIT;
     while !begun.exists() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -2398,7 +2404,7 @@ fn a_cli_that_exits_before_it_is_ready_after_its_tab_closed_is_reported_once() {
     let (sent, received) = mpsc::channel();
     std::thread::spawn(move || sent.send(block_on(errors.next_batch(1))));
     let first = received
-        .recv_timeout(Duration::from_secs(15))
+        .recv_timeout(WAIT)
         .expect("the failure is reported")
         .unwrap();
     assert_eq!(
@@ -4581,7 +4587,7 @@ fn a_get_usage_that_is_never_answered_holds_up_no_turn_refresh_or_pause() {
     assert_eq!(chat.plan.subscription.as_deref(), Some("Claude Max"));
     assert!(chat.plan.windows.is_empty(), "{:?}", chat.plan);
     // The fake notes the request once it reads it, which can be after the chat shows the result.
-    let asked = std::time::Instant::now() + Duration::from_secs(10);
+    let asked = std::time::Instant::now() + WAIT;
     while usage_asked(&f) == 0 && std::time::Instant::now() < asked {
         std::thread::sleep(Duration::from_millis(20));
     }
