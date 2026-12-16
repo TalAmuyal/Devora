@@ -315,6 +315,15 @@ for line in sys.stdin:
             session_start_hooks("resume" if session_flag == "--resume" else "startup")
             response = recorded("control_response")
             response["response"]["request_id"] = message["request_id"]
+            # A directory with project commands lists them, as the pinned CLI does (with its own `clear`, marked
+            # `builtin`), and reports the lookup, for counting them.
+            commands_dir = pathlib.Path.cwd() / ".claude" / "commands"
+            if commands_dir.is_dir():
+                response["response"]["response"]["commands"] = [
+                    {"name": path.stem, "description": f"{path.stem} (project)", "argumentHint": ""}
+                    for path in sorted(commands_dir.glob("*.md"))] + [
+                    {"name": "clear", "description": "Start a new session", "argumentHint": "[name]", "builtin": True}]
+                report({"kind": "commands-listed", "cwd": str(pathlib.Path.cwd())})
             # Models the recording doesn't list (another provider's, under its own IDs), from a JSON file of entries.
             extra_models = pathlib.Path(os.environ.get("DEVORA_FAKE_MODELS", "/nonexistent"))
             if extra_models.exists():

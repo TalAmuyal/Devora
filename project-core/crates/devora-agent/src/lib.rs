@@ -3,6 +3,8 @@
 //! [`ccc`] turns a `ccc` command line into what to run: Claude Code with Devora's plugins, the effort and permission mode Devora resolved for the session, and Devora's telemetry defaults.
 //! The session's settings are resolved from the config at each run by `debi` (`devora_config::config::claude_launch_lenient`) and passed to [`ccc`] as parameters, so that a Settings change reaches the next run in an open terminal.
 
+/// The slash commands an agent can be sent, from Claude Code's initialize reply.
+pub mod commands;
 /// The models Claude Code offers, from its initialize reply.
 pub mod models;
 /// Where the account stands against its plan's limits, from either of the CLI's reports of them.

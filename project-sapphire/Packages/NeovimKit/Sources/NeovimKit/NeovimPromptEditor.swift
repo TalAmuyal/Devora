@@ -23,6 +23,10 @@ public final class NeovimPromptEditor {
 	public private(set) var isReady = false
 	/// The draft the prompt is, whose undo history and cursor Neovim keeps between runs (none: they aren't kept).
 	public private(set) var draftKey: String?
+	/// What the prompt completes `/` and `@` to; none completes nothing. Changing it closes a menu it opened.
+	public var completionSource: PromptCompletionSource? {
+		didSet { session?.notify("nvim_exec_lua", ["DevoraHost.complete_cancel()", []]) }
+	}
 	/// Where what the editor notices but the user needn't see goes (the app's log, once the app sets it).
 	public static var logWarning: (String) -> Void = { NSLog("%@", $0) }
 
@@ -211,8 +215,30 @@ public final class NeovimPromptEditor {
 			onSend?(params.first?.string ?? text)
 		case "devora_log":
 			if let message = params.first?.string { Self.logWarning("Neovim prompt editor: \(message)") }
+		case "devora_complete":
+			complete(params)
 		default:
 			break
+		}
+	}
+
+	/// `[id, kind, typed]`: answered with the source's completions, or none, as `DevoraHost.complete_answer(id, items)`;
+	/// the host drops an answer that came too late.
+	private func complete(_ params: [MsgPack]) {
+		guard params.count >= 3, let id = params[0].int, let kindName = params[1].string,
+			let kind = PromptCompletionRequest.Kind(rawValue: kindName), let typed = params[2].string
+		else { return }
+		let source = completionSource
+		Task { [weak self] in
+			let items = await source?(PromptCompletionRequest(kind: kind, typed: typed)) ?? []
+			guard let session = self?.session else { return }
+			let answer: [MsgPack] = items.map { item in
+				.map([
+					.init("word", .string(item.word)), .init("description", .string(item.description)),
+					.init("hint", .string(item.hint)),
+				])
+			}
+			session.notify("nvim_exec_lua", ["DevoraHost.complete_answer(...)", [.int(Int64(id)), .array(answer)]])
 		}
 	}
 

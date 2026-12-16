@@ -10,3 +10,6 @@ vim.o.linebreak = true
 -- The composer around the editor shows what a status line would.
 vim.o.laststatus = 0
 vim.o.ruler = false
+-- The prompt's completions (the host's) show as a menu, even of one, with nothing picked until <C-n> or <C-p>: Return
+-- stays a newline.
+vim.opt.completeopt = { "menuone", "noselect" }

@@ -2,6 +2,7 @@
 //! it immediately and signals pause. Its entry remains reserved until the process
 //! is reaped and C's StopInfo persistence completes. Reopen waits for that barrier.
 mod command;
+mod completion;
 mod drift_report;
 mod events;
 mod global_pause;
@@ -18,6 +19,7 @@ pub use devora_agent_space::user_messages::UserMessages;
 pub use user_inbox::{AgentMessages, Started};
 
 pub use command::CommandRefusal;
+pub use completion::Completion;
 pub use devora_agent::models::{same_model, ModelList, ModelRow, ModelSections};
 use devora_agent::protocol::{KnownMessage, Message, TurnResult};
 use devora_agent::session::SessionEvent;
@@ -213,6 +215,8 @@ struct Inner {
     launch: Option<LaunchContext>,
     /// The models each profile's agents are offered, as lookups find them (`models`).
     models: Arc<ModelOptions>,
+    /// What agents' prompts complete to (`completion`).
+    completions: Arc<completion::Completions>,
     /// This app process, which an agent launched in another one was restarted
     /// from (its restart notice, `devora_agent_space::AppRun`).
     run: AppRun,
@@ -348,6 +352,7 @@ impl Agents {
             changed: Arc::new(Notify::new()),
             shutdown_problems: Vec::new(),
             models: Arc::new(ModelOptions::new(log.clone())),
+            completions: Arc::new(completion::Completions::new(log.clone())),
             launch: None,
             run: AppRun::new(),
             ipc_port: None,
@@ -751,13 +756,22 @@ impl Agents {
         Ok(())
     }
 
-    /// Stops every agent, interrupting live turns, and every model lookup; returns what went wrong, if anything did.
+    /// Stops every agent, interrupting live turns, and every model and command lookup; returns what went wrong, if
+    /// anything did.
     pub async fn shutdown(&self) -> Vec<String> {
         // On the registry's runtime, where the lookups run (a UI calls this from its own executor).
-        let models = lock(&self.inner).models.clone();
+        let (models, completions) = {
+            let inner = lock(&self.inner);
+            (inner.models.clone(), inner.completions.clone())
+        };
         let _ = self
             .runtime
-            .spawn(async move { models.shutdown(MODEL_LOOKUP_GRACE).await })
+            .spawn(async move {
+                tokio::join!(
+                    models.shutdown(MODEL_LOOKUP_GRACE),
+                    completions.shutdown(MODEL_LOOKUP_GRACE)
+                );
+            })
             .await;
         shutdown(&self.inner, &self.state).await
     }
@@ -804,6 +818,41 @@ impl Agents {
             let _ = sent.send(Space::history_before(&profile, &name, before, limit));
         });
         received.await.map_err(|e| e.to_string())?
+    }
+
+    /// The slash commands of `profile`'s agent `name` that `typed` starts (`completion`): those of the profile's Claude
+    /// Code command, launched as `context` in the agent's space. An agent keeps the command it was created with, which
+    /// lists the same skills and commands unless its version differs.
+    pub async fn complete_command(
+        &self,
+        profile: &Path,
+        name: &str,
+        typed: String,
+        context: LaunchContext,
+    ) -> Result<Vec<Completion>, String> {
+        let mut options = Space::probe_options(&context, profile)?;
+        options.working_directory = devora_agent_space::agent_spaces(profile)?.join(name);
+        options.plugins = context.plugins.clone();
+        let completions = lock(&self.inner).completions.clone();
+        self.runtime
+            .spawn(async move { completions.commands(options, &typed).await })
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// The paths in the space of `profile`'s agent `name` that `typed` completes to (`completion`).
+    pub async fn complete_path(
+        &self,
+        profile: &Path,
+        name: &str,
+        typed: String,
+    ) -> Result<Vec<Completion>, String> {
+        let space = devora_agent_space::agent_spaces(profile)?.join(name);
+        let completions = lock(&self.inner).completions.clone();
+        self.runtime
+            .spawn(async move { completions.paths(&space, &typed).await })
+            .await
+            .map_err(|e| e.to_string())?
     }
 
     pub fn list(&self, profile: &Path) -> Result<Vec<SpaceEntry>, String> {

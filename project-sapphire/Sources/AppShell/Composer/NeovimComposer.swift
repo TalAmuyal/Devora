@@ -3,6 +3,7 @@ import CoreBindings
 import Layers
 import NeovimKit
 import Observation
+import Store
 import SwiftUI
 
 /// The Neovim prompt editor in a composer, or why it fell back to the plain one. Neovim runs while the composer is
@@ -36,9 +37,31 @@ final class NeovimComposerModel {
 	}
 }
 
+/// Which agent a composer's prompt completes `/` and `@` for, and the store that asks the core.
+struct ComposerCompletion: Equatable {
+	let profilePath: String
+	let agent: String
+	let store: Store
+
+	static func == (a: Self, b: Self) -> Bool { a.profilePath == b.profilePath && a.agent == b.agent && a.store === b.store }
+
+	var source: PromptCompletionSource {
+		{ [profilePath, agent, store] request in
+			let kind: PromptCompletionKind = switch request.kind {
+			case .command: .command
+			case .path: .path
+			}
+			return await store.promptCompletions(profilePath: profilePath, agent: agent, kind: kind, typed: request.typed)
+				.map { PromptCompletion(word: $0.word, description: $0.description, hint: $0.hint) }
+		}
+	}
+}
+
 struct NeovimComposer<Fallback: View>: View {
 	@Binding var text: String
 	let draftKey: String?
+	/// What `/` and `@` complete to; none completes nothing.
+	let completion: ComposerCompletion?
 	let onSend: () -> Void
 	let identifier: String
 	let focus: ComposerFocus
@@ -48,11 +71,13 @@ struct NeovimComposer<Fallback: View>: View {
 	@State private var model: NeovimComposerModel
 
 	init(
-		text: Binding<String>, draftKey: String?, onSend: @escaping () -> Void, identifier: String, focus: ComposerFocus, background: NSColor,
-		spec: @MainActor () throws -> NeovimSpawnSpec, @ViewBuilder fallback: @escaping () -> Fallback
+		text: Binding<String>, draftKey: String?, completion: ComposerCompletion?, onSend: @escaping () -> Void, identifier: String,
+		focus: ComposerFocus, background: NSColor, spec: @MainActor () throws -> NeovimSpawnSpec,
+		@ViewBuilder fallback: @escaping () -> Fallback
 	) {
 		_text = text
 		self.draftKey = draftKey
+		self.completion = completion
 		self.onSend = onSend
 		self.identifier = identifier
 		self.focus = focus
@@ -71,6 +96,7 @@ struct NeovimComposer<Fallback: View>: View {
 				// One change: a reply composer moving to another conversation gets the other draft's key and text together,
 				// and the text set before the key would be a change to the previous draft.
 				.onChange(of: Draft(key: draftKey, text: text)) { _, new in editor.switchDraft(to: new.key, text: new.text) }
+				.onChange(of: completion) { _, new in editor.completionSource = new?.source }
 			} else {
 				VStack(alignment: .leading, spacing: 4) {
 					if let failure = model.failure {
@@ -92,6 +118,7 @@ struct NeovimComposer<Fallback: View>: View {
 	/// The binding and `onSend` are the latest view's, read when the editor reports.
 	private func connect(_ editor: NeovimPromptEditor) {
 		let text = $text
+		editor.completionSource = completion?.source
 		editor.onTextChange = { text.wrappedValue = $0 }
 		editor.onSend = { sent in
 			text.wrappedValue = sent

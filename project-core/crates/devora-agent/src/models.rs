@@ -12,6 +12,7 @@ use crate::protocol::InitializeResponse;
 use crate::session::SessionOptions;
 use serde_json::{json, Value};
 use std::cmp::Reverse;
+use std::ffi::OsStr;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -520,6 +521,18 @@ impl Generation {
 /// ignores the OAuth login. The pinned-CLI suite proves all of that against a setup where a plain launch starts each
 /// one.
 pub async fn discover(options: &SessionOptions) -> Result<ModelList, String> {
+    initialize(options, "list its models")
+        .await
+        .map(|reply| decode(&reply))
+}
+
+/// [`discover`]'s initialize-only launch, for the whole reply; `purpose` ("list its models") says in an error what it
+/// was asked for. The launch's plugins are loaded (`--plugin-dir`, Judgess aside, as a session does), since their
+/// commands are in the reply.
+pub async fn initialize(
+    options: &SessionOptions,
+    purpose: &str,
+) -> Result<InitializeResponse, String> {
     let mut settings = options
         .settings
         .as_object()
@@ -540,6 +553,13 @@ pub async fn discover(options: &SessionOptions) -> Result<ModelList, String> {
             "--settings",
             &settings,
         ])
+        .args(
+            options
+                .plugins
+                .iter()
+                .filter(|plugin| plugin.name != "judgess")
+                .flat_map(|plugin| [OsStr::new("--plugin-dir"), plugin.directory.as_os_str()]),
+        )
         .env_clear()
         .envs(&options.environment)
         .current_dir(&options.working_directory)
@@ -548,7 +568,7 @@ pub async fn discover(options: &SessionOptions) -> Result<ModelList, String> {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| format!("couldn't start Claude to list its models: {error}"))?;
+        .map_err(|error| format!("couldn't start Claude to {purpose}: {error}"))?;
     let mut input = child.stdin.take().ok_or("Claude's input isn't piped")?;
     let mut output =
         BufReader::new(child.stdout.take().ok_or("Claude's output isn't piped")?).lines();
@@ -557,7 +577,7 @@ pub async fn discover(options: &SessionOptions) -> Result<ModelList, String> {
         input
             .write_all(format!("{request}\n").as_bytes())
             .await
-            .map_err(|error| format!("couldn't ask Claude for its models: {error}"))?;
+            .map_err(|error| format!("couldn't ask Claude to {purpose}: {error}"))?;
         while let Some(line) = output
             .next_line()
             .await
@@ -571,7 +591,7 @@ pub async fn discover(options: &SessionOptions) -> Result<ModelList, String> {
             {
                 if message["response"]["subtype"] != "success" {
                     return Err(format!(
-                        "Claude refused to list its models: {}",
+                        "Claude refused to {purpose}: {}",
                         message["response"]["error"]
                     ));
                 }
@@ -581,16 +601,16 @@ pub async fn discover(options: &SessionOptions) -> Result<ModelList, String> {
                 return Ok(reply);
             }
         }
-        Err("Claude exited before listing its models".to_owned())
+        Err(format!("Claude exited before it could {purpose}"))
     })
     .await
-    .map_err(|_| "Claude took too long to list its models".to_owned())??;
+    .map_err(|_| format!("Claude took too long to {purpose}"))??;
     // Closing its input ends it, and it cleans up after itself.
     drop(input);
     if timeout(PROBE_TIMEOUT, child.wait()).await.is_err() {
         let _ = child.kill().await;
     }
-    Ok(decode(&reply))
+    Ok(reply)
 }
 
 /// The version the CLI reports (`claude --version`, as in "2.1.326 (Claude Code)"), with the session's environment.

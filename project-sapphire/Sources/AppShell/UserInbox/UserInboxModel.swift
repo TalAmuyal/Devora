@@ -125,6 +125,20 @@ final class UserInboxModel {
 	/// started it with (the core's `conversation_agent`); nil for a subscription's or Devora's own.
 	var replyTo: String? { messages.first.flatMap(Self.agent) }
 
+	/// What the reply's `/` and `@` complete for: the agent the selected conversation is with, as the inbox lists it.
+	var replyCompletion: ComposerCompletion? {
+		guard let first = messages.first, let name = Self.agent(of: first),
+			let agent = agents.first(where: { $0.name == name && $0.inboxProfile == first.profile })
+		else { return nil }
+		return ComposerCompletion(profilePath: agent.profilePath, agent: agent.name, store: store)
+	}
+
+	/// What the new message's `/` and `@` complete for: the agent To names, once it names one.
+	var newMessageCompletion: ComposerCompletion? {
+		guard case .agent(let agent) = recipient else { return nil }
+		return ComposerCompletion(profilePath: agent.profilePath, agent: agent.name, store: store)
+	}
+
 	/// The agent a conversation is with, from its first message.
 	static func agent(of first: UserInboxMessage) -> String? {
 		switch first.senderKind {

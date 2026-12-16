@@ -3040,3 +3040,63 @@ async fn pinned_cli_runs_bash_with_the_launchs_path_first_whatever_the_profile_d
     session.pause().await.unwrap();
     backend.stop().await;
 }
+
+/// What `/` completes to (`commands::decode`), from the pinned CLI's own initialize reply: the user's and the
+/// directory's skills and commands, with their descriptions and hints, and none of Claude Code's own, whose `/clear`
+/// would end the session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_lists_the_directorys_commands_and_not_its_own() {
+    check_pin().await;
+    let server_root = tempfile::tempdir().unwrap();
+    let backend = Backend::start(server_root.path()).await;
+    let fixture = Fixture::new();
+    let skills = fixture.home.join(".claude/skills/userskill");
+    std::fs::create_dir_all(&skills).unwrap();
+    std::fs::write(
+        skills.join("SKILL.md"),
+        "---\nname: userskill\ndescription: The user's skill\nargument-hint: <thing>\n---\nBody\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(fixture.work.join(".claude/commands")).unwrap();
+    std::fs::write(
+        fixture.work.join(".claude/commands/projcmd.md"),
+        "---\ndescription: The project's command\n---\nBody\n",
+    )
+    .unwrap();
+    let options = fixture.options(backend.port, Instructions::Append(String::new()));
+    let reply = devora_agent::models::initialize(&options, "list its commands")
+        .await
+        .unwrap();
+    let commands = devora_agent::commands::decode(&reply);
+    let names: Vec<&str> = commands
+        .iter()
+        .map(|command| command.name.as_str())
+        .collect();
+    assert_eq!(names, ["userskill", "projcmd"], "{commands:?}");
+    assert_eq!(commands[0].argument_hint, "<thing>");
+    assert!(commands[1].description.starts_with("The project's command"));
+    assert!(
+        reply
+            .commands
+            .iter()
+            .any(|command| command["name"] == "clear"),
+        "Claude Code lists its own, which are left out"
+    );
+
+    let mut elsewhere = options.clone();
+    elsewhere.working_directory = fixture.home.clone();
+    let reply = devora_agent::models::initialize(&elsewhere, "list its commands")
+        .await
+        .unwrap();
+    let names: Vec<String> = devora_agent::commands::decode(&reply)
+        .into_iter()
+        .map(|command| command.name)
+        .collect();
+    assert_eq!(
+        names,
+        ["userskill"],
+        "another directory hasn't the project's"
+    );
+    backend.stop().await;
+}
