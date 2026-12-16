@@ -63,6 +63,30 @@ struct NeovimDraftTests {
 		await second.shutdown()
 	}
 
+	@Test func aDraftComesBackFromANeovimKilledWhileTyping() async throws {
+		let first = try await startedEditor(key: "agent:work/echo", text: Self.text)
+		try await edit(first, key: "agent:work/echo")
+		let afterEdit = first.text
+		let undo = drafts.appending(path: "\(hex("agent:work/echo")).undo")
+		let written = try FileManager.default.attributesOfItem(atPath: undo.path)[.modificationDate] as? Date
+		// Still in insert mode when Neovim dies: its history has to be written without leaving the mode.
+		first.input("o typing")
+		try await eventually { first.text.contains(" typing") }
+		try await eventually {
+			(try? FileManager.default.attributesOfItem(atPath: undo.path)[.modificationDate] as? Date) != written
+		}
+		let typed = first.text
+		kill(try #require(first.pid), SIGKILL)
+		await first.shutdown()
+
+		let second = try await startedEditor(key: "agent:work/echo", text: typed)
+		// Past the end in insert mode, on the last character in normal mode, as leaving insert mode puts it.
+		#expect(await cursor(second) == [3, 6])
+		second.input("u")
+		try await eventually { second.text == afterEdit }
+		await second.shutdown()
+	}
+
 	@Test func aKeyHoldingALongProfilePathIsKept() async throws {
 		let key = "agent:/Users/someone/Library/Containers/dev.devora.sapphire.uitests.xctrunner/Data/tmp/"
 			+ String(repeating: "a-long-profile-directory/", count: 8) + "Work/Echo"
@@ -75,14 +99,24 @@ struct NeovimDraftTests {
 		await second.shutdown()
 	}
 
-	@Test func aSaveThatFailsIsLoggedAndSpendsNoKey() async throws {
+	enum Blocked: CaseIterable { case directory, history }
+
+	@Test(arguments: Blocked.allCases)
+	func aSaveThatFailsIsLoggedAndSpendsNoKey(blocked: Blocked) async throws {
 		var logged: [String] = []
 		let original = NeovimPromptEditor.logWarning
 		NeovimPromptEditor.logWarning = { logged.append($0) }
 		defer { NeovimPromptEditor.logWarning = original }
-		// A file where the drafts directory should be: nothing can be written there.
-		try FileManager.default.createDirectory(at: drafts.deletingLastPathComponent(), withIntermediateDirectories: true)
-		try Data().write(to: drafts)
+		switch blocked {
+		case .directory:
+			// A file where the drafts directory should be: nothing can be written there.
+			try FileManager.default.createDirectory(at: drafts.deletingLastPathComponent(), withIntermediateDirectories: true)
+			try Data().write(to: drafts)
+		case .history:
+			// A directory where the history should be: the cursor is written, the history can't be.
+			try FileManager.default.createDirectory(
+				at: drafts.appending(path: "\(hex("agent:work/echo")).undo"), withIntermediateDirectories: true)
+		}
 		let editor = try await startedEditor(key: "agent:work/echo", text: "")
 		editor.input("ialpha")
 		try await eventually { logged.contains { $0.contains("couldn't keep the prompt draft") } }

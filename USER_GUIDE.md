@@ -199,7 +199,7 @@ In Neovim:
 - `:wq`, `:x`, `ZZ`, Control+Return and Command+Return (in any mode) send the prompt.
 - `:q`, `:q!` and `ZQ` discard the draft; `u` brings it back, as it does a prompt you've just sent.
 - `:w` does nothing: the draft is kept as you type.
-- A draft keeps its undo history and cursor when Devora quits or crashes, so `u` still works after a relaunch. That history holds what you deleted from the draft and the prompts you sent from it, so a token pasted and then deleted is still in it. It's kept in `~/Library/Application Support/Devora Sapphire/neovim/state/nvim/drafts`, two files per draft, and deleted once unused for 30 days.
+- A draft keeps its undo history and cursor when Devora quits or crashes, so `u` still works after a relaunch, even after a crash while you were typing: each pause in typing ends an undo step, so that what you typed up to it is kept. That history holds what you deleted from the draft and the prompts you sent from it, so a token pasted and then deleted is still in it. It's kept in `~/Library/Application Support/Devora Sapphire/neovim/state/nvim/drafts`, two files per draft, and deleted once unused for 30 days.
 - With several windows open, these commands close the current window, as in Vim.
 - Command+V pastes; the mouse doesn't place the cursor or scroll yet.
 - The command line shows over the editor's bottom row, and completion menus and messages show around the editor. Messages fade after a few seconds (errors and warnings after a few more); longer output, such as `:ls` or `:messages`, stays until the next key, and Return, Space or Escape only close it, as at Vim's press-enter prompt.

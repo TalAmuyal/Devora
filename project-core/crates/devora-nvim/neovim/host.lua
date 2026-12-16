@@ -67,9 +67,10 @@ local function log(message)
 end
 
 -- Writes the cursor, and the history if the text changed since it was last written: `:wundo` rewrites the whole
--- history, which a cursor move alone doesn't need. Not the history in insert or replace mode, whose change Neovim
--- hasn't closed yet: written then, it lacks that change, and leaving the mode changes no text to write it again. So
--- leaving it saves, and a crash in the middle of an insert loses that one undo step, not the text.
+-- history, which a cursor move alone doesn't need. In insert or replace mode the change being typed is closed first
+-- (setting 'undolevels' to itself breaks the undo sequence, as `<C-g>u` does): unclosed, it isn't in the history
+-- written, whose text then isn't the one the host keeps, and Neovim would refuse the whole history after a crash. So a
+-- pause in typing ends an undo step.
 local function save_draft()
 	-- Neovim ending on its own unloads the buffer before VimLeavePre: its history would be written empty.
 	if not draft or not vim.api.nvim_buf_is_loaded(prompt) then
@@ -82,10 +83,12 @@ local function save_draft()
 		vim.fn.writefile({ vim.json.encode({ line = cursor[1], col = cursor[2] }) }, draft.cursor)
 	end
 	local tick = vim.api.nvim_buf_get_changedtick(prompt)
-	local mode = vim.api.nvim_get_mode().mode
-	if tick ~= draft.tick and not mode:match("^[iR]") then
+	if tick ~= draft.tick then
 		vim.api.nvim_buf_call(prompt, function()
-			vim.cmd("silent! wundo! " .. vim.fn.fnameescape(draft.undo))
+			if vim.api.nvim_get_mode().mode:match("^[iR]") then
+				vim.cmd("let &l:undolevels = &l:undolevels")
+			end
+			vim.cmd("wundo! " .. vim.fn.fnameescape(draft.undo))
 		end)
 		draft.tick = tick
 	end
