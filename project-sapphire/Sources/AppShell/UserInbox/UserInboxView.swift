@@ -363,7 +363,8 @@ private struct UserInboxConversationView: View {
 				HStack(alignment: .bottom, spacing: 8) {
 					MessageComposer(
 						text: Binding(get: { model.draft }, set: { model.draft = $0 }),
-						draftKey: model.selected.map { "inbox-reply:\($0)" }, settings: model.composerSettings, onSend: { Task { await model.send() } },
+						draftKey: model.selected.map { "inbox-reply:\($0)" }, completion: model.replyCompletion,
+						settings: model.composerSettings, onSend: { Task { await model.send() } },
 						identifier: "user-inbox-reply", label: "Reply to \(agent)", focus: model.composer,
 						editorHeight: .init(min: 58, ideal: 70, max: 160))
 					Button("Send") { Task { await model.send() } }

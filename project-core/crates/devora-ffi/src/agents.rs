@@ -111,6 +111,26 @@ impl From<agents::GitHubIdentity> for AgentGitHubIdentity {
     }
 }
 
+/// One completion: `word` replaces the typed text after the trigger.
+#[derive(uniffi::Record)]
+pub struct AgentCompletion {
+    pub word: String,
+    /// What a command does; empty for a path.
+    pub description: String,
+    /// What a command takes after its name; empty for a path.
+    pub hint: String,
+}
+
+impl From<devora_core::agents::Completion> for AgentCompletion {
+    fn from(completion: devora_core::agents::Completion) -> Self {
+        Self {
+            word: completion.word,
+            description: completion.description,
+            hint: completion.hint,
+        }
+    }
+}
+
 /// An agent's model, and its effort; no effort leaves it to Claude Code.
 #[derive(uniffi::Record)]
 pub struct AgentModelChoice {
@@ -995,6 +1015,40 @@ impl DevoraCore {
             account,
         };
         Ok(self.keychain.clear(&item)?)
+    }
+    /// The slash commands of the profile's agent `name` whose name starts with `typed`: from the CLI launched with
+    /// `launch` in the agent's space, the cached list refreshed behind it once a minute; at most 50.
+    pub async fn agent_command_completions(
+        &self,
+        profile_path: String,
+        name: String,
+        typed: String,
+        launch: AgentLaunch,
+    ) -> Result<Vec<AgentCompletion>, CoreError> {
+        let context = launch.context(
+            self.config_path.clone(),
+            self.keychain.clone(),
+            self.agent_messages(),
+        )?;
+        let completions = self
+            .agents
+            .complete_command(Path::new(&profile_path), &name, typed, context)
+            .await?;
+        Ok(completions.into_iter().map(AgentCompletion::from).collect())
+    }
+    /// The paths in the space of the profile's agent `name` that `typed` completes to, listed at most every few
+    /// seconds; at most 50.
+    pub async fn agent_path_completions(
+        &self,
+        profile_path: String,
+        name: String,
+        typed: String,
+    ) -> Result<Vec<AgentCompletion>, CoreError> {
+        let completions = self
+            .agents
+            .complete_path(Path::new(&profile_path), &name, typed)
+            .await?;
+        Ok(completions.into_iter().map(AgentCompletion::from).collect())
     }
     /// The models an agent of the profile is offered, from the CLI launched with `launch` (cached per profile and CLI
     /// version, and refreshed daily): its aliases with what each resolves to, then any other models its login offers, with

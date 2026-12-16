@@ -1,0 +1,155 @@
+import Foundation
+@testable import NeovimKit
+import Testing
+import TestSupport
+
+/// The prompt's `/` and `@` completion against a real Neovim: where each triggers, what the menu shows, and that a slow
+/// or late answer never holds up or surprises the typing.
+@MainActor
+@Suite(.enabled(if: realNeovimAvailable, "no nvim on PATH"), .timeLimit(.minutes(1)))
+struct NeovimCompletionTests {
+	let home = temporaryHome()
+
+	/// What the source was asked, in order.
+	final class Asked {
+		var requests: [PromptCompletionRequest] = []
+	}
+
+	static let commands = [
+		PromptCompletion(word: "deploy", description: "Ships it (project)", hint: "<env>"),
+		PromptCompletion(word: "review", description: "Reviews it (user)", hint: ""),
+	]
+	static let paths = ["docs/", "docs/guide.md", "notes.txt"]
+
+	func startedEditor(text: String = "", source: PromptCompletionSource? = nil) async throws -> (NeovimPromptEditor, Asked) {
+		let asked = Asked()
+		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: text, draftKey: nil, noticeLifetime: .untilCleared)
+		editor.onFailure = { Issue.record("the editor failed: \($0)") }
+		editor.completionSource = source ?? { request in
+			asked.requests.append(request)
+			switch request.kind {
+			case .command:
+				return Self.commands.filter { $0.word.hasPrefix(request.typed) }
+			case .path:
+				return Self.paths.filter { $0.hasPrefix(request.typed) && $0 != request.typed }
+					.map { PromptCompletion(word: $0, description: "", hint: "") }
+			}
+		}
+		editor.resize(cols: 60, rows: 12)
+		try await eventually { editor.isReady }
+		return (editor, asked)
+	}
+
+	func menu(_ editor: NeovimPromptEditor) -> [String]? { editor.model.popup?.items.map(\.word) }
+
+	@Test func aSlashAtThePromptsStartListsTheCommandsWithWhatEachDoes() async throws {
+		let (editor, asked) = try await startedEditor()
+		editor.input("i/")
+		try await eventually { menu(editor) == ["deploy <env>", "review"] }
+		#expect(editor.model.popup?.items.map(\.menu) == ["Ships it (project)", "Reviews it (user)"])
+		editor.input("d")
+		try await eventually { menu(editor) == ["deploy <env>"] }
+		editor.input("<C-n><C-y> prod")
+		try await eventually { editor.text == "/deploy prod" }
+		#expect(asked.requests.first == PromptCompletionRequest(kind: .command, typed: ""))
+		await editor.shutdown()
+	}
+
+	@Test func aSlashAnywhereElseAsksNothing() async throws {
+		let (editor, asked) = try await startedEditor(text: "first line")
+		editor.input("A /x<Esc>o/y")
+		try await eventually { editor.text == "first line /x\n/y" }
+		#expect(asked.requests.isEmpty, "only the prompt's very start runs a command")
+		#expect(editor.model.popup == nil)
+		await editor.shutdown()
+	}
+
+	@Test func anAtAtAWordsStartListsPathsAndAPickedDirectoryGoesOnIntoIt() async throws {
+		let (editor, asked) = try await startedEditor()
+		editor.input("iread @")
+		try await eventually { menu(editor) == Self.paths }
+		editor.input("d<C-n><C-y>")
+		try await eventually { editor.text == "read @docs/" }
+		try await eventually { menu(editor) == ["docs/guide.md"] }
+		#expect(asked.requests.last == PromptCompletionRequest(kind: .path, typed: "docs/"))
+		editor.input("<C-n><C-y>")
+		try await eventually { editor.text == "read @docs/guide.md" }
+		editor.input(" mail@x")
+		try await eventually { editor.text == "read @docs/guide.md mail@x" }
+		#expect(!asked.requests.contains { $0.typed == "x" }, "an @ inside a word isn't a path")
+		await editor.shutdown()
+	}
+
+	/// Claude Code reads `@"my notes.txt"` as one path, where `@my notes.txt` would be `@my`.
+	@Test func aPathWithASpaceIsWrittenQuotedAndCompletesOnInsideTheQuotes() async throws {
+		let paths = ["my dir/", "my dir/a b.txt", "my notes.txt"]
+		let (editor, _) = try await startedEditor(source: { request in
+			guard request.kind == .path else { return [] }
+			return paths.filter { $0.hasPrefix(request.typed) && $0 != request.typed }
+				.map { PromptCompletion(word: $0, description: "", hint: "") }
+		})
+		editor.input("i@my")
+		try await eventually { menu(editor) == paths }
+		editor.input("<C-n><C-n><C-n><C-y>")
+		try await eventually { editor.text == "@\"my notes.txt\"" }
+		editor.input(" @my")
+		try await eventually { menu(editor) == paths }
+		editor.input("<C-n><C-y>")
+		try await eventually { editor.text == "@\"my notes.txt\" @\"my dir/" }
+		try await eventually { menu(editor) == ["my dir/a b.txt"] }
+		editor.input("<C-n><C-y>")
+		try await eventually { editor.text == "@\"my notes.txt\" @\"my dir/a b.txt\"" }
+		await editor.shutdown()
+	}
+
+	@Test func aSlowSourceHoldsUpNoKeyAndItsLateAnswerOpensNoMenu() async throws {
+		var release: CheckedContinuation<Void, Never>?
+		let (editor, _) = try await startedEditor(source: { request in
+			await withCheckedContinuation { release = $0 }
+			return [PromptCompletion(word: "deploy", description: "", hint: "")]
+		})
+		editor.input("i/")
+		try await eventually { release != nil }
+		// The answer is still to come: Neovim takes the keys meanwhile.
+		editor.input("<Esc>")
+		try await eventually {
+			(try? await editor.session?.request("nvim_get_mode", []))?.map?.first { $0.key.string == "mode" }?.value.string == "n"
+		}
+		release?.resume()
+		editor.input("A typed")
+		try await eventually { editor.text == "/ typed" }
+		#expect(editor.model.popup == nil, "the late answer is dropped")
+		await editor.shutdown()
+	}
+
+	@Test func anotherSourceClosesTheMenu() async throws {
+		let (editor, _) = try await startedEditor()
+		editor.input("i/")
+		try await eventually { menu(editor) != nil }
+		editor.completionSource = { _ in [] }
+		try await eventually { editor.model.popup == nil }
+		await editor.shutdown()
+	}
+
+	@Test func anAnswerThatFailsIsLoggedAndSpendsNoKey() async throws {
+		var logged: [String] = []
+		let original = NeovimPromptEditor.logWarning
+		NeovimPromptEditor.logWarning = { logged.append($0) }
+		defer { NeovimPromptEditor.logWarning = original }
+		var release: CheckedContinuation<Void, Never>?
+		let (editor, _) = try await startedEditor(source: { _ in
+			await withCheckedContinuation { release = $0 }
+			return []
+		})
+		editor.input("i/")
+		try await eventually { release != nil }
+		// An answer the host can't read, for the latest request (the first, numbered 1).
+		editor.session?.notify("nvim_exec_lua", ["DevoraHost.complete_answer(...)", [1, "not a list"]])
+		try await eventually { logged.contains { $0.contains("couldn't show the prompt's completions") } }
+		#expect(editor.model.messages.output == nil, "no error is shown")
+		editor.input("x<Esc>")
+		try await eventually { editor.text == "/x" }
+		release?.resume()
+		await editor.shutdown()
+	}
+}

@@ -131,6 +131,8 @@ public final class Store {
 	@ObservationIgnored public let log: AppLog
 	@ObservationIgnored private let configPath: String?
 	@ObservationIgnored var core: DevoraCore?
+	/// The agent launch prompt completions last resolved, and when (`completionLaunch`).
+	@ObservationIgnored var completionLaunchCache: (launch: AgentLaunch, at: Date)?
 	@ObservationIgnored private let inbox = Inbox()
 	@ObservationIgnored private var stateEvents: Task<Void, Never>?
 	/// Whether `app` has folded the subscription's first event, the core's snapshot; an early fold must come after it, or the snapshot would undo it.

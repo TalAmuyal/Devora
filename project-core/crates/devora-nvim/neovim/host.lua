@@ -201,6 +201,93 @@ function M.switch_draft(key, text)
 	end
 end
 
+-- Completion of the prompt (`devora_complete`): `/` at the very start of the prompt completes a slash command, which
+-- Claude Code runs only there, and `@` at the start of a word a path in the agent's space. The host is asked with a
+-- notification, never a request, since a request would hold Neovim until the answer, and listing a large tree takes
+-- a while; it answers with `complete_answer`, and an answer that is no longer the latest, or whose word the cursor has
+-- left, is dropped. Each key asks again, so the host matches as it means to (a path's component too), rather than
+-- Neovim narrowing the last answer by its prefix.
+local completion = { id = 0 }
+
+-- What the cursor is completing, or nil: the kind, the word's start (a 1-based byte column, after the trigger), and the
+-- text typed after the trigger.
+local function completion_context()
+	if vim.api.nvim_get_current_buf() ~= prompt or not vim.api.nvim_get_mode().mode:match("^i") then
+		return nil
+	end
+	local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+	local before = vim.api.nvim_get_current_line():sub(1, col)
+	local typed = row == 1 and before:match("^/(%S*)$")
+	if typed then
+		return { kind = "command", row = row, start = 2, typed = typed }
+	end
+	-- A path with a space in it is written quoted (`@"my notes.txt"`), which Claude Code reads as one path; its word
+	-- starts at the quote.
+	for _, form in ipairs({ { pattern = '()@"([^"]*)$', quoted = true }, { pattern = "()@(%S*)$", quoted = false } }) do
+		local at, path = before:match(form.pattern)
+		if at and (at == 1 or before:sub(at - 1, at - 1):match("%s")) then
+			return { kind = "path", row = row, start = at + 1, typed = path, quoted = form.quoted }
+		end
+	end
+	return nil
+end
+
+local function ask_completion()
+	-- An item picked with <C-n> or <C-p> changes the text too; asking then would replace the menu being cycled.
+	if vim.fn.pumvisible() == 1 and vim.fn.complete_info({ "selected" }).selected ~= -1 then
+		return
+	end
+	local context = completion_context()
+	completion.id = completion.id + 1
+	completion.context = context
+	if context then
+		vim.rpcnotify(0, "devora_complete", completion.id, context.kind, context.typed)
+	end
+end
+
+-- The host's answer to request `id`: `items`, each `{ word, description, hint }`, shown in the popup menu if the
+-- request is still the latest and the cursor still in its word. A failure is logged, never raised (see `CLAUDE.md`).
+function M.complete_answer(id, items)
+	local ok, error = pcall(function()
+		local asked = completion.context
+		if id ~= completion.id or not asked then
+			return
+		end
+		local now = completion_context()
+		if not now or now.kind ~= asked.kind or now.row ~= asked.row or now.start ~= asked.start then
+			return
+		end
+		local entries = {}
+		for _, item in ipairs(items) do
+			local word = item.word
+			-- Quoted when it has a space, or in a quoted word: closed after a file, left open after a directory, whose
+			-- paths come next.
+			if now.kind == "path" and (now.quoted or word:match("%s")) then
+				word = '"' .. word .. (word:sub(-1) == "/" and "" or '"')
+			end
+			local abbr = item.word
+			if item.hint ~= nil and item.hint ~= "" then
+				abbr = abbr .. " " .. item.hint
+			end
+			table.insert(entries, { word = word, abbr = abbr, menu = item.description, icase = 1, dup = 1 })
+		end
+		vim.fn.complete(now.start, entries)
+	end)
+	if not ok then
+		log("couldn't show the prompt's completions: " .. tostring(error))
+	end
+end
+
+-- Closes a menu the host opened, and drops the answers still to come: what it completes from has changed (the new
+-- message's recipient).
+function M.complete_cancel()
+	completion.id = completion.id + 1
+	completion.context = nil
+	if vim.fn.pumvisible() == 1 and vim.api.nvim_get_mode().mode:match("^i") then
+		vim.fn.complete(vim.fn.col("."), {})
+	end
+end
+
 -- Whether a command that closes the current window would end the editor: the last window of the last tab page.
 -- Floating windows don't count, and closing one never ends it.
 local function closing_ends_editor()
@@ -295,6 +382,30 @@ function M.setup_prompt(text, notice, key)
 		callback = function()
 			if draft then
 				save_draft_soon()
+			end
+		end,
+	})
+	vim.api.nvim_create_autocmd({ "TextChangedI", "TextChangedP" }, {
+		buffer = prompt,
+		callback = function()
+			local ok, error = pcall(ask_completion)
+			if not ok then
+				log("couldn't ask for the prompt's completions: " .. tostring(error))
+			end
+		end,
+	})
+	-- A directory picked goes on into it.
+	vim.api.nvim_create_autocmd("CompleteDone", {
+		buffer = prompt,
+		callback = function()
+			local word = (vim.v.completed_item or {}).word
+			if word and word:sub(-1) == "/" then
+				vim.schedule(function()
+					local ok, error = pcall(ask_completion)
+					if not ok then
+						log("couldn't ask for the prompt's completions: " .. tostring(error))
+					end
+				end)
 			end
 		end,
 	})
