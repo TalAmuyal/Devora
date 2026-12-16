@@ -393,6 +393,11 @@ mod tests {
     use devora_state::Command;
     use std::sync::mpsc;
 
+    /// How long a test waits for the worker to do what it expects. Generous: the worker drops to background priority,
+    /// which macOS starves while the normal-priority cores are busy (a UI stress run made a 5 s wait expire, and a round
+    /// took 0.7 to 2 s), and a deadline costs time only when the test fails anyway.
+    const WAIT: Duration = Duration::from_secs(60);
+
     #[test]
     fn clock_controls_launch_completion_wake_and_reconfiguration() {
         let now = Duration::from_secs(100);
@@ -512,13 +517,13 @@ mod tests {
         .unwrap();
         worker.run_now();
         worker.run_now();
-        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        observed.recv_timeout(WAIT).unwrap();
         assert!(received.try_recv().is_err());
         pause
             .state
             .dispatch(Command::SetGlobalPaused { paused: false })
             .unwrap();
-        let first = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        let first = received.recv_timeout(WAIT).unwrap();
         worker.run_now();
         worker.run_now();
         worker.run_now();
@@ -529,7 +534,7 @@ mod tests {
             .unwrap();
         *unblock.0.lock().unwrap() = true;
         unblock.1.notify_all();
-        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        observed.recv_timeout(WAIT).unwrap();
         assert!(
             received.try_recv().is_err(),
             "the admitted repo finishes and the next stays held"
@@ -538,16 +543,10 @@ mod tests {
             .state
             .dispatch(Command::SetGlobalPaused { paused: false })
             .unwrap();
-        let second = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        let second = received.recv_timeout(WAIT).unwrap();
         assert_ne!(first, second);
-        assert_eq!(
-            received.recv_timeout(Duration::from_secs(5)).unwrap(),
-            first
-        );
-        assert_eq!(
-            received.recv_timeout(Duration::from_secs(5)).unwrap(),
-            second
-        );
+        assert_eq!(received.recv_timeout(WAIT).unwrap(), first);
+        assert_eq!(received.recv_timeout(WAIT).unwrap(), second);
         worker.shutdown().unwrap();
         assert!(
             received.try_recv().is_err(),
@@ -591,13 +590,13 @@ mod tests {
         )
         .unwrap();
         // The scheduler has read its initial deadline and entered the wait loop.
-        observed.recv_timeout(Duration::from_secs(5)).unwrap();
-        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        observed.recv_timeout(WAIT).unwrap();
+        observed.recv_timeout(WAIT).unwrap();
         *clock.now.lock().unwrap() = Duration::from_secs(86_500);
         worker.woke();
         let actual = [
-            received.recv_timeout(Duration::from_secs(5)).unwrap(),
-            received.recv_timeout(Duration::from_secs(5)).unwrap(),
+            received.recv_timeout(WAIT).unwrap(),
+            received.recv_timeout(WAIT).unwrap(),
         ]
         .into_iter()
         .collect();
@@ -716,8 +715,8 @@ mod tests {
         )
         .unwrap();
         // The worker has read its clock and waits.
-        observed.recv_timeout(Duration::from_secs(5)).unwrap();
-        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        observed.recv_timeout(WAIT).unwrap();
+        observed.recv_timeout(WAIT).unwrap();
         clock.stuck.store(true, Ordering::Release);
         let started = std::time::Instant::now();
         worker.shutdown().unwrap();
@@ -754,7 +753,7 @@ mod tests {
             .unwrap(),
         );
         worker.run_now();
-        running.recv_timeout(Duration::from_secs(5)).unwrap();
+        running.recv_timeout(WAIT).unwrap();
         let (stopped, shut) = mpsc::channel();
         let stopping = worker.clone();
         std::thread::spawn(move || stopped.send(stopping.shutdown()).unwrap());
@@ -767,7 +766,7 @@ mod tests {
             "the shutdown didn't wait for the update"
         );
         release.open();
-        shut.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        shut.recv_timeout(WAIT).unwrap().unwrap();
         assert!(
             running.try_recv().is_err(),
             "the fixture's second repo was admitted after the stop"
