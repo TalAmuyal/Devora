@@ -43,6 +43,7 @@ project-core/crates/devora-agent-space/CLAUDE.md
 project-core/crates/devora-agent/CLAUDE.md
 project-core/crates/devora-config/CLAUDE.md
 project-core/crates/devora-core/src/agents/CLAUDE.md
+project-core/crates/devora-nvim/CLAUDE.md
 project-debi/CLAUDE.md
 project-detached-flow/CLAUDE.md
 project-ember/CLAUDE.md
