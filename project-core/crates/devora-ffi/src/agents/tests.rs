@@ -282,9 +282,12 @@ impl Fixture {
         .unwrap();
     }
 
-    /// How many times the fake Claude CLI has been launched.
+    /// How many agents the fake Claude CLI has launched: not whether it ran at all, since a lookup of the models may run
+    /// it at any time, a held agent's included (no report yet is none).
     fn launches(&self) -> usize {
-        launches_before_release(&fs::read(self.profile.root.path().join("report.jsonl")).unwrap())
+        launches_before_release(
+            &fs::read(self.profile.root.path().join("report.jsonl")).unwrap_or_default(),
+        )
     }
 
     /// Waits until the published running agents satisfy `predicate`, as `wait` does for a chat.
@@ -1000,7 +1003,7 @@ fn global_pause_keep_choice_can_change_after_drain_and_before_any_launch() {
     for keep in [true, false, true, false] {
         block_on(f.core.set_agent_keep_paused(tab, chat.generation, keep)).unwrap();
     }
-    assert!(!f.profile.root.path().join("report.jsonl").exists());
+    assert_eq!(f.launches(), 0);
     f.core
         .dispatch(Command::SetGlobalPaused { paused: false })
         .unwrap();
@@ -1056,7 +1059,7 @@ fn global_pause_keep_choice_restores_before_launch_and_close_wins_over_changes()
     let restored = f.wait(&events, |c| {
         c.tab == tab && is_held(c) && is_kept(c) && c.phase == ChatPhase::Paused
     });
-    assert!(!f.profile.root.path().join("report.jsonl").exists());
+    assert_eq!(f.launches(), 0);
     block_on(
         f.core
             .set_agent_keep_paused(tab, restored.generation, false),
@@ -3418,10 +3421,7 @@ fn a_notification_is_stored_however_its_agent_stands_and_delivered_once_it_runs(
 
     f.create("Inbox");
     notify(&f, "Inbox", "never opened").unwrap();
-    assert!(
-        !f.profile.root.path().join("report.jsonl").exists(),
-        "a notification launches nothing"
-    );
+    assert_eq!(f.launches(), 0, "a notification launches nothing");
     let events = f.core.subscribe_agent_chats().unwrap();
     let tab = f.open("Inbox");
     let delivered = |count: usize| {
