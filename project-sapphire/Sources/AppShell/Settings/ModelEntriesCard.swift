@@ -58,8 +58,7 @@ struct ModelEntriesCard: View {
 					.foregroundStyle(listed.source == .userDefaults && model.profilePath != nil ? .secondary : .primary)
 					.background(model.selectedID == entry.id ? Color.accentColor.opacity(0.22) : .clear)
 					.contentShape(.rect)
-					.onTapGesture(count: 2) { model.edit(entry.id) }
-					.onTapGesture { model.selectedID = entry.id }
+					.onRowClicks(select: { model.selectedID = entry.id }, open: { model.edit(entry.id) })
 					.accessibilityElement(children: .combine)
 					.accessibilityAddTraits(model.selectedID == entry.id ? [.isButton, .isSelected] : .isButton)
 					.accessibilityIdentifier("model-entry-row-\(entry.id)")
