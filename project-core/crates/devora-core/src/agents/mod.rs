@@ -820,9 +820,9 @@ impl Agents {
         received.await.map_err(|e| e.to_string())?
     }
 
-    /// The slash commands of `profile`'s agent `name` that `typed` starts (`completion`): those of the profile's Claude
-    /// Code command, launched as `context` in the agent's space. An agent keeps the command it was created with, which
-    /// lists the same skills and commands unless its version differs.
+    /// The slash commands of `profile`'s agent `name` that `typed` starts (`completion`): those its own Claude Code
+    /// command lists, launched as `context` in its space. The command is the one its chat shows for an agent the
+    /// registry holds, else the one stored in its space, read without taking it, so a running agent's is read too.
     pub async fn complete_command(
         &self,
         profile: &Path,
@@ -830,12 +830,37 @@ impl Agents {
         typed: String,
         context: LaunchContext,
     ) -> Result<Vec<Completion>, String> {
-        let mut options = Space::probe_options(&context, profile)?;
-        options.working_directory = devora_agent_space::agent_spaces(profile)?.join(name);
-        options.plugins = context.plugins.clone();
-        let completions = lock(&self.inner).completions.clone();
+        let key = Key::new(profile, name)?;
+        let space = devora_agent_space::agent_spaces(profile)?.join(name);
+        let (completions, held) = {
+            let inner = lock(&self.inner);
+            let held = inner
+                .owners
+                .get(&key)
+                .and_then(|owner| owner.command.as_ref())
+                .map(|command| command.set_to.clone());
+            (inner.completions.clone(), held)
+        };
+        let profile = profile.to_path_buf();
+        let name = name.to_owned();
         self.runtime
-            .spawn(async move { completions.commands(options, &typed).await })
+            .spawn(async move {
+                let options = || {
+                    let command = match held {
+                        Some(command) => command,
+                        None => Space::read_form(&profile, &name)?
+                            .command
+                            .unwrap_or_else(|| {
+                                devora_config::config::DEFAULT_CLAUDE_COMMAND.to_owned()
+                            }),
+                    };
+                    let mut options = Space::command_probe_options(&context, &profile, &command)?;
+                    options.working_directory = space.clone();
+                    options.plugins = context.plugins.clone();
+                    Ok(options)
+                };
+                completions.commands(&space, options, &typed).await
+            })
             .await
             .map_err(|e| e.to_string())?
     }

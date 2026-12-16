@@ -3043,7 +3043,7 @@ async fn pinned_cli_runs_bash_with_the_launchs_path_first_whatever_the_profile_d
 
 /// What `/` completes to (`commands::decode`), from the pinned CLI's own initialize reply: the user's and the
 /// directory's skills and commands, with their descriptions and hints, and none of Claude Code's own, whose `/clear`
-/// would end the session.
+/// would end the session; and the lookup runs none of the SessionStart hooks a session would.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
 async fn pinned_cli_lists_the_directorys_commands_and_not_its_own() {
@@ -3083,6 +3083,14 @@ async fn pinned_cli_lists_the_directorys_commands_and_not_its_own() {
             .any(|command| command["name"] == "clear"),
         "Claude Code lists its own, which are left out"
     );
+    // The user's, the project's and the launch's SessionStart hooks (the fixture's) don't run for a lookup, which can
+    // run as often as once a minute of typing.
+    for hook in ["user-loaded", "project-loaded", "precedence"] {
+        assert!(
+            !fixture.root.path().join(hook).exists(),
+            "{hook}: a lookup runs no hook"
+        );
+    }
 
     let mut elsewhere = options.clone();
     elsewhere.working_directory = fixture.home.clone();

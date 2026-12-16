@@ -66,7 +66,7 @@ async fn the_commands_are_the_spaces_own_and_not_claude_codes() {
     let report = dir.path().join("report.jsonl");
 
     let all = completions
-        .commands(lookup(&one, &report), "")
+        .commands(&one, || Ok(lookup(&one, &report)), "")
         .await
         .unwrap();
     assert_eq!(
@@ -78,7 +78,7 @@ async fn the_commands_are_the_spaces_own_and_not_claude_codes() {
     assert_eq!(
         words(
             completions
-                .commands(lookup(&one, &report), "RE")
+                .commands(&one, || Ok(lookup(&one, &report)), "RE")
                 .await
                 .unwrap()
         ),
@@ -88,7 +88,7 @@ async fn the_commands_are_the_spaces_own_and_not_claude_codes() {
     assert_eq!(
         words(
             completions
-                .commands(lookup(&two, &report), "")
+                .commands(&two, || Ok(lookup(&two, &report)), "")
                 .await
                 .unwrap()
         ),
@@ -110,7 +110,7 @@ async fn an_old_list_is_served_while_a_new_one_is_looked_up() {
     assert_eq!(
         words(
             completions
-                .commands(lookup(&space, &report), "")
+                .commands(&space, || Ok(lookup(&space, &report)), "")
                 .await
                 .unwrap()
         ),
@@ -121,7 +121,7 @@ async fn an_old_list_is_served_while_a_new_one_is_looked_up() {
     assert_eq!(
         words(
             completions
-                .commands(lookup(&space, &report), "")
+                .commands(&space, || Ok(lookup(&space, &report)), "")
                 .await
                 .unwrap()
         ),
@@ -132,7 +132,7 @@ async fn an_old_list_is_served_while_a_new_one_is_looked_up() {
     for _ in 0..500 {
         refreshed = words(
             completions
-                .commands(lookup(&space, &report), "")
+                .commands(&space, || Ok(lookup(&space, &report)), "")
                 .await
                 .unwrap(),
         );
@@ -221,8 +221,14 @@ async fn a_spaces_paths_are_its_worktrees_as_git_lists_them_and_its_other_files(
     std::fs::create_dir_all(space.join(".hidden")).unwrap();
     std::fs::write(space.join(".hidden/secret"), "").unwrap();
     std::fs::write(space.join("agent.json"), "").unwrap();
+    std::fs::write(repo.join("שלום.md"), "").unwrap();
+    // A worktree whose repository has gone: git can't list it, and it is walked instead.
+    let stale = space.join("Stale");
+    std::fs::create_dir_all(stale.join("lib")).unwrap();
+    std::fs::write(stale.join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+    std::fs::write(stale.join("lib/kept.rs"), "").unwrap();
 
-    let completions = Completions::new(log(&std::env::temp_dir()));
+    let completions = Arc::new(Completions::new(log(&std::env::temp_dir())));
     let all = words(completions.paths(space, "").await.unwrap());
     let mut sorted = all.clone();
     sorted.sort();
@@ -235,11 +241,16 @@ async fn a_spaces_paths_are_its_worktrees_as_git_lists_them_and_its_other_files(
             "Repo/src/deep/",
             "Repo/src/deep/main.rs",
             "Repo/untracked.txt",
+            "Repo/שלום.md",
+            "Stale/",
+            "Stale/lib/",
+            "Stale/lib/kept.rs",
             "agent.json",
             "memory/",
             "memory/README.md",
         ],
-        "what git ignores and what is hidden outside git are left out"
+        "what git ignores and what is hidden outside git are left out; a non-ASCII name is as typed; a worktree git \
+         can't list is still offered"
     );
     assert_eq!(
         words(completions.paths(space, "Repo/src/").await.unwrap()),
@@ -248,7 +259,7 @@ async fn a_spaces_paths_are_its_worktrees_as_git_lists_them_and_its_other_files(
 }
 
 /// A worktree of tens of thousands of files: its first answer, which lists it, comes within the listing's bound, and
-/// the next ones, from memory, at typing speed.
+/// the keys typed while it runs, and after, share that one listing.
 #[tokio::test]
 async fn a_large_worktree_answers_within_the_bound() {
     let dir = tempfile::tempdir().unwrap();
@@ -263,25 +274,38 @@ async fn a_large_worktree_answers_within_the_bound() {
     git(&repo, &["init", "-q"]);
     git(&repo, &["add", "."]);
 
-    let completions = Completions::new(log(dir.path()));
+    let completions = Arc::new(Completions::new(log(dir.path())));
     let started = Instant::now();
-    let first = completions
-        .paths(dir.path(), "Big/group050/file1")
-        .await
-        .unwrap();
+    // The keys typed while the first listing runs share it.
+    let asks: Vec<_> = ["Big/group050/file1", "f", "fi", "fil", "file2"]
+        .into_iter()
+        .map(|typed| {
+            let completions = completions.clone();
+            let space = dir.path().to_path_buf();
+            tokio::spawn(async move { completions.paths(&space, typed).await.unwrap() })
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for ask in asks {
+        answers.push(ask.await.unwrap());
+    }
     assert!(
         started.elapsed() < LISTING_TIMEOUT,
         "listed in {:?}",
         started.elapsed()
     );
-    assert_eq!(first.len(), MOST_ITEMS);
-    let started = Instant::now();
-    for typed in ["f", "fi", "fil", "file2", "file29"] {
+    assert_eq!(answers[0].len(), MOST_ITEMS);
+    assert_eq!(
+        completions.listings_started.load(Ordering::Relaxed),
+        1,
+        "one listing for every key"
+    );
+    for typed in ["file29", "group0"] {
         completions.paths(dir.path(), typed).await.unwrap();
     }
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "five answers from memory took {:?}",
-        started.elapsed()
+    assert_eq!(
+        completions.listings_started.load(Ordering::Relaxed),
+        1,
+        "then from memory"
     );
 }

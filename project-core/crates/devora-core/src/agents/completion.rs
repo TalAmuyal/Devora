@@ -3,10 +3,14 @@
 //!
 //! Both are asked on every key while a completion is open, so both answer from memory:
 //! - The commands depend on the directory Claude Code runs in (a project's own skills and commands), so they are
-//!   cached by the agent's space and launch. A list older than [`COMMANDS_FRESH`] is still served, and refreshed
-//!   behind it, so a skill added on disk shows a little later without a restart.
+//!   cached by the agent's space. A list older than [`COMMANDS_FRESH`] is still served, and refreshed behind it, so a
+//!   skill added on disk shows at the `/` after that one, without a restart.
+//!   A lookup launches the agent's own Claude Code command in its space, initialize only (`models::initialize`): no
+//!   turn, no MCP server, and no hook, the user's and the project's SessionStart hooks included (the pinned-CLI suite
+//!   proves it), so one a minute of typing costs a CLI start and nothing of the user's runs.
 //! - The paths are listed once per [`PATHS_FRESH`]: each worktree's through git, so what a repo ignores is left out
-//!   as git leaves it out, and the space's other files by a walk.
+//!   as git leaves it out, and the space's other files by a walk (as is a worktree git can't list, so that one broken
+//!   worktree doesn't take every `@` away). A listing under way is shared by the keys typed meanwhile.
 
 use devora_agent::commands::{self, SlashCommand};
 use devora_agent::models;
@@ -17,7 +21,7 @@ use devora_platform::clock::ContinuousClock;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -46,10 +50,10 @@ pub struct Completion {
 }
 
 type Outcome = Option<Result<Vec<SlashCommand>, String>>;
+/// A listing's outcome, once it has one.
+type Listed = Option<Result<Arc<Vec<String>>, String>>;
 
 struct CachedCommands {
-    program: PathBuf,
-    settings: serde_json::Value,
     commands: Vec<SlashCommand>,
     at: Instant,
 }
@@ -70,6 +74,10 @@ struct Lookups {
 pub struct Completions {
     commands: Mutex<BTreeMap<PathBuf, CachedCommands>>,
     paths: Mutex<BTreeMap<PathBuf, CachedPaths>>,
+    /// By the space's directory: the listing under way.
+    listings: Mutex<BTreeMap<PathBuf, watch::Receiver<Listed>>>,
+    /// How many listings have started, for the tests.
+    listings_started: AtomicUsize,
     lookups: Mutex<Lookups>,
     log: Arc<Log>,
     /// [`COMMANDS_FRESH`], but in tests.
@@ -81,40 +89,46 @@ impl Completions {
         Self {
             commands: Mutex::new(BTreeMap::new()),
             paths: Mutex::new(BTreeMap::new()),
+            listings: Mutex::new(BTreeMap::new()),
+            listings_started: AtomicUsize::new(0),
             lookups: Mutex::new(Lookups::default()),
             log,
             commands_fresh: COMMANDS_FRESH,
         }
     }
 
-    /// The commands whose name starts with `typed` (in any case), in Claude Code's order, for an agent launched as
-    /// `options`, whose working directory is its space.
+    /// The commands whose name starts with `typed` (in any case), in Claude Code's order, for the agent whose space is
+    /// `space`, launched as `options` gives (with `space` as its working directory): asked only when a lookup is due, so
+    /// that a key answered from memory reads nothing, and a change of launch (another command) shows at the next refresh.
     pub async fn commands(
         self: &Arc<Self>,
-        options: SessionOptions,
+        space: &Path,
+        options: impl FnOnce() -> Result<SessionOptions, String>,
         typed: &str,
     ) -> Result<Vec<Completion>, String> {
-        let directory = options.working_directory.clone();
         let cached = {
             let cache = self.commands.lock().unwrap_or_else(|e| e.into_inner());
             cache
-                .get(&directory)
-                .filter(|cached| {
-                    cached.program == options.program && cached.settings == options.settings
-                })
+                .get(space)
                 .map(|cached| (cached.commands.clone(), cached.at.elapsed()))
         };
         let list = match cached {
             Some((list, age)) => {
                 if age >= self.commands_fresh {
                     // Served as it is; the refresh's outcome is for the next ask, and a refresh that can't start (Devora
-                    // quitting) leaves the list as it is.
-                    let _ = self.lookup(options);
+                    // quitting, the agent's launch unreadable) leaves the list as it is.
+                    match options() {
+                        Ok(options) => drop(self.lookup(options)),
+                        Err(error) => self.log.write(
+                            Level::Warn,
+                            &format!("No refresh of the slash commands: {error}"),
+                        ),
+                    }
                 }
                 list
             }
             None => {
-                let mut outcome = self.lookup(options)?;
+                let mut outcome = self.lookup(options()?)?;
                 let result = outcome
                     .wait_for(Option::is_some)
                     .await
@@ -167,8 +181,6 @@ impl Completions {
                         .insert(
                             key.clone(),
                             CachedCommands {
-                                program: options.program.clone(),
-                                settings: options.settings.clone(),
                                 commands: list.clone(),
                                 at: Instant::now(),
                             },
@@ -191,7 +203,11 @@ impl Completions {
     }
 
     /// The paths in `space` that `typed` completes to ([`matching`]), listed at most every [`PATHS_FRESH`].
-    pub async fn paths(&self, space: &Path, typed: &str) -> Result<Vec<Completion>, String> {
+    pub async fn paths(
+        self: &Arc<Self>,
+        space: &Path,
+        typed: &str,
+    ) -> Result<Vec<Completion>, String> {
         let cached = {
             let cache = self.paths.lock().unwrap_or_else(|e| e.into_inner());
             cache
@@ -202,20 +218,13 @@ impl Completions {
         let paths = match cached {
             Some(paths) => paths,
             None => {
-                let directory = space.to_path_buf();
-                let paths = Arc::new(
-                    tokio::task::spawn_blocking(move || list_space(&directory))
-                        .await
-                        .map_err(|e| e.to_string())??,
-                );
-                self.paths.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                    space.to_path_buf(),
-                    CachedPaths {
-                        paths: paths.clone(),
-                        at: Instant::now(),
-                    },
-                );
-                paths
+                let mut outcome = self.listing(space);
+                let result = outcome
+                    .wait_for(Option::is_some)
+                    .await
+                    .map_err(|_| "the listing was stopped".to_owned())?
+                    .clone();
+                result.expect("waited for an outcome")?
             }
         };
         Ok(matching(&paths, typed)
@@ -226,6 +235,43 @@ impl Completions {
                 hint: String::new(),
             })
             .collect())
+    }
+
+    /// The listing of `space`: the one under way, which the keys typed meanwhile share, or a new one, which caches its
+    /// paths and then leaves the listings under way.
+    fn listing(self: &Arc<Self>, space: &Path) -> watch::Receiver<Listed> {
+        let mut listings = self.listings.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(outcome) = listings.get(space) {
+            return outcome.clone();
+        }
+        let (sender, outcome) = watch::channel(None);
+        listings.insert(space.to_path_buf(), outcome.clone());
+        self.listings_started.fetch_add(1, Ordering::Relaxed);
+        let this = self.clone();
+        let space = space.to_path_buf();
+        tokio::spawn(async move {
+            let directory = space.clone();
+            let log = this.log.clone();
+            let result = tokio::task::spawn_blocking(move || list_space(&directory, &log))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|listed| listed.map(Arc::new));
+            if let Ok(paths) = &result {
+                this.paths.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                    space.clone(),
+                    CachedPaths {
+                        paths: paths.clone(),
+                        at: Instant::now(),
+                    },
+                );
+            }
+            this.listings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&space);
+            let _ = sender.send(Some(result));
+        });
+        outcome
     }
 
     /// Ends every command lookup under way, which kills its CLI, and refuses new ones.
@@ -291,7 +337,7 @@ pub fn matching(paths: &[String], typed: &str) -> Vec<String> {
 /// Every path in `space` an `@` may name, relative to it: each top-level entry; inside a git worktree, what git
 /// lists (tracked, and untracked but not ignored) and the directories holding it; inside any other directory, what a
 /// walk finds. Hidden entries (a leading `.`) aren't listed outside git. At most [`MOST_PATHS`].
-fn list_space(space: &Path) -> Result<Vec<String>, String> {
+fn list_space(space: &Path, log: &Log) -> Result<Vec<String>, String> {
     let mut paths = BTreeSet::new();
     let entries =
         std::fs::read_dir(space).map_err(|e| format!("couldn't list {}: {e}", space.display()))?;
@@ -309,8 +355,16 @@ fn list_space(space: &Path) -> Result<Vec<String>, String> {
         }
         paths.insert(format!("{name}/"));
         let directory = entry.path();
+        // A worktree git can't list (a `.git` that points nowhere, a repo git deems unsafe, a listing too slow) is walked
+        // instead, so the space's other paths are still offered.
         let files = if directory.join(".git").exists() {
-            git_files(&directory)?
+            git_files(&directory).unwrap_or_else(|error| {
+                log.write(
+                    Level::Warn,
+                    &format!("{error}; its files are listed without git's ignores"),
+                );
+                walk(&directory)
+            })
         } else {
             walk(&directory)
         };
@@ -340,12 +394,12 @@ fn git_files(directory: &Path) -> Result<Vec<String>, String> {
     let lines = Arc::new(Mutex::new(Vec::new()));
     let collected = lines.clone();
     let run = ChildRun::spawn(
-        Command::new("git").arg("-C").arg(directory).args([
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ]),
+        // Names as they are, not quoted with octal escapes (`core.quotePath`), so that a non-ASCII one is offered as typed.
+        Command::new("git")
+            .args(["-c", "core.quotePath=false"])
+            .arg("-C")
+            .arg(directory)
+            .args(["ls-files", "--cached", "--others", "--exclude-standard"]),
         Stream::Lines(Arc::new(move |line| {
             collected
                 .lock()

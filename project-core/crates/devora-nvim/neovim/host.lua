@@ -221,9 +221,13 @@ local function completion_context()
 	if typed then
 		return { kind = "command", row = row, start = 2, typed = typed }
 	end
-	local at, path = before:match("()@(%S*)$")
-	if at and (at == 1 or before:sub(at - 1, at - 1):match("%s")) then
-		return { kind = "path", row = row, start = at + 1, typed = path }
+	-- A path with a space in it is written quoted (`@"my notes.txt"`), which Claude Code reads as one path; its word
+	-- starts at the quote.
+	for _, form in ipairs({ { pattern = '()@"([^"]*)$', quoted = true }, { pattern = "()@(%S*)$", quoted = false } }) do
+		local at, path = before:match(form.pattern)
+		if at and (at == 1 or before:sub(at - 1, at - 1):match("%s")) then
+			return { kind = "path", row = row, start = at + 1, typed = path, quoted = form.quoted }
+		end
 	end
 	return nil
 end
@@ -255,11 +259,17 @@ function M.complete_answer(id, items)
 		end
 		local entries = {}
 		for _, item in ipairs(items) do
+			local word = item.word
+			-- Quoted when it has a space, or in a quoted word: closed after a file, left open after a directory, whose
+			-- paths come next.
+			if now.kind == "path" and (now.quoted or word:match("%s")) then
+				word = '"' .. word .. (word:sub(-1) == "/" and "" or '"')
+			end
 			local abbr = item.word
 			if item.hint ~= nil and item.hint ~= "" then
 				abbr = abbr .. " " .. item.hint
 			end
-			table.insert(entries, { word = item.word, abbr = abbr, menu = item.description, icase = 1, dup = 1 })
+			table.insert(entries, { word = word, abbr = abbr, menu = item.description, icase = 1, dup = 1 })
 		end
 		vim.fn.complete(now.start, entries)
 	end)

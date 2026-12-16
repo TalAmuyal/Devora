@@ -80,6 +80,28 @@ struct NeovimCompletionTests {
 		await editor.shutdown()
 	}
 
+	/// Claude Code reads `@"my notes.txt"` as one path, where `@my notes.txt` would be `@my`.
+	@Test func aPathWithASpaceIsWrittenQuotedAndCompletesOnInsideTheQuotes() async throws {
+		let paths = ["my dir/", "my dir/a b.txt", "my notes.txt"]
+		let (editor, _) = try await startedEditor(source: { request in
+			guard request.kind == .path else { return [] }
+			return paths.filter { $0.hasPrefix(request.typed) && $0 != request.typed }
+				.map { PromptCompletion(word: $0, description: "", hint: "") }
+		})
+		editor.input("i@my")
+		try await eventually { menu(editor) == paths }
+		editor.input("<C-n><C-n><C-n><C-y>")
+		try await eventually { editor.text == "@\"my notes.txt\"" }
+		editor.input(" @my")
+		try await eventually { menu(editor) == paths }
+		editor.input("<C-n><C-y>")
+		try await eventually { editor.text == "@\"my notes.txt\" @\"my dir/" }
+		try await eventually { menu(editor) == ["my dir/a b.txt"] }
+		editor.input("<C-n><C-y>")
+		try await eventually { editor.text == "@\"my notes.txt\" @\"my dir/a b.txt\"" }
+		await editor.shutdown()
+	}
+
 	@Test func aSlowSourceHoldsUpNoKeyAndItsLateAnswerOpensNoMenu() async throws {
 		var release: CheckedContinuation<Void, Never>?
 		let (editor, _) = try await startedEditor(source: { request in
