@@ -9,7 +9,8 @@ extension XCUIApplication {
 	/// helper, whose hidden window holds the keyboard focus for an instant now and then, and a key XCUITest posts then
 	/// goes to that helper instead of the app: CI runners' logs showed WindowServer deliver an Escape and a Return to it,
 	/// and the tests failed as if the app had ignored them. The keys are undocumented: AppKit reads `NSAutoFillHeuristicsEnabled`,
-	/// and older AppKit `NSAutoFillHeuristicControllerEnabled`.
+	/// and older AppKit `NSAutoFillHeuristicControllerEnabled`. The app a user runs still has the heuristics on, so the
+	/// UI tests no longer cover that path.
 	@MainActor
 	static func underTest() -> XCUIApplication {
 		let app = XCUIApplication()
