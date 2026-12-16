@@ -45,6 +45,16 @@ pub struct AgentSections {
     pub sections: Vec<PromptSectionLink>,
 }
 
+/// A section Devora ships with: shown read-only, and no agent links one.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BuiltinSection {
+    pub name: String,
+    /// What the name is compared by (`prompt_section_key`).
+    pub key: String,
+    /// The content's size in bytes.
+    pub size: u64,
+}
+
 /// The sizes the UI warns over and the reads are cut at, as the core has them.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PromptSectionLimits {
@@ -157,6 +167,26 @@ impl DevoraCore {
             &self.section_folder(profile_path.as_deref()),
             &name,
         )?)
+    }
+
+    /// The sections Devora ships, in name order.
+    pub fn builtin_prompt_sections(&self) -> Vec<BuiltinSection> {
+        inventory::builtins()
+            .map(|(name, text)| BuiltinSection {
+                key: inventory::key(name),
+                name: name.to_owned(),
+                size: text.len() as u64,
+            })
+            .collect()
+    }
+
+    /// A built-in section's text.
+    pub fn read_builtin_prompt_section(&self, name: String) -> Result<String, CoreError> {
+        inventory::builtin(&name)
+            .map(str::to_owned)
+            .ok_or_else(|| CoreError::Failed {
+                message: format!("There is no built-in section named “{name}”."),
+            })
     }
 
     /// What linking `path` would show: its content, read by the inventory's rules (its size, text, a regular file), or

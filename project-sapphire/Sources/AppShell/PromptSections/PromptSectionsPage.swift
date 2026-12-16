@@ -13,10 +13,12 @@ import SwiftUI
 final class PromptSectionsModel {
 	static let layerName = "prompt-sections"
 
-	/// An entry, by its scope (nil: global) and name.
+	/// An entry, by its scope (nil: global) and name; a built-in section is known by its name alone.
 	struct Key: Hashable {
 		let profilePath: String?
 		let name: String
+		var builtin = false
+		static func builtin(_ name: String) -> Key { Key(profilePath: nil, name: name, builtin: true) }
 	}
 
 	/// What the editor holds: an entry being written or linked, or an existing one being edited.
@@ -34,6 +36,8 @@ final class PromptSectionsModel {
 		var saved: String
 		var savedName: String?
 		var savedLinkedFile: String?
+		/// A built-in section, shown as it is: nothing of it can be changed here.
+		var readOnly = false
 	}
 
 	enum Adding {
@@ -45,6 +49,7 @@ final class PromptSectionsModel {
 	let profileName: String?
 	private(set) var global: [PromptSection]?
 	private(set) var profile: [PromptSection]?
+	private(set) var builtin: [BuiltinSection] = []
 	private(set) var selected: Key?
 	var draft: Draft?
 	/// Why the last save, link, rename or removal was refused.
@@ -74,7 +79,7 @@ final class PromptSectionsModel {
 	}
 
 	var isDirty: Bool {
-		guard let draft else { return false }
+		guard let draft, !draft.readOnly else { return false }
 		return draft.original == nil || draft.content != draft.saved || draft.name != draft.savedName
 			|| draft.linkedFile != draft.savedLinkedFile
 	}
@@ -91,6 +96,7 @@ final class PromptSectionsModel {
 	func reload() async {
 		if let global = await store.promptSections(profilePath: nil) { self.global = global }
 		if let profilePath, let profile = await store.promptSections(profilePath: profilePath) { self.profile = profile }
+		if let builtin = store.builtinPromptSections() { self.builtin = builtin }
 	}
 
 	func entries(_ profilePath: String?) -> [PromptSection]? {
@@ -98,7 +104,12 @@ final class PromptSectionsModel {
 	}
 
 	func entry(_ key: Key) -> PromptSection? {
-		entries(key.profilePath)?.first { $0.name == key.name }
+		if key.builtin {
+			return builtin.first { $0.name == key.name }.map {
+				PromptSection(name: $0.name, key: $0.key, linkedFile: nil, size: $0.size, problem: nil, usedBy: [])
+			}
+		}
+		return entries(key.profilePath)?.first { $0.name == key.name }
 	}
 
 	/// Selects an entry, asking first when the editor has changes it would lose.
@@ -119,6 +130,13 @@ final class PromptSectionsModel {
 		guard let entry = entry(key) else { return }
 		selected = key
 		refusal = nil
+		if key.builtin {
+			let content = await store.builtinPromptSectionContent(name: key.name) ?? ""
+			draft = Draft(
+				profilePath: nil, original: key.name, name: key.name, linkedFile: nil,
+				content: content, saved: content, savedName: key.name, savedLinkedFile: nil, readOnly: true)
+			return
+		}
 		let content = entry.problem == nil ? await store.promptSectionContent(profilePath: key.profilePath, name: key.name) : nil
 		draft = Draft(
 			profilePath: key.profilePath, original: key.name, name: key.name, linkedFile: entry.linkedFile,
@@ -175,8 +193,10 @@ final class PromptSectionsModel {
 		return store.checkPromptSectionName(profilePath: draft.profilePath, name: draft.name, previous: draft.original)
 	}
 
+	/// Saves the draft. A built-in section is never saved: its draft names no scope, so saving it would write a
+	/// global section over the user's own of that name.
 	func save() {
-		guard let draft, nameRefusal == nil else { return }
+		guard let draft, !draft.readOnly, nameRefusal == nil else { return }
 		Task {
 			refusal = nil
 			unreached = []
@@ -201,8 +221,9 @@ final class PromptSectionsModel {
 		}
 	}
 
+	/// Removes the selected section. A built-in one is never removed, whatever the user has of the same name.
 	func removeSelected() {
-		guard let selected, let entry = entry(selected) else { return }
+		guard let selected, !selected.builtin, let entry = entry(selected) else { return }
 		let used = entry.usedBy.count
 		let confirmation = Confirmation(
 			title: "Remove \"\(entry.name)\"?",
@@ -274,6 +295,13 @@ struct PromptSectionsView: View {
 			List(selection: Binding(get: { model.selected }, set: { model.choose($0) })) {
 				scopeSection(nil, "Global")
 				if model.profilePath != nil { scopeSection(model.profilePath, model.profileName ?? "This profile") }
+				Section("Built-in") {
+					ForEach(model.builtin, id: \.name) { section in
+						row(section.name, detail: "Built into Devora", size: section.size)
+							.accessibilityIdentifier("prompt-section-builtin-\(section.name)")
+							.tag(PromptSectionsModel.Key.builtin(section.name))
+					}
+				}
 			}
 			.listStyle(.sidebar)
 			.accessibilityIdentifier("prompt-sections-list")
@@ -281,7 +309,7 @@ struct PromptSectionsView: View {
 			HStack(spacing: 8) {
 				addMenu(model.profilePath ?? nil, label: Image(systemName: "plus"))
 				Button { model.removeSelected() } label: { Image(systemName: "minus") }
-					.buttonStyle(.borderless).disabled(model.selected == nil)
+					.buttonStyle(.borderless).disabled(model.selected == nil || model.selected?.builtin == true)
 					.help("Remove the selected section")
 					.accessibilityIdentifier("prompt-sections-remove")
 				Spacer()
@@ -299,17 +327,25 @@ struct PromptSectionsView: View {
 	}
 
 	private func row(_ entry: PromptSection) -> some View {
+		row(
+			entry.name,
+			detail: entry.problem != nil ? "Can't be read" : (entry.linkedFile == nil ? "Stored in Devora" : "File"),
+			size: entry.size, problem: entry.problem != nil
+		)
+		.accessibilityIdentifier("prompt-section-\(entry.name)")
+	}
+
+	/// A section's row; a built-in one says where it comes from, and can only be read.
+	private func row(_ name: String, detail: String, size: UInt64?, problem: Bool = false) -> some View {
 		HStack {
 			VStack(alignment: .leading, spacing: 1) {
-				Text(entry.name)
-				Text(entry.problem != nil ? "Can't be read" : (entry.linkedFile == nil ? "Stored in Devora" : "File"))
-					.font(.caption).foregroundStyle(entry.problem != nil ? .red : .secondary)
+				Text(name)
+				Text(detail).font(.caption).foregroundStyle(problem ? .red : .secondary)
 			}
 			Spacer()
-			SectionSizeLabel(size: entry.size, budget: model.budget)
+			SectionSizeLabel(size: size, budget: model.budget)
 		}
 		.accessibilityElement(children: .combine)
-		.accessibilityIdentifier("prompt-section-\(entry.name)")
 	}
 
 	private func addMenu(_ scope: String?, label: some View) -> some View {
@@ -330,7 +366,23 @@ struct PromptSectionsView: View {
 	}
 
 	@ViewBuilder private var detail: some View {
-		if let draft = Binding($model.draft) {
+		if let draft = model.draft, draft.readOnly {
+			// A built-in section: its text as it is, with nothing to change.
+			ScrollView {
+				VStack(alignment: .leading, spacing: 10) {
+					Text("Built into Devora. Read-only: it can't be changed, linked or removed here.")
+						.font(.caption).foregroundStyle(.secondary)
+					Text(draft.content)
+						.font(.body.monospaced())
+						.textSelection(.enabled)
+						.frame(maxWidth: .infinity, alignment: .topLeading)
+						.padding(8)
+						.background(.background.secondary, in: .rect(cornerRadius: 6))
+						.accessibilityIdentifier("prompt-section-builtin-content")
+				}
+				.padding(20)
+			}
+		} else if let draft = Binding($model.draft) {
 			VStack(spacing: 0) {
 				ScrollView {
 					PromptSectionEditor(model: model, draft: draft).padding(20)

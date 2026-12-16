@@ -66,6 +66,37 @@ final class PromptSectionsUITests: XCTestCase {
 		XCTAssertTrue(element("prompt-section-Style").waitToExist(timeout: 5), "and lists it")
 	}
 
+	/// The sections Devora ships are listed in a group of their own and can only be read: one selected shows its
+	/// text, with no editor and nothing to save, and the remove button stays off for it.
+	@MainActor
+	func testBuiltinSectionsAreListedAndCanOnlyBeRead() throws {
+		let config = try writeConfigWithAProfile(in: scratch)
+		app = XCUIApplication.underTest()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		try app.useTheFakeClaude(reportingIn: scratch)
+		app.launch()
+		addTeardownBlock { @MainActor [app] in app?.terminate() }
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		app.openSettingsFromHubMenu()
+		let open = element("prompt-sections-card-open")
+		XCTAssertTrue(open.waitToExist(timeout: 5), "the profile's Prompt Sections card loads")
+		app.scrollSettingsDetail(to: open)
+		open.click()
+
+		for name in ["The Workspace", "Memory", "Our relationship", "Proactiveness", "Devora's tools", "Version Control"] {
+			XCTAssertTrue(element("prompt-section-builtin-\(name)").waitToExist(timeout: 5), "\(name) is listed")
+		}
+		let memory = element("prompt-section-builtin-Memory")
+		memory.click()
+		let shown = element("prompt-section-builtin-content")
+		XCTAssertTrue(shown.waitToExist(timeout: 5), "a built-in section shows its text")
+		XCTAssertTrue((shown.value as? String ?? "").contains("Each kind of knowledge has one home"), "its text, as it is")
+		XCTAssertFalse(element("prompt-section-content").exists, "with no editor")
+		XCTAssertFalse(element("prompt-section-save").exists, "and nothing to save")
+		XCTAssertFalse(element("prompt-sections-remove").isEnabled, "and nothing to remove it with")
+	}
+
 	private func element(_ identifier: String) -> XCUIElement {
 		app.descendants(matching: .any)[identifier].firstMatch
 	}

@@ -222,9 +222,12 @@ An agent's instructions are its role, its intro, Devora's own part, then its sec
 The intro and the sections come from inventories of **prompt sections**: the global one (User Defaults) and each profile's.
 A section is either written in Devora, or a file you keep (a team's guidelines in a knowledge base, say), which Devora reads and never writes to.
 A section goes into the instructions as written, so start it with its own `##` heading.
+Its placeholders take the agent's values, like a template's (`{{agent.name}}`, `{{space.path}}`).
+A placeholder Devora doesn't know leaves the agent with the instructions it already had, and Devora tells you so in your inbox, once; braces that aren't a placeholder, such as a snippet quoted from another tool, stay as written.
 
 Open the **Prompt Sections** page from the Prompt Sections card on a Settings page (Add, Edit…, Open Page), or from the Command Palette.
 It lists the global sections and the active profile's, with their sizes and the agents that use each; a section over 8 KB is marked, as a budget, not a limit.
+It also lists, in a group of their own, the sections Devora's own part of an agent's instructions is made of (**Built-in**), which can be read but not changed.
 Renaming a section renames it in every agent that uses it.
 
 Pick an agent's intro (a section, or text written for that agent alone) and its sections, in order, in the New Agent dialog, or later with **Instructions…** in the ⋯ menu of its widget bar.

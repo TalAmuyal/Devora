@@ -1,7 +1,7 @@
 //! The template's inputs and where each comes from (ADR-012): the built-in
 //! default role, the global or profile config, or the space itself. The creation form lists them with [`fields`], and
 //! creation renders them with the form's values on top.
-use crate::{template, CreationForm};
+use crate::{sections, template, CreationForm};
 use devora_config::agent::{self, Scope};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -102,10 +102,13 @@ pub(crate) fn derived(
 
 /// Renders the instructions as creation does: the form's values over the
 /// pre-filled ones, then the space's own; returns the role and the text.
+/// `texts` are the intro's and the sections' as the agent's links rendered them (`sections::Rendered`), each named
+/// so that an error says which one; none stands for a form that keeps the profile's intro and sections itself.
 pub(crate) fn render(
     prefilled: Inputs,
     form: &CreationForm,
     space: &Path,
+    texts: &[sections::Text],
 ) -> Result<(String, String), String> {
     let mut inputs: BTreeMap<String, String> = prefilled
         .values
@@ -129,6 +132,48 @@ pub(crate) fn render(
         .ok_or("missing agent.role")?;
     if role.trim().is_empty() {
         return Err("agent role cannot be empty".into());
+    }
+    // The intro and the sections take the agent's values under the rule for text a user wrote (`template::render_section`),
+    // with every value but each other: one that quotes another tool's braces isn't a placeholder. Each is rendered
+    // on its own, so that an error names it.
+    let others: BTreeMap<String, String> = inputs
+        .iter()
+        .filter(|(name, _)| !template::OPTIONAL.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    let own = |key: &str, name: &str| {
+        inputs.get(key).map(|text| sections::Text {
+            name: name.into(),
+            is_intro: key == "intro",
+            text: text.clone(),
+        })
+    };
+    // What the links hold nothing of comes from the form: an intro written for this agent alone when it has no intro
+    // entry, and, for a form from before the links, the profile's sections.
+    let mut all = texts.to_vec();
+    if !all.iter().any(|text| text.is_intro) {
+        all.extend(own("intro", "the intro"));
+    }
+    if texts.is_empty() {
+        all.extend(own("custom.sections", "the sections"));
+    }
+    let texts = &all[..];
+    let mut intro = None;
+    let mut sections = vec![];
+    for text in texts {
+        let rendered = template::render_section(&text.text, &others)
+            .map_err(|error| format!("In {}: {error}", text.name))?;
+        if text.is_intro {
+            intro = Some(rendered);
+        } else {
+            sections.push(rendered);
+        }
+    }
+    if let Some(intro) = intro {
+        inputs.insert("intro".into(), intro);
+    }
+    if !sections.is_empty() {
+        inputs.insert("custom.sections".into(), sections.join("\n\n"));
     }
     let text = template::tidy(&template::render(&prefilled.template, &inputs)?);
     Ok((role, text))
@@ -197,11 +242,14 @@ pub fn preview(
         form.name = "<name>".into();
     }
     let space = crate::agent_spaces(&profile)?.join(&form.name);
+    let mut texts = vec![];
     if form.sections.version >= crate::sections::VERSION {
-        form = crate::sections::render(&form.sections, &profile, global_config, &|_, _| Ok(None))?
-            .fill(&form);
+        let rendered =
+            crate::sections::render(&form.sections, &profile, global_config, &|_, _| Ok(None))?;
+        form = rendered.fill(&form);
+        texts = rendered.texts;
     }
-    render(prefilled(&profile, global_config)?, &form, &space).map(|(_, text)| text)
+    render(prefilled(&profile, global_config)?, &form, &space, &texts).map(|(_, text)| text)
 }
 
 /// The template's placeholders for the creation form: the ones only the form can

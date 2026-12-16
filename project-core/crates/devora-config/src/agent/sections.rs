@@ -33,6 +33,24 @@ pub fn global_folder(global_config: &Path) -> PathBuf {
     folder(global_config.parent().unwrap_or(Path::new(".")))
 }
 
+// The Markdown files of the repository's `prompt-sections/` directory, as build.rs lists them.
+include!(concat!(env!("OUT_DIR"), "/builtin_sections.rs"));
+
+/// The built-in sections Devora ships, in name order: each its name and its text.
+/// They are read-only, and no agent links one: a template is what refers to a section.
+pub fn builtins() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BUILTIN.iter().copied()
+}
+
+/// A built-in section's text, for a name that matches one.
+pub fn builtin(name: &str) -> Option<&'static str> {
+    let wanted = key(name);
+    BUILTIN
+        .iter()
+        .find(|(found, _)| key(found) == wanted)
+        .map(|(_, text)| *text)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Stored,
@@ -502,5 +520,31 @@ mod tests {
         let (_root, folder) = scope();
         assert!(list(&folder).unwrap().is_empty());
         assert_eq!(find(&folder, "Any").unwrap(), None);
+    }
+
+    #[test]
+    fn the_built_in_sections_have_valid_distinct_names_and_text() {
+        let sections: Vec<(&str, &str)> = builtins().collect();
+        assert!(
+            !sections.is_empty(),
+            "the repository's prompt-sections/ directory holds some"
+        );
+        for (name, text) in &sections {
+            check_name(name).unwrap_or_else(|why| panic!("{name}: {why}"));
+            assert!(!text.trim().is_empty(), "{name} has text");
+            assert_eq!(builtin(name), Some(*text));
+        }
+        // In order by what names are compared by, with no two of one name.
+        let keys: Vec<String> = sections.iter().map(|(name, _)| key(name)).collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(keys, sorted);
+        assert_eq!(
+            builtin("MEMORY").map(|_| ()),
+            builtin("Memory").map(|_| ()),
+            "names match as everywhere"
+        );
+        assert_eq!(builtin("None such"), None);
     }
 }

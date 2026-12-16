@@ -374,7 +374,12 @@ impl Space {
             let filled = linked
                 .as_ref()
                 .map_or_else(|| form.clone(), |rendered| rendered.fill(&form));
-            let (role, instructions) = inputs::render(prefilled, &filled, &path)?;
+            let (role, instructions) = inputs::render(
+                prefilled,
+                &filled,
+                &path,
+                linked.as_ref().map_or(&[], |rendered| &rendered.texts),
+            )?;
             let identity = Identity {
                 name: form.name.clone(),
                 role,
@@ -492,7 +497,8 @@ impl Space {
             sections::kept(&db, scope, key)
         })?;
         let prefilled = inputs::prefilled(&profile, global_config)?;
-        inputs::render(prefilled, &rendered.fill(&form), &path).map(|(_, text)| text)
+        inputs::render(prefilled, &rendered.fill(&form), &path, &rendered.texts)
+            .map(|(_, text)| text)
     }
 
     pub fn list(profile: &Path) -> Result<Vec<Entry>, String> {
@@ -675,7 +681,7 @@ impl Space {
         self.keep_own_inputs(&prefilled, log)?;
         if self.form.sections.version < sections::VERSION {
             self.section_problems.clear();
-            return inputs::render(prefilled, &self.form, &self.path);
+            return inputs::render(prefilled, &self.form, &self.path, &[]);
         }
         let db = &self.db;
         let rendered = sections::render(
@@ -686,8 +692,9 @@ impl Space {
         )?;
         rendered.keep(&mut self.db)?;
         let form = rendered.fill(&self.form);
+        let texts = rendered.texts;
         self.section_problems = rendered.problems;
-        inputs::render(prefilled, &form, &self.path)
+        inputs::render(prefilled, &form, &self.path, &texts)
     }
 
     /// Migrates a form from before it kept only its own values (`inputs::migrate`), against the config as it is now;

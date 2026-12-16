@@ -1697,7 +1697,7 @@ async fn pause_after_turn_waits_for_the_turn_and_wins_over_compaction() {
 fn the_built_in_template_needs_only_a_name_and_leaves_no_gaps_for_unset_sections() {
     let fixture = Fixture::new();
     let space = fixture.create(fixture.form("Echo")).unwrap();
-    let instructions = space.instructions();
+    let instructions = space.instructions().to_owned();
     assert!(
         instructions.starts_with(
             "Hi,\n\nYou are Echo and you are working with me as a general-purpose assistant.\n"
@@ -5664,6 +5664,99 @@ fn link(scope: SectionScope, name: &str) -> SectionLink {
         scope,
         name: name.into(),
     }
+}
+
+// An intro written for an agent alone takes its values too, whether or not the agent links a section.
+#[test]
+fn an_agents_own_intro_takes_its_values_beside_a_linked_section() {
+    let fixture = Fixture::new();
+    with_sections_template(&fixture);
+    let profile = inventory::folder(&fixture.profile);
+    inventory::save(&profile, "Quoted", "## Quoted\n\nRead it whole.\n").unwrap();
+    for links in [false, true] {
+        let mut form = fixture.form(if links { "Delta" } else { "Echo" });
+        form.inputs = BTreeMap::from([("intro".into(), "You work with {{agent.name}}.".into())]);
+        form.sections = Sections {
+            list: if links {
+                vec![link(SectionScope::Profile, "Quoted")]
+            } else {
+                vec![]
+            },
+            ..Sections::new()
+        };
+        let name = form.name.clone();
+        let instructions = fixture.create(form).unwrap().instructions().to_owned();
+        assert!(
+            instructions.starts_with(&format!("You work with {name}.")),
+            "{instructions}"
+        );
+        assert!(
+            !instructions.contains("{{agent.name}}"),
+            "the intro.s placeholder is filled: {instructions}"
+        );
+    }
+}
+
+// The intro and a section take the agent's values, under the rule for text a user wrote: a well-formed name Devora
+// doesn't know is an error naming it, and braces that aren't a placeholder are copied as written.
+#[test]
+fn an_intros_and_a_sections_placeholders_take_the_agents_values() {
+    let fixture = Fixture::new();
+    let log = Log::open(&fixture.root.path().join("log")).unwrap();
+    with_sections_template(&fixture);
+    let global = inventory::global_folder(&fixture.global);
+    let profile = inventory::folder(&fixture.profile);
+    inventory::save(
+        &global,
+        "Intro",
+        "You work with {{agent.name}} in {{space.path}}.\n{{knowledge.lesson}}\n",
+    )
+    .unwrap();
+    inventory::save(
+        &profile,
+        "Quoted",
+        "## Quoted\n\n- ${{ secrets.TOKEN }}\n- {{ agent.nmae }}\n- {{agent.name}} again\n",
+    )
+    .unwrap();
+
+    let mut form = fixture.form("Delta");
+    form.sections = Sections {
+        intro: Some(link(SectionScope::Global, "Intro")),
+        list: vec![link(SectionScope::Profile, "Quoted")],
+        ..Sections::new()
+    };
+    let mut space = fixture.create(form).unwrap();
+    let instructions = space.instructions().to_owned();
+    assert!(
+        instructions.starts_with("You work with Delta in "),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains(
+            "profile/agent-spaces/Delta.
+|"
+        ),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("- ${{ secrets.TOKEN }}\n- {{ agent.nmae }}\n- Delta again"),
+        "{instructions}"
+    );
+
+    // A name Devora doesn't know is an error naming it: an edit that puts one in an entry leaves the agent on the
+    // instructions it has.
+    inventory::save(&profile, "Quoted", "## Quoted\n\n{{agent.nmae}}\n").unwrap();
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log),
+        Err("In the section \"Quoted\": missing template value: agent.nmae".into())
+    );
+    inventory::save(&profile, "Quoted", "## Quoted\n\nRead it whole.\n").unwrap();
+    inventory::save(&global, "Intro", "{{agent.nmae}}\n").unwrap();
+    assert_eq!(
+        space.current_instructions(&fixture.global, &log),
+        Err("In the intro: missing template value: agent.nmae".into())
+    );
+    assert_eq!(space.instructions(), instructions, "it keeps what it has");
 }
 
 #[test]
