@@ -1787,10 +1787,13 @@ async fn a_result_nobody_asked_for_leaves_the_sent_turn_running() {
     .await
     .unwrap();
     assert!(unrequested);
-    assert_eq!(
-        handle.send_turn("second".into()).await.unwrap_err(),
-        "a turn is already running"
-    );
+    // A prompt that meets the running turn waits for it; the pause asked after it then refuses it.
+    let second = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.send_turn("second".into()).await }
+    });
+    // On this single-threaded runtime, the yield runs the send up to its wait for the reply: it is queued first.
+    tokio::task::yield_now().await;
     let pausing = tokio::spawn(handle.pause_after_turn());
     handle.interrupt().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -1803,6 +1806,15 @@ async fn a_result_nobody_asked_for_leaves_the_sent_turn_running() {
         .unwrap()
         .unwrap()
         .unwrap();
+    let refused = tokio::time::timeout(Duration::from_secs(10), second)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        refused.contains("pausing"),
+        "the held prompt is refused, so its draft stays: {refused}"
+    );
     let report: Vec<serde_json::Value> =
         std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
             .unwrap()
@@ -1880,19 +1892,32 @@ async fn turn_end(
 }
 
 /// Lets a launch's notice, if it owes one, run to its end, then runs one turn of
-/// the user's, which a running notice would refuse. Returns the notice rows shown.
+/// the user's, which waits for a running notice. Returns the notice rows shown.
 async fn settle(running: &mut RunningSpace) -> Vec<(String, bool)> {
     let mut rows = std::collections::BTreeMap::new();
-    loop {
-        match running.handle().send_turn("probe".into()).await {
-            Ok(()) => break,
-            Err(error) if error == "a turn is already running" => {
-                turn_end(running, &mut rows).await
+    running.handle().send_turn("probe".into()).await.unwrap();
+    // The probe's row comes after any notice's end, and its own end after it.
+    let mut probe_shown = false;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let update = running.next_update().await.expect("the space stopped");
+            if let Some((sequence, text, recovery)) = notice_row(&update) {
+                rows.insert(sequence, (text, recovery));
             }
-            Err(error) => panic!("{error}"),
+            match update {
+                SpaceEvent::Transcript(TranscriptChange::Upsert { item })
+                    if matches!(&item.content, TranscriptContent::User { text, .. } if text == "probe") =>
+                {
+                    probe_shown = true
+                }
+                SpaceEvent::TurnEnded if probe_shown => return,
+                SpaceEvent::Session(SessionEvent::Failed(error)) => panic!("{error}"),
+                _ => {}
+            }
         }
-    }
-    turn_end(running, &mut rows).await;
+    })
+    .await
+    .expect("the probe's turn end deadline");
     rows.into_values().collect()
 }
 
@@ -2110,13 +2135,16 @@ async fn a_result_nobody_asked_for_doesnt_end_the_notices_turn() {
     })
     .await
     .unwrap();
-    assert_eq!(
-        running
-            .handle()
-            .send_turn("too early".into())
-            .await
-            .unwrap_err(),
-        "a turn is already running"
+    // A prompt sent during the notice's turn waits for it, and goes once it has ended.
+    let early = tokio::spawn({
+        let handle = running.handle();
+        async move { handle.send_turn("too early".into()).await }
+    });
+    // On this single-threaded runtime, the yield runs the send up to its wait for the reply: it is queued first.
+    tokio::task::yield_now().await;
+    assert!(
+        !early.is_finished(),
+        "the prompt waits for the notice's turn"
     );
     running.handle().interrupt().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -2124,6 +2152,11 @@ async fn a_result_nobody_asked_for_doesnt_end_the_notices_turn() {
     })
     .await
     .expect("the notice's own result ends it");
+    tokio::time::timeout(Duration::from_secs(10), early)
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the held prompt is sent after the notice's turn");
     running.pause().await.unwrap();
 }
 
@@ -6661,4 +6694,137 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
         .filter(|item| matches!(&item.content, TranscriptContent::System { text, .. } if text == devora_agent_space::session_refresh::SESSION_RESTARTED))
         .count();
     assert_eq!(cuts, 0, "no second cut");
+}
+
+/// The user's prompts, in the order the fake CLI received them.
+fn prompts_received(fixture: &Fixture) -> Vec<String> {
+    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|entry| entry["kind"] == "user")
+        .map(|entry| entry["message"]["content"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Asks for a compaction after one turn, and returns once its first step's turn has started.
+async fn compacting(fixture: &Fixture, context: &LaunchContext) -> RunningSpace {
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
+    let mut running = space.start(context, log, &fixture.run).await.unwrap();
+    running
+        .handle()
+        .send_turn("first turn".into())
+        .await
+        .unwrap();
+    turn_end(&mut running, &mut BTreeMap::new()).await;
+    running.handle().compact_now().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !matches!(
+            running.next_update().await.unwrap(),
+            SpaceEvent::TurnStarted
+        ) {}
+    })
+    .await
+    .expect("the compaction's first step starts");
+    running
+}
+
+// A prompt that meets a compaction waits for the whole of it, the steps after the running one included, since one read
+// between its steps would be summarised away; then it goes, whether the compaction compacted or failed.
+#[tokio::test]
+async fn a_prompt_sent_during_a_compaction_goes_once_the_compaction_has_ended_or_failed() {
+    let sweep = "Devora: the user asked to compact";
+    for compact_fails in [false, true] {
+        let fixture = Fixture::new();
+        let mut context = fixture.context();
+        if compact_fails {
+            context
+                .environment
+                .insert("DEVORA_FAKE_TOO_LONG".into(), format!("{sweep}|/compact"));
+        }
+        let mut running = compacting(&fixture, &context).await;
+        let during = tokio::spawn({
+            let handle = running.handle();
+            async move { handle.send_turn("during".into()).await }
+        });
+        let mut idle_before_it = false;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match running.next_update().await.unwrap() {
+                    SpaceEvent::Context(context) => {
+                        idle_before_it = context.progress == devora_agent_space::CompactionProgress::Idle
+                    }
+                    SpaceEvent::Transcript(TranscriptChange::Upsert { item })
+                        if matches!(&item.content, TranscriptContent::User { text, .. } if text == "during") =>
+                    {
+                        break
+                    }
+                    SpaceEvent::Session(SessionEvent::Failed(error)) => panic!("{error}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the held prompt is shown");
+        assert!(
+            idle_before_it,
+            "the prompt waited for the compaction's end (fails: {compact_fails})"
+        );
+        tokio::time::timeout(Duration::from_secs(10), during)
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("the held prompt is sent");
+        turn_end(&mut running, &mut BTreeMap::new()).await;
+        running.pause().await.unwrap();
+        let prompts = prompts_received(&fixture);
+        let compact = prompts
+            .iter()
+            .position(|prompt| prompt.starts_with("/compact"))
+            .unwrap();
+        assert_eq!(
+            prompts.last().map(String::as_str),
+            Some("during"),
+            "{prompts:?}"
+        );
+        assert!(compact < prompts.len() - 1, "{prompts:?}");
+    }
+}
+
+// A prompt held during a compaction is refused when the agent pauses after the running step, or is stopped, before the
+// compaction ends: never sent, never lost, since its sender keeps the draft on the refusal.
+#[tokio::test]
+async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanwhile() {
+    for stop in [false, true] {
+        let fixture = Fixture::new();
+        let context = fixture.context();
+        let mut running = compacting(&fixture, &context).await;
+        let during = tokio::spawn({
+            let handle = running.handle();
+            async move { handle.send_turn("during".into()).await }
+        });
+        // On this single-threaded runtime, the yield runs the send up to its wait for the reply: it is queued first.
+        tokio::task::yield_now().await;
+        if stop {
+            running.pause().await.unwrap();
+        } else {
+            running.handle().pause_after_turn().await.unwrap();
+        }
+        let refused = tokio::time::timeout(Duration::from_secs(10), during)
+            .await
+            .unwrap()
+            .unwrap()
+            .expect_err("the held prompt is refused");
+        assert!(!refused.is_empty());
+        if !stop {
+            running.pause().await.unwrap();
+        }
+        assert!(
+            !prompts_received(&fixture)
+                .iter()
+                .any(|prompt| prompt == "during"),
+            "the held prompt never reached the CLI (stop: {stop})"
+        );
+    }
 }

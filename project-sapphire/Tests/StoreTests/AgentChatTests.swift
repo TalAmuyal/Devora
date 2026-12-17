@@ -141,6 +141,19 @@ struct AgentChatTests {
 		}
 		#expect(model.draft == "yes", "the text typed after both sends stays")
 
+		// A send the core holds until Devora's turn (or a compaction) ends is accepted minutes later, with the composer
+		// still editable: what the user typed meanwhile stays, in the chat and in the stored draft.
+		model.draft = "go"
+		#expect(model.flushDraft())
+		model.draft = "go on, then stop"
+		#expect(model.flushDraft())
+		_ = try core.dispatch(command: .clearAgentDraft(profilePath: model.profile, name: model.name, text: "go"))
+		model.accepted(sent: "go")
+		#expect(model.draft == "go on, then stop")
+		try await eventually {
+			store.app.agentViews.first { $0.profilePath == model.profile && $0.name == model.name }?.draft == "go on, then stop"
+		}
+
 		// A clear this chat didn't send (another view of the agent sent it) still empties a draft of that text.
 		model.draft = "continue"
 		#expect(model.flushDraft())

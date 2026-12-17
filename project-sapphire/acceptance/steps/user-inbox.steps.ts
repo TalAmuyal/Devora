@@ -72,8 +72,6 @@ When('the user replies {string} to {string}', async function (this: SapphireWorl
 // `canSend` after it means it has ended.
 When('the agent reads the conversation {string}', async function (this: SapphireWorld, subject: string) {
   const { thread } = await conversation(this, subject);
-  const told = `The user replied to “${subject}”`;
-  await this.bridge.waitFor(`the agent told of the reply (${told})`, () => this.bridge.agentChat(), s => s.dom.text.includes(told));
   await callTool(this, 'read_message', { thread });
 });
 
