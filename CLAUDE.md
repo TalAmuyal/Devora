@@ -89,11 +89,6 @@ Reference those homes rather than restating them.
 - [ADR-014: Native Agent Transcript](docs/adrs/ADR-014-native-agent-transcript.md) — the chat transcript as an `NSTableView` of hosted SwiftUI rows
 - [ADR-015: One Module Map for CI Test Selection](docs/adrs/ADR-015-ci-module-map.md) — CI runs a module's tests only when its inputs changed, from one declared module map
 
-## Vision
-
-When planning new features or changes, refer to the relevant vision documents to ensure alignment with the overall goals of the project.
-Vision documents are stored at @docs/vision/
-
 ## Pull Request Guidelines
 
 When submitting a PR, add a file with a short unique name (the branch's, say) under `changelog/unreleased/`, with the entry as a bullet under the right `### Category` heading (see `changelog/README.md`).
