@@ -32,7 +32,8 @@ runs:
         path: project-sapphire/build/GhosttyKit.xcframework
         key: ${{ steps.ghostty-key.outputs.key }}
 
-    # Only restored here: the job saves it at its end, from master alone (see the outputs).
+    # Only restored here: the job saves it at its end, from master alone (see the outputs), and the prune-caches job deletes
+    # the entries it supersedes.
     - name: Restore Rust build artifacts
       id: rust-cache
       uses: actions/cache/restore@v5

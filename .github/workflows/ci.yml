@@ -49,10 +49,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ember == 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      # To delete master's superseded Rust cache entries (the save-rust-cache action).
-      actions: write
     steps:
       - uses: actions/checkout@v6
 
@@ -88,13 +84,11 @@ jobs:
           }
 
       - name: Save the Rust build artifacts
-        if: success() && github.event_name == 'push'
-        uses: ./.github/actions/save-rust-cache
+        if: success() && github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
         with:
           path: project-ember/src-tauri/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
-          hit: ${{ steps.rust-cache.outputs.cache-hit }}
-          prefix: ember-rust-${{ runner.os }}-
 
   # Ember's frontend unit tests (Vitest under happy-dom) and type-check: nothing in them is macOS-specific, so they run on Linux.
   test-ember-unit:
@@ -183,10 +177,6 @@ jobs:
     env:
       # The image's default Xcode moves with patch releases; pin the one Sapphire builds with.
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-    permissions:
-      contents: read
-      # To delete master's superseded Rust cache entries (the save-rust-cache action).
-      actions: write
     steps:
       - uses: actions/checkout@v6
 
@@ -230,13 +220,11 @@ jobs:
           retention-days: 2
 
       - name: Save the Rust build artifacts
-        if: success() && github.event_name == 'push'
-        uses: ./.github/actions/save-rust-cache
+        if: success() && github.event_name == 'push' && steps.core.outputs.rust-cache-hit != 'true'
+        uses: actions/cache/save@v5
         with:
           path: project-core/target
           key: ${{ steps.core.outputs.rust-cache-key }}
-          hit: ${{ steps.core.outputs.rust-cache-hit }}
-          prefix: sapphire-rust-
 
       - name: Disk usage
         if: always()
@@ -375,10 +363,6 @@ jobs:
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-    permissions:
-      contents: read
-      # To delete master's superseded Rust cache entries (the save-rust-cache action).
-      actions: write
     steps:
       - uses: actions/checkout@v6
 
@@ -422,13 +406,11 @@ jobs:
           mise run -C project-core test 2>&1 | tee "$RUNNER_TEMP/core-tests.log"
 
       - name: Save the Rust build artifacts
-        if: success() && github.event_name == 'push'
-        uses: ./.github/actions/save-rust-cache
+        if: success() && github.event_name == 'push' && steps.core.outputs.rust-cache-hit != 'true'
+        uses: actions/cache/save@v5
         with:
           path: project-core/target
           key: ${{ steps.core.outputs.rust-cache-key }}
-          hit: ${{ steps.core.outputs.rust-cache-hit }}
-          prefix: sapphire-rest-rust-
 
       - name: Record test outcomes
         if: always()
@@ -446,6 +428,36 @@ jobs:
       - name: Disk usage
         if: always()
         run: df -h . && du -sh project-sapphire/build project-sapphire/.build project-core/target project-core/target/* 2>/dev/null || true
+
+  # Keeps master's newest entry of each Rust cache and deletes the rest. A change to Cargo.lock or the root mise.toml
+  # starts a new key, and the superseded entries (about 3.5 GB for Sapphire's two) would otherwise stay until GitHub
+  # evicts them a week unread, so two such changes in a week put master alone past the repository's 10 GB. A job of its
+  # own, so that the token that can delete caches never sits beside a pull request's code: it checks out nothing, and runs
+  # only on a push to master, after the jobs that save.
+  prune-caches:
+    needs: [check-ember, sapphire-build, sapphire-rest]
+    if: always() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # A failed `gh` fails the job: a prune that silently stopped is how the caches would fill up again unnoticed.
+      - name: Delete master's superseded Rust cache entries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # `--key` matches by prefix, so each prefix ends at its hash: sapphire-rust- doesn't match sapphire-rest-rust-….
+          # check-ember runs on Linux, so its key's `runner.os` is Linux.
+          for prefix in sapphire-rust- sapphire-rest-rust- ember-rust-Linux-; do
+            gh cache list --ref refs/heads/master --key "$prefix" --sort created_at --order desc --limit 100 \
+              --json id,key,sizeInBytes --jq '.[1:][] | "\(.id) \(.key) \(.sizeInBytes / 1048576 | floor) MB"' |
+              while read -r id key size; do
+                echo "Deleting $key ($size)"
+                gh cache delete "$id"
+              done
+          done
 
   # The one check that says whether Sapphire's suites passed: the reuse jobs read it, and so can a reviewer.
   sapphire:
