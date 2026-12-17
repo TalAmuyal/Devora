@@ -76,6 +76,9 @@ end
 -- says so, closing the change being typed first (setting 'undolevels' to itself breaks the undo sequence, as `<C-g>u`
 -- does): unclosed, it isn't in the history written, whose text then isn't the one the host keeps, and Neovim would
 -- refuse the whole history after a crash.
+-- Each file is written under a temporary name and renamed over the one kept, so a kill mid-write leaves the previous
+-- one whole: `:wundo` deletes the file it replaces first and fills the new one only as it closes it, and a history cut
+-- short is refused, which drops the cursor too (`load_draft`).
 local function save_draft(close_typing)
 	-- Neovim ending on its own unloads the buffer before VimLeavePre: its history would be written empty.
 	if not draft or not vim.api.nvim_buf_is_loaded(prompt) then
@@ -85,7 +88,8 @@ local function save_draft(close_typing)
 	local window = vim.fn.bufwinid(prompt)
 	if window ~= -1 then
 		local cursor = vim.api.nvim_win_get_cursor(window)
-		vim.fn.writefile({ vim.json.encode({ line = cursor[1], col = cursor[2] }) }, draft.cursor)
+		vim.fn.writefile({ vim.json.encode({ line = cursor[1], col = cursor[2] }) }, draft.cursor .. ".tmp")
+		assert(vim.uv.fs_rename(draft.cursor .. ".tmp", draft.cursor))
 	end
 	local tick = vim.api.nvim_buf_get_changedtick(prompt)
 	local typing = vim.api.nvim_get_mode().mode:match("^[iR]")
@@ -94,8 +98,14 @@ local function save_draft(close_typing)
 			if typing then
 				vim.cmd("let &l:undolevels = &l:undolevels")
 			end
-			vim.cmd("wundo! " .. vim.fn.fnameescape(draft.undo))
+			vim.cmd("wundo! " .. vim.fn.fnameescape(draft.undo .. ".tmp"))
 		end)
+		-- Without a history `:wundo` writes nothing, and the one kept before is for other text.
+		if vim.uv.fs_stat(draft.undo .. ".tmp") then
+			assert(vim.uv.fs_rename(draft.undo .. ".tmp", draft.undo))
+		else
+			os.remove(draft.undo)
+		end
 		draft.tick = tick
 	end
 end
@@ -165,7 +175,7 @@ end
 
 -- Deletes the drafts' files unused for `DRAFT_DAYS`: only those, directly in the drafts directory, and never through
 -- a link, since it runs on the user's own app state at each start. A draft's two go together, once both are that old,
--- since moving the cursor rewrites only one of them.
+-- since moving the cursor rewrites only one of them, with what a kill mid-write left under the temporary names.
 local function prune_drafts()
 	if vim.fn.isdirectory(drafts_dir) == 0 then
 		return
@@ -173,7 +183,8 @@ local function prune_drafts()
 	local oldest = os.time() - DRAFT_DAYS * 86400
 	local drafts = {}
 	for name, kind in vim.fs.dir(drafts_dir) do
-		local base = kind == "file" and (name:match("^(.*)%.undo$") or name:match("^(.*)%.cursor$"))
+		local base = kind == "file" and (name:match("^(.*)%.undo$") or name:match("^(.*)%.cursor$")
+			or name:match("^(.*)%.undo%.tmp$") or name:match("^(.*)%.cursor%.tmp$"))
 		local stat = base and vim.uv.fs_lstat(drafts_dir .. "/" .. name)
 		if stat and stat.type == "file" then
 			drafts[base] = drafts[base] or { paths = {}, newest = 0 }
