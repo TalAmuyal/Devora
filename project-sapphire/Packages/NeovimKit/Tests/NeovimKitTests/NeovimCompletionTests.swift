@@ -136,14 +136,12 @@ struct NeovimCompletionTests {
 
 	@Test func anAnswerThatFailsIsLoggedAndSpendsNoKey() async throws {
 		var logged: [String] = []
-		let original = NeovimPromptEditor.logWarning
-		NeovimPromptEditor.logWarning = { logged.append($0) }
-		defer { NeovimPromptEditor.logWarning = original }
 		var release: CheckedContinuation<Void, Never>?
 		let (editor, _) = try await startedEditor(source: { _ in
 			await withCheckedContinuation { release = $0 }
 			return []
 		})
+		editor.onWarning = { logged.append($0) }
 		editor.input("i/")
 		try await eventually { release != nil }
 		// An answer the host can't read, for the latest request (the first, numbered 1).

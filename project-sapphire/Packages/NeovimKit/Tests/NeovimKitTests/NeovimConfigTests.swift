@@ -93,6 +93,32 @@ struct NeovimConfigTests {
 		await editor.shutdown()
 	}
 
+	@Test func aWordListNeovimRefusesIsLoggedAndTheEditorKeepsItsOwn() async throws {
+		var logged: [String] = []
+		// A parenthesis is outside Neovim's file-name characters: setting it raises E474.
+		let refused = home.appending(path: "Dropbox (Personal)/en.utf-8.add")
+		try FileManager.default.createDirectory(at: refused.deletingLastPathComponent(), withIntermediateDirectories: true)
+		let own = home.appending(path: "XDG_CONFIG_HOME/nvim/spell/en.utf-8.add")
+		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: "speling", draftKey: nil, noticeLifetime: .untilCleared)
+		editor.onFailure = { Issue.record("the editor failed: \($0)") }
+		editor.onWarning = { logged.append($0) }
+		// Named before Neovim starts, where the list is an awaited request that would fail the start.
+		editor.setSpellFile(refused.path)
+		editor.resize(cols: 60, rows: 12)
+		try await eventually { editor.isReady }
+		try await eventually { logged.contains { $0.contains("refused the spell file") } }
+		#expect(try await lua(editor, "return vim.o.spellfile")?.string == own.path)
+		// Named again once it runs, where it is a notification whose error would show as output.
+		logged = []
+		editor.setSpellFile(nil)
+		editor.setSpellFile(refused.path)
+		try await eventually { logged.contains { $0.contains("refused the spell file") } }
+		#expect(editor.model.messages.output == nil, "no error is shown")
+		editor.input("0zg")
+		try await eventually { (try? String(contentsOf: own, encoding: .utf8)) == "speling\n" }
+		await editor.shutdown()
+	}
+
 	@Test func theMarkdownRendersInSymbolsTheGridsFontHas() async throws {
 		// The cursor on the last, empty line: the line under it shows as typed.
 		let editor = try await startedEditor(text: "# Title\n\n- [ ] to do\n- [x] done\n\n> [!IMPORTANT]\n> mind it\n")

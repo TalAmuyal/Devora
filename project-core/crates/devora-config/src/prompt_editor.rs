@@ -24,6 +24,15 @@ pub fn spell_file(setting: &str) -> Result<Option<PathBuf>, String> {
     if setting.contains(',') {
         return Err("A spell file's path can't contain a comma.".into());
     }
+    if let Some(refused) = path
+        .to_string_lossy()
+        .chars()
+        .find(|&c| !neovim_takes_in_a_file_name(c))
+    {
+        return Err(format!(
+            "Neovim can't take a spell file's path with {refused:?} in it."
+        ));
+    }
     if !setting.ends_with(".utf-8.add") {
         return Err("A spell file's name must end in .utf-8.add, such as en.utf-8.add.".into());
     }
@@ -35,6 +44,12 @@ pub fn spell_file(setting: &str) -> Result<Option<PathBuf>, String> {
         return Err("Devora can't write to it, so zg couldn't add a word.".into());
     }
     Ok(Some(path))
+}
+
+/// The characters Neovim takes in a 'spellfile' (macOS's default 'isfname', and a space), measured with the bundled
+/// `nvim`: setting one outside them raises E474.
+fn neovim_takes_in_a_file_name(c: char) -> bool {
+    c.is_ascii_alphanumeric() || !c.is_ascii() || " /.-_+#$%~=@:".contains(c)
 }
 
 fn writable(path: &Path) -> bool {
@@ -59,7 +74,7 @@ mod tests {
     #[test]
     fn a_word_list_in_an_existing_folder_is_taken() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("my notes/en.utf-8.add");
+        let path = dir.path().join("my notés: v2/en.utf-8.add");
         fs::create_dir(path.parent().unwrap()).unwrap();
 
         assert_eq!(spell_file(path.to_str().unwrap()), Ok(Some(path)));
@@ -74,6 +89,12 @@ mod tests {
             (format!("{folder}/en.add"), "must end in .utf-8.add"),
             (format!("{folder}/a,b.utf-8.add"), "comma"),
             (format!("{folder}/missing/en.utf-8.add"), "doesn't exist"),
+            (
+                format!("{folder}/Dropbox (Personal)/en.utf-8.add"),
+                "with '(' in it",
+            ),
+            (format!("{folder}/x[1]/en.utf-8.add"), "with '[' in it"),
+            (format!("{folder}/a'b&c/en.utf-8.add"), "with '\\'' in it"),
         ] {
             let error = spell_file(&setting).unwrap_err();
             assert!(error.contains(problem), "{setting}: {error}");

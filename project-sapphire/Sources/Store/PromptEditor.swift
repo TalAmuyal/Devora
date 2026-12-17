@@ -27,11 +27,13 @@ public struct ComposerSettings: Sendable, Equatable {
 		self.spellFile = spellFile
 	}
 
-	public init(_ settings: ConfigSettings) {
+	/// Read when a composer is made and each time it gets the focus. The spell file's check is off the main actor: it
+	/// reads the file system, where a volume that stopped answering would stall it.
+	public init(_ settings: ConfigSettings) async {
 		editor = PromptEditorChoice(settings)
 		enterSends = if case .bool(true)? = settings.resolved["agent.enter-sends"] { true } else { false }
 		spellFile = if case .text(let setting)? = settings.resolved["agent.prompt-editor-spell-file"] {
-			(try? promptEditorSpellFile(setting: setting))?.path
+			await Task.detached { (try? promptEditorSpellFile(setting: setting))?.path }.value
 		} else { nil }
 	}
 }

@@ -478,12 +478,22 @@ function M.setup_prompt(text, notice, key)
 	end
 end
 
--- The word list `zg` adds to: `path` (the core has checked it), or the config's own when none.
+-- The word list `zg` adds to: `path` (the core has checked it), or the config's own when none. A path Neovim refuses
+-- anyway is logged and leaves the config's own list, never raised: at the start a raise would fail the editor, and
+-- later it would show as output that spends the next key.
 local own_spellfile
 function M.set_spellfile(path)
 	own_spellfile = own_spellfile or vim.o.spellfile
 	-- A nil over RPC arrives as `vim.NIL`.
-	vim.o.spellfile = (path ~= nil and path ~= vim.NIL) and path or own_spellfile
+	if path == nil or path == vim.NIL then
+		vim.o.spellfile = own_spellfile
+		return
+	end
+	local ok, error = pcall(vim.api.nvim_set_option_value, "spellfile", path, {})
+	if not ok then
+		log("Neovim refused the spell file " .. path .. ", so zg adds to Devora's own list: " .. tostring(error))
+		vim.o.spellfile = own_spellfile
+	end
 end
 
 -- The editor's colours: the system's, resolved by the host for the current appearance (`NeovimPalette`), so that the

@@ -206,7 +206,7 @@ struct NeovimConfigColoursTests {
 	@Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
 	func everyColourDrawnIsThePalettes(appearance: NSAppearance.Name) async throws {
 		let palette = NeovimPalette.resolved(for: try #require(NSAppearance(named: appearance)), background: field)
-		let prompt = "# Title\n\n- [ ] to do\n- item\t \n\n> [!NOTE]\n> a note\n\n```\ncode\n```\nsome `inline` text\n"
+		let prompt = "# Title\n\n- [ ] to do\n- item\t \n\n> [!NOTE]\n> a note\n\n```\ncode\n```\nsome `inline` text\na speling mistake\n"
 		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: prompt, draftKey: nil, noticeLifetime: .untilCleared)
 		editor.onFailure = { Issue.record("the editor failed: \($0)") }
 		editor.setPalette(palette)
@@ -225,6 +225,12 @@ struct NeovimConfigColoursTests {
 		}
 		// The callout rendered (its icon dropped, its word kept) is the last thing to show.
 		try await eventually { (0..<model.grid.height).contains { model.grid.rowText($0).contains("Note") } }
+		// So is the misspelt word's undercurl, which every prompt now has.
+		try await eventually {
+			(0..<model.grid.height).contains { row in
+				(0..<model.grid.width).contains { model.highlights[model.grid[row, $0].hl]?.undercurl == true }
+			}
+		}
 		let paletteColours = try #require(try JSONSerialization.jsonObject(with: Data(palette.json.utf8)) as? [String: String])
 			.values.compactMap { $0.hasPrefix("#") ? UInt32($0.dropFirst(), radix: 16) : nil }
 		#expect(drawn().subtracting(paletteColours).map { String(format: "#%06x", $0) }.sorted() == [])

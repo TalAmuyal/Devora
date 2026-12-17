@@ -37,6 +37,9 @@ public final class NeovimPromptEditor {
 	}
 	/// Where what the editor notices but the user needn't see goes (the app's log, once the app sets it).
 	public static var logWarning: (String) -> Void = { NSLog("%@", $0) }
+	/// Where this editor's warnings go instead, when set: a test's own, since tests running in parallel would race on
+	/// the shared `logWarning`.
+	public var onWarning: ((String) -> Void)?
 
 	private let spec: NeovimSpawnSpec
 	private(set) var session: NeovimSession?
@@ -249,7 +252,7 @@ public final class NeovimPromptEditor {
 		case "devora_send":
 			onSend?(params.first?.string ?? text)
 		case "devora_log":
-			if let message = params.first?.string { Self.logWarning("Neovim prompt editor: \(message)") }
+			if let message = params.first?.string { (onWarning ?? Self.logWarning)("Neovim prompt editor: \(message)") }
 		case "devora_complete":
 			complete(params)
 		case "devora_edge":

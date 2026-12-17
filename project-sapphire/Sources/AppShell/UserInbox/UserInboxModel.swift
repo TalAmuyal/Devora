@@ -230,7 +230,7 @@ final class UserInboxModel {
 	func focus() {
 		Task {
 			guard let settings = await store.configSettings(profilePath: nil) else { return }
-			composerSettings = ComposerSettings(settings)
+			composerSettings = await ComposerSettings(settings)
 		}
 		// Without a reply bar, nothing of the tab's takes the keys, which mustn't reach another tab's terminal; the new
 		// message's view focuses its own fields.
