@@ -26,7 +26,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
-          HAS_SKIP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -35,6 +36,10 @@ jobs:
             exit 0
           fi
 
+          # The PR's labels as they are now, not as the event's payload has them: a PR opened and labelled seconds
+          # apart starts two runs, and the one this group keeps can be the older event's, whose payload predates the label.
+          HAS_SKIP_LABEL=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels \
+            --jq 'any(.labels[]; .name == "skip-changelog")')
           if [ "$HAS_SKIP_LABEL" = "true" ]; then
             echo "::notice::Skipping changelog check due to 'skip-changelog' label."
             exit 0
