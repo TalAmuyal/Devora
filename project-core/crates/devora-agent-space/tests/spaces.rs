@@ -6707,6 +6707,16 @@ fn prompts_received(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
+/// Holds the compaction's `/compact` step until the returned file exists, so a test acts while the compaction runs.
+fn gated_compact(fixture: &Fixture, context: &mut LaunchContext) -> std::path::PathBuf {
+    let gate = fixture.root.path().join("compact-gate");
+    context.environment.insert(
+        "DEVORA_FAKE_GATE".into(),
+        format!("/compact|{}", gate.display()),
+    );
+    gate
+}
+
 /// Asks for a compaction after one turn, and returns once its first step's turn has started.
 async fn compacting(fixture: &Fixture, context: &LaunchContext) -> RunningSpace {
     let space = fixture.create(fixture.form("Delta")).unwrap();
@@ -6743,11 +6753,16 @@ async fn a_prompt_sent_during_a_compaction_goes_once_the_compaction_has_ended_or
                 .environment
                 .insert("DEVORA_FAKE_TOO_LONG".into(), format!("{sweep}|/compact"));
         }
+        let gate = gated_compact(&fixture, &mut context);
         let mut running = compacting(&fixture, &context).await;
         let during = tokio::spawn({
             let handle = running.handle();
             async move { handle.send_turn("during".into()).await }
         });
+        // On this single-threaded runtime, the yield runs the send up to its wait for the reply: it is queued while the
+        // compaction can't end yet.
+        tokio::task::yield_now().await;
+        std::fs::write(&gate, "").unwrap();
         let mut idle_before_it = false;
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -6798,7 +6813,8 @@ async fn a_prompt_sent_during_a_compaction_goes_once_the_compaction_has_ended_or
 async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanwhile() {
     for stop in [false, true] {
         let fixture = Fixture::new();
-        let context = fixture.context();
+        let mut context = fixture.context();
+        let gate = gated_compact(&fixture, &mut context);
         let mut running = compacting(&fixture, &context).await;
         let during = tokio::spawn({
             let handle = running.handle();
@@ -6809,7 +6825,10 @@ async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanw
         if stop {
             running.pause().await.unwrap();
         } else {
-            running.handle().pause_after_turn().await.unwrap();
+            // Queued at once, after the prompt; it applies once the running step ends.
+            let pausing = running.handle().pause_after_turn();
+            std::fs::write(&gate, "").unwrap();
+            pausing.await.unwrap();
         }
         let refused = tokio::time::timeout(Duration::from_secs(10), during)
             .await

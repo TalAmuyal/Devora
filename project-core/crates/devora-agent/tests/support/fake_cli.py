@@ -442,6 +442,14 @@ for line in sys.stdin:
         # As the CLI does, `init` opens each turn, and nothing else sends one (the recordings).
         if not folded:
             emit(recorded("system"))
+        # DEVORA_FAKE_GATE ("<prompt prefix>|<path>"): a prompt with that prefix is answered only once the file exists,
+        # so a test can keep a turn of Devora's running while it acts.
+        gate = os.environ.get("DEVORA_FAKE_GATE")
+        if gate and text.startswith(gate.split("|", 1)[0]):
+            opened = pathlib.Path(gate.split("|", 1)[1])
+            deadline = time.time() + 60
+            while not opened.exists() and time.time() < deadline:
+                time.sleep(0.01)
         too_long = os.environ.get("DEVORA_FAKE_TOO_LONG")
         if too_long and any(text.startswith(prefix) for prefix in too_long.split("|")):
             prompt_too_long()
