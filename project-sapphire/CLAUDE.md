@@ -13,3 +13,4 @@
 	`stress-acceptance` holds the whole Mac near 90 % CPU at normal priority while it runs, so others' work, a `taskpolicy -c background` test run above all, slows down meanwhile: expect it, and don't read a slow run of your own then as a regression.
 	For a changed shared step, run the scenarios that use it, up to its feature file, not the whole suite.
 	A change to every XCUITest can't take 10 runs of the whole suite: under load it took about an hour per run, so 10 would hold the host-wide UI-test lock for most of a day, blocking everyone's stress runs (one did); agree on which tests to run with the reviewer first.
+- A failed `#expect(await f() == x)` shows `→ <not evaluated>` for `await f()`, since Swift Testing doesn't capture an awaited operand: it doesn't mean the call hung (a flake was chased as a hang for hours that way), so bind the value with `let` first when its value matters.
