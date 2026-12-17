@@ -51,11 +51,7 @@ struct KnowledgeBasesCard: View {
 				}
 				.background(model.selectedID == id ? Color.accentColor.opacity(0.22) : .clear)
 				.contentShape(.rect)
-				.onTapGesture(count: 2) {
-					model.selectedID = id
-					model.editSelected()
-				}
-				.onTapGesture { model.selectedID = id }
+				.onRowClicks(select: { model.selectedID = id }, open: { model.editSelected() })
 				.accessibilityElement(children: .combine)
 				.accessibilityAddTraits(model.selectedID == id ? [.isButton, .isSelected] : .isButton)
 				.accessibilityIdentifier("knowledge-base-row")

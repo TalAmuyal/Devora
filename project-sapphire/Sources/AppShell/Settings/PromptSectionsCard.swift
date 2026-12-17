@@ -79,8 +79,7 @@ struct PromptSectionsCard: View {
 				}
 				.background(model.selectedName == section.name ? Color.accentColor.opacity(0.22) : .clear)
 				.contentShape(.rect)
-				.onTapGesture(count: 2) { model.open(section.name, nil) }
-				.onTapGesture { model.selectedName = section.name }
+				.onRowClicks(select: { model.selectedName = section.name }, open: { model.open(section.name, nil) })
 				.accessibilityElement(children: .combine)
 				.accessibilityAddTraits(model.selectedName == section.name ? [.isButton, .isSelected] : .isButton)
 				.accessibilityIdentifier("prompt-sections-card-row-\(section.name)")
