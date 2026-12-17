@@ -14,6 +14,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 	/// Non-nil while inside keyDown: text the input method commits is collected here and sent with the key.
 	private var keyTextAccumulator: [String]?
 	private var trackingArea: NSTrackingArea?
+	/// Its window's key-status observers, for `syncFocus`.
+	private var keyObservers: [NSObjectProtocol] = []
 
 	init(session: TerminalSession) {
 		self.session = session
@@ -25,6 +27,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 	required init?(coder: NSCoder) { fatalError() }
 
 	isolated deinit {
+		keyObservers.forEach(NotificationCenter.default.removeObserver)
 		if let surface { ghostty_surface_free(surface) }
 	}
 
@@ -32,6 +35,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
 	override func viewDidMoveToWindow() {
 		super.viewDidMoveToWindow()
+		observeKeyStatus()
+		syncFocus()
 		createSurfaceIfReady()
 		// The host may have focused the terminal before SwiftUI put its view in a window.
 		if window != nil, session.wantsFocus { session.focus() }
@@ -71,7 +76,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 		session.startedAt = .now
 		updateSurfaceSize()
 		updateTrackingAreas()
-		if window.firstResponder === self { ghostty_surface_set_focus(surface, true) }
+		syncFocus()
 		session.surfaceCreated(surface)
 	}
 
@@ -94,13 +99,39 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 	}
 
 	override func becomeFirstResponder() -> Bool {
-		if let surface { ghostty_surface_set_focus(surface, true) }
+		syncFocus(firstResponder: true)
 		return true
 	}
 
 	override func resignFirstResponder() -> Bool {
-		if let surface { ghostty_surface_set_focus(surface, false) }
+		syncFocus(firstResponder: false)
 		return true
+	}
+
+	/// Tells libghostty whether the terminal is focused: only while it is the first responder of the key window, as in
+	/// Ghostty's own app (`syncFocusToSurfaceTree`). AppKit keeps a window's first responder while another window or app
+	/// is in front, so the first responder alone would keep the cursor blinking, and never tell a program that asked for
+	/// focus events (DECSET 1004: Neovim's FocusLost, tmux's focus-events) that the user left. `firstResponder` comes
+	/// from the responder calls, which run before the window's `firstResponder` changes. libghostty ignores a repeat of
+	/// the state it has.
+	private func syncFocus(firstResponder: Bool? = nil) {
+		guard let surface else { return }
+		guard let window else {
+			ghostty_surface_set_focus(surface, false)
+			return
+		}
+		ghostty_surface_set_focus(surface, window.isKeyWindow && (firstResponder ?? (window.firstResponder === self)))
+	}
+
+	private func observeKeyStatus() {
+		keyObservers.forEach(NotificationCenter.default.removeObserver)
+		keyObservers = []
+		guard let window else { return }
+		keyObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+			NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+				MainActor.assumeIsolated { self?.syncFocus() }
+			}
+		}
 	}
 
 	// MARK: Keyboard
