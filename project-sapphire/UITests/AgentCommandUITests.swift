@@ -139,3 +139,52 @@ final class AgentCommandUITests: XCTestCase {
 		add(screenshot)
 	}
 }
+
+// PROBE, not for merging: on CI's screen, where the more menu is clipped and scrolls, does a click on "Claude Code
+// command" with its sub-menu open (as XCUITest's click lands when its lookup is slow) close the menu? Five passes, each
+// recorded as an activity with whether the menu was clipped and whether the card survived. It always fails at the end,
+// so that CI keeps its result bundle (the screen recording and the hierarchies).
+final class AgentCommandProbeUITests: XCTestCase {
+	@MainActor
+	func testProbeAClickOnTheOpenSubmenusItem() throws {
+		let (app, editor, _) = try launchWithANewAgent(self, scratchName: "sapphire-command-probe")
+		let send = app.buttons["Send"]
+		editor.click()
+		editor.typeText("permission")
+		waitUntil("running", timeout: 20) { send.isEnabled }
+		editor.typeKey(.return, modifierFlags: .command)
+		XCTAssertTrue(app.buttons["Allow ⌘Y"].waitToExist(timeout: 15), "a permission turn in flight, as in CI")
+		let more = app.descendants(matching: .any)["agent-more"]
+		let entry = app.menuItems["Claude Code command"]
+		let field = app.textFields["agent-command-field"]
+		// In points, from the top, as XCUIElement frames are: where the menu has room down to (the Dock excluded).
+		let display = NSScreen.screens[0]
+		let room = display.frame.maxY - display.visibleFrame.minY
+		var results: [String] = []
+		for pass in 1...5 {
+			XCTAssertTrue(more.waitToExist(timeout: 10))
+			more.click()
+			guard entry.waitToExist(timeout: 10) else { results.append("\(pass): no menu"); continue }
+			entry.hover()
+			guard field.waitToExist(timeout: 10) else { results.append("\(pass): hover opened no card"); continue }
+			let last = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Currently'")).firstMatch
+			let clipped = !last.exists || !last.isHittable || last.frame.maxY > room
+			let hierarchy = XCTAttachment(string: app.debugDescription)
+			hierarchy.name = "PROBE pass \(pass) hierarchy, sub-menu open"
+			hierarchy.lifetime = .keepAlways
+			add(hierarchy)
+			Thread.sleep(forTimeInterval: 1.6)
+			entry.click()
+			Thread.sleep(forTimeInterval: 2)
+			let kept = field.exists
+			let line = "\(pass): clipped \(clipped) (last item \(last.exists ? "\(last.frame)" : "missing"), room down to \(room)), card kept \(kept)"
+			XCTContext.runActivity(named: "PROBE pass \(line)") { _ in }
+			results.append(line)
+			for _ in 0..<2 where entry.exists { app.typeKey(.escape, modifierFlags: []) }
+			_ = entry.waitToDisappear(timeout: 5)
+		}
+		editor.click()
+		editor.typeKey("y", modifierFlags: .command)
+		XCTFail("PROBE summary (always fails, to keep the bundle):\n" + results.joined(separator: "\n"))
+	}
+}
