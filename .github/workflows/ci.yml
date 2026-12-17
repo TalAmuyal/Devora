@@ -193,7 +193,7 @@ jobs:
       - id: core
         uses: ./.github/actions/sapphire-core
         with:
-          rust-cache: sapphire-rust
+          rust-cache: sapphire-rust-cold-probe
 
       # The app, and the UI tests' runner and .xctestrun, which test-without-building runs in sapphire-ui.
       - name: Build the app and its UI tests
@@ -228,7 +228,7 @@ jobs:
 
       - name: Disk usage
         if: always()
-        run: df -h . && du -sh project-sapphire/build project-sapphire/vendor project-core/target project-core/target/* 2>/dev/null || true
+        run: df -h . && du -sh project-sapphire/build project-sapphire/vendor project-core/target project-core/target/* project-core/target/debug/* project-core/target/debug/build/* 2>/dev/null || true
 
   sapphire-ui:
     needs: [changes, sapphire-build]
