@@ -15,17 +15,26 @@ public struct ComposerSettings: Sendable, Equatable {
 	public var editor: PromptEditorChoice
 	/// Whether an unmodified Return sends (`agent.enter-sends`).
 	public var enterSends: Bool
+	/// The Neovim editor's word list (`agent.prompt-editor-spell-file`) as the core checked it: none is Devora's own, as
+	/// it is when the setting has a problem, which Settings shows.
+	public var spellFile: String?
 
-	public static let standard = ComposerSettings(editor: .plain, enterSends: false)
+	public static let standard = ComposerSettings(editor: .plain, enterSends: false, spellFile: nil)
 
-	public init(editor: PromptEditorChoice, enterSends: Bool) {
+	public init(editor: PromptEditorChoice, enterSends: Bool, spellFile: String?) {
 		self.editor = editor
 		self.enterSends = enterSends
+		self.spellFile = spellFile
 	}
 
-	public init(_ settings: ConfigSettings) {
+	/// Read when a composer is made and each time it gets the focus. The spell file's check is off the main actor: it
+	/// reads the file system, where a volume that stopped answering would stall it.
+	public init(_ settings: ConfigSettings) async {
 		editor = PromptEditorChoice(settings)
 		enterSends = if case .bool(true)? = settings.resolved["agent.enter-sends"] { true } else { false }
+		spellFile = if case .text(let setting)? = settings.resolved["agent.prompt-editor-spell-file"] {
+			await Task.detached { (try? promptEditorSpellFile(setting: setting))?.path }.value
+		} else { nil }
 	}
 }
 

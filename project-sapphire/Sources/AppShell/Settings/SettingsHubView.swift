@@ -293,6 +293,10 @@ private struct ConfigRow: View {
 			.frame(width: 150, alignment: .leading)
 			VStack(alignment: .leading, spacing: 6) {
 				control
+				if let problem {
+					Text(problem).font(.caption).foregroundStyle(.red)
+						.accessibilityIdentifier("config-problem-\(field.key)")
+				}
 				if let note = field.note {
 					Text(note).font(.caption).foregroundStyle(.secondary)
 				}
@@ -301,6 +305,23 @@ private struct ConfigRow: View {
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("config-row-\(field.key)")
+		.task(id: checkedValue) { await check(checkedValue) }
+	}
+
+	@State private var problem: String?
+
+	private var checkedValue: String? {
+		guard field.problem != nil, case .text(let value)? = scope.resolved(field.key) else { return nil }
+		return value
+	}
+
+	/// Checked once per value, off the main actor: a check may read the file system, and the body runs at every update.
+	private func check(_ value: String?) async {
+		guard let check = field.problem, let value else {
+			problem = nil
+			return
+		}
+		problem = await Task.detached { check(value) }.value
 	}
 
 	@ViewBuilder private var control: some View {

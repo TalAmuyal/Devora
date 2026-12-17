@@ -33,13 +33,17 @@ fn the_editor_runs_the_vendored_config_in_devoras_directories() {
     let resources = app.path().join("Devora Sapphire.app/Contents/Resources");
     let bundled = resources.join(devora_nvim::RUNTIME_DIR);
     fs::create_dir_all(&bundled).unwrap();
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join(devora_nvim::RUNTIME_DIR);
-    for file in fs::read_dir(&checkout).unwrap() {
-        let file = file.unwrap();
-        fs::copy(file.path(), bundled.join(file.file_name())).unwrap();
-    }
-    let spec =
-        devora_nvim::spawn_spec(Some(&resources), devora_home.path(), path.as_deref()).unwrap();
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join(devora_nvim::RUNTIME_DIR),
+        &bundled,
+    );
+    let spec = devora_nvim::spawn_spec(
+        Some(&resources),
+        devora_home.path(),
+        path.as_deref(),
+        devora_nvim::Clipboard::Private,
+    )
+    .unwrap();
     assert_eq!(spec.program, nvim);
 
     let mut command = Command::new(&spec.program);
@@ -94,4 +98,17 @@ fn report_command(report: &Path) -> String {
          tostring(vim.o.swapfile) }}, {:?})",
         report.display().to_string()
     )
+}
+
+/// What the bundler does with the runtime directory: all of it, the vendored plugins included.
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &to.join(entry.file_name()));
+        } else {
+            fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
 }

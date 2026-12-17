@@ -13,3 +13,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 """
 description = "Check the core's formatting (rustfmt) and lint it with clippy"
+
+[tasks.nvim-plugins]
+run = "crates/devora-nvim/vendor-plugins.sh"
+description = "Re-vendor the Neovim prompt editor's plugins from devora-nvim's plugins.tsv, writing their hashes into it"

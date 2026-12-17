@@ -14,10 +14,13 @@ struct NeovimDraftTests {
 	/// Several lines, a trailing blank line and non-ASCII text: what a one-byte change on the way back would break.
 	static let text = "Première ligne\nzweite Zeile — ✓\n\n"
 
-	func startedEditor(key: String?, text: String) async throws -> NeovimPromptEditor {
+	func startedEditor(
+		key: String?, text: String, onWarning: ((String) -> Void)? = nil
+	) async throws -> NeovimPromptEditor {
 		let editor = NeovimPromptEditor(
 			spec: try testSpec(home: home), text: text, draftKey: key, noticeLifetime: .untilCleared)
 		editor.onFailure = { Issue.record("the editor failed: \($0)") }
+		editor.onWarning = onWarning
 		editor.resize(cols: 40, rows: 10)
 		try await eventually { editor.isReady }
 		return editor
@@ -118,9 +121,6 @@ struct NeovimDraftTests {
 	@Test(arguments: Blocked.allCases)
 	func aSaveThatFailsIsLoggedAndSpendsNoKey(blocked: Blocked) async throws {
 		var logged: [String] = []
-		let original = NeovimPromptEditor.logWarning
-		NeovimPromptEditor.logWarning = { logged.append($0) }
-		defer { NeovimPromptEditor.logWarning = original }
 		switch blocked {
 		case .directory:
 			// A file where the drafts directory should be: nothing can be written there.
@@ -131,7 +131,7 @@ struct NeovimDraftTests {
 			try FileManager.default.createDirectory(
 				at: drafts.appending(path: "\(hex("agent:work/echo")).undo"), withIntermediateDirectories: true)
 		}
-		let editor = try await startedEditor(key: "agent:work/echo", text: "")
+		let editor = try await startedEditor(key: "agent:work/echo", text: "", onWarning: { logged.append($0) })
 		editor.input("ialpha")
 		try await eventually { logged.contains { $0.contains("couldn't keep the prompt draft") } }
 		#expect(editor.model.messages.output == nil, "no error is shown")
@@ -144,14 +144,11 @@ struct NeovimDraftTests {
 
 	@Test func aHistoryForOtherTextIsRefusedAndLogged() async throws {
 		var logged: [String] = []
-		let original = NeovimPromptEditor.logWarning
-		NeovimPromptEditor.logWarning = { logged.append($0) }
-		defer { NeovimPromptEditor.logWarning = original }
 		let first = try await startedEditor(key: "inbox-reply:7", text: Self.text)
 		try await edit(first, key: "inbox-reply:7")
 		await first.shutdown()
 
-		let second = try await startedEditor(key: "inbox-reply:7", text: "other")
+		let second = try await startedEditor(key: "inbox-reply:7", text: "other", onWarning: { logged.append($0) })
 		try await eventually { logged.contains { $0.contains("undo history doesn't match its text") } }
 		#expect(second.model.messages.notices.isEmpty, "the user isn't told")
 		#expect(await cursor(second) == [1, 0], "the other text's cursor isn't taken")

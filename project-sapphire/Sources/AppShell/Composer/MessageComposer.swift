@@ -62,7 +62,8 @@ struct MessageComposer: View {
 			plain
 		case .neovim:
 			NeovimComposer(
-				text: $text, draftKey: draftKey, completion: completion, onSend: onSend, identifier: identifier, focus: focus, background: Self.fill, spec: neovimSpec
+				text: $text, draftKey: draftKey, completion: completion, spellFile: settings.spellFile, onSend: onSend,
+				identifier: identifier, focus: focus, background: Self.fill, spec: neovimSpec
 			) { plain }
 		}
 	}

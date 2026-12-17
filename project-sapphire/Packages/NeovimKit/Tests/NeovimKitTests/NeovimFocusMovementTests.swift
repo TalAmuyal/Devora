@@ -41,24 +41,25 @@ struct NeovimFocusMovementTests {
 
 	@Test func theKeysMoveBetweenWindowsAndLeaveOnlyAtTheEdge() async throws {
 		let (editor, edges) = try await startedEditor()
+		// `splitbelow`: the new window is the lower one, and has the focus.
 		editor.input(":split<CR>")
-		try await eventually { await currentWindow(editor) == 1 }
-		editor.input("<C-j>")
 		try await eventually { await currentWindow(editor) == 2 }
 		editor.input("<C-k>")
 		try await eventually { await currentWindow(editor) == 1 }
+		editor.input("<C-j>")
+		try await eventually { await currentWindow(editor) == 2 }
 		try await settle(editor)
 		#expect(edges.directions.isEmpty, "a move between windows stays in the editor")
 
-		editor.input("<C-k>")
-		try await eventually { edges.directions == [.up] }
-		// A count moves as far as there are windows, as in Vim; the next key then leaves.
-		editor.input("2<C-j>")
-		try await eventually { await currentWindow(editor) == 2 }
 		editor.input("<C-j>")
-		try await eventually { edges.directions == [.up, .down] }
+		try await eventually { edges.directions == [.down] }
+		// A count moves as far as there are windows, as in Vim; the next key then leaves.
+		editor.input("2<C-k>")
+		try await eventually { await currentWindow(editor) == 1 }
+		editor.input("<C-k>")
+		try await eventually { edges.directions == [.down, .up] }
 		editor.input("<C-h>v<C-l>")
-		try await eventually { edges.directions == [.up, .down, .left, .right] }
+		try await eventually { edges.directions == [.down, .up, .left, .right] }
 		await editor.shutdown()
 	}
 

@@ -46,6 +46,17 @@ const REMOVED: [&str; 7] = [
 /// `|`, spaces), and the installed app's has a space in it.
 const HOST_VARIABLE: &str = "DEVORA_NVIM_HOST";
 
+/// Which clipboard the editor's `+` and `*` registers are: the vendored config keeps one of its own unless told to use
+/// the system's, so that a test or a script running it never writes to the clipboard of the Mac it runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clipboard {
+    System,
+    Private,
+}
+
+/// What tells the vendored config to use the system's clipboard.
+const SYSTEM_CLIPBOARD_VARIABLE: &str = "DEVORA_NVIM_SYSTEM_CLIPBOARD";
+
 /// What the UI starts: `program` with `args`, in its own environment plus `env` and less `env_remove`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpawnSpec {
@@ -65,6 +76,7 @@ pub fn spawn_spec(
     resources_dir: Option<&Path>,
     home: &Path,
     search_path: Option<&OsStr>,
+    clipboard: Clipboard,
 ) -> Result<SpawnSpec, String> {
     let runtime = runtime_dir(resources_dir)?;
     let path = |name: &str| runtime.join(name).display().to_string();
@@ -85,6 +97,10 @@ pub fn spawn_spec(
             .iter()
             .map(|(key, dir)| (key.to_string(), home.join(dir).display().to_string()))
             .chain([(HOST_VARIABLE.to_string(), path(HOST))])
+            .chain(
+                (clipboard == Clipboard::System)
+                    .then(|| (SYSTEM_CLIPBOARD_VARIABLE.to_string(), "1".to_string())),
+            )
             .collect(),
         env_remove: REMOVED.iter().map(|key| key.to_string()).collect(),
     })
@@ -137,6 +153,24 @@ fn runtime_dir(resources_dir: Option<&Path>) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn only_the_app_asks_for_the_system_clipboard() {
+        let resources = tempfile::tempdir().unwrap();
+        let bundled = resources.path().join(BUNDLED_PROGRAM);
+        fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        make_executable(&bundled);
+        let home = tempfile::tempdir().unwrap();
+        let asks = |clipboard| {
+            spawn_spec(Some(resources.path()), home.path(), None, clipboard)
+                .unwrap()
+                .env
+                .contains(&(SYSTEM_CLIPBOARD_VARIABLE.to_string(), "1".to_string()))
+        };
+
+        assert!(asks(Clipboard::System));
+        assert!(!asks(Clipboard::Private));
+    }
 
     #[test]
     fn the_bundled_runtime_wins_over_the_checkout() {

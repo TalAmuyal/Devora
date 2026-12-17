@@ -142,9 +142,15 @@ struct NeovimEditorPaletteTests {
 		let model = editor.model
 		// `local` is a keyword and `"quoted"` a string to Lua's parser, which Neovim bundles.
 		func foreground(row: Int, col: Int) -> UInt32? { model.highlights[model.grid[row, col].hl]?.fg }
-		try await eventually { model.grid.rowText(1).hasPrefix("local s = \"quoted\"") && foreground(row: 1, col: 0) != nil }
-		#expect(foreground(row: 1, col: 0) == dark.orange.packed)
-		#expect(foreground(row: 1, col: 10) == dark.orange.packed)
+		// After the line numbers' columns.
+		func column(of text: String) -> Int? {
+			let row = model.grid.rowText(1)
+			return row.range(of: text).map { row.distance(from: row.startIndex, to: $0.lowerBound) }
+		}
+		try await eventually { column(of: "local s = \"quoted\"").map { foreground(row: 1, col: $0) != nil } == true }
+		let start = try #require(column(of: "local"))
+		#expect(foreground(row: 1, col: start) == dark.orange.packed)
+		#expect(foreground(row: 1, col: start + 10) == dark.orange.packed)
 		await editor.shutdown()
 	}
 
@@ -186,5 +192,48 @@ struct GridViewPaletteTests {
 		grid.resolvePalette = { _ in changed }
 		center.post(name: name, object: nil)
 		#expect(editor.palette == changed)
+	}
+}
+
+/// What the vendored config draws (line numbers, the cursor line, whitespace marks, and render-markdown's headings,
+/// code, lists and callouts) is in the palette's colours alone, in either appearance: nothing of Neovim's default
+/// colourscheme shows through.
+@MainActor
+@Suite(.enabled(if: realNeovimAvailable, "no nvim on PATH"), .timeLimit(.minutes(1)))
+struct NeovimConfigColoursTests {
+	let home = temporaryHome()
+
+	@Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+	func everyColourDrawnIsThePalettes(appearance: NSAppearance.Name) async throws {
+		let palette = NeovimPalette.resolved(for: try #require(NSAppearance(named: appearance)), background: field)
+		let prompt = "# Title\n\n- [ ] to do\n- item\t \n\n> [!NOTE]\n> a note\n\n```\ncode\n```\nsome `inline` text\na speling mistake\n"
+		let editor = NeovimPromptEditor(spec: try testSpec(home: home), text: prompt, draftKey: nil, noticeLifetime: .untilCleared)
+		editor.onFailure = { Issue.record("the editor failed: \($0)") }
+		editor.setPalette(palette)
+		editor.resize(cols: 50, rows: 20)
+		try await eventually { editor.isReady }
+		let model = editor.model
+		func drawn() -> Set<UInt32> {
+			var colours = Set<UInt32>()
+			for row in 0..<model.grid.height {
+				for col in 0..<model.grid.width {
+					guard let attr = model.highlights[model.grid[row, col].hl] else { continue }
+					colours.formUnion([attr.fg, attr.bg, attr.sp].compactMap { $0 })
+				}
+			}
+			return colours
+		}
+		// The callout rendered (its icon dropped, its word kept) is the last thing to show.
+		try await eventually { (0..<model.grid.height).contains { model.grid.rowText($0).contains("Note") } }
+		// So is the misspelt word's undercurl, which every prompt now has.
+		try await eventually {
+			(0..<model.grid.height).contains { row in
+				(0..<model.grid.width).contains { model.highlights[model.grid[row, $0].hl]?.undercurl == true }
+			}
+		}
+		let paletteColours = try #require(try JSONSerialization.jsonObject(with: Data(palette.json.utf8)) as? [String: String])
+			.values.compactMap { $0.hasPrefix("#") ? UInt32($0.dropFirst(), radix: 16) : nil }
+		#expect(drawn().subtracting(paletteColours).map { String(format: "#%06x", $0) }.sorted() == [])
+		await editor.shutdown()
 	}
 }

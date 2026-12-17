@@ -62,6 +62,8 @@ struct NeovimComposer<Fallback: View>: View {
 	let draftKey: String?
 	/// What `/` and `@` complete to; none completes nothing.
 	let completion: ComposerCompletion?
+	/// The word list `zg` adds to; none is Devora's own.
+	let spellFile: String?
 	let onSend: () -> Void
 	let identifier: String
 	let focus: ComposerFocus
@@ -71,13 +73,15 @@ struct NeovimComposer<Fallback: View>: View {
 	@State private var model: NeovimComposerModel
 
 	init(
-		text: Binding<String>, draftKey: String?, completion: ComposerCompletion?, onSend: @escaping () -> Void, identifier: String,
+		text: Binding<String>, draftKey: String?, completion: ComposerCompletion?, spellFile: String?,
+		onSend: @escaping () -> Void, identifier: String,
 		focus: ComposerFocus, background: NSColor, spec: @MainActor () throws -> NeovimSpawnSpec,
 		@ViewBuilder fallback: @escaping () -> Fallback
 	) {
 		_text = text
 		self.draftKey = draftKey
 		self.completion = completion
+		self.spellFile = spellFile
 		self.onSend = onSend
 		self.identifier = identifier
 		self.focus = focus
@@ -97,6 +101,7 @@ struct NeovimComposer<Fallback: View>: View {
 				// and the text set before the key would be a change to the previous draft.
 				.onChange(of: Draft(key: draftKey, text: text)) { _, new in editor.switchDraft(to: new.key, text: new.text) }
 				.onChange(of: completion) { _, new in editor.completionSource = new?.source }
+				.onChange(of: spellFile) { _, new in editor.setSpellFile(new) }
 			} else {
 				VStack(alignment: .leading, spacing: 4) {
 					if let failure = model.failure {
@@ -119,6 +124,7 @@ struct NeovimComposer<Fallback: View>: View {
 	private func connect(_ editor: NeovimPromptEditor) {
 		let text = $text
 		editor.completionSource = completion?.source
+		editor.setSpellFile(spellFile)
 		editor.onTextChange = { text.wrappedValue = $0 }
 		editor.onSend = { sent in
 			text.wrappedValue = sent
@@ -142,11 +148,14 @@ extension GridView: ComposerEditor, TextEditingView {
 }
 
 extension NeovimSpawnSpec {
-	/// The core's spec for the app, its editor's directories beside the app state.
-	static func app() throws -> NeovimSpawnSpec {
+	/// The core's spec for the app, its editor's directories beside the app state. Yank and put use the system's
+	/// clipboard, except under the UI tests, which must not replace what the Mac running them holds.
+	@MainActor static func app() throws -> NeovimSpawnSpec {
 		let resources = Bundle.main.resourcePath
 		return NeovimSpawnSpec(
-			try promptEditorSpec(resourcesDir: resources, statePath: try sapphireStatePath(resourcesDir: resources)))
+			try promptEditorSpec(
+				resourcesDir: resources, statePath: try sapphireStatePath(resourcesDir: resources),
+				systemClipboard: !TestBridge.isEnabled))
 	}
 
 	init(_ spec: PromptEditorSpec) {

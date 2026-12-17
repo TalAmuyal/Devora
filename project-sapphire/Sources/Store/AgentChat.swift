@@ -82,7 +82,7 @@ public final class AgentChat {
 
 	public func refreshSettings() async {
 		guard let settings = await store?.configSettings(profilePath: profile) else { return }
-		composerSettings = ComposerSettings(settings)
+		composerSettings = await ComposerSettings(settings)
 	}
 
 	public var globallyPaused: Bool { store?.app.globalPaused == true }

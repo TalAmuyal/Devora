@@ -1,0 +1,8 @@
+# The prompt editor's plugins, vendored in neovim/pack/devora/start/<name> (ADR-010: pinned in the bundle, nothing
+# downloads at build or at startup). One per line, tab-separated: name, repository, commit, the paths vendored from it
+# (comma-separated), and the SHA-256 of the vendored tree, which a test recomputes offline.
+# To add or move a pin: edit the commit or the paths, then run `mise run nvim-plugins` from project-core, which fetches
+# each commit, checks it, re-vendors, and writes the hashes here. Its licence goes in THIRD_PARTY_LICENSES.md.
+vim-surround	https://github.com/tpope/vim-surround	3d188ed2113431cf8dac77be61b842acb64433d9	plugin,doc	806d1a83db6098a3cf869d87a6dba33639499e3acba5cc115516dce1f16fcef2
+targets.vim	https://github.com/wellle/targets.vim	6325416da8f89992b005db3e4517aaef0242602e	plugin,autoload,doc,LICENSE	0b59801b2d666492019a600da7d07afa0d2216debbce4556aba92d5bba2a558f
+render-markdown.nvim	https://github.com/MeanderingProgrammer/render-markdown.nvim	b3d6a251f7755a7095e637db387e2b8eb6964ca7	plugin,lua,doc,LICENSE	52a60e584d7b6e5c0306fdda3f9588354500e1a213c8c1baebc45aaf9abf6d86
