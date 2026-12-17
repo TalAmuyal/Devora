@@ -94,18 +94,21 @@ struct NewTaskDialogTests {
 		#expect(model.focus == .cancel)
 	}
 
-	@Test func spacePressesTheFocusedButton() {
+	@Test(arguments: [KeyCode.space, KeyCode.returnKey])
+	func spaceAndEnterPressTheFocusedButtonSoOnCancelNothingIsCreated(keyCode: UInt16) {
+		let key = KeyPress(keyCode: keyCode, characters: keyCode == KeyCode.space ? " " : "\r")
 		let model = dialog(title: "Task")
 		var clonesAsked = 0
 		model.cloneRepo = { clonesAsked += 1 }
 		model.focus = .cloneRepo
-		#expect(model.handleKey(KeyPress(keyCode: KeyCode.space, characters: " ")))
+		#expect(model.handleKey(key))
 		#expect(clonesAsked == 1)
 
 		model.focus = .cancel
-		#expect(model.handleKey(KeyPress(keyCode: KeyCode.space, characters: " ")))
+		#expect(model.handleKey(key))
 
 		#expect(outcome.cancelled)
+		#expect(outcome.created == nil)
 	}
 
 	@Test func aCloneListsTheReposAgainWithTheCloneSelectedKeepingTheTitleAndTheSelection() {

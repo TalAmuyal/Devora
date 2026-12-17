@@ -4,7 +4,7 @@ import SwiftUI
 
 /// One open New Task dialog, Ember's `NewTaskDialog`: a title and a filterable multi-select list of the profile's repos, as a modal layer over the Workspace Hub (`Surfaces.openNewTaskDialog`).
 ///
-/// Its keys are Ember's: Escape cancels and Enter creates, whatever has the focus, except that Enter toggles the active repo while the filter has it, where ↑ and ↓ move the active repo; `q` goes on to the stack's dismissal, which types in a field and cancels on a button.
+/// Its keys: Escape cancels, Enter creates from the title and presses a focused button (`DialogKeys`), except that Enter toggles the active repo while the filter has it, where ↑ and ↓ move the active repo; `q` goes on to the stack's dismissal, which types in a field and cancels on a button.
 /// Tab and Shift+Tab move the focus around its fields and buttons without ever leaving it; it draws its buttons' focus itself, as the confirmation dialog does.
 @MainActor
 @Observable
@@ -76,7 +76,7 @@ final class NewTaskDialogModel {
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
 		if focus == .filter, picker.handleListKey(key) { return true }
-		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField, enter: .submit) {
+		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField) {
 		case .cancel: cancel()
 		case .submit: create()
 		case .press(.create): create()
