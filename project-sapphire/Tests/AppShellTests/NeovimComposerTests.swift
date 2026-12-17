@@ -39,8 +39,10 @@ private let nvimOnPath = ProcessInfo.processInfo.environment["PATH"]?.split(sepa
 struct NeovimComposerSpecTests {
 	@Test func theCoresSpecStartsAnEditorThatSends() async throws {
 		let dir = FileManager.default.temporaryDirectory.appending(path: "neovim-composer-\(UUID().uuidString)")
-		let spec = NeovimSpawnSpec(
+		var spec = NeovimSpawnSpec(
 			try promptEditorSpec(resourcesDir: nil, statePath: dir.appending(path: "state.db").path))
+		// A minute, not the app's 10 s: this start shares the one main actor with every other suite.
+		spec.startTimeout = .seconds(60)
 		#expect(spec.environment["XDG_CONFIG_HOME"] == dir.appending(path: "neovim/config").path)
 		let editor = NeovimPromptEditor(spec: spec, text: "draft", draftKey: nil, noticeLifetime: .standard)
 		var sent: [String] = []
