@@ -1463,7 +1463,7 @@ impl Agents {
                 .into_iter()
                 .find(|c| c.tab == tab)
                 .ok_or("agent chat is missing")?;
-            // A prompt sent during a turn the agent started itself joins it (`ActiveTurn`), which is then the user's.
+            // A prompt sent during a turn the agent started itself waits for it to end (the space holds it), then goes.
             if chat.phase != ChatPhase::Running || (chat.turn_running && !chat.agent_turn) {
                 return Err("agent is not ready for a new turn".into());
             }
@@ -1481,7 +1481,7 @@ impl Agents {
 
         let state = self.state.clone();
         self.on_runtime(async move {
-            let result = handle.send_turn(text.clone()).await;
+            let result = handle.send_turn(text.clone()).await.map_err(stopped_send);
             if result.is_err() {
                 events::update(
                     &state,
@@ -2260,9 +2260,40 @@ fn publish(inner: &Mutex<Inner>, state: &Store, key: &Key, run_id: u64, event: S
     }
 }
 
+/// What the user is told of a prompt whose agent's space stopped before answering it: whether it was sent decides what
+/// they do next. The space's own words are for the code (`devora_agent_space::actor_stopped`); any other refusal stays as it
+/// is.
+fn stopped_send(error: String) -> String {
+    if devora_agent_space::stopped_before_running(&error) {
+        PROMPT_NOT_SENT.into()
+    } else if devora_agent_space::actor_stopped(&error) {
+        PROMPT_MAYBE_SENT.into()
+    } else {
+        error
+    }
+}
+
+const PROMPT_NOT_SENT: &str =
+    "This agent stopped before your prompt was sent. Send it again once the agent is running.";
+const PROMPT_MAYBE_SENT: &str =
+    "This agent stopped while sending your prompt, so your prompt may not have reached it. Check the chat before sending it again.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A prompt its space stopped before answering tells the user whether it was sent; other refusals reach them unchanged.
+    // The space's own words, as `devora_agent_space::actor_stopped` knows them: a change there must show here.
+    #[test]
+    fn a_stopped_space_tells_the_user_whether_the_prompt_was_sent() {
+        assert_eq!(stopped_send("agent space stopped".into()), PROMPT_NOT_SENT);
+        assert_eq!(
+            stopped_send("agent space stopped before recording the outcome".into()),
+            PROMPT_MAYBE_SENT
+        );
+        let pausing = "This agent is pausing. It starts no new turn until it resumes.";
+        assert_eq!(stopped_send(pausing.into()), pausing);
+    }
 
     fn owner(generation: u64, pausing: bool) -> Owner {
         Owner {

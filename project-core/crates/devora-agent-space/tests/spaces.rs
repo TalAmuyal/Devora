@@ -6841,13 +6841,19 @@ async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanw
                     prompts_received(&fixture)
                 )
             });
-        // A pause refuses it as the actor does any prompt while pausing; a stop ends the actor, which drops it unanswered.
-        let expected = if stop {
-            "agent space stopped before recording the outcome"
+        // A pause refuses it as the actor does any prompt while pausing; a stop ends the actor, which answers that it never
+        // ran, so the user is told it wasn't sent.
+        if stop {
+            assert!(
+                devora_agent_space::stopped_before_running(&refused),
+                "{refused}"
+            );
         } else {
-            "This agent is pausing. It starts no new turn until it resumes."
-        };
-        assert_eq!(refused, expected);
+            assert_eq!(
+                refused,
+                "This agent is pausing. It starts no new turn until it resumes."
+            );
+        }
         if !stop {
             running.pause().await.unwrap();
         }
