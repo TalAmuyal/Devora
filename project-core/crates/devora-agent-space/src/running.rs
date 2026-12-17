@@ -2245,6 +2245,41 @@ mod tests {
         kinds
     }
 
+    /// What the actor still owns when it ends was never handled, so each sender hears it was not sent, not the
+    /// "stopped before recording the outcome" a dropped reply would mean; and a send after the end is refused alike.
+    #[tokio::test]
+    async fn every_command_still_owned_at_the_end_is_answered_stopped() {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let mut commands = Commands::new(receiver);
+        let mut replies = Vec::new();
+        let mut command = || {
+            let (reply, received) = oneshot::channel();
+            replies.push(received);
+            Command {
+                action: turn(),
+                reply,
+            }
+        };
+        commands.held.push_back(command());
+        commands.taken.push_back(command());
+        sender.send(command()).unwrap();
+
+        drop(commands);
+
+        for received in replies {
+            assert_eq!(received.await, Ok(Err(STOPPED.to_string())));
+        }
+        assert!(
+            sender
+                .send(Command {
+                    action: turn(),
+                    reply: oneshot::channel().0,
+                })
+                .is_err(),
+            "a later send fails, which `call` reports as STOPPED"
+        );
+    }
+
     #[tokio::test]
     async fn a_pause_queued_as_the_turn_ended_applies_at_its_end() {
         let mut commands = queued(vec![Action::PauseAfterTurn]);

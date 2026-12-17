@@ -2276,7 +2276,7 @@ fn stopped_send(error: String) -> String {
 const PROMPT_NOT_SENT: &str =
     "This agent stopped before your prompt was sent. Send it again once the agent is running.";
 const PROMPT_MAYBE_SENT: &str =
-    "This agent stopped while sending your prompt, so it may not have reached it. Check the chat before sending it again.";
+    "This agent stopped while sending your prompt, so your prompt may not have reached it. Check the chat before sending it again.";
 
 #[cfg(test)]
 mod tests {
