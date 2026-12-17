@@ -113,7 +113,7 @@ final class NativeTranscriptUITests: XCTestCase {
 		capture(app, "Native transcript permission card")
 		card.buttons["Allow ⌘Y"].click()
 		XCTAssertTrue(poll { !card.exists }, "Answering must remove the card")
-		XCTAssertTrue(poll { !app.buttons["■ Stop"].exists }, "The turn must go on to its end once answered")
+		XCTAssertTrue(poll { !app.buttons["■ Stop"].firstMatch.exists }, "The turn must go on to its end once answered")
 	}
 
 	/// A card that has just appeared ignores clicks on its buttons, so a click meant for something else can't answer it,
@@ -131,7 +131,7 @@ final class NativeTranscriptUITests: XCTestCase {
 		XCTAssertTrue(app.buttons["■ Stop"].exists, "and the turn still waits for its answer")
 		app.typeKey("y", modifierFlags: .command)
 		XCTAssertTrue(poll { !card.exists }, "⌘Y answers at once")
-		XCTAssertTrue(poll { !app.buttons["■ Stop"].exists }, "and the turn goes on to its end")
+		XCTAssertTrue(poll { !app.buttons["■ Stop"].firstMatch.exists }, "and the turn goes on to its end")
 	}
 
 	/// Launches the app, creates the "Echo" agent (the fake CLI) and focuses its editor.
@@ -169,7 +169,7 @@ final class NativeTranscriptUITests: XCTestCase {
 		name.click()
 		name.typeText("Echo")
 		app.buttons["Create"].click()
-		let editor = app.textViews["agent-prompt"]
+		let editor = app.textViews["agent-prompt"].firstMatch
 		XCTAssertTrue(editor.waitToExist(timeout: 15), "Creating an agent must open its editor")
 		// `firstMatch`: the transcript is read dozens of times, and a query without it first checks the whole tree for a
 		// second match (0.6 s a read here, against 0.05 s).
@@ -219,14 +219,14 @@ final class NativeTranscriptUITests: XCTestCase {
 	@MainActor
 	private func send(_ prompt: String, from editor: XCUIElement, in app: XCUIApplication) {
 		submit(prompt, from: editor, in: app)
-		XCTAssertTrue(poll { (editor.value as? String) == "" && !app.buttons["■ Stop"].exists }, "\(prompt) must complete")
+		XCTAssertTrue(poll { (editor.value as? String) == "" && !app.buttons["■ Stop"].firstMatch.exists }, "\(prompt) must complete")
 	}
 
 	/// Sends `prompt`, without waiting for its turn.
 	@MainActor
 	private func submit(_ prompt: String, from editor: XCUIElement, in app: XCUIApplication) {
 		editor.typeText(prompt)
-		XCTAssertTrue(poll { app.buttons["Send"].isEnabled }, "The agent must be ready for \(prompt)")
+		XCTAssertTrue(poll { app.buttons["Send"].firstMatch.isEnabled }, "The agent must be ready for \(prompt)")
 		editor.typeKey(.return, modifierFlags: .command)
 	}
 
