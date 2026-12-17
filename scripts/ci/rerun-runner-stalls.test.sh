@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks rerun-runner-stalls.sh's decisions: a wrong re-run would hide a test failure behind a green attempt, so only a
-# first attempt's runner stalls are re-run, and never a job that failed for a reason of its own.
+# first attempt's runner stalls and the jobs GitHub found no runner for are re-run, never a job that failed for a reason
+# of its own, and a job without a runner one at a time.
 set -euo pipefail
 here=$(dirname "$0")
 scratch=$(mktemp -d)
@@ -25,10 +26,16 @@ outcomes() {
 	fi
 }
 
+# Jobs left without a runner, from "name=count" arguments: how many of their attempts since they last ran had none.
+starved() {
+	local pair
+	for pair in "$@"; do printf '{"%s": %d}\n' "${pair%%=*}" "${pair#*=}"; done | jq -s 'add // {}' >"$scratch/starved.json"
+}
+
 # check <case> <expected "action jobs job_id"> [current attempt] [attempt] [newest run id] (the run's id is 100)
 check() {
 	local actual
-	actual=$("$here/rerun-runner-stalls.sh" decide "$scratch/jobs.json" "${3:-1}" "${4:-1}" "$scratch/outcomes" 100 "${5:-100}" |
+	actual=$("$here/rerun-runner-stalls.sh" decide "$scratch/jobs.json" "${3:-1}" "${4:-1}" "$scratch/outcomes" 100 "${5:-100}" "$scratch/starved.json" |
 		jq -r '"\(.action) \(.jobs // [] | join(",")) \(.job_id // "-")"')
 	if [ "$actual" != "$2" ]; then
 		printf 'FAIL: %s\nexpected: %s\nactual:   %s\n' "$1" "$2" "$actual" >&2
@@ -36,8 +43,10 @@ check() {
 	fi
 	rm -rf "$scratch/outcomes"
 	mkdir -p "$scratch/outcomes"
+	starved
 }
 mkdir -p "$scratch/outcomes"
+starved
 
 jobs test=success sapphire-ui=success sapphire-acceptance=failure sapphire=failure
 outcomes sapphire-acceptance runner
@@ -87,6 +96,43 @@ check "a run someone re-ran already is not re-run again" "none  -" 2 1
 jobs test=success sapphire-ui=success sapphire-acceptance=failure sapphire=failure
 outcomes sapphire-acceptance runner
 check "a run a newer run of its branch superseded is not re-run (its re-run would cancel the newer)" "none  -" 1 1 101
+
+jobs test=success sapphire-rest=cancelled sapphire-build=cancelled sapphire=failure sapphire-ui=skipped sapphire-acceptance=skipped
+starved sapphire-build=1 sapphire-rest=1
+check "both macOS jobs without a runner: the build first (the UI and acceptance jobs need it), the other on the next pass" "job sapphire-build 3"
+
+jobs test=success sapphire-build=success sapphire-rest=cancelled sapphire=failure sapphire-ui=success sapphire-acceptance=success
+starved sapphire-rest=1
+check "the next pass re-runs the job left without a runner, on a later attempt" "job sapphire-rest 3" 2 2
+
+jobs test=success sapphire-build=cancelled sapphire=failure sapphire-ui=skipped sapphire-acceptance=skipped
+starved sapphire-build=3
+check "a job without a runner a third time is re-run a third time" "job sapphire-build 2" 3 3
+
+jobs test=success sapphire-build=cancelled sapphire=failure sapphire-ui=skipped sapphire-acceptance=skipped
+starved sapphire-build=4
+check "a job without a runner a fourth time is given up" "none  -" 4 4
+
+jobs test=success sapphire-build=cancelled sapphire-rest=cancelled sapphire=cancelled
+check "a cancelled job without GitHub's no-runner word (a superseded run) is not re-run" "none  -"
+
+jobs test=failure sapphire-build=cancelled sapphire=failure sapphire-ui=skipped sapphire-acceptance=skipped
+starved sapphire-build=1
+check "a job without a runner beside a test failure: only the job without a runner" "job sapphire-build 2"
+
+jobs test=success sapphire-build=success sapphire-rest=cancelled sapphire-ui=success sapphire-acceptance=failure sapphire=failure
+outcomes sapphire-acceptance runner
+starved sapphire-rest=1
+check "a stall beside a job without a runner: the stall first (it has a first attempt only), one job at a time" "job sapphire-acceptance 5"
+
+jobs test=success sapphire-build=success sapphire-rest=cancelled sapphire-ui=success sapphire-acceptance=failure sapphire=failure
+outcomes sapphire-acceptance runner
+starved sapphire-rest=1
+check "on a later attempt a stall stays failed, and the job without a runner is re-run" "job sapphire-rest 3" 2 2
+
+jobs test=success sapphire-build=cancelled sapphire=failure sapphire-ui=skipped sapphire-acceptance=skipped
+starved sapphire-build=1
+check "a job without a runner in a run a newer run superseded is not re-run" "none  -" 1 1 101
 
 if [ "$failures" -gt 0 ]; then
 	echo "rerun-runner-stalls: $failures case(s) failed" >&2
