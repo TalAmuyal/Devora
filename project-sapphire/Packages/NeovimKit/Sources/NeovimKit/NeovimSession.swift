@@ -9,12 +9,19 @@ public struct NeovimSpawnSpec: Sendable, Equatable {
 	public var environment: [String: String]
 	/// Removed from the app's own environment.
 	public var removedEnvironment: [String]
+	/// How long its start may take before it fails (`NeovimSession.start`): long enough for a config, short enough
+	/// that one stuck in a loop doesn't leave the editor waiting.
+	public var startTimeout: Duration
 
-	public init(program: String, arguments: [String], environment: [String: String], removedEnvironment: [String]) {
+	public init(
+		program: String, arguments: [String], environment: [String: String], removedEnvironment: [String],
+		startTimeout: Duration = .seconds(10)
+	) {
 		self.program = program
 		self.arguments = arguments
 		self.environment = environment
 		self.removedEnvironment = removedEnvironment
+		self.startTimeout = startTimeout
 	}
 }
 
@@ -50,11 +57,12 @@ public final class NeovimSession {
 	}
 
 	/// Starts Neovim with a `cols` by `rows` grid, and returns once its config has finished and the editor can be used.
-	/// A start that fails, or doesn't finish within `timeout`, leaves no Neovim behind.
+	/// A start that fails, or doesn't finish within the spec's `startTimeout`, leaves no Neovim behind.
 	///
 	/// The UI draws the grid, command line, popup menu and messages itself (ADR-010). The messages are required:
 	/// without them, a burst of messages raises a press-enter prompt that blocks every RPC request.
-	public func start(cols: Int, rows: Int, timeout: Duration = .seconds(10)) async throws {
+	public func start(cols: Int, rows: Int) async throws {
+		let timeout = spec.startTimeout
 		precondition(client == nil, "a session starts once")
 		phase = .starting
 		let pending = Mutex<[RedrawEvent]>([])
