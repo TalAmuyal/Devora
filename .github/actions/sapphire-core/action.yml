@@ -8,6 +8,15 @@ inputs:
       The Rust cache's key prefix. Each job has its own, since they build different targets (release for the app, debug
       for the tests), and one job's cache would otherwise replace the other's.
     required: true
+outputs:
+  rust-cache-key:
+    description: >-
+      The Rust cache's key, for the job's save at its end: only a push to master saves it, since a pull request's cache can
+      be read by that pull request alone, and each left about 2 GB nobody else could use, past the repository's 10 GB.
+    value: ${{ steps.rust-cache.outputs.cache-primary-key }}
+  rust-cache-hit:
+    description: Whether the Rust cache was restored for that exact key, in which case there's nothing new to save.
+    value: ${{ steps.rust-cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -23,8 +32,11 @@ runs:
         path: project-sapphire/build/GhosttyKit.xcframework
         key: ${{ steps.ghostty-key.outputs.key }}
 
-    - name: Cache Rust build artifacts
-      uses: actions/cache@v5
+    # Only restored here: the job saves it at its end, from master alone (see the outputs), and the prune-caches job deletes
+    # the entries it supersedes.
+    - name: Restore Rust build artifacts
+      id: rust-cache
+      uses: actions/cache/restore@v5
       with:
         path: project-core/target
         key: ${{ inputs.rust-cache }}-${{ hashFiles('project-core/Cargo.lock', 'mise.toml') }}
