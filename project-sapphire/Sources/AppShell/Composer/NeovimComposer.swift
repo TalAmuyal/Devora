@@ -90,7 +90,7 @@ struct NeovimComposer<Fallback: View>: View {
 		Group {
 			if let editor = model.editor {
 				NeovimEditorView(editor: editor, identifier: identifier, background: background) { grid in
-					focus.attach(grid)
+					focus.attach(grid, neovim: editor)
 				}
 				.onAppear { connect(editor) }
 				// One change: a reply composer moving to another conversation gets the other draft's key and text together,

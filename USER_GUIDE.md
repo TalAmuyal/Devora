@@ -207,6 +207,7 @@ In Neovim:
 - Command+V pastes; the mouse doesn't place the cursor or scroll yet.
 - The command line shows over the editor's bottom row, and completion menus and messages show around the editor. Messages fade after a few seconds (errors and warnings after a few more); longer output, such as `:ls` or `:messages`, stays until the next key, and Return, Space or Escape only close it, as at Vim's press-enter prompt.
 - Escape stays in Neovim. In the User Inbox, Shift+Tab leaves a new message's body for its subject, where Escape cancels it; from the reply bar, Control+Left and Control+Right still switch tabs, and a click leaves it.
+- Control+H, Control+J, Control+K and Control+L move to the window on that side, then out of the editor at its edge, to what is on that side. Today only a new message has something there: Control+K at its top goes up to the subject, and Control+J in the subject comes back down. Elsewhere a key at the edge does nothing. These four keys are Devora's in Normal and Visual mode, so no config can change them there; in Insert mode they stay Vim's, and `h`, `j`, `k`, `l` and `Control+W` stay as they are in Vim.
 
 If Neovim can't start, or keeps ending, the plain editor takes its place, keeping the draft, and says why.
 

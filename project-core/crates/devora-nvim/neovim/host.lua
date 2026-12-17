@@ -361,6 +361,27 @@ local function on_cmdline_leave()
 	end)
 end
 
+-- Control+h/j/k/l: to the Neovim window that way, and at the edge out of the editor (`devora_edge`), where the host
+-- moves the focus to its own view on that side, if it has one. In a floating window wincmd can stay put for reasons
+-- other than an edge, so there the keys do nothing.
+local function move_focus(direction)
+	if vim.api.nvim_win_get_config(0).relative ~= "" then
+		return
+	end
+	local before = vim.api.nvim_get_current_win()
+	local ok, error = pcall(vim.cmd, vim.v.count1 .. "wincmd " .. direction)
+	if not ok then
+		log("couldn't move to the window " .. direction .. ": " .. tostring(error))
+	elseif vim.api.nvim_get_current_win() == before then
+		vim.rpcnotify(0, "devora_edge", direction)
+	end
+end
+
+-- The focus comes in from the host's view on `side` ("k": above): the nearest window on that side.
+function M.enter(side)
+	vim.cmd("999wincmd " .. side)
+end
+
 -- Makes the current buffer the prompt, holding `text`, as the draft `key` (none: no draft is kept), and tells the user
 -- `notice` if there is one.
 --
@@ -442,6 +463,13 @@ function M.setup_prompt(text, notice, key)
 	-- keys typed before them.
 	for _, key in ipairs({ "<C-CR>", "<D-CR>" }) do
 		vim.keymap.set({ "n", "i", "v", "s", "o", "c" }, key, M.send, { desc = "Send the prompt" })
+	end
+	-- Set here, after the config and every VimEnter autocommand, so they win over the config's own. Not in Insert
+	-- mode, where Control+h is Backspace and Control+j a newline.
+	for _, direction in ipairs({ "h", "j", "k", "l" }) do
+		vim.keymap.set({ "n", "x" }, "<C-" .. direction .. ">", function()
+			move_focus(direction)
+		end, { desc = "Devora: move the focus " .. direction })
 	end
 
 	-- A nil over RPC arrives as `vim.NIL`, which is true.

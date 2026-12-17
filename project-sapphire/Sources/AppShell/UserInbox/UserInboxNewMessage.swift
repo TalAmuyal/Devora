@@ -159,6 +159,12 @@ struct UserInboxNewMessagePane: View {
 						model.newMessageComposer.focus()
 						return .handled
 					}
+					// Down into Neovim's editor, as Control+k at its top comes up here; with the plain one, the key stays a no-op.
+					.onKeyPress(keys: ["j"]) { press in
+						guard press.modifiers == .control, !Self.inputMethodComposing, model.newMessageComposer.enter(from: .up)
+						else { return .ignored }
+						return .handled
+					}
 			}
 			Divider()
 			MessageComposer(

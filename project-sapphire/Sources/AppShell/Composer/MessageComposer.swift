@@ -107,7 +107,7 @@ struct PlainComposer: NSViewRepresentable {
 		editor.setAccessibilityIdentifier(identifier)
 		if let label { editor.setAccessibilityLabel(label) }
 		scroll.documentView = editor
-		focus.attach(editor)
+		focus.attach(editor, neovim: nil)
 		return scroll
 	}
 	func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -131,8 +131,13 @@ struct PlainComposer: NSViewRepresentable {
 /// hands it first, since AppKit takes Control+Return as a context menu before the editor's `keyDown`.
 @MainActor final class ComposerFocus {
 	private weak var editor: (any ComposerEditor)?
+	/// The editor's Neovim, when it is Neovim's.
+	private weak var neovim: NeovimPromptEditor?
 	/// Called once the editor is in place, on the main actor's next turn.
 	var onReady: (() -> Void)?
+	/// Control+h/j/k/l found no Neovim window that way: the owner moves the focus to its view on that side, if it has
+	/// one. Without a handler the key is spent, silently.
+	var onEdge: ((NeovimDirection) -> Void)?
 
 	var isFocused: Bool {
 		guard let editor else { return false }
@@ -159,8 +164,19 @@ struct PlainComposer: NSViewRepresentable {
 		return editor.send(key)
 	}
 
-	func attach(_ editor: any ComposerEditor) {
+	/// The focus comes in from the owner's view on `side` (Control+j from above), which only Neovim's editor takes; false
+	/// leaves the key to the caller.
+	func enter(from side: NeovimDirection) -> Bool {
+		guard let neovim else { return false }
+		focus()
+		neovim.enter(from: side)
+		return true
+	}
+
+	func attach(_ editor: any ComposerEditor, neovim: NeovimPromptEditor?) {
 		self.editor = editor
+		self.neovim = neovim
+		neovim?.onEdge = { [weak self] in self?.onEdge?($0) }
 		Task { onReady?() }
 	}
 }
