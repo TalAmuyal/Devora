@@ -158,7 +158,7 @@ final class ProfileFormModel {
 	/// Enter submits from a field or the submit button, and presses the other buttons; Space presses the focused button.
 	/// Tab and Escape are the container's; typing goes to the focused field, and nothing beneath the form may see a plain key.
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
-		switch DialogKeys.route(key, focus: focus, inField: focus?.isTextField == true, enter: .pressFocused) {
+		switch DialogKeys.route(key, focus: focus, inField: focus?.isTextField == true) {
 		case .submit: press(.submit)
 		case .press(let control): press(control)
 		case .swallow: break

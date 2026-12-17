@@ -9,8 +9,12 @@ import TestSupport
 struct NeovimSessionTests {
 	let home = temporaryHome()
 
-	func makeSession(hostPlugin: Bool = true, extraArguments: [String] = []) throws -> NeovimSession {
-		NeovimSession(spec: try testSpec(home: home, hostPlugin: hostPlugin, extraArguments: extraArguments))
+	func makeSession(
+		hostPlugin: Bool = true, extraArguments: [String] = [], startTimeout: Duration? = nil
+	) throws -> NeovimSession {
+		var spec = try testSpec(home: home, hostPlugin: hostPlugin, extraArguments: extraArguments)
+		spec.startTimeout = startTimeout ?? spec.startTimeout
+		return NeovimSession(spec: spec)
 	}
 
 	func bufferLines(_ session: NeovimSession) async -> [String]? {
@@ -60,9 +64,9 @@ struct NeovimSessionTests {
 	}
 
 	@Test func aConfigStuckWithoutAPromptFailsTheStartAtItsDeadline() async throws {
-		let session = try makeSession(extraArguments: ["--cmd", "lua while true do end"])
+		let session = try makeSession(extraArguments: ["--cmd", "lua while true do end"], startTimeout: .milliseconds(500))
 		await #expect(throws: NeovimRPCError.self) {
-			try await session.start(cols: 40, rows: 10, timeout: .milliseconds(500))
+			try await session.start(cols: 40, rows: 10)
 		}
 		#expect(session.pid == nil)
 	}

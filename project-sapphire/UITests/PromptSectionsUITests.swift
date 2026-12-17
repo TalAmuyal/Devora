@@ -26,7 +26,7 @@ final class PromptSectionsUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the launch opens the Workspace Hub")
 
 		app.openSettingsFromHubMenu()
 		let add = element("prompt-sections-card-add")
@@ -34,7 +34,7 @@ final class PromptSectionsUITests: XCTestCase {
 		app.scrollSettingsDetail(to: add)
 		add.click()
 		let write = app.menuItems["Write a Section…"].firstMatch
-		XCTAssertTrue(write.waitToExist(timeout: 5))
+		XCTAssertTrue(write.waitToExist(timeout: 5), "Add offers to write a section")
 		write.click()
 
 		let name = element("prompt-section-name")
@@ -55,7 +55,7 @@ final class PromptSectionsUITests: XCTestCase {
 		let dialog = element("confirmation-dialog")
 		XCTAssertTrue(dialog.waitToExist(timeout: 5), "Escape asks before discarding the unsaved section")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5), "a second Escape closes the question, keeping the section")
 		XCTAssertTrue(content.matches("value == 'Be brief. jd'"), "keeping it keeps what was typed")
 
 		element("prompt-section-save").click()

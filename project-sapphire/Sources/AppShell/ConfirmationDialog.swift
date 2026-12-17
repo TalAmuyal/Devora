@@ -22,7 +22,7 @@ struct Confirmation: Equatable {
 
 /// One open confirmation dialog: a modal layer over the window (`Surfaces.confirm`).
 ///
-/// Its keys are Ember's: Escape and `q` cancel, Enter confirms whatever has the focus, Tab and Shift+Tab move the focus between its two buttons (the Tab trap), and Space presses the focused one.
+/// Its keys: Escape and `q` cancel, Enter and Space press the focused button (`DialogKeys`), so Enter on Cancel cancels, Tab and Shift+Tab move the focus between its two buttons (the Tab trap).
 /// It draws its own focus, rather than using the window's first responder, so that the trap holds whatever the system's keyboard navigation setting is.
 @MainActor
 @Observable
@@ -58,9 +58,9 @@ final class ConfirmationDialogModel {
 		} ?? focused
 	}
 
-	/// Escape cancels and Enter confirms, whatever has the focus; Space presses the focused button; `q` goes on to the stack's dismissal, which cancels; every other plain key is consumed, since nothing beneath may see it.
+	/// Escape cancels; Enter and Space press the focused button; `q` goes on to the stack's dismissal, which cancels; every other plain key is consumed, since nothing beneath may see it.
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
-		switch DialogKeys.route(key, focus: focused, inField: false, enter: .submit) {
+		switch DialogKeys.route(key, focus: focused, inField: false) {
 		case .cancel: cancel()
 		case .submit: confirm()
 		case .press(let button): button == .confirm ? confirm() : cancel()

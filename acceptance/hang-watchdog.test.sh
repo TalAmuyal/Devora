@@ -33,13 +33,13 @@ run() {
 	for file in "$@"; do support+=(--import "$file"); done
 	# The group's own stderr only takes bash's notice of a command a signal ended ("Terminated: 15"), which a stopped run is.
 	{
-		PATH="${stand_ins:+$stand_ins:}$PATH" ACCEPTANCE_HANG_LIMIT_SECONDS=3 ACCEPTANCE_HANG_REPORT="$scratch/$tag.txt" \
+		PATH="${stand_ins:+$stand_ins:}$PATH" ACCEPTANCE_HANG_LIMIT_SECONDS=3 ACCEPTANCE_HANG_EVIDENCE_SECONDS="${evidence_seconds:-}" ACCEPTANCE_HANG_REPORT="$scratch/$tag.txt" \
 			node --import tsx ./node_modules/.bin/cucumber-js "$fixtures/hangs.feature" --tags "@$tag" --import "$fixtures/hangs.steps.ts" ${support[@]+"${support[@]}"} \
 			--format progress --format "../acceptance/hang-watchdog-formatter.ts:$scratch/$tag.progress" >"$scratch/$tag.out" 2>&1
 	} 2>/dev/null
 }
 
-stand_ins=""
+stand_ins="" evidence_seconds=""
 if run blocked; then
 	fail "a blocked step: the run passed"
 fi
@@ -62,7 +62,8 @@ grep -qF 'scenario "A step blocked on a child process"' "$scratch/blocked.progre
 	fail "a blocked step: the progress doesn't show the scenario that started"
 
 # Evidence commands that never answer, as `screencapture` doesn't while WindowServer is frozen, and that ignore SIGTERM:
-# the run is still named and stopped, and the verdict, with GPU fence timeouts logged, is the runner's.
+# the run is still named and stopped, and the verdict, with GPU fence timeouts logged, is the runner's. Their deadlines are
+# shortened, since the case waits each of them out.
 stand_ins="$scratch/stand-ins"
 mkdir -p "$stand_ins"
 for command in sample screencapture; do
@@ -70,17 +71,18 @@ for command in sample screencapture; do
 done
 printf '#!/bin/sh\necho "2026-11-26 21:30:00.000 E  WindowServer[1:2] timed out fence"\n' >"$stand_ins/log"
 chmod +x "$stand_ins"/*
+evidence_seconds=2
 started=$(date +%s)
 run blocked
 elapsed=$(($(date +%s) - started))
-stand_ins=""
+stand_ins="" evidence_seconds=""
 stopped_since 'step "a step waits synchronously' "$scratch/blocked.out" ||
 	fail "stuck evidence: the run wasn't named: $(cat "$scratch/blocked.out")"
-# The limit, then sample's and screencapture's deadlines, then the stop's grace, with room for a busy machine.
-[ "$elapsed" -lt 75 ] || fail "stuck evidence: the run took ${elapsed}s to stop"
-grep -qF "(sample didn't finish within 20 s, and was killed)" "$scratch/blocked.txt" ||
+# The limit, then the evidence deadlines, then the stop's grace, with room for a busy machine.
+[ "$elapsed" -lt 45 ] || fail "stuck evidence: the run took ${elapsed}s to stop"
+grep -qF "(sample didn't finish within 2 s, and was killed)" "$scratch/blocked.txt" ||
 	fail "stuck evidence: the report doesn't say sample was killed"
-grep -qF "no screenshot: WindowServer didn't answer within 10s" "$scratch/blocked.txt" ||
+grep -qF "no screenshot: WindowServer didn't answer within 2s" "$scratch/blocked.txt" ||
 	fail "stuck evidence: the report doesn't say WindowServer didn't answer"
 jq -e '.verdict == "runner" and .windowserver_unanswered != null' "$scratch/blocked.json" >/dev/null ||
 	fail "stuck evidence: the verdict isn't the runner's: $(cat "$scratch/blocked.json" 2>&1)"

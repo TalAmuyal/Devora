@@ -237,9 +237,35 @@ impl Action {
 
 /// The actor's commands: its channel, behind those it has already taken from it but not handled. The actor reads them
 /// only through `next`, so that none is overtaken by a later one.
+///
+/// When the actor ends, it answers every command it still owns with `STOPPED` (the `Drop` below): none of them ran, which
+/// tells the user a prompt wasn't sent, where a dropped reply (`STOPPED_UNANSWERED`) would say it may have been.
 struct Commands {
     taken: std::collections::VecDeque<Command>,
     channel: mpsc::UnboundedReceiver<Command>,
+    /// The user's prompts that met a turn Devora sent, unanswered until it ends, or until the whole compaction has (one
+    /// read between its steps would be summarised away). The composer's Send is off during such a turn, so only a press
+    /// in the instant before it went off lands here, and it goes as it would have a moment later. Handled then as if just
+    /// sent, so a pause or a stop meanwhile refuses it, and the sender keeps its draft. A pause asked after it so wins over
+    /// it, unlike a prompt still unread at the turn's end, which runs before the pause (`take_pause_at_turn_end`): both
+    /// lose nothing.
+    held: std::collections::VecDeque<Command>,
+}
+
+impl Drop for Commands {
+    fn drop(&mut self) {
+        // Closed first, so that a later send fails with `STOPPED` too.
+        self.channel.close();
+        let unread: Vec<Command> = std::iter::from_fn(|| self.channel.try_recv().ok()).collect();
+        for command in self
+            .held
+            .drain(..)
+            .chain(self.taken.drain(..))
+            .chain(unread)
+        {
+            let _ = command.reply.send(Err(STOPPED.into()));
+        }
+    }
 }
 
 impl Commands {
@@ -247,6 +273,7 @@ impl Commands {
         Self {
             taken: Default::default(),
             channel,
+            held: Default::default(),
         }
     }
 
@@ -294,6 +321,12 @@ const STOPPED_UNANSWERED: &str = "agent space stopped before recording the outco
 /// have run: one that must not be lost goes to whoever holds the space next.
 pub fn actor_stopped(error: &str) -> bool {
     error == STOPPED || error == STOPPED_UNANSWERED
+}
+
+/// Whether `error` is the word of an actor that stopped before a command ran: it never reached the actor, or the actor
+/// ended before handling it. The rest of `actor_stopped`'s were handed on, and may have run.
+pub fn stopped_before_running(error: &str) -> bool {
+    error == STOPPED
 }
 
 /// Commands remain owned by the space actor after a caller abandons its wait.
@@ -1181,13 +1214,6 @@ async fn pump(
     // A prompt sent while no turn was seen running, until the agent has it: the CLI may have started a turn of its own
     // just before (its `init` not read yet), which the prompt then joins and waits in like any other.
     let mut unstarted: Option<(String, u64)> = None;
-    // The user's prompts that met a turn Devora sent, unanswered until it ends, or until the whole compaction has (one
-    // read between its steps would be summarised away). The composer's Send is off during such a turn, so only a press
-    // in the instant before it went off lands here, and it goes as it would have a moment later. Handled then as if just
-    // sent, so a pause or a stop meanwhile refuses it, and the sender keeps its draft; the actor ending drops it, which
-    // refuses it too. A pause asked after it so wins over it, unlike a prompt still unread at the turn's end, which runs
-    // before the pause (`Commands::take_pause_at_turn_end`): both lose nothing.
-    let mut held: std::collections::VecDeque<Command> = Default::default();
     let (stop_sent, mut stops) = mpsc::unbounded_channel::<Result<Value, String>>();
     // When the queued notifications go out, once the agent is idle; none while nothing is queued. What a launch finds
     // queued goes out without a countdown, after the restart notice, whose command is already waiting.
@@ -1269,11 +1295,11 @@ async fn pump(
                 });
             }
         }
-        if !held.is_empty()
+        if !commands.held.is_empty()
             && !ActiveTurn::is_ours(&turn_running)
             && compaction.context().progress != Progress::Underway
         {
-            while let Some(command) = held.pop_back() {
+            while let Some(command) = commands.held.pop_back() {
                 commands.taken.push_front(command);
             }
         }
@@ -1779,7 +1805,7 @@ async fn pump(
                     }
                     // One sent during the CLI's own turn joins it, below.
                     Some(command) if matches!(command.action, Action::Turn { .. }) && (ActiveTurn::is_ours(&turn_running) || compaction.context().progress == Progress::Underway) => {
-                        held.push_back(command);
+                        commands.held.push_back(command);
                     }
                     // Devora's own are already ordered, and a failed send of one would end the running turn.
                     Some(command) if matches!(command.action, Action::RestartNotice { .. } | Action::Handoff { .. }) && ActiveTurn::is_ours(&turn_running) => {
@@ -2217,6 +2243,41 @@ mod tests {
             });
         }
         kinds
+    }
+
+    /// What the actor still owns when it ends was never handled, so each sender hears it was not sent, not the
+    /// "stopped before recording the outcome" a dropped reply would mean; and a send after the end is refused alike.
+    #[tokio::test]
+    async fn every_command_still_owned_at_the_end_is_answered_stopped() {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let mut commands = Commands::new(receiver);
+        let mut replies = Vec::new();
+        let mut command = || {
+            let (reply, received) = oneshot::channel();
+            replies.push(received);
+            Command {
+                action: turn(),
+                reply,
+            }
+        };
+        commands.held.push_back(command());
+        commands.taken.push_back(command());
+        sender.send(command()).unwrap();
+
+        drop(commands);
+
+        for received in replies {
+            assert_eq!(received.await, Ok(Err(STOPPED.to_string())));
+        }
+        assert!(
+            sender
+                .send(Command {
+                    action: turn(),
+                    reply: oneshot::channel().0,
+                })
+                .is_err(),
+            "a later send fails, which `call` reports as STOPPED"
+        );
     }
 
     #[tokio::test]

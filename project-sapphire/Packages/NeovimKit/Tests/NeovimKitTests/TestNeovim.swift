@@ -27,7 +27,10 @@ func testSpec(
 		environment: ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"].reduce(into: [
 			"DEVORA_NVIM_HOST": runtime.appending(path: "host.lua").path
 		]) { $0[$1] = home.appending(path: $1).path }.merging(extraEnvironment) { $1 },
-		removedEnvironment: ["NVIM", "NVIM_LISTEN_ADDRESS"]
+		removedEnvironment: ["NVIM", "NVIM_LISTEN_ADDRESS"],
+		// A minute, not the app's 10 s: the suite starts its Neovims all at once on the one main actor, where a start that
+		// takes 0.4 s alone took over 10 s under background priority.
+		startTimeout: .seconds(60)
 	)
 }
 

@@ -42,33 +42,32 @@ struct DialogFocusTests {
 	}
 
 	@Test func escapeCancelsFromAFieldAndFromAButton() {
-		#expect(DialogKeys.route(escape, focus: Control.field, inField: true, enter: .submit) == .cancel)
-		#expect(DialogKeys.route(escape, focus: Control.cancel, inField: false, enter: .pressFocused) == .cancel)
+		#expect(DialogKeys.route(escape, focus: Control.field, inField: true) == .cancel)
+		#expect(DialogKeys.route(escape, focus: Control.cancel, inField: false) == .cancel)
 	}
 
-	@Test func enterSubmitsWhateverHasTheFocusUnlessTheDialogPressesTheFocusedButton() {
+	@Test func enterPressesTheFocusedButtonAndSubmitsFromAField() {
 		for key in [enter, keypadEnter] {
-			#expect(DialogKeys.route(key, focus: Control.cancel, inField: false, enter: .submit) == .submit)
-			#expect(DialogKeys.route(key, focus: Control.cancel, inField: false, enter: .pressFocused) == .press(.cancel))
-			#expect(DialogKeys.route(key, focus: Control.field, inField: true, enter: .pressFocused) == .submit)
+			#expect(DialogKeys.route(key, focus: Control.cancel, inField: false) == .press(.cancel), "Enter on Cancel cancels")
+			#expect(DialogKeys.route(key, focus: Control.field, inField: true) == .submit)
 		}
-		#expect(DialogKeys.route(enter, focus: Control?.none, inField: false, enter: .pressFocused) == .swallow, "with nothing focused, Enter does nothing")
+		#expect(DialogKeys.route(enter, focus: Control?.none, inField: false) == .swallow, "with nothing focused, Enter does nothing")
 	}
 
 	@Test func spacePressesTheFocusedButtonAndTypesInAField() {
-		#expect(DialogKeys.route(space, focus: Control.submit, inField: false, enter: .submit) == .press(.submit))
-		#expect(DialogKeys.route(space, focus: Control.field, inField: true, enter: .submit) == .pass)
+		#expect(DialogKeys.route(space, focus: Control.submit, inField: false) == .press(.submit))
+		#expect(DialogKeys.route(space, focus: Control.field, inField: true) == .pass)
 	}
 
 	@Test func aPlainKeyTypesInAFieldAndOnAButtonReachesNothingBeneath() {
-		#expect(DialogKeys.route(n, focus: Control.field, inField: true, enter: .submit) == .pass)
-		#expect(DialogKeys.route(n, focus: Control.cancel, inField: false, enter: .submit) == .swallow)
-		#expect(DialogKeys.route(q, focus: Control.cancel, inField: false, enter: .submit) == .pass, "q goes on to the stack's dismissal")
+		#expect(DialogKeys.route(n, focus: Control.field, inField: true) == .pass)
+		#expect(DialogKeys.route(n, focus: Control.cancel, inField: false) == .swallow)
+		#expect(DialogKeys.route(q, focus: Control.cancel, inField: false) == .pass, "q goes on to the stack's dismissal")
 	}
 
 	@Test func aChordIsNeverTheDialogs() {
 		let commandEnter = KeyPress(keyCode: KeyCode.returnKey, modifiers: .command, characters: "\r")
-		#expect(DialogKeys.route(commandEnter, focus: Control.cancel, inField: false, enter: .submit) == .pass)
+		#expect(DialogKeys.route(commandEnter, focus: Control.cancel, inField: false) == .pass)
 	}
 
 	@Test func theModelsFocusReachesTheViewOnlyOnTheNextTurn() {

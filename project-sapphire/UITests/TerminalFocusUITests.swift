@@ -36,6 +36,37 @@ final class TerminalFocusUITests: XCTestCase {
 		XCTAssertEqual(try typeTerminalID(into: app, file: "back-to-first"), first, "the first tab's terminal should have the keys again")
 	}
 
+	/// A program that asked for focus events (DECSET 1004, as Neovim and tmux do) hears that the user left the app and
+	/// came back: AppKit keeps the terminal its window's first responder meanwhile, so the window's key status decides.
+	@MainActor
+	func testAProgramHearsTheAppGoToTheBackgroundAndComeBack() throws {
+		let config = try writeConfigWithAProfile(in: scratch)
+		let app = XCUIApplication.underTest()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		app.launchEnvironment["UITEST_OUT"] = scratch.path
+		app.launch()
+		app.openFirstShell()
+
+		// Without canonical mode, cat gets each report as it comes, with no newline after it; plain cat writes each read.
+		app.typeText("printf '\\e[?1004h'; stty -icanon; cat >$UITEST_OUT/focus\n")
+		let reports = scratch.appending(path: "focus")
+		func received() -> String { (try? String(contentsOf: reports, encoding: .utf8)) ?? "" }
+		XCTAssertTrue(waitUntil("the shell starts cat", timeout: 15) { FileManager.default.fileExists(atPath: reports.path) })
+
+		// Finder, to put another app in front: it is always running and needs no window. Devora comes back to the front
+		// even when the test fails, so that whatever runs after it starts with Devora in front.
+		addTeardownBlock { @MainActor in if app.state != .notRunning { app.activate() } }
+		XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+		XCTAssertTrue(waitUntil("the program hears the focus go, not \(received().debugDescription)", timeout: 15) {
+			received().hasSuffix("\u{1B}[O")
+		})
+		app.activate()
+		XCTAssertTrue(waitUntil("the program hears the focus come back, not \(received().debugDescription)", timeout: 15) {
+			received().hasSuffix("\u{1B}[O\u{1B}[I")
+		})
+	}
+
 	/// Types a command that writes the focused terminal's id to a file, and reads it back.
 	@MainActor
 	private func typeTerminalID(into app: XCUIApplication, file: String) throws -> String {

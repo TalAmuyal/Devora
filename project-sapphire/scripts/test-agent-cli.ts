@@ -38,9 +38,10 @@ if (!matchesPin(cache)) {
   }
 }
 
+// Several at a time: each test has its own home, workspace and backend port, and nothing process-wide, so they share nothing.
 const result = spawnSync('cargo', [
   'test', '--manifest-path', '../project-core/Cargo.toml', '-p', 'devora-agent',
-  '--test', 'session_cli', '--', '--ignored', '--test-threads=1',
+  '--test', 'session_cli', '--', '--ignored', '--test-threads=4',
 ], {
   cwd: sapphire,
   env: { ...process.env, DEVORA_TEST_CLAUDE_PROGRAM: executable(cache) },
