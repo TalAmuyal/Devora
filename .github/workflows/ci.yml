@@ -193,7 +193,7 @@ jobs:
       - id: core
         uses: ./.github/actions/sapphire-core
         with:
-          rust-cache: sapphire-rust-v2
+          rust-cache: sapphire-rust-v2  # cd.yml restores this entry too, under the same key
 
       # The app, and the UI tests' runner and .xctestrun, which test-without-building runs in sapphire-ui.
       - name: Build the app and its UI tests
