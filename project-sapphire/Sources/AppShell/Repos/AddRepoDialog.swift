@@ -5,7 +5,7 @@ import SwiftUI
 
 /// One open Add Repo dialog, Ember's `AddRepoDialog`: a filterable single-select list of the profile's repos and an optional name postfix, then the add's progress in its place (`RepoOperationPhase`), as a modal layer over the window (`Surfaces.openAddRepoDialog`).
 ///
-/// Its keys are Ember's: Escape cancels and Enter adds the selected repo, whatever has the focus, ↑ and ↓ move the selection while the filter has the focus, and `q` goes on to the stack's dismissal, which types in a field and cancels on a button.
+/// Its keys: Escape cancels, Enter adds the selected repo from a field and presses a focused button (`DialogKeys`), ↑ and ↓ move the selection while the filter has the focus, and `q` goes on to the stack's dismissal, which types in a field and cancels on a button.
 /// Tab and Shift+Tab move the focus around its fields and buttons without ever leaving it, and Space presses the focused button, whose focus it draws itself.
 @MainActor
 @Observable
@@ -82,7 +82,7 @@ final class AddRepoDialogModel {
 		if let operation { return operation.handleKey(key) }
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
 		if focus == .filter, picker.handleListKey(key) { return true }
-		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField, enter: .submit) {
+		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField) {
 		case .cancel: close()
 		case .submit: submit()
 		case .press(let button): button == .add ? submit() : close()

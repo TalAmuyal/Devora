@@ -18,18 +18,11 @@ enum FocusRing {
 	}
 }
 
-/// What a dialog's keys do, Ember's way: Escape cancels, Space presses the focused button, and Enter submits, or
-/// presses the focused button when the dialog says so. Typing goes to the focused field, and on a button a plain key
-/// nothing uses is swallowed, so that nothing beneath the dialog sees it; `q` and Tab go on to the stack.
+/// What a dialog's keys do: Escape cancels, Enter and Space press the focused button, and Enter in a field submits.
+/// Unlike Ember, which submits on Enter whatever has the focus: here Enter on a focused Cancel cancels, so that a user
+/// who tabbed away from a destructive confirm doesn't confirm it. Typing goes to the focused field, and on a button a
+/// plain key nothing uses is swallowed, so that nothing beneath the dialog sees it; `q` and Tab go on to the stack.
 enum DialogKeys {
-	/// What Enter does on a button.
-	enum Enter {
-		/// It submits the dialog, whatever has the focus.
-		case submit
-		/// It presses the focused button; in a field it submits.
-		case pressFocused
-	}
-
 	enum Action<Focus: Equatable>: Equatable {
 		case cancel
 		case submit
@@ -42,19 +35,15 @@ enum DialogKeys {
 
 	/// The action of `key` while `focus` has the focus, a text field when `inField`; no focus is neither a field nor a
 	/// button.
-	static func route<Focus: Equatable>(_ key: Layers.KeyPress, focus: Focus?, inField: Bool, enter: Enter) -> Action<Focus> {
+	static func route<Focus: Equatable>(_ key: Layers.KeyPress, focus: Focus?, inField: Bool) -> Action<Focus> {
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return .pass }
 		let button = inField ? nil : focus
 		switch key.keyCode {
 		case KeyCode.escape:
 			return .cancel
 		case KeyCode.returnKey, KeyCode.keypadEnter:
-			switch enter {
-			case .submit: return .submit
-			case .pressFocused:
-				if let button { return .press(button) }
-				return focus == nil ? .swallow : .submit
-			}
+			if let button { return .press(button) }
+			return focus == nil ? .swallow : .submit
 		case KeyCode.space where button != nil:
 			return .press(button!)
 		default:

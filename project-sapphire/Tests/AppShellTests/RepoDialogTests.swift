@@ -120,6 +120,22 @@ struct RepoDialogTests {
 		#expect(model.operation == nil)
 	}
 
+	@Test func enterOnTheFocusedCancelClosesWithoutAddingOrCloning() {
+		let add = addRepo()
+		#expect(add.selectedRepo != nil, "there is something Enter could add")
+		add.focus = .cancel
+		#expect(add.handleKey(enter))
+		#expect(calls.closed == 1)
+		#expect(add.operation == nil)
+
+		let clone = cloneRepo()
+		clone.url = "file:///nonexistent/other.git"
+		clone.focus = .cancel
+		#expect(clone.handleKey(enter))
+		#expect(calls.closed == 2)
+		#expect(clone.operation == nil)
+	}
+
 	@Test func theCloneHintIsTheCoresDestinationForWhatItCanClone() {
 		let model = cloneRepo()
 		#expect(model.hint == nil)

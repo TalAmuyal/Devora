@@ -30,7 +30,7 @@ struct RemoveTaskDecisionTests {
 	}
 }
 
-/// The confirmation dialog's keys, as Ember's: Escape cancels, Enter confirms, Tab moves the focus between the two buttons and Space presses the focused one.
+/// The confirmation dialog's keys: Escape cancels, Tab moves the focus between the two buttons, and Enter and Space press the focused one.
 @MainActor
 struct ConfirmationDialogKeyTests {
 	final class Outcome {
@@ -52,11 +52,16 @@ struct ConfirmationDialogKeyTests {
 		#expect(outcome.value == "cancelled")
 	}
 
-	@Test func enterConfirmsWhicheverButtonHasTheFocus() {
+	@Test func enterPressesTheFocusedButtonWhichIsConfirmUntilTabMovesIt() {
+		let enter = KeyPress(keyCode: KeyCode.returnKey, characters: "\r")
+		#expect(model.handleKey(enter))
+		#expect(outcome.value == "confirmed", "the dialog opens with the focus on its confirm button")
+
+		outcome.value = nil
 		model.cycleFocus(backward: false)
 		#expect(model.focused == .cancel)
-		#expect(model.handleKey(KeyPress(keyCode: KeyCode.returnKey, characters: "\r")))
-		#expect(outcome.value == "confirmed")
+		#expect(model.handleKey(enter))
+		#expect(outcome.value == "cancelled", "Enter on Cancel never confirms a destructive action")
 	}
 
 	@Test func spacePressesTheFocusedButton() {

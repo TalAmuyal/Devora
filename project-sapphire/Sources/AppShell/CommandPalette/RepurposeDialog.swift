@@ -25,7 +25,7 @@ final class RepurposeDialogModel {
 		if !value.isEmpty { close(); submit(value) }
 	}
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
-		switch DialogKeys.route(key, focus: focus, inField: focus == .title, enter: .pressFocused) {
+		switch DialogKeys.route(key, focus: focus, inField: focus == .title) {
 		case .cancel: close()
 		case .submit: confirm()
 		case .press(let button): button == .cancel ? close() : confirm()

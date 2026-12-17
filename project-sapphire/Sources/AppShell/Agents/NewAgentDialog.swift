@@ -277,7 +277,7 @@ final class NewAgentDialogModel {
 			return true
 		}
 		if focus == .filter, picker.handleListKey(key) { return true }
-		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField, enter: .pressFocused) {
+		switch DialogKeys.route(key, focus: focus, inField: focus.isTextField) {
 		case .cancel: cancel()
 		case .submit: create()
 		case .press(let button): button == .create ? create() : cancel()
