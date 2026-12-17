@@ -43,8 +43,8 @@ pub use inputs::{fields, preview, Field, Source};
 pub use notifications::{one_line, Notification};
 pub use restart_notice::AppRun;
 pub use running::{
-    actor_stopped, ActiveModel, ChosenEffort, ChosenModel, GlobalPauseCheck, RunningSpace,
-    SpaceEvent, SpaceHandle, RELAUNCH_TO_COMPACT,
+    actor_stopped, stopped_before_running, ActiveModel, ChosenEffort, ChosenModel,
+    GlobalPauseCheck, RunningSpace, SpaceEvent, SpaceHandle, RELAUNCH_TO_COMPACT,
 };
 
 use db::{storage, Db};
