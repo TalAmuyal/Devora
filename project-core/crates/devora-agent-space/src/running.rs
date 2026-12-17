@@ -1181,6 +1181,13 @@ async fn pump(
     // A prompt sent while no turn was seen running, until the agent has it: the CLI may have started a turn of its own
     // just before (its `init` not read yet), which the prompt then joins and waits in like any other.
     let mut unstarted: Option<(String, u64)> = None;
+    // The user's prompts that met a turn Devora sent, unanswered until it ends, or until the whole compaction has (one
+    // read between its steps would be summarised away). The composer's Send is off during such a turn, so only a press
+    // in the instant before it went off lands here, and it goes as it would have a moment later. Handled then as if just
+    // sent, so a pause or a stop meanwhile refuses it, and the sender keeps its draft; the actor ending drops it, which
+    // refuses it too. A pause asked after it so wins over it, unlike a prompt still unread at the turn's end, which runs
+    // before the pause (`Commands::take_pause_at_turn_end`): both lose nothing.
+    let mut held: std::collections::VecDeque<Command> = Default::default();
     let (stop_sent, mut stops) = mpsc::unbounded_channel::<Result<Value, String>>();
     // When the queued notifications go out, once the agent is idle; none while nothing is queued. What a launch finds
     // queued goes out without a countdown, after the restart notice, whose command is already waiting.
@@ -1260,6 +1267,14 @@ async fn pump(
                         .count(),
                     reply,
                 });
+            }
+        }
+        if !held.is_empty()
+            && !ActiveTurn::is_ours(&turn_running)
+            && compaction.context().progress != Progress::Underway
+        {
+            while let Some(command) = held.pop_back() {
+                commands.taken.push_front(command);
             }
         }
         if preparing
@@ -1762,8 +1777,12 @@ async fn pump(
                         };
                         let _ = command.reply.send(Err(refused.into()));
                     }
-                    // Its failed send would otherwise end the running turn. One sent during the CLI's own turn joins it.
-                    Some(command) if matches!(command.action, Action::Turn { .. } | Action::RestartNotice { .. } | Action::Handoff { .. }) && ActiveTurn::is_ours(&turn_running) => {
+                    // One sent during the CLI's own turn joins it, below.
+                    Some(command) if matches!(command.action, Action::Turn { .. }) && (ActiveTurn::is_ours(&turn_running) || compaction.context().progress == Progress::Underway) => {
+                        held.push_back(command);
+                    }
+                    // Devora's own are already ordered, and a failed send of one would end the running turn.
+                    Some(command) if matches!(command.action, Action::RestartNotice { .. } | Action::Handoff { .. }) && ActiveTurn::is_ours(&turn_running) => {
                         let _ = command.reply.send(Err("a turn is already running".into()));
                     }
                     Some(command) => {

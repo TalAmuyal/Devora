@@ -724,6 +724,7 @@ impl Worker {
                 let result = if let Some(error) = unavailable {
                     Err(error.into())
                 } else if self.active_turn.is_some() {
+                    // A guard: an agent space's actor holds a prompt that meets a turn it sent until that turn ends.
                     Err("a turn is already running".into())
                 } else {
                     process
