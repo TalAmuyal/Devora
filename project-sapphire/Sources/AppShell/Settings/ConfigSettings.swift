@@ -28,6 +28,8 @@ struct ConfigField {
 	var showsInherited = true
 	/// A caveat always shown under the control.
 	var note: String?
+	/// What is wrong with the setting's value as it resolves at this scope, shown under the control; nil when nothing is.
+	var problem: (@Sendable (String) -> String?)?
 	/// Shown only while the task tracker resolves to Asana, which a profile may inherit.
 	var needsAsana = false
 	/// The app's, not a profile's (the core's `user_defaults_only`): shown only in the User Defaults.
@@ -101,6 +103,11 @@ struct ConfigCard {
 				.init(label: "Default", value: nil), .init(label: "Plain", value: "plain"), .init(label: "Neovim", value: "neovim"),
 			]),
 			note: "In Neovim, :wq, Control+Return and Command+Return send, and :q discards the draft (u brings it back)."),
+		ConfigField(
+			key: "agent.prompt-editor-spell-file", label: "Spell file", hint: "the Neovim editor's zg word list",
+			kind: .text(placeholder: "~/.config/nvim/spell/en.utf-8.add", whitespace: .trim),
+			note: "By default, Devora's own word list. Open editors take a change when they next get the focus.",
+			problem: { (try? promptEditorSpellFile(setting: $0))?.problem.map { "\($0) The editor uses Devora's own list." } }),
 	])
 
 	static let claudeTools = ConfigCard(title: "Claude Code Tools", fields: [

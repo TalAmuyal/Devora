@@ -17,3 +17,6 @@ pub mod terminal_palette;
 
 /// The models the user describes (`claude.models`).
 pub mod models;
+
+/// The Neovim prompt editor's checked settings.
+pub mod prompt_editor;

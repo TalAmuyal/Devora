@@ -11,7 +11,9 @@ let realNeovimAvailable = nvim != nil || ProcessInfo.processInfo.environment["CI
 
 /// A headless `nvim --embed` with the vendored runtime files, its XDG directories under `home`. It mirrors the core's
 /// spec (`devora-nvim`), which this package can't link: the app's own tests start a session from the real one.
-func testSpec(home: URL, hostPlugin: Bool = true, extraArguments: [String] = []) throws -> NeovimSpawnSpec {
+func testSpec(
+	home: URL, hostPlugin: Bool = true, extraArguments: [String] = [], extraEnvironment: [String: String] = [:]
+) throws -> NeovimSpawnSpec {
 	guard let nvim else { throw NeovimRPCError(method: "test", payload: "no nvim on PATH") }
 	let runtime = URL(filePath: #filePath)
 		.appending(path: "../../../../../../project-core/crates/devora-nvim/neovim").standardizedFileURL
@@ -24,7 +26,7 @@ func testSpec(home: URL, hostPlugin: Bool = true, extraArguments: [String] = [])
 		] + extraArguments,
 		environment: ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"].reduce(into: [
 			"DEVORA_NVIM_HOST": runtime.appending(path: "host.lua").path
-		]) { $0[$1] = home.appending(path: $1).path },
+		]) { $0[$1] = home.appending(path: $1).path }.merging(extraEnvironment) { $1 },
 		removedEnvironment: ["NVIM", "NVIM_LISTEN_ADDRESS"]
 	)
 }

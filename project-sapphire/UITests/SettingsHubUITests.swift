@@ -57,6 +57,34 @@ final class SettingsHubUITests: XCTestCase {
 	}
 
 	@MainActor
+	func testASpellFileNeovimWouldRefuseSaysWhyUnderItsInput() throws {
+		let config = try writeConfigWithAProfile(in: scratch)
+		app = XCUIApplication.underTest()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		try app.useTheFakeClaude(reportingIn: scratch)
+		app.launch()
+		addTeardownBlock { @MainActor [app] in app?.terminate() }
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+
+		app.openSettingsFromHubMenu()
+		let segments = element("config-segments-agent.prompt-editor-spell-file")
+		XCTAssertTrue(segments.waitToExist(timeout: 5), "the Agent card has the Spell file row")
+		app.scrollSettingsDetail(to: segments)
+		segments.radioButtons["Set"].click()
+		let input = element("config-input-agent.prompt-editor-spell-file")
+		waitUntil("Set gives the input the focus", timeout: 5) { input.matches("hasKeyboardFocus == true") }
+		app.typeText("~/w.add")
+		app.typeKey(.return, modifierFlags: [])
+
+		let problem = element("config-problem-agent.prompt-editor-spell-file")
+		XCTAssertTrue(problem.waitToExist(timeout: 5), "a name Neovim wouldn't read is flagged under the input")
+		XCTAssertTrue((problem.value as? String ?? problem.label).contains(".utf-8.add"), "and says why: \(problem.label)")
+		segments.radioButtons["Default"].click()
+		XCTAssertTrue(problem.waitToDisappear(timeout: 5), "Devora's own list has no problem")
+	}
+
+	@MainActor
 	func testTypingACustomClaudeModelCommitsToTheSelectedProfile() throws {
 		let config = try writeConfigWithAProfile(in: scratch)
 		app = XCUIApplication.underTest()

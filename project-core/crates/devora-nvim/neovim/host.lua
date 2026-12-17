@@ -478,6 +478,14 @@ function M.setup_prompt(text, notice, key)
 	end
 end
 
+-- The word list `zg` adds to: `path` (the core has checked it), or the config's own when none.
+local own_spellfile
+function M.set_spellfile(path)
+	own_spellfile = own_spellfile or vim.o.spellfile
+	-- A nil over RPC arrives as `vim.NIL`.
+	vim.o.spellfile = (path ~= nil and path ~= vim.NIL) and path or own_spellfile
+end
+
 -- The editor's colours: the system's, resolved by the host for the current appearance (`NeovimPalette`), so that the
 -- editor looks like the native views around it and follows the appearance, the accent colour and Increase Contrast.
 -- `palette` maps each name to "#rrggbb", and `background` to "light" or "dark".
@@ -520,6 +528,22 @@ function M.apply_palette(palette)
 	hi("@punctuation.special", { fg = palette.tertiary })
 	hi("@conceal", { fg = palette.tertiary })
 	hi("@label", { fg = palette.secondary })
+	hi("CursorLine", { bg = palette.fill })
+	hi("LineNr", { fg = palette.tertiary })
+	hi("CursorLineNr", { fg = palette.secondary, bold = true })
+	hi("Whitespace", { fg = palette.tertiary })
+	hi("DiagnosticError", { fg = palette.red })
+	hi("DiagnosticWarn", { fg = palette.orange })
+	hi("DiagnosticInfo", { fg = palette.link })
+	hi("DiagnosticHint", { fg = palette.purple })
+	hi("DiagnosticOk", { fg = palette.teal })
+	-- render-markdown's: a heading's level shows in its `#`s, on one background for all; code blocks share the inline
+	-- code's fill.
+	for level = 1, 6 do
+		hi("RenderMarkdownH" .. level .. "Bg", { bg = palette.fill })
+	end
+	hi("RenderMarkdownCode", { bg = palette.fill })
+	hi("RenderMarkdownBullet", { fg = palette.teal })
 end
 
 -- A fenced code block is in `@markup.raw.block`'s one colour, whatever its language: the bundled parsers (Lua, C, Vim)

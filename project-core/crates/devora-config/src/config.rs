@@ -706,6 +706,13 @@ const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
         user_defaults_only: false,
     },
     ConfigFieldSpec {
+        key: crate::prompt_editor::SPELL_FILE_KEY,
+        kind: ConfigFieldKind::Text,
+        builtin_default: BuiltinDefault::None, // empty = Devora's own word list
+        // Both, as `agent.prompt-editor`: the agent chat reads its profile's settings.
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
         key: "agent.worktree-tools",
         kind: ConfigFieldKind::Bool,
         builtin_default: BuiltinDefault::Bool(false),

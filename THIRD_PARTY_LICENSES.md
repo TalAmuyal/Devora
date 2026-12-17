@@ -45,6 +45,13 @@ Devora bundles and depends on the following third-party software and assets.
 	- the tree-sitter parsers in `lib/nvim/parser`: C, Lua, Vim and Markdown (MIT), Vimdoc and Query (Apache 2.0);
 	- the runtime files, under the Vim license, with netrw's own licence among them.
 
+### The prompt editor's Neovim plugins
+
+- **Note:** vendored, unmodified, in `project-core/crates/devora-nvim/neovim/pack/devora/start`, each at the commit pinned in `project-core/crates/devora-nvim/plugins.tsv`, and bundled with Devora Sapphire as part of the prompt editor's config (ADR-010). Each keeps its licence in its own directory.
+- **vim-surround** (https://github.com/tpope/vim-surround): the Vim license ("same terms as Vim itself", stated in its `doc/surround.txt`; the Vim license is in Neovim's runtime files, `:help license`).
+- **targets.vim** (https://github.com/wellle/targets.vim): MIT, in its `LICENSE`.
+- **render-markdown.nvim** (https://github.com/MeanderingProgrammer/render-markdown.nvim): MIT, in its `LICENSE`.
+
 ### swift-markdown
 
 - **License:** Apache 2.0

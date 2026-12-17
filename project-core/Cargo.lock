@@ -510,6 +510,7 @@ dependencies = [
 name = "devora-config"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -580,6 +581,7 @@ dependencies = [
 name = "devora-nvim"
 version = "0.1.0"
 dependencies = [
+ "sha2",
  "tempfile",
 ]
 

@@ -40,7 +40,7 @@ struct NeovimComposerSpecTests {
 	@Test func theCoresSpecStartsAnEditorThatSends() async throws {
 		let dir = FileManager.default.temporaryDirectory.appending(path: "neovim-composer-\(UUID().uuidString)")
 		let spec = NeovimSpawnSpec(
-			try promptEditorSpec(resourcesDir: nil, statePath: dir.appending(path: "state.db").path))
+			try promptEditorSpec(resourcesDir: nil, statePath: dir.appending(path: "state.db").path, systemClipboard: false))
 		#expect(spec.environment["XDG_CONFIG_HOME"] == dir.appending(path: "neovim/config").path)
 		let editor = NeovimPromptEditor(spec: spec, text: "draft", draftKey: nil, noticeLifetime: .standard)
 		var sent: [String] = []

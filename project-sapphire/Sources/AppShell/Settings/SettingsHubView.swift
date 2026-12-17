@@ -293,6 +293,10 @@ private struct ConfigRow: View {
 			.frame(width: 150, alignment: .leading)
 			VStack(alignment: .leading, spacing: 6) {
 				control
+				if let problem {
+					Text(problem).font(.caption).foregroundStyle(.red)
+						.accessibilityIdentifier("config-problem-\(field.key)")
+				}
 				if let note = field.note {
 					Text(note).font(.caption).foregroundStyle(.secondary)
 				}
@@ -301,6 +305,11 @@ private struct ConfigRow: View {
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("config-row-\(field.key)")
+	}
+
+	private var problem: String? {
+		guard let check = field.problem, case .text(let value)? = scope.resolved(field.key) else { return nil }
+		return check(value)
 	}
 
 	@ViewBuilder private var control: some View {

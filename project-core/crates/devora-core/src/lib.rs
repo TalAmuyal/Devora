@@ -7,7 +7,7 @@ pub use devora_agent_space::bases as knowledge_bases;
 pub use devora_app::{bundle, log};
 pub use devora_config::{
     agent as agent_config, appearance, config, models as model_entries, profile,
-    repo_update as repo_update_config, terminal_palette,
+    prompt_editor as prompt_editor_config, repo_update as repo_update_config, terminal_palette,
 };
 pub use devora_health as health;
 pub use devora_ipc as ipc;

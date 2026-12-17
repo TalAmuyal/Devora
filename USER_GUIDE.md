@@ -208,6 +208,11 @@ In Neovim:
 - The command line shows over the editor's bottom row, and completion menus and messages show around the editor. Messages fade after a few seconds (errors and warnings after a few more); longer output, such as `:ls` or `:messages`, stays until the next key, and Return, Space or Escape only close it, as at Vim's press-enter prompt.
 - Escape stays in Neovim. In the User Inbox, Shift+Tab leaves a new message's body for its subject, where Escape cancels it; from the reply bar, Control+Left and Control+Right still switch tabs, and a click leaves it.
 - Control+H, Control+J, Control+K and Control+L move to the window on that side, then out of the editor at its edge, to what is on that side. Today only a new message has something there: Control+K at its top goes up to the subject, and Control+J in the subject comes back down. Elsewhere a key at the edge does nothing. These four keys are Devora's in Normal and Visual mode, so no config can change them there; in Insert mode they stay Vim's, and `h`, `j`, `k`, `l` and `Control+W` stay as they are in Vim.
+- The prompt's Markdown is drawn in place: headings on a band, checkboxes as ☐ and ☑, code on a fill. The line the cursor is on shows as typed.
+- Yank, delete and put use the system clipboard, so `dd` or `x` in a prompt replaces what you last copied, in Devora and elsewhere.
+- Spelling is checked in US English. `zg` adds a word to Devora's own word list, kept in `~/Library/Application Support/Devora Sapphire/neovim/config/nvim/spell/en.utf-8.add`; the Agent card's **Spell file** setting (`agent.prompt-editor-spell-file`) names another, such as your own Neovim's (its name must end in `.utf-8.add`).
+- Line numbers are relative to the cursor's line. Control+C leaves Insert mode, and the arrow keys in Normal mode only say which letter to use. `:TrimTrailingWhitespace` removes the spaces at the ends of lines.
+- The config adds [vim-surround](https://github.com/tpope/vim-surround) (`ys`, `cs`, `ds`), [targets.vim](https://github.com/wellle/targets.vim) (more text objects, such as `ci,`) and [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim).
 
 If Neovim can't start, or keeps ending, the plain editor takes its place, keeping the draft, and says why.
 

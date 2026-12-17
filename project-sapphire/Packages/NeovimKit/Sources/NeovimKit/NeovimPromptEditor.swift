@@ -49,6 +49,9 @@ public final class NeovimPromptEditor {
 	private let restartWindow: Duration
 	/// When Neovim ended on its own, within the last `restartWindow`.
 	private var recentEnds: [ContinuousClock.Instant] = []
+	/// The word list `zg` adds to (none is the config's own), and the one the running Neovim has.
+	public private(set) var spellFile: String?
+	private var appliedSpellFile: String?
 	/// The colours for the current appearance, and those the running Neovim has.
 	public private(set) var palette: NeovimPalette?
 	private var appliedPalette: NeovimPalette?
@@ -87,6 +90,18 @@ public final class NeovimPromptEditor {
 		guard isReady, let palette, palette != appliedPalette else { return }
 		appliedPalette = palette
 		session?.notify("nvim_exec_lua", ["DevoraHost.apply_palette(vim.json.decode(...))", [.string(palette.json)]])
+	}
+
+	/// The word list `zg` adds to, already checked by the core; none is the config's own. Kept across a restart.
+	public func setSpellFile(_ path: String?) {
+		spellFile = path
+		sendSpellFileIfNeeded()
+	}
+
+	private func sendSpellFileIfNeeded() {
+		guard isReady, spellFile != appliedSpellFile else { return }
+		appliedSpellFile = spellFile
+		session?.notify("nvim_exec_lua", ["DevoraHost.set_spellfile(...)", [spellFile.map(MsgPack.string) ?? .nil]])
 	}
 
 	/// The grid's size in cells; the first starts Neovim.
@@ -190,6 +205,11 @@ public final class NeovimPromptEditor {
 				"DevoraHost.setup_prompt(...)",
 				[.string(text), notice.map(MsgPack.string) ?? .nil, draftKey.map(MsgPack.string) ?? .nil],
 			])
+			// Awaited, ahead of the first keys typed: Neovim takes input ahead of a notification.
+			appliedSpellFile = spellFile
+			if let spellFile {
+				_ = try await session.request("nvim_exec_lua", ["DevoraHost.set_spellfile(...)", [.string(spellFile)]])
+			}
 			// `send_buffer` makes the first lines event the whole text, so the mirror starts in sync.
 			_ = try await session.request("nvim_buf_attach", [0, true, .map([])])
 			// Only once it has started: a Neovim that ends while starting would otherwise be started again forever.
@@ -197,6 +217,8 @@ public final class NeovimPromptEditor {
 			isReady = true
 			// The appearance changed while Neovim was starting.
 			sendPaletteIfNeeded()
+			// The list changed while Neovim was starting.
+			sendSpellFileIfNeeded()
 		} catch {
 			await session.kill()
 			guard !stopped else { return }
