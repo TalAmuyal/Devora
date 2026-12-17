@@ -1,9 +1,9 @@
 name: Re-run runner stalls
 
-# A CI job whose runner's WindowServer froze (its hang watchdog's `runner` verdict) failed for the runner, not for a test,
-# and a re-run on another runner passes: this re-runs such a job once, when its run's first attempt fails, so that nobody
-# has to judge and re-run it by hand. The decision is scripts/ci/rerun-runner-stalls.sh's. Run it by hand on a past run
-# (dry run by default) to see what it would decide.
+# A CI job that failed for its runner, not for a test, is re-run here so that nobody has to judge and re-run it by hand:
+# one whose runner's WindowServer froze (its hang watchdog's `runner` verdict), once, and one GitHub found no machine
+# for, up to three times, one job per pass. The decision is scripts/ci/rerun-runner-stalls.sh's. Run it by hand on a
+# past run (dry run by default) to see what it would decide.
 on:
   workflow_run:
     workflows: [CI]
@@ -26,16 +26,22 @@ permissions:
 
 jobs:
   rerun:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1)
+    # Each attempt, since the next pass for a job left without a runner is the completion of the previous re-run, and
+    # a cancelled one too: an attempt that re-ran one job and copied another still unrun concludes `cancelled`. A
+    # superseded run concludes `cancelled` as well, and the script refuses it. The bound is a backstop: the script stops
+    # at three re-runs of a job.
+    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt <= 10)
     runs-on: ubuntu-latest
     permissions:
       contents: read
       # To read the run's artifacts and re-run its jobs.
       actions: write
+      # To read a job's annotations, where GitHub says it found no runner for it.
+      checks: read
     steps:
       - uses: actions/checkout@v6
 
-      - name: Re-run the jobs that stalled on the runner
+      - name: Re-run the jobs that stalled on their runner or had none
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
