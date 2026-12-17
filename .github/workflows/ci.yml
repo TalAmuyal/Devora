@@ -49,6 +49,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ember == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To delete master's superseded Rust cache entries (the save-rust-cache action).
+      actions: write
     steps:
       - uses: actions/checkout@v6
 
@@ -84,11 +88,13 @@ jobs:
           }
 
       - name: Save the Rust build artifacts
-        if: success() && github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        if: success() && github.event_name == 'push'
+        uses: ./.github/actions/save-rust-cache
         with:
           path: project-ember/src-tauri/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+          hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          prefix: ember-rust-${{ runner.os }}-
 
   # Ember's frontend unit tests (Vitest under happy-dom) and type-check: nothing in them is macOS-specific, so they run on Linux.
   test-ember-unit:
@@ -177,6 +183,10 @@ jobs:
     env:
       # The image's default Xcode moves with patch releases; pin the one Sapphire builds with.
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    permissions:
+      contents: read
+      # To delete master's superseded Rust cache entries (the save-rust-cache action).
+      actions: write
     steps:
       - uses: actions/checkout@v6
 
@@ -220,11 +230,13 @@ jobs:
           retention-days: 2
 
       - name: Save the Rust build artifacts
-        if: success() && github.event_name == 'push' && steps.core.outputs.rust-cache-hit != 'true'
-        uses: actions/cache/save@v5
+        if: success() && github.event_name == 'push'
+        uses: ./.github/actions/save-rust-cache
         with:
           path: project-core/target
           key: ${{ steps.core.outputs.rust-cache-key }}
+          hit: ${{ steps.core.outputs.rust-cache-hit }}
+          prefix: sapphire-rust-
 
       - name: Disk usage
         if: always()
@@ -363,6 +375,10 @@ jobs:
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    permissions:
+      contents: read
+      # To delete master's superseded Rust cache entries (the save-rust-cache action).
+      actions: write
     steps:
       - uses: actions/checkout@v6
 
@@ -406,11 +422,13 @@ jobs:
           mise run -C project-core test 2>&1 | tee "$RUNNER_TEMP/core-tests.log"
 
       - name: Save the Rust build artifacts
-        if: success() && github.event_name == 'push' && steps.core.outputs.rust-cache-hit != 'true'
-        uses: actions/cache/save@v5
+        if: success() && github.event_name == 'push'
+        uses: ./.github/actions/save-rust-cache
         with:
           path: project-core/target
           key: ${{ steps.core.outputs.rust-cache-key }}
+          hit: ${{ steps.core.outputs.rust-cache-hit }}
+          prefix: sapphire-rest-rust-
 
       - name: Record test outcomes
         if: always()
