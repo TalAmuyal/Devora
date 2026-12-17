@@ -38,14 +38,14 @@ if (!matchesPin(cache)) {
   }
 }
 
-// Four at a time: each test has its own home, workspace and backend port, so they share nothing, and four at a time
-// passed 10 runs of 10 with the Mac held at 85 to 100 % CPU, the in-band ones in about 55 s against 146 s one at a time.
+// Several at a time: each test has its own home, workspace and backend port, and nothing process-wide, so they share nothing.
 const result = spawnSync('cargo', [
   'test', '--manifest-path', '../project-core/Cargo.toml', '-p', 'devora-agent',
-  '--test', 'session_cli', '--', '--ignored', '--test-threads=4',
+  '--test', 'session_cli', '--', '--ignored', '--test-threads=4', '-Z', 'unstable-options', '--report-time',
 ], {
   cwd: sapphire,
-  env: { ...process.env, DEVORA_TEST_CLAUDE_PROGRAM: executable(cache) },
+  // TEMPORARY, a measurement for the review: libtest's per-test times need RUSTC_BOOTSTRAP.
+  env: { ...process.env, RUSTC_BOOTSTRAP: '1', DEVORA_TEST_CLAUDE_PROGRAM: executable(cache) },
   stdio: 'inherit',
 });
 if (result.error) throw result.error;
