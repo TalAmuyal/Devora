@@ -41,11 +41,10 @@ if (!matchesPin(cache)) {
 // Several at a time: each test has its own home, workspace and backend port, and nothing process-wide, so they share nothing.
 const result = spawnSync('cargo', [
   'test', '--manifest-path', '../project-core/Cargo.toml', '-p', 'devora-agent',
-  '--test', 'session_cli', '--', '--ignored', '--test-threads=4', '-Z', 'unstable-options', '--report-time',
+  '--test', 'session_cli', '--', '--ignored', '--test-threads=4',
 ], {
   cwd: sapphire,
-  // TEMPORARY, a measurement for the review: libtest's per-test times need RUSTC_BOOTSTRAP.
-  env: { ...process.env, RUSTC_BOOTSTRAP: '1', DEVORA_TEST_CLAUDE_PROGRAM: executable(cache) },
+  env: { ...process.env, DEVORA_TEST_CLAUDE_PROGRAM: executable(cache) },
   stdio: 'inherit',
 });
 if (result.error) throw result.error;
