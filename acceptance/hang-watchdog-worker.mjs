@@ -12,12 +12,14 @@ const OUTPUT_TAIL = 64 * 1024;
 const RECENT = 20;
 const GRACE_MS = 10_000;
 // How long each piece of evidence may take: a command past it is killed (SIGKILL, which it can't ignore) and left behind,
-// so that no evidence command, however stuck, keeps the run from being stopped.
-const PS_SECONDS = 10;
-const SAMPLE_SECONDS = 20;
-const SCREENSHOT_SECONDS = 10;
-const LOG_SECONDS = 20;
-const STAT_SECONDS = 10;
+// so that no evidence command, however stuck, keeps the run from being stopped. ACCEPTANCE_HANG_EVIDENCE_SECONDS replaces
+// them all, for hang-watchdog.test.sh, whose stand-ins never answer and would otherwise wait them out.
+const deadline = (seconds) => Number(process.env.ACCEPTANCE_HANG_EVIDENCE_SECONDS || seconds);
+const PS_SECONDS = deadline(10);
+const SAMPLE_SECONDS = deadline(20);
+const SCREENSHOT_SECONDS = deadline(10);
+const LOG_SECONDS = deadline(20);
+const STAT_SECONDS = deadline(10);
 // The window server's own log before the stop, whatever it said: whether something of the run's preceded its freeze.
 const WINDOWSERVER_LOG_MINUTES = 5;
 
