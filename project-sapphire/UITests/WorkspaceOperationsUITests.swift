@@ -47,7 +47,7 @@ final class WorkspaceOperationsUITests: XCTestCase {
 	}
 
 	@MainActor
-	func testTheRemoveTaskConfirmationTrapsTabCancelsOnEscapeAndConfirmsOnEnter() throws {
+	func testTheRemoveTaskConfirmationTrapsTabCancelsOnEscapeAndEnterPressesTheFocusedButton() throws {
 		let profile = try makeProfile("Work", title: "Fix alpha")
 		let task = profile.appending(path: "workspaces/ws-1/task.json")
 		try launch(profiles: [profile])
@@ -77,9 +77,17 @@ final class WorkspaceOperationsUITests: XCTestCase {
 		app.buttons["Remove Task"].click()
 		XCTAssertTrue(dialog.waitToExist(timeout: 5))
 		app.typeKey(.tab, modifierFlags: [])
+		XCTAssertEqual(cancel.value as? String, "focused")
 		app.typeKey(.return, modifierFlags: [])
 		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
-		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 10), "Enter confirms, whichever button has the focus")
+		XCTAssertTrue(FileManager.default.fileExists(atPath: task.path), "Enter on the focused Cancel cancels")
+
+		app.buttons["Remove Task"].click()
+		XCTAssertTrue(dialog.waitToExist(timeout: 5))
+		XCTAssertEqual(confirm.value as? String, "focused")
+		app.typeKey(.return, modifierFlags: [])
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
+		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 10), "Enter on the focused confirm button confirms")
 		XCTAssertFalse(FileManager.default.fileExists(atPath: task.path))
 	}
 
