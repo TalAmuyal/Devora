@@ -202,7 +202,8 @@ struct NeovimDraftTests {
 		try manager.createDirectory(at: drafts.appending(path: "old.undo"), withIntermediateDirectories: true)
 		let outside = home.appending(path: "outside.undo")
 		try Data("keep".utf8).write(to: outside)
-		for name in ["old.undo", "old.cursor", "foreign.txt"] where name != "old.undo" {
+		// "killed": a history whose write a kill cut short, left under its temporary name.
+		for name in ["old.undo", "old.cursor", "killed.undo.tmp", "foreign.txt"] where name != "old.undo" {
 			try Data("x".utf8).write(to: drafts.appending(path: name))
 		}
 		try Data("x".utf8).write(to: drafts.appending(path: "recent.undo"))
@@ -212,7 +213,7 @@ struct NeovimDraftTests {
 		try Data("x".utf8).write(to: drafts.appending(path: "old.undo/inside.undo"))
 		try manager.createSymbolicLink(at: drafts.appending(path: "link.undo"), withDestinationURL: outside)
 		let old = Date(timeIntervalSinceNow: -31 * 86400)
-		for name in ["old.cursor", "foreign.txt", "old.undo", "old.undo/inside.undo", "moved.undo"] {
+		for name in ["old.cursor", "killed.undo.tmp", "foreign.txt", "old.undo", "old.undo/inside.undo", "moved.undo"] {
 			try manager.setAttributes([.modificationDate: old], ofItemAtPath: drafts.appending(path: name).path)
 		}
 		var times = [timeval(tv_sec: Int(old.timeIntervalSince1970), tv_usec: 0), timeval(tv_sec: Int(old.timeIntervalSince1970), tv_usec: 0)]
