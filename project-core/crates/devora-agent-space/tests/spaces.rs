@@ -6816,7 +6816,13 @@ async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanw
             .unwrap()
             .unwrap()
             .expect_err("the held prompt is refused");
-        assert!(!refused.is_empty());
+        // A pause refuses it as the actor does any prompt while pausing; a stop ends the actor, which drops it unanswered.
+        let expected = if stop {
+            "agent space stopped before recording the outcome"
+        } else {
+            "This agent is pausing. It starts no new turn until it resumes."
+        };
+        assert_eq!(refused, expected);
         if !stop {
             running.pause().await.unwrap();
         }

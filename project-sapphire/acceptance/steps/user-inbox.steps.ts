@@ -66,10 +66,8 @@ When('the user replies {string} to {string}', async function (this: SapphireWorl
   assert.equal(await this.bridge.replyInUserInbox(thread, text), null);
 });
 
-// After the user's reply: Devora tells the agent of it as a turn of its own once the agent is idle, and refuses a prompt
-// sent while that turn runs. `canSend` alone can't wait for it, since it's true before the turn starts as well as after it
-// ends; the transcript's row for that notification shows it has started (its turn is shown running before its row), so
-// `canSend` after it means it has ended.
+// After the user's reply, Devora tells the agent of it as a turn of its own once the agent is idle: a prompt sent as that
+// turn starts waits for it to end, so the step races it on purpose.
 When('the agent reads the conversation {string}', async function (this: SapphireWorld, subject: string) {
   const { thread } = await conversation(this, subject);
   await callTool(this, 'read_message', { thread });

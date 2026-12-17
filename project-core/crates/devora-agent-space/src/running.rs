@@ -1185,7 +1185,8 @@ async fn pump(
     // read between its steps would be summarised away). The composer's Send is off during such a turn, so only a press
     // in the instant before it went off lands here, and it goes as it would have a moment later. Handled then as if just
     // sent, so a pause or a stop meanwhile refuses it, and the sender keeps its draft; the actor ending drops it, which
-    // refuses it too.
+    // refuses it too. A pause asked after it so wins over it, unlike a prompt still unread at the turn's end, which runs
+    // before the pause (`Commands::take_pause_at_turn_end`): both lose nothing.
     let mut held: std::collections::VecDeque<Command> = Default::default();
     let (stop_sent, mut stops) = mpsc::unbounded_channel::<Result<Value, String>>();
     // When the queued notifications go out, once the agent is idle; none while nothing is queued. What a launch finds
