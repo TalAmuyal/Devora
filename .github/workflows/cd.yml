@@ -106,12 +106,14 @@ jobs:
           path: project-sapphire/build/GhosttyKit.xcframework
           key: ${{ steps.ghostty-key.outputs.key }}
 
-      - name: Cache Rust build artifacts
-        uses: actions/cache@v5
+      # CI's sapphire-build entry (keep the key in step with its rust-cache input), restored only: a save from here would be
+      # the newest under the prefix, so CI's prune job would delete CI's entry for it, and master would build cold after
+      # every nightly. No fallback, as on CI's pushes (the sapphire-core action says why).
+      - name: Restore Rust build artifacts
+        uses: actions/cache/restore@v5
         with:
           path: project-core/target
-          key: sapphire-rust-${{ hashFiles('project-core/Cargo.lock', 'mise.toml') }}
-          restore-keys: sapphire-rust-
+          key: sapphire-rust-v2-${{ hashFiles('project-core/Cargo.lock', 'mise.toml') }}
 
       # The Swift packages the app depends on (swift-markdown, swift-cmark): SwiftPM's shared clone cache, used by both `swift build` and `xcodebuild`.
       - name: Cache Swift packages

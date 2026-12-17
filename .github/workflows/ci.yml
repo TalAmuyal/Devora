@@ -64,14 +64,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
-      # Saved from master alone, as Sapphire's (the sapphire-core action's outputs say why).
+      # Saved from master alone, and restored without a fallback on a push, as Sapphire's (the sapphire-core action says why).
       - name: Restore Rust build artifacts
         id: rust-cache
         uses: actions/cache/restore@v5
         with:
           path: project-ember/src-tauri/target
           key: ember-rust-${{ runner.os }}-${{ hashFiles('project-ember/src-tauri/Cargo.lock', 'mise.toml') }}
-          restore-keys: ember-rust-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('ember-rust-{0}-', runner.os) || '' }}
 
       # --all-targets also builds the tests. --locked, so that a core change that adds a dependency refreshes this crate's lock too, or every Ember build leaves it modified; cargo's own error doesn't name the fix, so the step does.
       - name: Check that the crate compiles
@@ -193,7 +193,7 @@ jobs:
       - id: core
         uses: ./.github/actions/sapphire-core
         with:
-          rust-cache: sapphire-rust
+          rust-cache: sapphire-rust-v2  # cd.yml restores this entry too, under the same key
 
       # The app, and the UI tests' runner and .xctestrun, which test-without-building runs in sapphire-ui.
       - name: Build the app and its UI tests
@@ -384,7 +384,7 @@ jobs:
       - id: core
         uses: ./.github/actions/sapphire-core
         with:
-          rust-cache: sapphire-rest-rust
+          rust-cache: sapphire-rest-rust-v2
 
       - name: Unit tests
         timeout-minutes: 15
@@ -448,7 +448,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # `--key` matches by prefix, so each prefix ends at its hash: sapphire-rust- doesn't match sapphire-rest-rust-….
+          # `--key` matches by prefix: sapphire-rust- matches every generation of its keys (sapphire-rust-v2-…), and not sapphire-rest-rust-….
           # check-ember runs on Linux, so its key's `runner.os` is Linux.
           for prefix in sapphire-rust- sapphire-rest-rust- ember-rust-Linux-; do
             gh cache list --ref refs/heads/master --key "$prefix" --sort created_at --order desc --limit 100 \
