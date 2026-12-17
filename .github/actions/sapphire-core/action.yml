@@ -34,13 +34,16 @@ runs:
 
     # Only restored here: the job saves it at its end, from master alone (see the outputs), and the prune-caches job deletes
     # the entries it supersedes.
+    # No restore-keys on a push: cargo never deletes superseded artifacts, so a new key saved on top of an older entry carries
+    # all of it forward, and master's entry had grown to 9.5 GB, from 2.5 GB cold. Master builds cold once per key change
+    # instead. A pull request never saves, so it keeps the fallback to master's entry and builds only the difference.
     - name: Restore Rust build artifacts
       id: rust-cache
       uses: actions/cache/restore@v5
       with:
         path: project-core/target
         key: ${{ inputs.rust-cache }}-${{ hashFiles('project-core/Cargo.lock', 'mise.toml') }}
-        restore-keys: ${{ inputs.rust-cache }}-
+        restore-keys: ${{ github.event_name != 'push' && format('{0}-', inputs.rust-cache) || '' }}
 
     # The Swift packages the app depends on (swift-markdown, swift-cmark): SwiftPM's shared clone cache, used by both `swift build` and `xcodebuild`.
     - name: Cache Swift packages
