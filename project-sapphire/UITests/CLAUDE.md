@@ -14,3 +14,4 @@
 	Each read also holds the app's main thread for as long as the snapshot takes, so a test never polls a big tree while the app has to draw (reads in a loop took a transcript from 120 frames a second to 4).
 - XCUITest's own idle wait after each action is short (milliseconds), so a second lost after an action is a test's wait.
 - An uppercase key is typed as its lowercase letter with Shift (`typeKey("p", modifierFlags: .shift)`), so a search for a key's uses must include that spelling: a search for `"P"` missed eight tests that still opened the hubs with removed keys.
+- When the app's input trace shows a key never arrived, the failure bundle's diagnostics (`xcrun xcresulttool export diagnostics`) hold the runner's system log, where WindowServer logs each key-down's destination (`destinations for kCGSEventKeyDown event: <keyboardFocus; pid: …>`): it named AutoFill's helper as the thief of two "lost" keys that a screen recording couldn't explain.
