@@ -134,6 +134,20 @@ jobs test=success sapphire-build=cancelled sapphire=failure sapphire-ui=skipped 
 starved sapphire-build=1
 check "a job without a runner in a run a newer run superseded is not re-run" "none  -" 1 1 101
 
+jobs test=success sapphire-build=success sapphire-rest=cancelled sapphire-ui=failure sapphire-acceptance=failure sapphire=failure
+outcomes sapphire-ui runner
+outcomes sapphire-acceptance runner
+starved sapphire-rest=1
+reason=$("$here/rerun-runner-stalls.sh" decide "$scratch/jobs.json" 1 1 "$scratch/outcomes" 100 100 "$scratch/starved.json" | jq -r .reason)
+check "two stalls beside a job without a runner: one stall now, one job at a time" "job sapphire-ui 4"
+case $reason in
+*"not re-run: sapphire-acceptance, whose stall stays failed for a person"*"left for the next pass: sapphire-rest"*) ;;
+*)
+	printf 'FAIL: the other stall is said to stay failed, not left for a pass that never re-runs a stall\nreason: %s\n' "$reason" >&2
+	failures=$((failures + 1))
+	;;
+esac
+
 if [ "$failures" -gt 0 ]; then
 	echo "rerun-runner-stalls: $failures case(s) failed" >&2
 	exit 1

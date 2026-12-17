@@ -49,7 +49,11 @@ decide() {
 		| [$unrun[] | select($count[.name] <= $retries)] as $retry
 		| [$unrun[] | select($count[.name] > $retries) | .name] as $spent
 		| [$failed[] | select((.name | IN($stalls[])) or (.name | IN($followers[])) or (.name | IN($retry | map(.name)[])) | not) | .name] as $others
-		| ([$retry[] | select(.name == $first)] + $runner + [$retry[] | select(.name != $first)]) as $queue
+		# A stall first: it has a first attempt only. A stall and a build without a runner never meet, since a stalled job
+		# ran after the build.
+		| ($runner + [$retry[] | select(.name == $first)] + [$retry[] | select(.name != $first)]) as $queue
+		| [$queue[1:][] | select(.name | IN($stalls[])) | .name] as $stay
+		| [$queue[1:][] | select(.name | IN($stalls[]) | not) | .name] as $next
 		| (if ($spent | length) > 0 then "; given up: \($spent | join(", ")) (no runner \($retries + 1) times)" else "" end) as $given_up
 		| def why($job): if ($job.name | IN($stalls[])) then "a runner stall"
 			else "no runner, \($count[$job.name]) time\(if $count[$job.name] > 1 then "s" else "" end)" end;
@@ -60,7 +64,8 @@ decide() {
 		else {action: "job", job_id: $queue[0].id, jobs: [$queue[0].name],
 			reason: (why($queue[0])
 				+ (if ($others | length) > 0 then ", beside failed jobs that are not: \($others | join(", "))" else "" end)
-				+ (if ($queue | length) > 1 then "; left for the next pass: \($queue[1:] | map(.name) | join(", ")) (one job at a time)" else "" end)
+				+ (if ($stay | length) > 0 then "; not re-run: \($stay | join(", ")), whose stall stays failed for a person (one job at a time, and a stall is re-run on a first attempt only)" else "" end)
+				+ (if ($next | length) > 0 then "; left for the next pass: \($next | join(", ")) (one job at a time)" else "" end)
 				+ $given_up)}
 		end
 		| if .action != "none" and $current != $attempt
