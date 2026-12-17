@@ -76,9 +76,8 @@ end
 -- says so, closing the change being typed first (setting 'undolevels' to itself breaks the undo sequence, as `<C-g>u`
 -- does): unclosed, it isn't in the history written, whose text then isn't the one the host keeps, and Neovim would
 -- refuse the whole history after a crash.
--- Each file is written under a temporary name and renamed over the one kept, so a kill mid-write leaves the previous
--- one whole: `:wundo` deletes the file it replaces first and fills the new one only as it closes it, and a history cut
--- short is refused, which drops the cursor too (`load_draft`).
+-- Each file is written under a temporary name and renamed over the one kept, so that a file that exists is complete:
+-- `:wundo` deletes the file it replaces first, and fills the new one only as it closes it.
 local function save_draft(close_typing)
 	-- Neovim ending on its own unloads the buffer before VimLeavePre: its history would be written empty.
 	if not draft or not vim.api.nvim_buf_is_loaded(prompt) then
@@ -100,11 +99,12 @@ local function save_draft(close_typing)
 			end
 			vim.cmd("wundo! " .. vim.fn.fnameescape(draft.undo .. ".tmp"))
 		end)
-		-- Without a history `:wundo` writes nothing, and the one kept before is for other text.
+		-- Without a history `:wundo!` writes nothing, after deleting what a kill left under the temporary name; the one
+		-- kept before is for other text.
 		if vim.uv.fs_stat(draft.undo .. ".tmp") then
 			assert(vim.uv.fs_rename(draft.undo .. ".tmp", draft.undo))
 		else
-			os.remove(draft.undo)
+			vim.uv.fs_unlink(draft.undo)
 		end
 		draft.tick = tick
 	end
