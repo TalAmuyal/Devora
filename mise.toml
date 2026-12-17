@@ -3,6 +3,9 @@ experimental = true # Required for the 'deps' feature in sub-project tasks (mise
 
 [tools]
 shellcheck = "0.11.0"
+# Debi's and the status line's, and so Sapphire's build, which bundles them: here, with the tools CI installs and caches
+# in every job, rather than in their own mise.toml, where each run installed it anew.
+go = "1.25"
 rust = { version = "1.99.1", components = "rustfmt,clippy" }
 # The embedded prompt editor's Neovim: bundled with Sapphire, and what the tests run, so both meet the one version the
 # vendored config is written for.

@@ -1,9 +1,6 @@
 [settings]
 experimental = true
 
-[tools]
-go = "1.25"
-
 [deps.go_deps]
 auto = true
 sources = ["go.mod", "go.sum", "**/*.go"]
