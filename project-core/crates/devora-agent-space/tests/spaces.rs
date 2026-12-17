@@ -6834,7 +6834,13 @@ async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanw
             .await
             .unwrap()
             .unwrap()
-            .expect_err("the held prompt is refused");
+            .err()
+            .unwrap_or_else(|| {
+                panic!(
+                    "the held prompt was sent (stop: {stop}); the CLI got: {:?}",
+                    prompts_received(&fixture)
+                )
+            });
         // A pause refuses it as the actor does any prompt while pausing; a stop ends the actor, which drops it unanswered.
         let expected = if stop {
             "agent space stopped before recording the outcome"
