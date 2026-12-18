@@ -758,8 +758,29 @@ impl Space {
         change: &sections::Change,
         log: &Log,
     ) -> Result<bool, String> {
+        if let sections::Change::SetTemplate {
+            template,
+            global_config,
+        } = change
+        {
+            if self.form.sections.version < sections::VERSION {
+                return Err(format!(
+                    "{}'s prompt sections aren't migrated yet, so it can't use a template.",
+                    self.identity.name
+                ));
+            }
+            let global = global_config.parent().unwrap_or(Path::new("."));
+            devora_config::agent::templates::resolve(
+                devora_config::agent::templates::Scopes {
+                    global,
+                    profile: Some(&self.profile),
+                },
+                &template.to_ref(),
+            )?;
+        }
         if let sections::Change::Migrate { global_config, .. }
-        | sections::Change::UseTemplate { global_config, .. } = change
+        | sections::Change::UseTemplate { global_config, .. }
+        | sections::Change::SetTemplate { global_config, .. } = change
         {
             // What is the agent's own is known only once its form keeps nothing else, which needs the config's intro
             // and custom sections, still there while this migration runs.
@@ -783,7 +804,7 @@ impl Space {
             } => {
                 form = sections::set(&self.identity.name, &form, role, intro, sections)?;
             }
-            sections::Change::SetTemplate { template } => {
+            sections::Change::SetTemplate { template, .. } => {
                 if form.sections.template.as_ref() == Some(template) {
                     return Ok(false);
                 }

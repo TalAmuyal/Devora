@@ -165,7 +165,8 @@ impl Agents {
         Ok(())
     }
 
-    /// Renames an entry and the links to it; the agents the change couldn't reach, which show it missing.
+    /// Renames an entry, the templates that list it and the links to it; the templates and agents the change couldn't
+    /// reach, which show it missing.
     pub async fn rename_section(
         &self,
         profile: Option<&Path>,
@@ -178,9 +179,19 @@ impl Agents {
         let folder = folder(profile, global_config);
         let from = inventory::find(&folder, from)?
             .ok_or_else(|| format!("There's no section named \"{from}\"."))?;
+        inventory::check_name(to)?;
+        // The templates that list it first: line by line, so a stop before the entry's rename leaves a template
+        // naming the new name, which a retry of the rename completes.
+        let mut unreached = self.rename_in_templates(
+            profile,
+            global_config,
+            profiles,
+            devora_config::agent::templates::Named::Section,
+            &from,
+            to,
+        )?;
         inventory::rename(&folder, &from, to)?;
         // The entry is renamed already, so a profile or an agent that can't be reached is reported, not an error.
-        let mut unreached = vec![];
         for reached in reached(profile, profiles) {
             let named = |agent: &str| match profile {
                 Some(_) => agent.to_owned(),
@@ -236,24 +247,22 @@ impl Agents {
         Ok(form)
     }
 
-    /// Sets an agent's role (none: the profile's), own intro (none: no intro of its own) and prompt sections.
+    /// Sets an agent's role (none: the profile's), own intro (none: no intro of its own) and links: its template, or
+    /// its intro entry and prompt sections.
     pub async fn set_agent_sections(
         &self,
         profile: &Path,
         name: &str,
         role: Option<String>,
         intro: Option<String>,
-        sections: Vec<SectionLink>,
-        intro_entry: Option<SectionLink>,
+        sections: devora_agent_space::sections::Sections,
     ) -> Result<(), String> {
         let change = SectionsChange::Set {
             role,
             intro,
             sections: devora_agent_space::sections::Sections {
                 version: VERSION,
-                intro: intro_entry,
-                list: sections,
-                template: None,
+                ..sections
             },
         };
         self.deliver(profile, name, ForAgent::Sections(change))

@@ -32,8 +32,10 @@ pub struct AgentCreationForm {
     pub intro_entry: Option<crate::prompt_sections::PromptSectionLink>,
     /// Its prompt sections, in order.
     pub sections: Vec<crate::prompt_sections::PromptSectionLink>,
-    /// The template its instructions are made of (Template v2), when it uses one: then it alone says what the
-    /// sections are, and `intro_entry` and `sections` are ignored. None makes a form of the first version.
+    /// The template its instructions are made of (Template v2): then it alone says what the sections are, and
+    /// `intro_entry` and `sections` are ignored. None is the profile's default template (`agent.template`), unless
+    /// `intro_entry` or `sections` is set, or the profile's template file is still read (its migration hasn't
+    /// finished), which make a form of the first version (kept until it's removed).
     pub template: Option<crate::prompt_templates::PromptTemplateRef>,
 }
 
@@ -166,7 +168,11 @@ pub struct AgentLaunch {
 }
 
 impl AgentCreationForm {
-    fn core(self) -> CreationForm {
+    /// The core's form; `default` is the template one that picks none uses, none while the profile's template file is
+    /// still read (`creation_default`).
+    fn core(self, default: Option<crate::prompt_templates::PromptTemplateRef>) -> CreationForm {
+        let first_version = self.template.is_none()
+            && (default.is_none() || self.intro_entry.is_some() || !self.sections.is_empty());
         CreationForm {
             name: self.name,
             role: self.role,
@@ -179,12 +185,16 @@ impl AgentCreationForm {
             }),
             command: None,
             github_identity: self.github_identity.map(Into::into),
-            sections: match self.template {
-                Some(template) => devora_core::agents::Sections {
+            sections: match (self.template, first_version) {
+                (Some(template), _) => devora_core::agents::Sections {
                     template: Some(template.into()),
                     ..devora_core::agents::Sections::new()
                 },
-                None => devora_core::agents::Sections {
+                (None, false) => devora_core::agents::Sections {
+                    template: default.map(Into::into),
+                    ..devora_core::agents::Sections::new()
+                },
+                (None, true) => devora_core::agents::Sections {
                     intro: self.intro_entry.map(Into::into),
                     list: self.sections.into_iter().map(Into::into).collect(),
                     ..devora_core::agents::Sections::new()
@@ -764,9 +774,11 @@ impl DevoraCore {
         profile_path: String,
         form: AgentCreationForm,
     ) -> Result<AgentCreation, CoreError> {
-        let creation =
-            self.agents
-                .create(profile_path.into(), form.core(), self.config_path.clone())?;
+        let creation = self.agents.create(
+            profile_path.clone().into(),
+            form.core(self.creation_default(&profile_path)?),
+            self.config_path.clone(),
+        )?;
         Ok(AgentCreation {
             id: creation.id,
             events: Arc::new(AgentCreationSubscription {
@@ -788,7 +800,7 @@ impl DevoraCore {
         Ok(self.agents.creation_fields(
             Path::new(&profile_path),
             &self.config_path,
-            &form.core(),
+            &form.core(self.creation_default(&profile_path)?),
         )?)
     }
     /// The instructions `form` would create, rendered as creation renders them;
@@ -801,7 +813,7 @@ impl DevoraCore {
         Ok(self.agents.creation_preview(
             Path::new(&profile_path),
             &self.config_path,
-            &form.core(),
+            &form.core(self.creation_default(&profile_path)?),
         )?)
     }
     /// The model and effort the New Agent form starts with: `opus`, and the

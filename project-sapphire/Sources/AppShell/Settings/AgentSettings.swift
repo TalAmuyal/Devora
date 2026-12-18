@@ -7,10 +7,13 @@ struct AgentSettingsField: Identifiable {
 	let key: String
 	let label: String
 	var id: String { key }
-	var multiline: Bool { !["compact-threshold", "template-file"].contains(key) }
+	var multiline: Bool { !["compact-threshold", "template-file", "template"].contains(key) }
 
+	/// The template file of the first version shows only while a config still sets one (the template migration
+	/// replaces it with `template`).
 	static let all: [Self] = [
 		.init(key: "compact-threshold", label: "Compact threshold (%)"),
+		.init(key: "template", label: "Default template"),
 		.init(key: "template-file", label: "Template file"),
 		.init(key: "role", label: "Role"),
 	]
@@ -39,6 +42,9 @@ final class AgentSettingsModel {
 	@ObservationIgnored private let writeInput: (String?, String, String?) async -> Bool
 	@ObservationIgnored private let reloadScope: () async -> Void
 	@ObservationIgnored private let readPreview: (() async -> AgentPreview?)?
+	/// The templates the Default template can name, as a template names one ("built-in/Devora").
+	private(set) var templates: [String] = []
+	@ObservationIgnored private let listTemplates: () async -> [String]
 	@ObservationIgnored private var reloadVersion: UInt64 = 0
 	var canPreview: Bool { readPreview != nil }
 
@@ -47,8 +53,10 @@ final class AgentSettingsModel {
 		write: @escaping (String, String?) async -> Bool,
 		writeInput: @escaping (String?, String, String?) async -> Bool,
 		reloadScope: @escaping () async -> Void,
-		readPreview: (() async -> AgentPreview?)? = nil
+		readPreview: (() async -> AgentPreview?)? = nil,
+		listTemplates: @escaping () async -> [String] = { [] }
 	) {
+		self.listTemplates = listTemplates
 		self.writes = writes
 		self.read = read
 		self.write = write
@@ -67,6 +75,7 @@ final class AgentSettingsModel {
 			return
 		}
 		settings = value
+		templates = await listTemplates()
 		guard let readPreview else { return }
 		preview = nil
 		let rendered = await readPreview()
@@ -75,6 +84,11 @@ final class AgentSettingsModel {
 	}
 
 	func entry(_ key: String) -> AgentSettingEntry? { settings?.fields.first { $0.key == key } }
+
+	/// Whether the card shows the field: the template file only while a config sets one.
+	func shows(_ field: AgentSettingsField) -> Bool {
+		field.key != "template-file" || entry(field.key)?.resolved != nil
+	}
 
 	func mode(_ key: String) -> TextMode {
 		pending.contains(key) || entry(key)?.stored != nil ? .set : .default

@@ -13,7 +13,7 @@ struct AgentSettingsFields: View {
 			if model.settings == nil {
 				Text("Loading agent settings…").foregroundStyle(.secondary)
 			} else {
-				ForEach(AgentSettingsField.all) { field in
+				ForEach(AgentSettingsField.all.filter(model.shows)) { field in
 					VStack(alignment: .leading, spacing: 6) {
 						Text(field.label)
 						Picker(field.label, selection: Binding(
@@ -68,6 +68,15 @@ struct AgentSettingsFields: View {
 				.font(.body).frame(height: field.key == "intro" ? 170 : 85).border(.separator)
 				.focused($focus, equals: field.key)
 				.accessibilityIdentifier("agent-input-\(field.key)")
+		} else if field.key == "template" {
+			Picker("Default template", selection: Binding(
+				get: { model.input(field.key) }, set: { model.edit(field.key, $0); model.commit(field.key) })) {
+				ForEach(model.templates, id: \.self) { template in Text(template).tag(template) }
+			}
+			.labelsHidden().fixedSize()
+			.accessibilityIdentifier("agent-input-template")
+			Text("The template the New Agent dialog starts with; a new agent may pick another.")
+				.font(.caption).foregroundStyle(.secondary)
 		} else {
 			HStack {
 				TextField(field.key == "compact-threshold" ? CompactThreshold.placeholder : "Template path", text: text)

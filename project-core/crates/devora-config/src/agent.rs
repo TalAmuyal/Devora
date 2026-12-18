@@ -253,9 +253,6 @@ pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> 
     })
 }
 
-/// Removes the intro and the custom sections from a config file, once they are inventory entries (`sections`); a file
-/// without them is left as it is. The first template's role and user details stay, since a custom template may still
-/// name `user.details`.
 /// Replaces a config file's `agent.template-file` with `agent.template` naming `template` (Template v2's migration);
 /// nothing when the file has no template file.
 pub fn replace_template_file(file: &Path, template: &str) -> Result<(), String> {
@@ -275,6 +272,46 @@ pub fn replace_template_file(file: &Path, template: &str) -> Result<(), String> 
     })
 }
 
+/// What a config file's own `agent.template` says, not what it resolves to with the others.
+pub fn template_of(file: &Path) -> Result<Option<String>, String> {
+    Ok(section(file)?.and_then(|section| section.get("template")?.as_str().map(str::to_owned)))
+}
+
+/// Rewrites a config file's `agent.template` to what `renamed` gives for it (a template's rename); nothing when the file
+/// names no template or `renamed` gives none.
+pub fn rename_template(
+    file: &Path,
+    renamed: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let Some(section) = section(file)? else {
+        return Ok(());
+    };
+    if section
+        .get("template")
+        .and_then(Value::as_str)
+        .and_then(&renamed)
+        .is_none()
+    {
+        return Ok(());
+    }
+    ConfigDoc::edit(file, |document, _| {
+        let Some(section) = document.get_mut("agent").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        if let Some(to) = section
+            .get("template")
+            .and_then(Value::as_str)
+            .and_then(&renamed)
+        {
+            section.insert("template".into(), Value::String(to));
+        }
+        Ok(())
+    })
+}
+
+/// Removes the intro and the custom sections from a config file, once they are inventory entries (`sections`); a file
+/// without them is left as it is. The first template's role and user details stay, since a custom template may still
+/// name `user.details`.
 pub fn remove_intro_and_sections(file: &Path) -> Result<(), String> {
     let Some(section) = section(file)? else {
         return Ok(());

@@ -83,10 +83,15 @@ final class NewAgentDialogModel {
 
 	/// The profile's knowledge bases: a repo base starts checked, and the instructions list each that resolves.
 	@ObservationIgnored let bases: [ListedKnowledgeBase]
-	/// The agent's intro and prompt sections; nil without a selected profile.
-	let sections: SectionPickerModel?
-	/// Opens the Prompt Sections page, where entries are added.
-	@ObservationIgnored var manageSections: () -> Void = {}
+	/// The template the agent's instructions are made of (Template v2): the profile's default until the user picks
+	/// another; nil until it's known, or without a selected profile.
+	var template: PromptTemplateRef? {
+		didSet { if template != oldValue { refreshFields(); loadTemplateSections() } }
+	}
+	/// The templates it can pick: the built-in ones, the global ones and the profile's.
+	private(set) var templates: [PromptTemplateRef] = []
+	/// The picked template's sections, in order, shown under the picker.
+	private(set) var templateSections: [PromptTemplateRef] = []
 
 	init(store: Store, repos: [RepoInfo], bases: [ListedKnowledgeBase] = [], clearFocus: @escaping () -> Void) {
 		self.store = store
@@ -97,9 +102,16 @@ final class NewAgentDialogModel {
 			return name
 		})
 		picker = RepoPicker(mode: .multi, repos: repos, selected: Set(repos.filter { baseRepos.contains($0.name) }.map(\.path)))
-		sections = store.selectedProfilePath.map { SectionPickerModel(store: store, profilePath: $0) }
 		self.clearFocus = clearFocus
-		sections?.changed = { [weak self] in self?.refreshPreview() }
+		if let profile = store.selectedProfilePath {
+			Task { [weak self, store] in
+				var all = (store.builtinPromptTemplates() ?? []).map { PromptTemplateRef(scope: .builtIn, name: $0) }
+				all += (await store.promptTemplates(profilePath: nil) ?? []).map { PromptTemplateRef(scope: .global, name: $0.name) }
+				all += (await store.promptTemplates(profilePath: profile) ?? []).map { PromptTemplateRef(scope: .profile, name: $0.name) }
+				self?.templates = all
+				self?.template = await store.defaultPromptTemplate(profilePath: profile)
+			}
+		}
 		Task { [weak self, store] in
 			guard let defaults = await store.agentModelDefaults() else { return }
 			self?.applyModelDefaults(defaults)
@@ -121,11 +133,20 @@ final class NewAgentDialogModel {
 		self.effort = effort
 	}
 
-	/// The fields typed here: the intro and the custom sections are the picker's (`sections`).
+	/// The fields typed here: every placeholder of the template's sections that isn't derived.
 	var editableFields: [AgentField] {
 		fields.filter { $0.source != .derived && !Self.pickedKeys.contains($0.key) }
 	}
-	static let pickedKeys: Set<String> = ["intro", "custom.sections"]
+	/// What a template of the first version filled itself, which no template of sections asks for.
+	static let pickedKeys: Set<String> = ["custom.sections"]
+
+	private func loadTemplateSections() {
+		guard let template, let profile = store.selectedProfilePath else { templateSections = []; return }
+		Task { [weak self, store] in
+			let content = await store.promptTemplateContent(profilePath: profile, template: template)
+			self?.templateSections = content?.resolved ?? []
+		}
+	}
 	/// The derived fields worth showing: the name is the Name field itself, the space's path shows under it, and the knowledge bases are said under the repos (`basesLine`).
 	var derivedFields: [AgentField] {
 		fields.filter {
@@ -172,7 +193,7 @@ final class NewAgentDialogModel {
 		fieldsTask?.cancel()
 		let form = AgentCreationForm(
 			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil,
-			githubIdentity: nil, introEntry: nil, sections: [])
+			githubIdentity: nil, introEntry: nil, sections: [], template: template)
 		fieldsTask = Task { [weak self, store] in
 			guard let fields = await store.agentCreationFields(form), !Task.isCancelled else { return }
 			self?.fields = fields
@@ -298,12 +319,11 @@ final class NewAgentDialogModel {
 
 	/// The form as it stands: the editable fields' values over their listed ones.
 	private var currentForm: AgentCreationForm {
-		var inputs = Dictionary(uniqueKeysWithValues: editableFields.map { ($0.key, value(of: $0)) })
-		if let intro = sections?.ownIntro { inputs["intro"] = intro }
+		let inputs = Dictionary(uniqueKeysWithValues: editableFields.map { ($0.key, value(of: $0)) })
 		return AgentCreationForm(
 			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: inputs, keepCodingInstructions: keepCodingInstructions,
 			model: AgentModelChoice(model: trimmedModel, effort: effort), githubIdentity: githubIdentity,
-			introEntry: sections?.introEntry, sections: sections?.sections ?? [])
+			introEntry: nil, sections: [], template: template)
 	}
 
 	private var selectedRepoPaths: [String] { picker.selectedPaths }
@@ -388,8 +408,8 @@ struct NewAgentDialogView: View {
 			fieldRow(agentField)
 				.id(NewAgentDialogModel.Focus.field(agentField.key))
 		}
-		if let sections = model.sections {
-			SectionPickerView(model: sections, rendered: model.previewText, manage: model.manageSections)
+		if model.template != nil {
+			templateRow
 		}
 		ForEach(model.derivedFields, id: \.key) { agentField in
 			HStack(alignment: .firstTextBaseline) {
@@ -501,6 +521,30 @@ struct NewAgentDialogView: View {
 				.disabled(levels.isEmpty)
 				.accessibilityIdentifier("new-agent-effort")
 				.accessibilityValue(model.effort ?? "Claude Code default")
+		}
+	}
+
+	/// The template the agent's instructions are made of, and its sections. Nothing here changes a template or its
+	/// sections: they're made in Settings' Agent Prompt.
+	private var templateRow: some View {
+		VStack(alignment: .leading, spacing: 4) {
+			label("Template")
+			Picker("Template", selection: $model.template) {
+				ForEach(model.templates, id: \.self) { template in
+					Text("\(template.name) (\(templateScopeName(template.scope, profile: nil)))")
+						.tag(PromptTemplateRef?.some(template))
+				}
+			}
+			.labelsHidden()
+			.fixedSize()
+			.accessibilityIdentifier("new-agent-template")
+			if !model.templateSections.isEmpty {
+				Text(model.templateSections.map(\.name).joined(separator: " · "))
+					.font(.caption)
+					.foregroundStyle(.secondary)
+					.fixedSize(horizontal: false, vertical: true)
+					.accessibilityIdentifier("new-agent-template-sections")
+			}
 		}
 	}
 

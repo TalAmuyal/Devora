@@ -401,6 +401,10 @@ pub enum Change {
         intro: Option<String>,
         global_config: PathBuf,
     },
-    /// The user chose the agent's template, or the template it used was renamed.
-    SetTemplate { template: TemplateLink },
+    /// The user chose the agent's template, or the template it used was renamed. Refused for a template that doesn't
+    /// resolve, and for a form from before the inventory, which its own migration moves first.
+    SetTemplate {
+        template: TemplateLink,
+        global_config: PathBuf,
+    },
 }

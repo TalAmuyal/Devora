@@ -131,7 +131,7 @@ impl Ref {
     }
 
     /// How a template of scope `own` writes it: bare in its own scope.
-    fn written(&self, own: Scope) -> String {
+    pub fn written(&self, own: Scope) -> String {
         if self.scope == own {
             self.name.clone()
         } else {
@@ -189,11 +189,48 @@ pub fn write(template: &Template, own: Scope) -> String {
 }
 
 /// The section or template a line names; `check` is the rule its name must meet.
-fn name_ref(
-    written: &str,
-    own: Scope,
-    check: fn(&str) -> Result<(), String>,
-) -> Result<Ref, String> {
+/// How a name of what a line names is checked: a section's, or a template's.
+type CheckName = fn(&str) -> Result<(), String>;
+
+/// What a rename rewrites in a template that names the renamed thing: its `extends:` line, or its section lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named {
+    Base,
+    Section,
+}
+
+/// A template's text with every line that names `from` (as its base, or as a section) naming `to` instead, the other
+/// lines as they were, so a line the parser can't read isn't lost; none when no line names it.
+pub fn renamed_in(text: &str, own: Scope, named: Named, from: &Ref, to: &str) -> Option<String> {
+    let mut changed = false;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim();
+            let (prefix, written, check): (&str, &str, CheckName) =
+                match (named, trimmed.strip_prefix(EXTENDS)) {
+                    (Named::Base, Some(base)) => (EXTENDS, base.trim(), check_name),
+                    (Named::Section, None) if !trimmed.is_empty() => {
+                        ("", trimmed, sections::check_name)
+                    }
+                    _ => return line.to_owned(),
+                };
+            match name_ref(written, own, check) {
+                Ok(found) if found.same(from) => {
+                    changed = true;
+                    match prefix {
+                        "" => Ref::new(from.scope, to).written(own),
+                        prefix => format!("{prefix} {}", Ref::new(from.scope, to).written(own)),
+                    }
+                }
+                _ => line.to_owned(),
+            }
+        })
+        .collect();
+    changed.then(|| lines.iter().map(|line| format!("{line}\n")).collect())
+}
+
+fn name_ref(written: &str, own: Scope, check: CheckName) -> Result<Ref, String> {
     let (scope, name) = match written.split_once('/') {
         Some(("built-in", name)) => (Scope::BuiltIn, name),
         Some(("global", name)) => (Scope::Global, name),
@@ -636,5 +673,24 @@ Two
         assert!(check(Scope::Profile, "Other", "Two\ntwo\n").is_err());
         assert!(check(Scope::Global, "Team", "profile/Notes\n").is_err());
         assert!(check(Scope::Profile, "Other", "extends: built-in/Devora\nNotes\n").is_ok());
+    }
+
+    #[test]
+    fn a_rename_rewrites_only_the_lines_that_name_it_and_keeps_the_rest_as_they_were() {
+        let text = "extends: global/Base\nOne\nprofile/one\n  bad//line\nglobal/One\n";
+        let one = Ref::new(Scope::Profile, "ONE");
+        assert_eq!(
+            renamed_in(text, Scope::Profile, Named::Section, &one, "First").as_deref(),
+            Some("extends: global/Base\nFirst\nFirst\n  bad//line\nglobal/One\n")
+        );
+        let base = Ref::new(Scope::Global, "base");
+        assert_eq!(
+            renamed_in(text, Scope::Profile, Named::Base, &base, "Root").as_deref(),
+            Some("extends: global/Root\nOne\nprofile/one\n  bad//line\nglobal/One\n")
+        );
+        assert_eq!(
+            renamed_in(text, Scope::Profile, Named::Base, &one, "X"),
+            None
+        );
     }
 }

@@ -80,6 +80,8 @@ final class SettingsHubModel {
 	private(set) var form: ProfileFormModel?
 	/// The sections editor of the selected row's scope, which the Agent Prompt section shows; loaded when first shown.
 	private(set) var promptSections: PromptSectionsModel?
+	/// The scope's prompt templates, shown under its sections in Agent Prompt.
+	private(set) var promptTemplates: PromptTemplatesModel?
 	/// The row `scope` and `form` were made for.
 	@ObservationIgnored private var detailRow: String?
 
@@ -168,13 +170,17 @@ final class SettingsHubModel {
 	/// Runs `then`, asking first while the Agent Prompt section shows a section's unsaved draft.
 	private func leavingPromptSections(_ then: @escaping () -> Void) {
 		guard section == .agentPrompt, let promptSections else { return then() }
-		promptSections.discardingChanges(then)
+		promptSections.discardingChanges { [weak self] in
+			guard let templates = self?.promptTemplates else { return then() }
+			templates.discardingChanges(then)
+		}
 	}
 
 	private func loadPromptSectionsIfShown() {
 		guard section == .agentPrompt, let promptSections, !promptSectionsLoaded else { return }
 		promptSectionsLoaded = true
 		Task { await promptSections.reload() }
+		if let promptTemplates { Task { await promptTemplates.reload() } }
 	}
 
 	/// Makes the profile the active one and closes, as Ember's Set Active does; the Workspace Hub then lists its workspaces.
@@ -261,6 +267,7 @@ final class SettingsHubModel {
 		form = nil
 		scope = nil
 		promptSections = nil
+		promptTemplates = nil
 		clearFocus()
 		switch row {
 		case .userDefaults:
@@ -290,6 +297,9 @@ final class SettingsHubModel {
 		sections.isEditingText = isEditingText
 		sections.confirm = { [weak self] confirmation, action in self?.confirm(confirmation, action) }
 		promptSections = sections
+		let templates = PromptTemplatesModel(store: store, profilePath: profilePath, profileName: sections.profileName)
+		templates.confirm = { [weak self] confirmation, action in self?.confirm(confirmation, action) }
+		promptTemplates = templates
 		promptSectionsLoaded = false
 		loadPromptSectionsIfShown()
 	}

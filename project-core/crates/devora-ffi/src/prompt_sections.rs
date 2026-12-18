@@ -45,6 +45,9 @@ pub struct AgentSections {
     /// Its own intro, when it has no intro entry.
     pub intro: Option<String>,
     pub sections: Vec<PromptSectionLink>,
+    /// The template its instructions are made of (Template v2): when there is one, it alone says what the sections
+    /// are, and `intro_entry` and `sections` are empty.
+    pub template: Option<crate::prompt_templates::PromptTemplateRef>,
 }
 
 /// A section Devora ships with: shown read-only, and no agent links one.
@@ -129,9 +132,48 @@ impl DevoraCore {
             .migrate_templates(&self.config_path, &profiles)
             .await?;
         for notice in migration.notices {
-            self.log.report(&notice);
+            self.tell_once(&profiles, notice);
         }
         Ok(())
+    }
+
+    /// Posts a migration's notice to the user's inbox as an FYI from Devora, unless the profile's inbox has one by its
+    /// subject already (archived included), so a case met at every start is told once. One for the global config goes
+    /// to the first profile, since every message is a profile's.
+    fn tell_once(
+        &self,
+        profiles: &[std::path::PathBuf],
+        notice: devora_core::agents::TemplatesNotice,
+    ) {
+        let Some(profile) = notice.profile.clone().or_else(|| profiles.first().cloned()) else {
+            self.log.warn(&notice.body);
+            return;
+        };
+        let told = self.user_inbox().ok().and_then(|inbox| {
+            inbox
+                .list(&devora_core::user_inbox::List {
+                    profile: Some(profile.to_string_lossy().into_owned()),
+                    filter: devora_core::user_inbox::Filter::All,
+                    before: None,
+                    limit: u32::MAX,
+                })
+                .ok()
+        });
+        if told.is_some_and(|told| {
+            told.iter()
+                .any(|conversation| conversation.subject == notice.subject)
+        }) {
+            return;
+        }
+        if let Err(error) =
+            self.agent_messages()
+                .post_from_devora(&profile, &notice.subject, &notice.body)
+        {
+            self.log.warn(&format!(
+                "{} (couldn't tell the user: {error})",
+                notice.body
+            ));
+        }
     }
 }
 
@@ -315,6 +357,7 @@ impl DevoraCore {
             intro_entry: form.sections.intro.map(Into::into),
             intro: form.inputs.get("intro").cloned(),
             sections: form.sections.list.into_iter().map(Into::into).collect(),
+            template: form.sections.template.map(Into::into),
         })
     }
 
@@ -331,11 +374,7 @@ impl DevoraCore {
             &name,
             sections.role,
             sections.intro,
-            &devora_core::agents::Sections {
-                intro: sections.intro_entry.map(Into::into),
-                list: sections.sections.into_iter().map(Into::into).collect(),
-                ..devora_core::agents::Sections::new()
-            },
+            &agent_links(sections.intro_entry, sections.sections, sections.template),
         )?)
     }
 
@@ -353,8 +392,7 @@ impl DevoraCore {
                 &name,
                 sections.role,
                 sections.intro,
-                sections.sections.into_iter().map(Into::into).collect(),
-                sections.intro_entry.map(Into::into),
+                agent_links(sections.intro_entry, sections.sections, sections.template),
             )
             .await?)
     }
@@ -366,5 +404,24 @@ impl DevoraCore {
             Some(profile) => inventory::folder(Path::new(profile)),
             None => inventory::global_folder(&self.config_path),
         }
+    }
+}
+
+/// An agent's links as the core keeps them: its template alone when it has one, else its intro entry and sections.
+fn agent_links(
+    intro_entry: Option<PromptSectionLink>,
+    sections: Vec<PromptSectionLink>,
+    template: Option<crate::prompt_templates::PromptTemplateRef>,
+) -> devora_core::agents::Sections {
+    match template {
+        Some(template) => devora_core::agents::Sections {
+            template: Some(template.into()),
+            ..devora_core::agents::Sections::new()
+        },
+        None => devora_core::agents::Sections {
+            intro: intro_entry.map(Into::into),
+            list: sections.into_iter().map(Into::into).collect(),
+            ..devora_core::agents::Sections::new()
+        },
     }
 }

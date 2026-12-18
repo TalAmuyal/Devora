@@ -3,11 +3,14 @@
 //! the agents that use it, through it or through a template that extends it.
 //!
 //! - **An edit** (saving) is checked first (`templates::check`) and is a change to what instructions are rendered from:
-//!   the running agents of the scope render theirs again (`instructions_changed`).
-//! - **Removing** a template that an agent uses, or that another template extends, is refused, so nothing is left
-//!   naming a template that isn't there; likewise a section a template lists.
-//! - **A rename** rewrites the `extends:` lines that name it and the links of every agent that uses it, across profiles
-//!   for a global template, as a section's rename does.
+//!   the running agents that use the template, or one that extends it, render theirs again.
+//! - **Removing** a template that an agent uses, that another template extends, or that a config names as its default
+//!   (`agent.template`) is refused, so nothing is left naming a template that isn't there; likewise a section a
+//!   template lists.
+//! - **A rename** rewrites the `extends:` lines that name it, the configs that name it, and the links of every agent
+//!   that uses it, across profiles for a global template, as a section's rename rewrites the templates that list it.
+//!   A template is rewritten line by line, so a line Devora can't read stays as the user wrote it, and a linked one
+//!   (a file the user keeps) isn't written, but reported.
 use super::{Agents, ForAgent, SectionsChange};
 use devora_agent_space::sections::{TemplateLink, TemplateScope};
 use devora_agent_space::Space;
@@ -76,6 +79,45 @@ fn naming_scopes<'a>(
     scopes
 }
 
+/// A template of the scopes that can name it, that a rename couldn't rewrite: one linked to a file the user keeps, or
+/// one that couldn't be read or written; it keeps the old name, so it shows the renamed thing missing.
+fn unrewritten(own: templates::Scope, root: &Path, profile: Option<&Path>, name: &str) -> String {
+    match own {
+        templates::Scope::Global => format!("global/{name}"),
+        _ if profile.is_none() => format!("{}/{name}", label(root)),
+        _ => name.to_owned(),
+    }
+}
+
+/// The config files whose `agent.template` may name a template of the scope, each with how a message names it: the
+/// profile's, or for a global template the global file and every profile's.
+fn configs(
+    profile: Option<&Path>,
+    global_config: &Path,
+    profiles: &[PathBuf],
+) -> Vec<(PathBuf, String)> {
+    match profile {
+        Some(profile) => vec![(profile.join("config.json"), label(profile))],
+        None => std::iter::once((global_config.to_owned(), "the global settings".to_owned()))
+            .chain(
+                profiles
+                    .iter()
+                    .map(|profile| (profile.join("config.json"), label(profile))),
+            )
+            .collect(),
+    }
+}
+
+/// Whether a config's `agent.template` value (as a profile's template names one) names `this`.
+fn config_names(value: &str, this: &templates::Ref) -> bool {
+    let (named, problems) = templates::parse(value, templates::Scope::Profile);
+    problems.is_empty()
+        && named
+            .sections
+            .first()
+            .is_some_and(|named| same(named, this))
+}
+
 /// What a template's file names, read as `own` writes it; nothing for one that can't be read.
 fn parsed(folder: &Path, name: &str, own: templates::Scope) -> templates::Template {
     let text = templates::read(folder, name).unwrap_or_default();
@@ -125,15 +167,115 @@ impl Agents {
             let folder = templates::folder(&root);
             for entry in templates::list(&folder)? {
                 if named(&parsed(&folder, &entry.name, own)) {
-                    found.push(match own {
-                        templates::Scope::Global => format!("global/{}", entry.name),
-                        _ if profile.is_none() => format!("{}/{}", label(&root), entry.name),
-                        _ => entry.name,
-                    });
+                    found.push(unrewritten(own, &root, profile, &entry.name));
                 }
             }
         }
         Ok(found)
+    }
+
+    /// Rewrites, in every template that can name it, the lines naming `from` (a template of the scope as a base, or a
+    /// section of it) to name `to`, line by line, so nothing else in a template changes; the templates it couldn't
+    /// rewrite (`unrewritten`), each logged.
+    pub(super) fn rename_in_templates(
+        &self,
+        profile: Option<&Path>,
+        global_config: &Path,
+        profiles: &[PathBuf],
+        named: templates::Named,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<String>, String> {
+        let this = templates::Ref::new(scope(profile), from);
+        let mut skipped = vec![];
+        for (own, root) in naming_scopes(profile, global_config, profiles) {
+            let folder = templates::folder(&root);
+            for entry in templates::list(&folder)? {
+                let Ok(text) = templates::read(&folder, &entry.name) else {
+                    continue;
+                };
+                let Some(text) = templates::renamed_in(&text, own, named, &this, to) else {
+                    continue;
+                };
+                let written = match entry.kind {
+                    inventory::Kind::Linked(_) => {
+                        Err("it's linked to a file you keep, which Devora doesn't write".to_owned())
+                    }
+                    inventory::Kind::Stored => templates::save(&folder, &entry.name, &text),
+                };
+                if let Err(error) = written {
+                    let name = unrewritten(own, &root, profile, &entry.name);
+                    self.log.write(
+                        Level::Warn,
+                        &format!("The template {name} still names \"{from}\", renamed to \"{to}\": {error}"),
+                    );
+                    skipped.push(name);
+                }
+            }
+        }
+        Ok(skipped)
+    }
+
+    /// The agents a change to a template of the scope reaches: those that use it, or a template that extends it,
+    /// through every extension, each by its profile and name.
+    fn reached_by(
+        &self,
+        profile: Option<&Path>,
+        global_config: &Path,
+        profiles: &[PathBuf],
+        name: &str,
+    ) -> Result<Vec<(PathBuf, String)>, String> {
+        // Each template reached, with the profile it's of (none for a global one).
+        let mut reached = vec![(
+            templates::Ref::new(scope(profile), name),
+            profile.map(Path::to_owned),
+        )];
+        let mut next = 0;
+        while next < reached.len() {
+            let (base, owner) = reached[next].clone();
+            next += 1;
+            for (own, root) in naming_scopes(owner.as_deref(), global_config, profiles) {
+                let folder = templates::folder(&root);
+                for entry in templates::list(&folder)? {
+                    let extends = parsed(&folder, &entry.name, own)
+                        .base
+                        .is_some_and(|named| same(&named, &base));
+                    let this = templates::Ref::new(own, &entry.name);
+                    let owner = (own == templates::Scope::Profile).then(|| root.clone());
+                    if extends
+                        && !reached
+                            .iter()
+                            .any(|(known, of)| same(known, &this) && *of == owner)
+                    {
+                        reached.push((this, owner));
+                    }
+                }
+            }
+        }
+        let mut agents = vec![];
+        let agent_profiles: Vec<&Path> = match profile {
+            Some(profile) => vec![profile],
+            None => profiles.iter().map(PathBuf::as_path).collect(),
+        };
+        for agent_profile in agent_profiles {
+            for space in Space::list(agent_profile)? {
+                let Some(link) = space
+                    .sections
+                    .as_ref()
+                    .and_then(|sections| sections.template.as_ref())
+                else {
+                    continue;
+                };
+                let used = link.to_ref();
+                if reached.iter().any(|(template, owner)| {
+                    same(template, &used)
+                        && owner.as_deref().is_none_or(|owner| owner == agent_profile)
+                }) {
+                    agents.push((agent_profile.to_owned(), space.name));
+                }
+            }
+        }
+        Ok(agents)
     }
 
     /// A scope's templates, each with the agents that use it and the templates that extend it.
@@ -200,6 +342,7 @@ impl Agents {
         &self,
         profile: Option<&Path>,
         global_config: &Path,
+        profiles: &[PathBuf],
         name: &str,
         template: &templates::Template,
     ) -> Result<(), String> {
@@ -213,7 +356,8 @@ impl Agents {
             name,
             &text,
         )?;
-        self.instructions_changed(profile);
+        // Only the agents it reaches render again, since each render keeps the texts it read.
+        self.instructions_changed_of(&self.reached_by(profile, global_config, profiles, name)?);
         Ok(())
     }
 
@@ -230,6 +374,22 @@ impl Agents {
             return Err(format!("\"{name}\" is used by {}.", used_by.join(", ")));
         }
         let this = templates::Ref::new(scope(profile), name);
+        let defaults: Vec<String> = configs(profile, global_config, profiles)
+            .into_iter()
+            .filter(|(file, _)| {
+                devora_config::agent::template_of(file)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|value| config_names(&value, &this))
+            })
+            .map(|(_, label)| label)
+            .collect();
+        if !defaults.is_empty() {
+            return Err(format!(
+                "\"{name}\" is the default template of {}.",
+                defaults.join(", ")
+            ));
+        }
         let extended_by = self.naming(profile, global_config, profiles, |template| {
             template.base.as_ref().is_some_and(|base| same(base, &this))
         })?;
@@ -253,21 +413,46 @@ impl Agents {
         to: &str,
     ) -> Result<Vec<String>, String> {
         let folder = templates::folder(&root(profile, global_config));
-        let from = templates::find(&folder, from)?
+        templates::check_name(to)?;
+        let entry = templates::list(&folder)?
+            .into_iter()
+            .find(|entry| templates::key(&entry.name) == templates::key(from))
             .ok_or_else(|| format!("There's no template named \"{from}\"."))?;
-        templates::rename(&folder, &from, to)?;
+        let from = entry.name;
+        // A stored template is copied to its new name first and removed last, so a stop in between leaves both, and
+        // every template, config and agent names one that is there; a linked one, or a change of case only, can't be.
+        let copied =
+            entry.kind == inventory::Kind::Stored && templates::key(&from) != templates::key(to);
+        if copied {
+            if templates::find(&folder, to)?.is_some() {
+                return Err(format!("There's already a template named \"{to}\"."));
+            }
+            templates::save(&folder, to, &templates::read(&folder, &from)?)?;
+        } else {
+            templates::rename(&folder, &from, to)?;
+        }
+        let mut unreached = self.rename_in_templates(
+            profile,
+            global_config,
+            profiles,
+            templates::Named::Base,
+            &from,
+            to,
+        )?;
         let this = templates::Ref::new(scope(profile), &from);
-        for (own, root) in naming_scopes(profile, global_config, profiles) {
-            let folder = templates::folder(&root);
-            for entry in templates::list(&folder)? {
-                let mut template = parsed(&folder, &entry.name, own);
-                if let Some(base) = template.base.as_mut().filter(|base| same(base, &this)) {
-                    base.name = to.to_owned();
-                    templates::save(&folder, &entry.name, &templates::write(&template, own))?;
-                }
+        let renamed = templates::Ref::new(scope(profile), to);
+        for (file, label) in configs(profile, global_config, profiles) {
+            let rewritten = devora_config::agent::rename_template(&file, |value| {
+                config_names(value, &this).then(|| renamed.written(templates::Scope::Profile))
+            });
+            if let Err(error) = rewritten {
+                self.log.write(
+                    Level::Warn,
+                    &format!("The default template of {label} still names \"{from}\", renamed to \"{to}\": {error}"),
+                );
+                unreached.push(format!("the default of {label}"));
             }
         }
-        let mut unreached = vec![];
         let reached: Vec<&Path> = match profile {
             Some(profile) => vec![profile],
             None => profiles.iter().map(PathBuf::as_path).collect(),
@@ -286,6 +471,7 @@ impl Agents {
                         scope: link_scope(profile),
                         name: to.to_owned(),
                     },
+                    global_config: global_config.to_owned(),
                 };
                 if let Err(error) = self
                     .deliver(reached, &space.name, ForAgent::Sections(change))
@@ -299,6 +485,9 @@ impl Agents {
                 }
             }
         }
+        if copied {
+            templates::remove(&folder, &from)?;
+        }
         self.instructions_changed(profile);
         Ok(unreached)
     }
@@ -307,13 +496,17 @@ impl Agents {
     pub async fn set_agent_template(
         &self,
         profile: &Path,
+        global_config: &Path,
         name: &str,
         template: TemplateLink,
     ) -> Result<(), String> {
         self.deliver(
             profile,
             name,
-            ForAgent::Sections(SectionsChange::SetTemplate { template }),
+            ForAgent::Sections(SectionsChange::SetTemplate {
+                template,
+                global_config: global_config.to_owned(),
+            }),
         )
         .await
     }

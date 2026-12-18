@@ -52,8 +52,18 @@ impl Base {
 /// What the migration did that the user should know of.
 #[derive(Debug, Default)]
 pub struct TemplatesMigration {
-    /// Each a sentence the user is shown: a link that ended, an agent left as it was.
-    pub notices: Vec<String>,
+    pub notices: Vec<Notice>,
+}
+
+/// One thing the user is told, as a message in their inbox from Devora: a link that ended, a file no longer read, an
+/// agent left as it was. Its subject is the same each time the migration meets the same case, so it's told once (the
+/// FFI skips a subject the profile's inbox has), and its body names what it's about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// The profile it's about; none for the global config's template file.
+    pub profile: Option<PathBuf>,
+    pub subject: String,
+    pub body: String,
 }
 
 fn section_ref(link: &SectionLink) -> templates::Ref {
@@ -115,16 +125,21 @@ fn free_name(name: &str, taken: impl Fn(&str) -> Result<bool, String>) -> Result
 /// Stores `text` as a template named `name` (or `name (2)`…): the name it has. One already there with the same text is
 /// reused, so the migration run again adds nothing, and agents with the same sections share one.
 fn keep_template(folder: &Path, name: &str, text: &str) -> Result<String, String> {
+    keep_new_template(folder, name, text).map(|(name, _)| name)
+}
+
+/// As `keep_template`, and whether it was written now rather than reused.
+fn keep_new_template(folder: &Path, name: &str, text: &str) -> Result<(String, bool), String> {
     for entry in templates::list(folder)? {
         if templates::read(folder, &entry.name).as_deref() == Ok(text) {
-            return Ok(entry.name);
+            return Ok((entry.name, false));
         }
     }
     let name = free_name(name, |candidate| {
         Ok(templates::find(folder, candidate)?.is_some())
     })?;
     templates::save(folder, &name, text)?;
-    Ok(name)
+    Ok((name, true))
 }
 
 /// Links `file` as a section named after it in `folder`, or reuses a link there to it already: the section's name.
@@ -266,12 +281,16 @@ impl Agents {
                 set_by,
                 keep_template(&templates_folder, &stem(file), &text)?,
             );
-            let notice = format!(
-                "Your agent template {} became the prompt sections \"{}\" and \"{}\", since agents' own sections go in the middle of it. Devora no longer reads the file: edit the sections instead.",
-                file.display(),
-                start.name,
-                end.name
-            );
+            let notice = Notice {
+                profile: profile.filter(|_| scope == SectionScope::Profile).map(Path::to_owned),
+                subject: format!("Your template file {} is no longer read", stem(file)),
+                body: format!(
+                    "Your agent template {} became the prompt sections \"{}\" and \"{}\", since agents' own sections go in the middle of it. Devora no longer reads the file: edit the sections instead.",
+                    file.display(),
+                    start.name,
+                    end.name
+                ),
+            };
             if !migration.notices.contains(&notice) {
                 migration.notices.push(notice);
             }
@@ -370,8 +389,8 @@ impl Agents {
             // The entry overrode an intro of the agent's own, which mustn't show beside it now.
             intro_text = Some(String::new());
         }
-        let template = match (moving.base, intro, picks.is_empty()) {
-            (base, None, true) => base.template().clone(),
+        let (template, new) = match (moving.base, intro, picks.is_empty()) {
+            (base, None, true) => (base.template().clone(), false),
             (Base::Template(base), None, false) => {
                 let named = named_by_parts(&base.name, &picks);
                 let template = templates::Template {
@@ -430,24 +449,33 @@ impl Agents {
             .filter(|_| moving.has_file)
             .map(|link| link.name.clone());
         let change = SectionsChange::UseTemplate {
-            template,
+            template: template.clone(),
             intro: intro_text,
             global_config: moving.global_config.to_owned(),
         };
-        let (now, then) =
-            Space::template_preview(moving.profile, moving.global_config, name, &change)?;
-        if now != then {
-            migration.notices.push(format!(
-                "{name} keeps its instructions as they are: with a template they would change, so it doesn't use one yet."
-            ));
+        let preview = Space::template_preview(moving.profile, moving.global_config, name, &change);
+        let same = matches!(&preview, Ok((before, after)) if before == after);
+        if new && !same {
+            // A template written for it alone would be left with nothing using it.
+            templates::remove(&moving.templates, &template.name)?;
+        }
+        preview?;
+        if !same {
+            migration.notices.push(Notice {
+                profile: Some(moving.profile.to_owned()),
+                subject: format!("{name} doesn't use a template yet"),
+                body: format!("{name} keeps its instructions as they are: with a template they would change, so it doesn't use one yet. Devora tries again at each start."),
+            });
             return Err("its instructions would change".into());
         }
         self.deliver(moving.profile, name, ForAgent::Sections(change))
             .await?;
         if let Some(section) = ended_link {
-            migration.notices.push(format!(
-                "{name}'s intro was the prompt section \"{section}\". With your template file it's now {name}'s own intro, so a later edit to the section won't reach it."
-            ));
+            migration.notices.push(Notice {
+                profile: Some(moving.profile.to_owned()),
+                subject: format!("{name}'s intro is now its own"),
+                body: format!("{name}'s intro was the prompt section \"{section}\". With your template file it's now {name}'s own intro, so a later edit to the section won't reach it."),
+            });
         }
         Ok(())
     }
@@ -464,11 +492,20 @@ struct Moving<'a> {
 }
 
 impl Moving<'_> {
-    fn keep(&self, template: &templates::Template, name: &str) -> Result<TemplateLink, String> {
+    /// The agent's own template, kept (`keep_new_template`), and whether it was written for it now.
+    fn keep(
+        &self,
+        template: &templates::Template,
+        name: &str,
+    ) -> Result<(TemplateLink, bool), String> {
         let text = templates::write(template, templates::Scope::Profile);
-        Ok(TemplateLink {
-            scope: TemplateScope::Profile,
-            name: keep_template(&self.templates, name, &text)?,
-        })
+        let (name, new) = keep_new_template(&self.templates, name, &text)?;
+        Ok((
+            TemplateLink {
+                scope: TemplateScope::Profile,
+                name,
+            },
+            new,
+        ))
     }
 }

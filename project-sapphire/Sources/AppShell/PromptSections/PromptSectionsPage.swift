@@ -106,7 +106,7 @@ final class PromptSectionsModel {
 	func entry(_ key: Key) -> PromptSection? {
 		if key.builtin {
 			return builtin.first { $0.name == key.name }.map {
-				PromptSection(name: $0.name, key: $0.key, linkedFile: nil, size: $0.size, problem: nil, usedBy: [])
+				PromptSection(name: $0.name, key: $0.key, linkedFile: nil, size: $0.size, problem: nil, usedBy: [], inTemplates: [])
 			}
 		}
 		return entries(key.profilePath)?.first { $0.name == key.name }

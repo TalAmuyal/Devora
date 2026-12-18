@@ -63,6 +63,7 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
     for key in [
         "compact-threshold",
         "template-file",
+        "template",
         "role",
         "intro",
         "custom-sections",
@@ -73,7 +74,9 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
             _ => section.get(key).cloned(),
         };
         let definition = sections.iter().rev().find(|(_, _, section)| {
-            stored_in(section).is_some_and(|value| key != "template-file" || value.is_string())
+            stored_in(section).is_some_and(|value| {
+                !["template-file", "template"].contains(&key) || value.is_string()
+            })
         });
         let source = definition
             .map(|(_, scope, _)| Source::from(*scope))
@@ -88,6 +91,10 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
                 .template_file
                 .as_ref()
                 .map(|file| Value::from(file.to_string_lossy().into_owned())),
+            "template" => config
+                .template
+                .as_ref()
+                .map(|(name, _)| Value::from(name.clone())),
             _ => {
                 let placeholder = NAMED
                     .iter()
@@ -208,9 +215,21 @@ pub fn write_setting(
             }
             Some(Value::from(raw))
         }
+        ("template", Some(raw)) => {
+            // As a template names one ("built-in/Devora", "global/Team", or bare for the profile's).
+            let (named, problems) = super::templates::parse(raw, super::templates::Scope::Profile);
+            if let Some(problem) = problems.into_iter().next() {
+                return Err(problem);
+            }
+            if named.base.is_some() || named.sections.len() != 1 {
+                return Err("agent.template must name one template".into());
+            }
+            Some(Value::from(raw))
+        }
         ("role" | "intro" | "custom-sections", Some(raw)) => Some(Value::from(raw)),
         (
-            "compact-threshold" | "template-file" | "role" | "intro" | "custom-sections" | "inputs",
+            "compact-threshold" | "template-file" | "template" | "role" | "intro"
+            | "custom-sections" | "inputs",
             None,
         ) => None,
         _ => return Err(format!("unknown agent setting: {key}")),

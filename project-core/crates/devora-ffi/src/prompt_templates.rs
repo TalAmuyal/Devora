@@ -110,6 +110,23 @@ fn scope_root(profile_path: &Option<String>) -> Option<&Path> {
     profile_path.as_deref().map(Path::new)
 }
 
+impl DevoraCore {
+    /// The template a creation that picks none uses: the profile's default; none while its config still has a
+    /// template file, which the template migration hasn't replaced yet, so the new agent follows the file as the
+    /// others do.
+    pub(crate) fn creation_default(
+        &self,
+        profile_path: &str,
+    ) -> Result<Option<PromptTemplateRef>, CoreError> {
+        let config = devora_core::agent_config::read(&self.config_path, Path::new(profile_path))?;
+        if config.template_file.is_some() {
+            return Ok(None);
+        }
+        self.default_prompt_template(profile_path.to_owned())
+            .map(Some)
+    }
+}
+
 #[uniffi::export]
 impl DevoraCore {
     /// The built-in templates' names, in name order.
@@ -204,9 +221,11 @@ impl DevoraCore {
             base: base.map(Into::into),
             sections: sections.into_iter().map(Into::into).collect(),
         };
+        let profiles = self.profiles()?;
         Ok(self.agents.save_template(
             scope_root(&profile_path),
             &self.config_path,
+            &profiles,
             &name,
             &template,
         )?)
@@ -289,7 +308,12 @@ impl DevoraCore {
     ) -> Result<(), CoreError> {
         Ok(self
             .agents
-            .set_agent_template(Path::new(&profile_path), &name, template.into())
+            .set_agent_template(
+                Path::new(&profile_path),
+                &self.config_path,
+                &name,
+                template.into(),
+            )
             .await?)
     }
 }

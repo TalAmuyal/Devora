@@ -198,6 +198,7 @@ private struct AgentPromptDetail: View {
 
 	var body: some View {
 		if model.section == .agentPrompt, let sections = model.promptSections {
+			Text("Prompt Sections").font(.headline).padding(.top, 4)
 			PromptSectionsView(model: sections, embedded: true)
 				// Short of the detail's visible height by 230 points: about 130 for the headings above it (the scope's name,
 				// the section's and its line) and 100 for the next card's heading, which shows under it as a hint that the
@@ -207,6 +208,16 @@ private struct AgentPromptDetail: View {
 				.background(.background)
 				.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
 				.accessibilityIdentifier("settings-agent-prompt-editor")
+			if let templates = model.promptTemplates {
+				Text("Prompt Templates").font(.headline).padding(.top, 10)
+				Text("What a template is made of: the sections an agent's instructions list, in order. An agent uses one template.")
+					.font(.callout).foregroundStyle(.secondary)
+				PromptTemplatesView(model: templates)
+					.containerRelativeFrame(.vertical) { height, _ in max(420, height - 230) }
+					.background(.background)
+					.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
+					.accessibilityIdentifier("settings-agent-prompt-templates")
+			}
 		}
 	}
 }
