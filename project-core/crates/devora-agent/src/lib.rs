@@ -61,7 +61,8 @@ pub const ENV_DEFAULTS: [(&str, &str, Reading); 9] = [
 ];
 
 /// Variables Devora no longer defaults that Claude Code reads as [`Reading::NonEmpty`]: a user who set one to "0"
-/// to opt out of Devora's old default would otherwise turn it on.
+/// to opt out of Devora's old default would otherwise turn it on. An entry stays for good, since that "0" may sit in
+/// a shell profile long after.
 const FORMER_DEFAULTS: [&str; 1] = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"];
 
 /// What Devora's environment defaults change in one launch's environment.
