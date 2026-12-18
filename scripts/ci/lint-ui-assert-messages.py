@@ -4,6 +4,8 @@ Without one, a failure logs only "XCTAssertTrue failed", without the step, and a
 traced back from it: a stress failure of the prompt sections test was lost that way, before anyone read its result
 bundle. A grep can't tell, since calls span lines and messages interpolate code (with parentheses, commas and
 strings of their own), so this masks strings and comments first and then counts each call's top-level arguments.
+Known limit: a generic type's comma at the top level of a condition (`x is Dictionary<String, Int>`) counts as a second
+argument, so such a call passes without a message; `<` and `>` aren't counted as brackets since they are also comparisons.
 
 Usage: lint-ui-assert-messages.py [file.swift ...]; by default, every Swift file in project-sapphire/UITests.
 """

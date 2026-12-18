@@ -95,6 +95,9 @@ fn ccc(args: &[OsString]) -> ExitCode {
         Ccc::Launch(spec) => {
             let mut child = Command::new(&program);
             child.args(&spec.args).envs(spec.env);
+            for variable in spec.env_remove {
+                child.env_remove(variable);
+            }
             // What the terminal exported when it opened may be stale: each model variable becomes what the config says
             // now, or is removed when the config leaves the choice to Claude Code.
             for (variable, value) in launch.model_vars() {

@@ -124,9 +124,16 @@ fn context(
             })
             .collect();
     }
-    let env: serde_json::Map<_, _> = devora_agent::ENV_DEFAULTS
-        .iter()
-        .map(|(key, value)| ((*key).to_string(), serde_json::json!(value)))
+    // The defaults go in the settings, which Claude Code applies over its environment, so only those the user's
+    // environment leaves unset; a false word that would read as on leaves the environment instead.
+    let defaults = devora_agent::env_defaults(|name| environment.get(name).cloned());
+    for name in &defaults.remove {
+        environment.remove(name);
+    }
+    let env: serde_json::Map<_, _> = defaults
+        .set
+        .into_iter()
+        .map(|(key, value)| (key, serde_json::json!(value)))
         .collect();
     LaunchContext {
         global_config,
@@ -229,5 +236,40 @@ mod tests {
             "the submit-pr skill is CCC's only"
         );
         assert_eq!(context.settings["env"]["CLAUDE_CODE_ENABLE_TELEMETRY"], "0");
+    }
+
+    #[test]
+    fn the_defaults_leave_the_users_own_values_and_a_false_word_means_off() {
+        let inherited = BTreeMap::from([
+            ("DISABLE_AUTOUPDATER".to_string(), "0".to_string()),
+            ("DISABLE_TELEMETRY".to_string(), "0".to_string()),
+            (
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_string(),
+                "1".to_string(),
+            ),
+        ]);
+        let context = context(PathBuf::from("/config.yaml"), None, inherited);
+        let env = &context.settings["env"];
+        assert_eq!(
+            env["CLAUDE_CODE_ARTIFACT"], "1",
+            "a default the user left unset"
+        );
+        assert!(
+            env.get("DISABLE_AUTOUPDATER").is_none(),
+            "the settings would win over the user's own value"
+        );
+        assert_eq!(
+            context.environment["DISABLE_AUTOUPDATER"], "0",
+            "read as false by Claude Code, so it stays"
+        );
+        assert!(env.get("DISABLE_TELEMETRY").is_none());
+        assert!(
+            !context.environment.contains_key("DISABLE_TELEMETRY"),
+            "Claude Code would read its \"0\" as on"
+        );
+        assert_eq!(
+            context.environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1",
+            "the user's own choice"
+        );
     }
 }

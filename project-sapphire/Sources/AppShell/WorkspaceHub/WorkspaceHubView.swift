@@ -17,7 +17,7 @@ struct WorkspaceHubView: View {
 						// A click anywhere outside the panel closes it, as Ember's outside click does.
 						Color.clear
 							.contentShape(.rect)
-							.onTapGesture { model.closeMenu() }
+							.onClick { model.closeMenu() }
 						// Right-aligned with its trigger, just below it.
 						DropdownPanel(items: model.menuItems(menu), close: model.closeMenu)
 							.accessibilityElement(children: .contain)
@@ -184,7 +184,7 @@ private struct WorkspaceList: View {
 							isFocused: workspace.path == focusedPath
 						)
 						.id(workspace.path)
-						.onTapGesture { section.select(workspace) }
+						.onPress { section.select(workspace) }
 					}
 				}
 				.padding(6)

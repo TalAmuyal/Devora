@@ -2133,6 +2133,108 @@
     },
     {
         "input": {
+            "tool_name": "Artifact",
+            "tool_input": {
+                "action": "publish_version",
+                "slug": "report"
+            }
+        },
+        "expected": {
+            "verdict": "abstain",
+            "rule": "tool-artifact"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "Artifact",
+            "tool_input": {
+                "action": "delete_artifact",
+                "slug": "report"
+            }
+        },
+        "expected": {
+            "verdict": "abstain",
+            "rule": "tool-artifact"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "ArtifactComments",
+            "tool_input": {
+                "action": "reply_shared_comment",
+                "slug": "report"
+            }
+        },
+        "expected": {
+            "verdict": "abstain",
+            "rule": "tool-artifact"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "ArtifactData",
+            "tool_input": {
+                "action": "db_write",
+                "slug": "report"
+            }
+        },
+        "expected": {
+            "verdict": "abstain",
+            "rule": "tool-artifact"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "ArtifactCheck",
+            "tool_input": {}
+        },
+        "expected": {
+            "verdict": "abstain",
+            "rule": "tool-artifact"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__claude-artifacts__publish_files",
+            "tool_input": {
+                "files": [
+                    {
+                        "as": "index.html",
+                        "path": "/tmp/page.html"
+                    }
+                ],
+                "title": "Report"
+            }
+        },
+        "expected": {
+            "verdict": "abstain",
+            "rule": "tool-artifact"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__claude-artifacts__delete_artifact",
+            "tool_input": {
+                "slug": "report"
+            }
+        },
+        "expected": {
+            "verdict": "abstain",
+            "rule": "tool-artifact"
+        }
+    },
+    {
+        "input": {
+            "tool_name": "mcp__claude-artifactsX__publish",
+            "tool_input": {}
+        },
+        "expected": {
+            "verdict": "not-approve"
+        },
+        "note": "another server's tools aren't the Artifact tools"
+    },
+    {
+        "input": {
             "tool_name": "mcp__devora__subscribe",
             "cwd": "/Users/user/project",
             "tool_input": {

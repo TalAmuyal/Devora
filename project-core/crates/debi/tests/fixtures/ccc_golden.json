@@ -20,9 +20,16 @@
           "plan"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -57,9 +64,16 @@
           "plan"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -91,9 +105,16 @@
           "plan"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -128,9 +149,16 @@
           "plan"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -163,9 +191,16 @@
           "<root>/cc-plugins/judgess"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -193,9 +228,16 @@
           "<root>/cc-plugins/judgess"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -225,9 +267,16 @@
           "plan"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "0",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "0"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": null,
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -257,9 +306,16 @@
           "plan"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "",
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -278,9 +334,16 @@
           "--update"
         ],
         "env": {
+          "CLAUDE_CODE_ARTIFACT": null,
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": null,
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": null,
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": null
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": null,
+          "DISABLE_AUTOUPDATER": null,
+          "DISABLE_BUG_COMMAND": null,
+          "DISABLE_ERROR_REPORTING": null,
+          "DISABLE_FEEDBACK_COMMAND": null,
+          "DISABLE_TELEMETRY": null
         }
       }
     }
@@ -304,9 +367,16 @@
           "--update"
         ],
         "env": {
+          "CLAUDE_CODE_ARTIFACT": null,
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": null,
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": null,
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": null
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": null,
+          "DISABLE_AUTOUPDATER": null,
+          "DISABLE_BUG_COMMAND": null,
+          "DISABLE_ERROR_REPORTING": null,
+          "DISABLE_FEEDBACK_COMMAND": null,
+          "DISABLE_TELEMETRY": null
         }
       }
     }
@@ -327,9 +397,16 @@
           "--update"
         ],
         "env": {
+          "CLAUDE_CODE_ARTIFACT": null,
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": null,
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": null,
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": null
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": null,
+          "DISABLE_AUTOUPDATER": null,
+          "DISABLE_BUG_COMMAND": null,
+          "DISABLE_ERROR_REPORTING": null,
+          "DISABLE_FEEDBACK_COMMAND": null,
+          "DISABLE_TELEMETRY": null
         }
       }
     }
@@ -362,9 +439,16 @@
           "plan"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
@@ -384,9 +468,16 @@
           "plan"
         ],
         "env": {
-          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+          "CLAUDE_CODE_ARTIFACT": "1",
+          "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": null,
           "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
-          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+          "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_BUG_COMMAND": "1",
+          "DISABLE_ERROR_REPORTING": "1",
+          "DISABLE_FEEDBACK_COMMAND": "1",
+          "DISABLE_TELEMETRY": "1"
         }
       }
     }
