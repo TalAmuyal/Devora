@@ -14,6 +14,7 @@ final class TemplatesMockupUITests: XCTestCase {
 	@MainActor
 	private func launch(dark: Bool) throws {
 		let config = try writeConfigWithAProfile(in: scratch, appearance: dark ? "dark" : "light")
+		let scratch: URL = self.scratch
 		let work = scratch.appending(path: "Work")
 		for (folder, name, text) in [
 			(work, "sections/Review", "## Review\n\nRead every diff whole before you comment.\n"),
@@ -50,6 +51,7 @@ final class TemplatesMockupUITests: XCTestCase {
 		add(shot)
 	}
 
+	@MainActor
 	private func element(_ identifier: String) -> XCUIElement {
 		app.descendants(matching: .any)[identifier].firstMatch
 	}

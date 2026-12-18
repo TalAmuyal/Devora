@@ -80,6 +80,11 @@ pub fn rename(folder: &Path, name: &str, new_name: &str) -> Result<(), String> {
     TEMPLATES.rename(folder, name, new_name)
 }
 
+/// Copies an entry to `new_name`, the first step of a rename that a stop can't break (`Inventory::copy`).
+pub fn copy(folder: &Path, name: &str, new_name: &str) -> Result<(), String> {
+    TEMPLATES.copy(folder, name, new_name)
+}
+
 pub fn remove(folder: &Path, name: &str) -> Result<(), String> {
     TEMPLATES.remove(folder, name)
 }
@@ -203,9 +208,12 @@ pub enum Named {
 /// lines as they were, so a line the parser can't read isn't lost; none when no line names it.
 pub fn renamed_in(text: &str, own: Scope, named: Named, from: &Ref, to: &str) -> Option<String> {
     let mut changed = false;
-    let lines: Vec<String> = text
-        .lines()
-        .map(|line| {
+    let lines: String = text
+        .split_inclusive('\n')
+        .map(|written_line| {
+            // The line's own ending (none, "\n" or "\r\n") stays as it was written.
+            let line = written_line.trim_end_matches(['\n', '\r']);
+            let ending = &written_line[line.len()..];
             let trimmed = line.trim();
             let (prefix, written, check): (&str, &str, CheckName) =
                 match (named, trimmed.strip_prefix(EXTENDS)) {
@@ -213,21 +221,22 @@ pub fn renamed_in(text: &str, own: Scope, named: Named, from: &Ref, to: &str) ->
                     (Named::Section, None) if !trimmed.is_empty() => {
                         ("", trimmed, sections::check_name)
                     }
-                    _ => return line.to_owned(),
+                    _ => return written_line.to_owned(),
                 };
             match name_ref(written, own, check) {
                 Ok(found) if found.same(from) => {
                     changed = true;
+                    let renamed = Ref::new(from.scope, to).written(own);
                     match prefix {
-                        "" => Ref::new(from.scope, to).written(own),
-                        prefix => format!("{prefix} {}", Ref::new(from.scope, to).written(own)),
+                        "" => format!("{renamed}{ending}"),
+                        prefix => format!("{prefix} {renamed}{ending}"),
                     }
                 }
-                _ => line.to_owned(),
+                _ => written_line.to_owned(),
             }
         })
         .collect();
-    changed.then(|| lines.iter().map(|line| format!("{line}\n")).collect())
+    changed.then_some(lines)
 }
 
 fn name_ref(written: &str, own: Scope, check: CheckName) -> Result<Ref, String> {

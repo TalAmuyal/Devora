@@ -471,6 +471,13 @@ impl Space {
     }
 
     /// An agent's creation form, read without taking its space, so a running agent's can be read too.
+    /// The last notice Template v2's migration told the user of the agent `name` (`sections::Change::Told`).
+    /// Read-only, so a running agent's space can be read.
+    pub fn template_notice(profile: &Path, name: &str) -> Result<Option<String>, String> {
+        let path = checked_path(&agent_spaces(profile)?, name)?;
+        Db::open(&path.join(DATABASE), true)?.template_notice()
+    }
+
     pub fn read_form(profile: &Path, name: &str) -> Result<CreationForm, String> {
         let path = checked_path(&agent_spaces(profile)?, name)?;
         let (_, form, _, _) = Db::open(&path.join(DATABASE), true)?.load()?;
@@ -492,7 +499,7 @@ impl Space {
         let path = checked_path(&agent_spaces(&profile)?, name)?;
         let db = Db::open(&path.join(DATABASE), true)?;
         let (_, form, _, _) = db.load()?;
-        let form = sections::set(name, &form, role, intro, links)?;
+        let form = sections::set(name, &form, role, intro, links, &profile, global_config)?;
         let rendered = sections::render(&form.sections, &profile, global_config, &|scope, key| {
             sections::kept(&db, scope, key)
         })?;
@@ -763,19 +770,12 @@ impl Space {
             global_config,
         } = change
         {
-            if self.form.sections.version < sections::VERSION {
-                return Err(format!(
-                    "{}'s prompt sections aren't migrated yet, so it can't use a template.",
-                    self.identity.name
-                ));
-            }
-            let global = global_config.parent().unwrap_or(Path::new("."));
-            devora_config::agent::templates::resolve(
-                devora_config::agent::templates::Scopes {
-                    global,
-                    profile: Some(&self.profile),
-                },
-                &template.to_ref(),
+            sections::may_use(
+                &self.identity.name,
+                &self.form,
+                template,
+                &self.profile,
+                global_config,
             )?;
         }
         if let sections::Change::Migrate { global_config, .. }
@@ -801,8 +801,21 @@ impl Space {
                 role,
                 intro,
                 sections,
+                global_config,
             } => {
-                form = sections::set(&self.identity.name, &form, role, intro, sections)?;
+                form = sections::set(
+                    &self.identity.name,
+                    &form,
+                    role,
+                    intro,
+                    sections,
+                    &self.profile,
+                    global_config,
+                )?;
+            }
+            sections::Change::Told { notice } => {
+                self.db.set_template_notice(notice)?;
+                return Ok(false);
             }
             sections::Change::SetTemplate { template, .. } => {
                 if form.sections.template.as_ref() == Some(template) {

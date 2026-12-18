@@ -179,9 +179,15 @@ impl Agents {
         let folder = folder(profile, global_config);
         let from = inventory::find(&folder, from)?
             .ok_or_else(|| format!("There's no section named \"{from}\"."))?;
-        inventory::check_name(to)?;
-        // The templates that list it first: line by line, so a stop before the entry's rename leaves a template
-        // naming the new name, which a retry of the rename completes.
+        // Copied to its new name first (which refuses a name that's taken) and removed last, once everything that names
+        // it follows, so a stop in between leaves both and everything names one that is there; a retry resumes. A
+        // change of case only can't be copied, and is renamed in place.
+        let copied = inventory::key(&from) != inventory::key(to);
+        if copied {
+            inventory::copy(&folder, &from, to)?;
+        } else {
+            inventory::rename(&folder, &from, to)?;
+        }
         let mut unreached = self.rename_in_templates(
             profile,
             global_config,
@@ -190,8 +196,7 @@ impl Agents {
             &from,
             to,
         )?;
-        inventory::rename(&folder, &from, to)?;
-        // The entry is renamed already, so a profile or an agent that can't be reached is reported, not an error.
+        // A profile or an agent that can't be reached is reported, not an error, and keeps the old entry.
         for reached in reached(profile, profiles) {
             let named = |agent: &str| match profile {
                 Some(_) => agent.to_owned(),
@@ -233,6 +238,10 @@ impl Agents {
                 }
             }
         }
+        // What couldn't follow still names the old one, so it stays.
+        if copied && unreached.is_empty() {
+            inventory::remove(&folder, &from)?;
+        }
         Ok(unreached)
     }
 
@@ -252,6 +261,7 @@ impl Agents {
     pub async fn set_agent_sections(
         &self,
         profile: &Path,
+        global_config: &Path,
         name: &str,
         role: Option<String>,
         intro: Option<String>,
@@ -264,6 +274,7 @@ impl Agents {
                 version: VERSION,
                 ..sections
             },
+            global_config: global_config.to_owned(),
         };
         self.deliver(profile, name, ForAgent::Sections(change))
             .await

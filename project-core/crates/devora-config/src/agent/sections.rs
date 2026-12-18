@@ -74,6 +74,11 @@ pub fn rename(folder: &Path, name: &str, new_name: &str) -> Result<(), String> {
     SECTIONS.rename(folder, name, new_name)
 }
 
+/// Copies an entry to `new_name`, the first step of a rename that a stop can't break (`Inventory::copy`).
+pub fn copy(folder: &Path, name: &str, new_name: &str) -> Result<(), String> {
+    SECTIONS.copy(folder, name, new_name)
+}
+
 /// Removes an entry: its file, or its link (never the link's target).
 pub fn remove(folder: &Path, name: &str) -> Result<(), String> {
     SECTIONS.remove(folder, name)

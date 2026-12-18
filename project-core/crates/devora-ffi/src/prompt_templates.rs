@@ -110,23 +110,6 @@ fn scope_root(profile_path: &Option<String>) -> Option<&Path> {
     profile_path.as_deref().map(Path::new)
 }
 
-impl DevoraCore {
-    /// The template a creation that picks none uses: the profile's default; none while its config still has a
-    /// template file, which the template migration hasn't replaced yet, so the new agent follows the file as the
-    /// others do.
-    pub(crate) fn creation_default(
-        &self,
-        profile_path: &str,
-    ) -> Result<Option<PromptTemplateRef>, CoreError> {
-        let config = devora_core::agent_config::read(&self.config_path, Path::new(profile_path))?;
-        if config.template_file.is_some() {
-            return Ok(None);
-        }
-        self.default_prompt_template(profile_path.to_owned())
-            .map(Some)
-    }
-}
-
 #[uniffi::export]
 impl DevoraCore {
     /// The built-in templates' names, in name order.
@@ -266,27 +249,31 @@ impl DevoraCore {
             .await?)
     }
 
-    /// The template a new agent of the profile uses unless it picks another: the profile's `agent.template`, or the
-    /// default built-in one.
+    /// The template a new agent uses when its form picks none: the profile's `agent.template`, else the built-in
+    /// one; none while the config still has a `template-file`, which the template migration hasn't replaced yet (an
+    /// agent it couldn't move keeps it), so the new agent follows the file as the others do.
     pub fn default_prompt_template(
         &self,
         profile_path: String,
-    ) -> Result<PromptTemplateRef, CoreError> {
+    ) -> Result<Option<PromptTemplateRef>, CoreError> {
         let config = devora_core::agent_config::read(&self.config_path, Path::new(&profile_path))?;
+        if config.template_file.is_some() {
+            return Ok(None);
+        }
         let builtin = PromptTemplateRef {
             scope: PromptTemplateScope::BuiltIn,
             name: templates::DEFAULT.into(),
         };
         let Some((written, _)) = config.template else {
-            return Ok(builtin);
+            return Ok(Some(builtin));
         };
         let (template, problems) = templates::parse(&written, templates::Scope::Profile);
-        Ok(
+        Ok(Some(
             match (template.sections.into_iter().next(), problems.is_empty()) {
                 (Some(named), true) => named.into(),
                 _ => builtin,
             },
-        )
+        ))
     }
 
     /// The template an agent uses; none for one from before templates, not migrated yet.

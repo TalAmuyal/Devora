@@ -127,53 +127,10 @@ impl DevoraCore {
     /// it is reported, as a failure of the sections' migration is.
     pub(crate) async fn migrate_prompt_templates(&self) -> Result<(), CoreError> {
         let profiles = self.profiles()?;
-        let migration = self
-            .agents
-            .migrate_templates(&self.config_path, &profiles)
+        self.agents
+            .migrate_templates(&self.config_path, &profiles, self.agent_messages().as_ref())
             .await?;
-        for notice in migration.notices {
-            self.tell_once(&profiles, notice);
-        }
         Ok(())
-    }
-
-    /// Posts a migration's notice to the user's inbox as an FYI from Devora, unless the profile's inbox has one by its
-    /// subject already (archived included), so a case met at every start is told once. One for the global config goes
-    /// to the first profile, since every message is a profile's.
-    fn tell_once(
-        &self,
-        profiles: &[std::path::PathBuf],
-        notice: devora_core::agents::TemplatesNotice,
-    ) {
-        let Some(profile) = notice.profile.clone().or_else(|| profiles.first().cloned()) else {
-            self.log.warn(&notice.body);
-            return;
-        };
-        let told = self.user_inbox().ok().and_then(|inbox| {
-            inbox
-                .list(&devora_core::user_inbox::List {
-                    profile: Some(profile.to_string_lossy().into_owned()),
-                    filter: devora_core::user_inbox::Filter::All,
-                    before: None,
-                    limit: u32::MAX,
-                })
-                .ok()
-        });
-        if told.is_some_and(|told| {
-            told.iter()
-                .any(|conversation| conversation.subject == notice.subject)
-        }) {
-            return;
-        }
-        if let Err(error) =
-            self.agent_messages()
-                .post_from_devora(&profile, &notice.subject, &notice.body)
-        {
-            self.log.warn(&format!(
-                "{} (couldn't tell the user: {error})",
-                notice.body
-            ));
-        }
     }
 }
 
@@ -389,6 +346,7 @@ impl DevoraCore {
             .agents
             .set_agent_sections(
                 Path::new(&profile_path),
+                &self.config_path,
                 &name,
                 sections.role,
                 sections.intro,

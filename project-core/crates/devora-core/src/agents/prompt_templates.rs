@@ -10,7 +10,8 @@
 //! - **A rename** rewrites the `extends:` lines that name it, the configs that name it, and the links of every agent
 //!   that uses it, across profiles for a global template, as a section's rename rewrites the templates that list it.
 //!   A template is rewritten line by line, so a line Devora can't read stays as the user wrote it, and a linked one
-//!   (a file the user keeps) isn't written, but reported.
+//!   (a file the user keeps) isn't written, but reported. The renamed one is copied first and removed last, only once
+//!   nothing is left naming it, so a stop or a miss never leaves a name that isn't there, and a retry resumes.
 use super::{Agents, ForAgent, SectionsChange};
 use devora_agent_space::sections::{TemplateLink, TemplateScope};
 use devora_agent_space::Space;
@@ -218,7 +219,7 @@ impl Agents {
 
     /// The agents a change to a template of the scope reaches: those that use it, or a template that extends it,
     /// through every extension, each by its profile and name.
-    fn reached_by(
+    pub fn reached_by(
         &self,
         profile: Option<&Path>,
         global_config: &Path,
@@ -414,20 +415,13 @@ impl Agents {
     ) -> Result<Vec<String>, String> {
         let folder = templates::folder(&root(profile, global_config));
         templates::check_name(to)?;
-        let entry = templates::list(&folder)?
-            .into_iter()
-            .find(|entry| templates::key(&entry.name) == templates::key(from))
+        let from = templates::find(&folder, from)?
             .ok_or_else(|| format!("There's no template named \"{from}\"."))?;
-        let from = entry.name;
-        // A stored template is copied to its new name first and removed last, so a stop in between leaves both, and
-        // every template, config and agent names one that is there; a linked one, or a change of case only, can't be.
-        let copied =
-            entry.kind == inventory::Kind::Stored && templates::key(&from) != templates::key(to);
+        // Copied to its new name first and removed last, once everything that names it follows, so a stop in between
+        // leaves both and everything names one that is there; a retry resumes. A change of case only can't be copied.
+        let copied = templates::key(&from) != templates::key(to);
         if copied {
-            if templates::find(&folder, to)?.is_some() {
-                return Err(format!("There's already a template named \"{to}\"."));
-            }
-            templates::save(&folder, to, &templates::read(&folder, &from)?)?;
+            templates::copy(&folder, &from, to)?;
         } else {
             templates::rename(&folder, &from, to)?;
         }
@@ -485,7 +479,8 @@ impl Agents {
                 }
             }
         }
-        if copied {
+        // What couldn't follow still names the old one, so it stays.
+        if copied && unreached.is_empty() {
             templates::remove(&folder, &from)?;
         }
         self.instructions_changed(profile);

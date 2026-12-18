@@ -776,7 +776,7 @@ impl DevoraCore {
     ) -> Result<AgentCreation, CoreError> {
         let creation = self.agents.create(
             profile_path.clone().into(),
-            form.core(self.creation_default(&profile_path)?),
+            form.core(self.default_prompt_template(profile_path.clone())?),
             self.config_path.clone(),
         )?;
         Ok(AgentCreation {
@@ -800,7 +800,7 @@ impl DevoraCore {
         Ok(self.agents.creation_fields(
             Path::new(&profile_path),
             &self.config_path,
-            &form.core(self.creation_default(&profile_path)?),
+            &form.core(self.default_prompt_template(profile_path.clone())?),
         )?)
     }
     /// The instructions `form` would create, rendered as creation renders them;
@@ -813,7 +813,7 @@ impl DevoraCore {
         Ok(self.agents.creation_preview(
             Path::new(&profile_path),
             &self.config_path,
-            &form.core(self.creation_default(&profile_path)?),
+            &form.core(self.default_prompt_template(profile_path.clone())?),
         )?)
     }
     /// The model and effort the New Agent form starts with: `opus`, and the

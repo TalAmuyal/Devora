@@ -4958,6 +4958,17 @@ fn the_template_migration_makes_a_template_of_a_profiles_template_file() {
     block_on(f.core.migrate_prompt_templates()).unwrap();
     assert_eq!([f.rendered("Picks"), f.rendered("Plain")], before);
     assert_eq!(f.agent_config(&config), json!({"template": "profile/mine"}));
+    let notices = told(&f);
+    assert_eq!(
+        notices
+            .iter()
+            .filter(|notice| notice.contains("Devora no longer reads the file"))
+            .count(),
+        1,
+        "told as the config stops naming the file: {notices:?}"
+    );
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert_eq!(told(&f).len(), notices.len(), "and not again");
 }
 
 /// An agent the template migration can't reach (another holder has its space) stays as it was, and so does the config's
@@ -5178,7 +5189,7 @@ fn templates_are_saved_used_extended_and_renamed_and_what_uses_one_keeps_it() {
         f.core
             .default_prompt_template(f.profile.path_string())
             .unwrap(),
-        named(PromptTemplateScope::BuiltIn, "Devora")
+        Some(named(PromptTemplateScope::BuiltIn, "Devora"))
     );
 }
 
@@ -5601,8 +5612,21 @@ fn a_creation_without_a_template_uses_the_profiles_default_which_its_rename_and_
         f.core
             .default_prompt_template(f.profile.path_string())
             .unwrap(),
-        template_ref(Profile, "Ours")
+        Some(template_ref(Profile, "Ours"))
     );
+
+    // While the profile's template file is still read, a new agent follows it, as the agents still on it do.
+    fs::write(f.profile.path.join("mine.md"), "Hello {{agent.name}}.\n").unwrap();
+    f.set_agent_config(&config, json!({"template-file": "mine.md"}));
+    assert_eq!(
+        f.core
+            .default_prompt_template(f.profile.path_string())
+            .unwrap(),
+        None
+    );
+    f.create_using(&f.profile.path, "Hotel", None);
+    assert!(!f.has_template("Hotel"));
+    assert_eq!(f.rendered("Hotel"), "Hello Hotel.\n");
 }
 
 /// Setting an agent's template refuses one that doesn't resolve, and a form whose sections aren't migrated yet.
@@ -5679,4 +5703,66 @@ fn a_global_templates_refusals_and_rename_reach_every_profile() {
         f.core.agent_template(home_path, "India".into()).unwrap(),
         Some(template_ref(Global, "Crew"))
     );
+}
+
+/// A template's change reaches the agents that use it or any template that extends it, through every extension and
+/// across profiles for a global one, and no other agent, whose instructions it would only render again for nothing.
+#[test]
+fn a_templates_change_reaches_its_users_through_every_extension_across_profiles() {
+    use crate::prompt_templates::PromptTemplateScope::*;
+    let f = Fixture::new(false);
+    f.list_profile();
+    let home = f.second_profile();
+    let (work, home_path) = (f.profile.path_string(), home.to_string_lossy().into_owned());
+    let save = |profile: Option<String>, name: &str, base| {
+        f.core
+            .save_prompt_template(profile, name.into(), Some(base), vec![])
+            .unwrap()
+    };
+    save(None, "Team", template_ref(BuiltIn, "Devora"));
+    save(None, "Mid", template_ref(Global, "Team"));
+    save(Some(work.clone()), "Mine", template_ref(Global, "Mid"));
+    save(Some(work.clone()), "More", template_ref(Profile, "Mine"));
+    save(
+        Some(home_path.clone()),
+        "Home",
+        template_ref(Global, "Team"),
+    );
+    save(
+        Some(home_path.clone()),
+        "Apart",
+        template_ref(BuiltIn, "Devora"),
+    );
+    f.create_using(
+        &f.profile.path,
+        "Alpha",
+        Some(template_ref(Profile, "More")),
+    );
+    f.create_using(&f.profile.path, "Bravo", None);
+    f.create_using(&home, "Charlie", Some(template_ref(Profile, "Home")));
+    f.create_using(&home, "Delta", Some(template_ref(Profile, "Apart")));
+    let reached = |profile: Option<&Path>, name: &str| {
+        let mut agents: Vec<String> = f
+            .core
+            .agents
+            .reached_by(
+                profile,
+                Path::new(&f.config),
+                &f.core.profiles().unwrap(),
+                name,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|(profile, agent)| {
+                format!("{}/{agent}", profile.file_name().unwrap().to_string_lossy())
+            })
+            .collect();
+        agents.sort();
+        agents
+    };
+    assert_eq!(reached(None, "Team"), ["home/Charlie", "work/Alpha"]);
+    assert_eq!(reached(None, "Mid"), ["work/Alpha"]);
+    assert_eq!(reached(Some(&f.profile.path), "Mine"), ["work/Alpha"]);
+    assert_eq!(reached(Some(&home), "Apart"), ["home/Delta"]);
+    assert_eq!(reached(Some(&home), "Home"), ["home/Charlie"]);
 }

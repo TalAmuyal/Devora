@@ -5,7 +5,8 @@
 //!   template file, a template of its own listing that file, linked as a section in the scope that set it (so the
 //!   user's edits to the file still reach the agents). A file that says where the agents' own sections go
 //!   (`{{custom.sections}}`) can't be linked when an agent has some, since they go in the middle: it's copied instead,
-//!   cut there into two stored sections, and the user is told the file is no longer read.
+//!   cut there into two stored sections, and the user is told the file is no longer read, once the config stops
+//!   naming it (until then an agent left on it still reads it).
 //! - **An agent with sections of its own** uses a template that extends the profile's with them, after it, as they
 //!   were; agents with the same sections in the same order share one, named by what it adds ("Devora + Review").
 //!   Where they can't come after it (the cut file), the template is a copy, with them in the middle.
@@ -15,11 +16,12 @@
 //!   text becomes the agent's own intro instead, and the user is told the link ended.
 //! - **Checked, not assumed:** an agent moves only when its instructions with the template are the very text they are
 //!   now (`Space::template_preview`); one that would differ stays as it is, on the first version's rendering, and the
-//!   user is told. So does an agent that can't be reached, or whose sections aren't migrated yet.
+//!   user is told, once (`Telling`). So does an agent that can't be reached, or whose sections aren't migrated yet,
+//!   which the log alone shows, since the next start moves it.
 //! - **The order a crash can't break**, as for the sections' migration: the sections and templates are written first
 //!   (one with the same name and content is reused), then each agent's form, which then has a template and is never
 //!   migrated again, and a config's template file is replaced only once every agent that could use it has moved.
-use super::{Agents, ForAgent, SectionLink, SectionScope, SectionsChange};
+use super::{Agents, ForAgent, SectionLink, SectionScope, SectionsChange, UserMessages};
 use devora_agent_space::sections::{keep_as_entry, TemplateLink, TemplateScope, VERSION};
 use devora_agent_space::Space;
 use devora_app::log::Level;
@@ -30,6 +32,7 @@ const CUSTOM_SECTIONS: &str = "{{custom.sections}}";
 const INTRODUCTION: &str = "Introduction";
 
 /// What a profile's agents use when they have nothing of their own.
+#[derive(Clone)]
 enum Base {
     /// A template that agents' own sections can extend.
     Template(TemplateLink),
@@ -38,6 +41,7 @@ enum Base {
         start: SectionLink,
         end: SectionLink,
         template: TemplateLink,
+        file: PathBuf,
     },
 }
 
@@ -49,21 +53,51 @@ impl Base {
     }
 }
 
-/// What the migration did that the user should know of.
-#[derive(Debug, Default)]
-pub struct TemplatesMigration {
-    pub notices: Vec<Notice>,
+/// Where the migration tells the user what they should know of (a link that ended, a file no longer read, an agent
+/// left as it was): an FYI from Devora in their inbox, each told before the step that makes it true is stored, so a
+/// stop in between tells it again rather than never, and each told once: what makes it true is its record (the
+/// agent's form, the config), and a refusal, which nothing else records, is kept in the agent's space
+/// (`SectionsChange::Told`).
+struct Telling<'a> {
+    messages: &'a dyn UserMessages,
+    /// The profile a notice of the global config goes to, since every message is a profile's.
+    first_profile: Option<&'a Path>,
 }
 
-/// One thing the user is told, as a message in their inbox from Devora: a link that ended, a file no longer read, an
-/// agent left as it was. Its subject is the same each time the migration meets the same case, so it's told once (the
-/// FFI skips a subject the profile's inbox has), and its body names what it's about.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notice {
-    /// The profile it's about; none for the global config's template file.
-    pub profile: Option<PathBuf>,
-    pub subject: String,
-    pub body: String,
+impl Telling<'_> {
+    fn tell(&self, agents: &Agents, profile: Option<&Path>, subject: &str, body: &str) {
+        let Some(profile) = profile.or(self.first_profile) else {
+            agents.log.write(Level::Warn, body);
+            return;
+        };
+        if let Err(error) = self.messages.post_from_devora(profile, subject, body) {
+            agents.log.write(
+                Level::Warn,
+                &format!("{body} (couldn't tell the user: {error})"),
+            );
+        }
+    }
+
+    /// Tells that a template file is no longer read, as its config stops naming it.
+    fn cut(&self, agents: &Agents, profile: Option<&Path>, base: &Base) {
+        let Base::Cut {
+            start, end, file, ..
+        } = base
+        else {
+            return;
+        };
+        self.tell(
+            agents,
+            profile,
+            &format!("Your template file {} is no longer read", stem(file)),
+            &format!(
+                "Your agent template {} became the prompt sections \"{}\" and \"{}\", since agents' own sections go in the middle of it. Devora no longer reads the file: edit the sections instead.",
+                file.display(),
+                start.name,
+                end.name
+            ),
+        );
+    }
 }
 
 fn section_ref(link: &SectionLink) -> templates::Ref {
@@ -186,13 +220,18 @@ impl Agents {
         &self,
         global_config: &Path,
         profiles: &[PathBuf],
-    ) -> Result<TemplatesMigration, String> {
-        let mut migration = TemplatesMigration::default();
+        messages: &dyn UserMessages,
+    ) -> Result<(), String> {
+        let telling = Telling {
+            messages,
+            first_profile: profiles.first().map(PathBuf::as_path),
+        };
+        let migration = &telling;
         let mut global_done = true;
         let mut global_template = None;
         for profile in profiles {
             match self
-                .migrate_profile_templates(global_config, profile, &mut migration)
+                .migrate_profile_templates(global_config, profile, migration)
                 .await
             {
                 Ok(used) => global_template = global_template.or(used),
@@ -213,24 +252,20 @@ impl Agents {
             if let Some(file) = config.template_file {
                 // The template a profile made of the global file, or, when no profile used it, one made now, so the
                 // global setting isn't lost.
-                let template = match global_template {
-                    Some(template) => template,
-                    None => self
-                        .file_template(
-                            global_config,
-                            None,
-                            ConfigScope::Global,
-                            &file,
-                            false,
-                            &mut migration,
-                        )?
-                        .template()
-                        .clone(),
+                let base = match global_template {
+                    Some(base) => base,
+                    None => {
+                        self.file_template(global_config, None, ConfigScope::Global, &file, false)?
+                    }
                 };
-                devora_config::agent::replace_template_file(global_config, &written(&template))?;
+                migration.cut(self, None, &base);
+                devora_config::agent::replace_template_file(
+                    global_config,
+                    &written(base.template()),
+                )?;
             }
         }
-        Ok(migration)
+        Ok(())
     }
 
     /// The template a template file becomes (`Base`), in the scope that set it; `cut` when agents' own sections go
@@ -242,7 +277,6 @@ impl Agents {
         set_by: ConfigScope,
         file: &Path,
         cut: bool,
-        migration: &mut TemplatesMigration,
     ) -> Result<Base, String> {
         let scope = section_scope(set_by);
         let root = match scope {
@@ -281,23 +315,11 @@ impl Agents {
                 set_by,
                 keep_template(&templates_folder, &stem(file), &text)?,
             );
-            let notice = Notice {
-                profile: profile.filter(|_| scope == SectionScope::Profile).map(Path::to_owned),
-                subject: format!("Your template file {} is no longer read", stem(file)),
-                body: format!(
-                    "Your agent template {} became the prompt sections \"{}\" and \"{}\", since agents' own sections go in the middle of it. Devora no longer reads the file: edit the sections instead.",
-                    file.display(),
-                    start.name,
-                    end.name
-                ),
-            };
-            if !migration.notices.contains(&notice) {
-                migration.notices.push(notice);
-            }
             return Ok(Base::Cut {
                 start,
                 end,
                 template,
+                file: file.to_owned(),
             });
         }
         let name = link_file(&folder, file)?;
@@ -311,8 +333,8 @@ impl Agents {
         &self,
         global_config: &Path,
         profile: &Path,
-        migration: &mut TemplatesMigration,
-    ) -> Result<Option<TemplateLink>, String> {
+        migration: &Telling<'_>,
+    ) -> Result<Option<Base>, String> {
         let config = devora_config::agent::read(global_config, profile)?;
         let mut not_moved = vec![];
         let mut spaces = vec![];
@@ -336,7 +358,7 @@ impl Agents {
                 let says_where = inventory::read_file(file)?.contains(CUSTOM_SECTIONS);
                 let cut =
                     says_where && spaces.iter().any(|(_, sections)| !sections.list.is_empty());
-                self.file_template(global_config, Some(profile), *set_by, file, cut, migration)?
+                self.file_template(global_config, Some(profile), *set_by, file, cut)?
             }
         };
         let moving = Moving {
@@ -356,13 +378,14 @@ impl Agents {
         }
         match file {
             Some((_, ConfigScope::Profile)) => {
+                migration.cut(self, Some(profile), &base);
                 devora_config::agent::replace_template_file(
                     &profile.join("config.json"),
                     &written(base.template()),
                 )?;
                 Ok(None)
             }
-            Some((_, ConfigScope::Global)) => Ok(Some(base.template().clone())),
+            Some((_, ConfigScope::Global)) => Ok(Some(base)),
             None => Ok(None),
         }
     }
@@ -374,7 +397,7 @@ impl Agents {
         moving: &Moving<'_>,
         name: &str,
         sections: &devora_agent_space::sections::Sections,
-        migration: &mut TemplatesMigration,
+        migration: &Telling<'_>,
     ) -> Result<(), String> {
         let picks: Vec<templates::Ref> = sections.list.iter().map(section_ref).collect();
         let mut intro_text = None;
@@ -404,6 +427,7 @@ impl Agents {
                     start,
                     end,
                     template,
+                    ..
                 },
                 None,
                 false,
@@ -461,22 +485,31 @@ impl Agents {
         }
         preview?;
         if !same {
-            migration.notices.push(Notice {
-                profile: Some(moving.profile.to_owned()),
-                subject: format!("{name} doesn't use a template yet"),
-                body: format!("{name} keeps its instructions as they are: with a template they would change, so it doesn't use one yet. Devora tries again at each start."),
-            });
+            let body = format!("{name} keeps its instructions as they are: with a template they would change, so it doesn't use one yet. Devora tries again at each start.");
+            if Space::template_notice(moving.profile, name)?.as_deref() != Some(body.as_str()) {
+                migration.tell(
+                    self,
+                    Some(moving.profile),
+                    &format!("{name} doesn't use a template yet"),
+                    &body,
+                );
+                let told = SectionsChange::Told { notice: body };
+                self.deliver(moving.profile, name, ForAgent::Sections(told))
+                    .await?;
+            }
             return Err("its instructions would change".into());
+        }
+        // Told before the change: once the agent has a template nothing tells it again.
+        if let Some(section) = ended_link {
+            migration.tell(
+                self,
+                Some(moving.profile),
+                &format!("{name}'s intro is now its own"),
+                &format!("{name}'s intro was the prompt section \"{section}\". With your template file it's now {name}'s own intro, so a later edit to the section won't reach it."),
+            );
         }
         self.deliver(moving.profile, name, ForAgent::Sections(change))
             .await?;
-        if let Some(section) = ended_link {
-            migration.notices.push(Notice {
-                profile: Some(moving.profile.to_owned()),
-                subject: format!("{name}'s intro is now its own"),
-                body: format!("{name}'s intro was the prompt section \"{section}\". With your template file it's now {name}'s own intro, so a later edit to the section won't reach it."),
-            });
-        }
         Ok(())
     }
 }

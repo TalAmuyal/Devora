@@ -347,16 +347,42 @@ pub fn migrated(name: &str, form: &CreationForm) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the agent `name` may use `template`: its form is migrated ([`migrated`]) and the template resolves, through
+/// its bases, in `profile` (`templates::resolve`), so an agent is never set to a template that isn't there.
+pub(crate) fn may_use(
+    name: &str,
+    form: &CreationForm,
+    template: &TemplateLink,
+    profile: &Path,
+    global_config: &Path,
+) -> Result<(), String> {
+    migrated(name, form)?;
+    templates::resolve(
+        templates::Scopes {
+            global: global_config.parent().unwrap_or(Path::new(".")),
+            profile: Some(profile),
+        },
+        &template.to_ref(),
+    )
+    .map(|_| ())
+}
+
 /// `form` with the role (none: the profile's), own intro (none: no intro of its own) and links the user set; the other
-/// values the agent keeps as its own stay. Refused until the form is migrated ([`migrated`]).
+/// values the agent keeps as its own stay. Refused until the form is migrated ([`migrated`]), and for a template it
+/// can't use ([`may_use`]).
 pub(crate) fn set(
     name: &str,
     form: &CreationForm,
     role: &Option<String>,
     intro: &Option<String>,
     links: &Sections,
+    profile: &Path,
+    global_config: &Path,
 ) -> Result<CreationForm, String> {
     migrated(name, form)?;
+    if let Some(template) = &links.template {
+        may_use(name, form, template, profile, global_config)?;
+    }
     let mut form = form.clone();
     form.role = role.clone();
     match intro {
@@ -385,6 +411,7 @@ pub enum Change {
         role: Option<String>,
         intro: Option<String>,
         sections: Sections,
+        global_config: PathBuf,
     },
     /// The migration to the inventory: the entries the profile's config intro and custom sections became, which a
     /// form from before followed. A form at `VERSION` is left as it is.
@@ -401,6 +428,9 @@ pub enum Change {
         intro: Option<String>,
         global_config: PathBuf,
     },
+    /// Template v2's migration told the user `notice` of the agent, which it keeps so as not to tell it again
+    /// (`Space::template_notice`).
+    Told { notice: String },
     /// The user chose the agent's template, or the template it used was renamed. Refused for a template that doesn't
     /// resolve, and for a form from before the inventory, which its own migration moves first.
     SetTemplate {

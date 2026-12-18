@@ -179,6 +179,33 @@ impl Inventory {
             .map_err(|e| format!("Couldn't rename \"{name}\": {e}"))
     }
 
+    /// The first step of a rename that a stop can't break: `new_name` gets the entry's content (a stored entry's copy,
+    /// or a linked one's link to the same file), and the old one stays until the caller removes it, once everything
+    /// that names it has followed. A `new_name` that already has the same content is a rename resumed, and left as it
+    /// is; one with other content is refused.
+    pub(crate) fn copy(&self, folder: &Path, name: &str, new_name: &str) -> Result<(), String> {
+        self.check_name(new_name)?;
+        let from = self.existing(folder, name)?;
+        if let Some(other) = self.find(folder, new_name)? {
+            if self.read(folder, &other)? == self.read(folder, name)? {
+                return Ok(());
+            }
+            return Err(format!(
+                "There's already a {} named \"{other}\".",
+                self.noun
+            ));
+        }
+        let to = self.file(folder, new_name);
+        if is_link(&from) {
+            // The link itself, as written, so a relative one still points where it did.
+            let target = fs::read_link(&from)
+                .map_err(|e| format!("Couldn't read the link \"{name}\": {e}"))?;
+            return std::os::unix::fs::symlink(target, &to)
+                .map_err(|e| format!("Couldn't copy \"{name}\": {e}"));
+        }
+        self.save(folder, new_name, &read_content(&from)?)
+    }
+
     /// Removes an entry: its file, or its link (never the link's target).
     pub(crate) fn remove(&self, folder: &Path, name: &str) -> Result<(), String> {
         let path = self.existing(folder, name)?;

@@ -142,6 +142,11 @@ CREATE TABLE section_texts (
     PRIMARY KEY (scope, key)
 );
 ";
+// Version 15: the last notice Template v2's migration told the user of the agent (an agent it couldn't move yet, which
+// it tries again at every start), so the same one isn't told again.
+const TEMPLATE_NOTICE_SCHEMA: &str = "
+ALTER TABLE space ADD COLUMN template_notice TEXT;
+";
 /// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
 const MIGRATOR: Migrator = Migrator {
     steps: &[
@@ -159,6 +164,7 @@ const MIGRATOR: Migrator = Migrator {
         Step::Sql(PREVIOUS_MODEL_SCHEMA),
         Step::Sql(OWN_INPUTS_SCHEMA),
         Step::Sql(SECTION_TEXTS_SCHEMA),
+        Step::Sql(TEMPLATE_NOTICE_SCHEMA),
     ],
 };
 
@@ -667,6 +673,25 @@ impl Db {
                 "UPDATE space SET memory_over=?1, memory_thread=?2 WHERE id=0",
                 rusqlite::params![budget.over, budget.thread],
             )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// The last notice the template migration told the user of the agent; none in a space from before it kept one.
+    pub fn template_notice(&self) -> Result<Option<String>, String> {
+        if self.version()? < 15 {
+            return Ok(None);
+        }
+        self.conn
+            .query_row("SELECT template_notice FROM space WHERE id=0", [], |row| {
+                row.get(0)
+            })
+            .map_err(storage)
+    }
+
+    pub fn set_template_notice(&mut self, notice: &str) -> Result<(), String> {
+        self.conn
+            .execute("UPDATE space SET template_notice=?1 WHERE id=0", [notice])
             .map_err(storage)?;
         Ok(())
     }
@@ -1449,7 +1474,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "UPDATE space SET previous_model='null'; \
+                "UPDATE space SET previous_model='null'; ALTER TABLE space DROP COLUMN template_notice; \
                  DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; \
                  ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; \
                  ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; \
@@ -1465,7 +1490,7 @@ mod tests {
                 .unwrap(),
             VERSION
         );
-        assert_eq!(VERSION, 14);
+        assert_eq!(VERSION, 15);
         // Its conversation runs on the instructions it has, so nothing is pending, and its form is from before.
         assert_eq!(db.session_instructions().unwrap(), "instructions");
         assert!(!db.own_inputs().unwrap());
@@ -1535,7 +1560,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -1599,7 +1624,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
+                "ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
                  DROP TABLE notifications; PRAGMA user_version = 7;",
             )
             .unwrap();
