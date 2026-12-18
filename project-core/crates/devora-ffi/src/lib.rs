@@ -56,6 +56,7 @@ mod model_entries;
 mod profiles;
 mod prompt_editor;
 mod prompt_sections;
+mod prompt_templates;
 mod repo_updater;
 mod repos;
 mod settings;

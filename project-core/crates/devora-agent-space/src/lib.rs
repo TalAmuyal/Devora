@@ -501,6 +501,35 @@ impl Space {
             .map(|(_, text)| text)
     }
 
+    /// The agent's instructions as they render now, and as they would with `change` (a `Change::UseTemplate`) made,
+    /// without making it: what Template v2's migration compares before moving an agent.
+    pub fn template_preview(
+        profile: &Path,
+        global_config: &Path,
+        name: &str,
+        change: &sections::Change,
+    ) -> Result<(String, String), String> {
+        let profile = fs::canonicalize(profile).map_err(storage)?;
+        let path = checked_path(&agent_spaces(&profile)?, name)?;
+        let db = Db::open(&path.join(DATABASE), true)?;
+        let (_, form, _, _) = db.load()?;
+        let render = |form: &CreationForm| -> Result<String, String> {
+            let kept = |scope, key: &str| sections::kept(&db, scope, key);
+            let prefilled = inputs::prefilled(&profile, global_config, &form.sections)?;
+            let form = inputs::own(&prefilled, form.clone())?;
+            if form.sections.version < sections::VERSION {
+                return inputs::render(prefilled, &form, &path, &[]).map(|(_, text)| text);
+            }
+            let rendered = sections::render(&form.sections, &profile, global_config, &kept)?;
+            inputs::render(prefilled, &rendered.fill(&form), &path, &rendered.texts)
+                .map(|(_, text)| text)
+        };
+        let before = render(&form)?;
+        let after =
+            render(&sections::with_template(&form, change).ok_or("not a change to a template")?)?;
+        Ok((before, after))
+    }
+
     pub fn list(profile: &Path) -> Result<Vec<Entry>, String> {
         let root = match agent_spaces(profile) {
             Ok(root) => root,
@@ -729,7 +758,9 @@ impl Space {
         change: &sections::Change,
         log: &Log,
     ) -> Result<bool, String> {
-        if let sections::Change::Migrate { global_config, .. } = change {
+        if let sections::Change::Migrate { global_config, .. }
+        | sections::Change::UseTemplate { global_config, .. } = change
+        {
             // What is the agent's own is known only once its form keeps nothing else, which needs the config's intro
             // and custom sections, still there while this migration runs.
             let prefilled = inputs::prefilled(&self.profile, global_config, &self.form.sections)?;
@@ -752,12 +783,9 @@ impl Space {
             } => {
                 form = sections::set(&self.identity.name, &form, role, intro, sections)?;
             }
-            sections::Change::UseTemplate { template, intro } => {
-                if form.sections.template.is_some() {
+            sections::Change::SetTemplate { template } => {
+                if form.sections.template.as_ref() == Some(template) {
                     return Ok(false);
-                }
-                if let Some(intro) = intro {
-                    form.inputs.insert("intro".into(), intro.clone());
                 }
                 form.sections = sections::Sections {
                     version: sections::VERSION,
@@ -765,6 +793,12 @@ impl Space {
                     list: vec![],
                     template: Some(template.clone()),
                 };
+            }
+            sections::Change::UseTemplate { .. } => {
+                if form.sections.template.is_some() {
+                    return Ok(false);
+                }
+                form = sections::with_template(&form, change).expect("a change to a template");
             }
             sections::Change::Migrate {
                 intro,

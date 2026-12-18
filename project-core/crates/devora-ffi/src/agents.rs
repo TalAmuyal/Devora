@@ -32,6 +32,9 @@ pub struct AgentCreationForm {
     pub intro_entry: Option<crate::prompt_sections::PromptSectionLink>,
     /// Its prompt sections, in order.
     pub sections: Vec<crate::prompt_sections::PromptSectionLink>,
+    /// The template its instructions are made of (Template v2), when it uses one: then it alone says what the
+    /// sections are, and `intro_entry` and `sections` are ignored. None makes a form of the first version.
+    pub template: Option<crate::prompt_templates::PromptTemplateRef>,
 }
 
 /// Who an agent acts as on GitHub (`devora_agent_space::github_identity`), set by the user only.
@@ -176,10 +179,16 @@ impl AgentCreationForm {
             }),
             command: None,
             github_identity: self.github_identity.map(Into::into),
-            sections: devora_core::agents::Sections {
-                intro: self.intro_entry.map(Into::into),
-                list: self.sections.into_iter().map(Into::into).collect(),
-                ..devora_core::agents::Sections::new()
+            sections: match self.template {
+                Some(template) => devora_core::agents::Sections {
+                    template: Some(template.into()),
+                    ..devora_core::agents::Sections::new()
+                },
+                None => devora_core::agents::Sections {
+                    intro: self.intro_entry.map(Into::into),
+                    list: self.sections.into_iter().map(Into::into).collect(),
+                    ..devora_core::agents::Sections::new()
+                },
             },
         }
     }

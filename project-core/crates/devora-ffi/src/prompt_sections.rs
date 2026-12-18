@@ -31,6 +31,8 @@ pub struct PromptSection {
     pub problem: Option<String>,
     /// The agents that link to it: by name, or "<profile>/<name>" for a global entry.
     pub used_by: Vec<String>,
+    /// The templates that list it, which keep it from being removed.
+    pub in_templates: Vec<String>,
 }
 
 /// An agent's role, intro and sections, as its instructions sheet edits them.
@@ -101,7 +103,7 @@ impl From<SectionLink> for PromptSectionLink {
 
 impl DevoraCore {
     /// The registered profiles, the ones a global entry may be linked from.
-    fn profiles(&self) -> Result<Vec<PathBuf>, CoreError> {
+    pub(crate) fn profiles(&self) -> Result<Vec<PathBuf>, CoreError> {
         devora_core::profile::registered_paths(&self.config_path)?
             .into_iter()
             .map(|path| Ok(PathBuf::from(devora_core::config::expand_tilde(&path)?)))
@@ -118,13 +120,18 @@ impl DevoraCore {
             .await?)
     }
 
-    /// Template v2's migration (`devora_core`'s `templates_migration`), after the sections'.
+    /// Template v2's migration (`devora_core`'s `templates_migration`), after the sections': what the user is told of
+    /// it is reported, as a failure of the sections' migration is.
     pub(crate) async fn migrate_prompt_templates(&self) -> Result<(), CoreError> {
         let profiles = self.profiles()?;
-        Ok(self
+        let migration = self
             .agents
             .migrate_templates(&self.config_path, &profiles)
-            .await?)
+            .await?;
+        for notice in migration.notices {
+            self.log.report(&notice);
+        }
+        Ok(())
     }
 }
 
@@ -162,6 +169,7 @@ impl DevoraCore {
                 size: listed.entry.size,
                 problem: listed.entry.problem,
                 used_by: listed.used_by,
+                in_templates: listed.in_templates,
             })
             .collect())
     }
@@ -260,15 +268,17 @@ impl DevoraCore {
         )?)
     }
 
-    /// Removes an entry; the agents that link to it keep its last text.
+    /// Removes an entry, refused while a template lists it; the agents that link to it keep its last text.
     pub fn remove_prompt_section(
         &self,
         profile_path: Option<String>,
         name: String,
     ) -> Result<(), CoreError> {
+        let profiles = self.profiles()?;
         Ok(self.agents.remove_section(
             profile_path.as_deref().map(Path::new),
             &self.config_path,
+            &profiles,
             &name,
         )?)
     }

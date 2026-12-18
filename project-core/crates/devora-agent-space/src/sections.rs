@@ -220,6 +220,28 @@ pub fn keep_as_entry(folder: &Path, name: &str, content: &str) -> Result<String,
     unreachable!("an unbounded search ends with a free name")
 }
 
+/// `form` as a `Change::UseTemplate` makes it: its template set, its own links gone, and its own intro set when the
+/// change gives one; `None` for any other change.
+pub fn with_template(form: &CreationForm, change: &Change) -> Option<CreationForm> {
+    let Change::UseTemplate {
+        template, intro, ..
+    } = change
+    else {
+        return None;
+    };
+    let mut form = form.clone();
+    if let Some(intro) = intro {
+        form.inputs.insert("intro".into(), intro.clone());
+    }
+    form.sections = Sections {
+        version: VERSION,
+        intro: None,
+        list: vec![],
+        template: Some(template.clone()),
+    };
+    Some(form)
+}
+
 /// The text an entry last rendered to, with when it was read, as the space keeps it.
 pub(crate) fn kept(db: &Db, scope: Scope, key: &str) -> Result<Option<(String, u64)>, String> {
     db.section_text(scope.column(), key)
@@ -377,5 +399,8 @@ pub enum Change {
     UseTemplate {
         template: TemplateLink,
         intro: Option<String>,
+        global_config: PathBuf,
     },
+    /// The user chose the agent's template, or the template it used was renamed.
+    SetTemplate { template: TemplateLink },
 }

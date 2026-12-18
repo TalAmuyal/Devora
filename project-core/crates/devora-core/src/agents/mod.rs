@@ -12,8 +12,11 @@ mod models;
 mod operations;
 mod plan;
 mod prompt_sections;
+mod prompt_templates;
 mod templates_migration;
 pub use prompt_sections::{ListedSection, MIGRATED_INTRO, MIGRATED_SECTIONS};
+pub use prompt_templates::ListedTemplate;
+pub use templates_migration::TemplatesMigration;
 mod running;
 mod user_inbox;
 pub use devora_agent_space::user_messages::UserMessages;
@@ -30,7 +33,7 @@ use devora_agent_space::inbox::{Inbox, InboxSummary};
 use devora_agent_space::memory_core::{self, Budget as MemoryBudget};
 pub use devora_agent_space::sections::{
     Change as SectionsChange, Link as SectionLink, Problem as SectionProblem,
-    Scope as SectionScope, Sections,
+    Scope as SectionScope, Sections, TemplateLink, TemplateScope,
 };
 use devora_agent_space::{
     ActiveModel, ChosenEffort, ChosenModel, RunningSpace, SpaceEvent, SpaceHandle,

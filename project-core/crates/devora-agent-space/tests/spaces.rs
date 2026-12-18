@@ -6874,6 +6874,26 @@ fn a_templates_sections_render_the_text_the_built_in_template_and_the_agents_pic
     use devora_agent_space::sections::{TemplateLink, TemplateScope};
     use devora_config::agent::templates;
     let fixture = Fixture::new();
+    // Knowledge bases, whose multi-line values now sit inside a section ("Memory").
+    use devora_agent_space::bases::{Base, Location};
+    let notes = fixture.repo("notes");
+    let handbook = fixture.root.path().join("handbook");
+    std::fs::create_dir(&handbook).unwrap();
+    for (location, purpose, contribute) in [
+        (Location::Repo("notes".into()), "Shared rules", "Open a PR."),
+        (
+            Location::Folder(std::fs::canonicalize(&handbook).unwrap()),
+            "The handbook.",
+            "Read only",
+        ),
+    ] {
+        let base = Base {
+            location,
+            purpose: purpose.into(),
+            contribute: contribute.into(),
+        };
+        devora_agent_space::bases::write(&fixture.profile, None, Some(&base)).unwrap();
+    }
     let profile = inventory::folder(&fixture.profile);
     inventory::save(
         &profile,
@@ -6902,7 +6922,10 @@ fn a_templates_sections_render_the_text_the_built_in_template_and_the_agents_pic
         ),
     ];
     for (name, intro, picks) in shapes {
-        let mut before = fixture.form(name);
+        let mut before = CreationForm {
+            repos: vec![notes.to_string_lossy().into_owned()],
+            ..fixture.form(name)
+        };
         if let Some(intro) = intro {
             before.inputs.insert("intro".into(), intro.into());
         }
@@ -6928,6 +6951,7 @@ fn a_templates_sections_render_the_text_the_built_in_template_and_the_agents_pic
         let then = devora_agent_space::preview(&fixture.profile, &fixture.global, &before).unwrap();
         let now = devora_agent_space::preview(&fixture.profile, &fixture.global, &after).unwrap();
         assert_eq!(now, then, "{name}");
+        assert!(now.contains("## Knowledge bases"), "{now}");
     }
 }
 

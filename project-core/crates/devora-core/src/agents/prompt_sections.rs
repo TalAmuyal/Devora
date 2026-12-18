@@ -29,6 +29,8 @@ pub struct ListedSection {
     pub entry: inventory::Entry,
     /// "<profile name>/<agent>" for a global entry, the agent's name for a profile's.
     pub used_by: Vec<String>,
+    /// The templates that list it, as `prompt_templates` names them.
+    pub in_templates: Vec<String>,
 }
 
 /// Where a scope's inventory is: the profile's, or the global one (none).
@@ -95,17 +97,25 @@ impl Agents {
                 }
             }
         }
-        Ok(inventory::list(&folder(profile, global_config))?
+        inventory::list(&folder(profile, global_config))?
             .into_iter()
-            .map(|entry| ListedSection {
-                used_by: spaces
-                    .iter()
-                    .filter(|(_, sections)| links_to(sections, scope, &entry.name))
-                    .map(|(name, _)| name.clone())
-                    .collect(),
-                entry,
+            .map(|entry| {
+                Ok(ListedSection {
+                    used_by: spaces
+                        .iter()
+                        .filter(|(_, sections)| links_to(sections, scope, &entry.name))
+                        .map(|(name, _)| name.clone())
+                        .collect(),
+                    in_templates: self.section_templates(
+                        profile,
+                        global_config,
+                        profiles,
+                        &entry.name,
+                    )?,
+                    entry,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Saves a stored entry, creating it when there is none by that name.
@@ -134,13 +144,22 @@ impl Agents {
         Ok(())
     }
 
-    /// Removes an entry; the agents that link to it keep its last text, and are told it's missing.
+    /// Removes an entry, refused while a template lists it; the agents that link to it keep its last text, and are told
+    /// it's missing.
     pub fn remove_section(
         &self,
         profile: Option<&Path>,
         global_config: &Path,
+        profiles: &[PathBuf],
         name: &str,
     ) -> Result<(), String> {
+        let listed_in = self.section_templates(profile, global_config, profiles, name)?;
+        if !listed_in.is_empty() {
+            return Err(format!(
+                "\"{name}\" is in the templates {}.",
+                listed_in.join(", ")
+            ));
+        }
         inventory::remove(&folder(profile, global_config), name)?;
         self.instructions_changed(profile);
         Ok(())
