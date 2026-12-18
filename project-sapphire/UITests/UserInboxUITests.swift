@@ -30,7 +30,7 @@ final class UserInboxUITests: XCTestCase {
 		reply.click()
 		reply.typeText("Take 329")
 		reply.typeKey(.return, modifierFlags: .command)
-		let sent = app.staticTexts["Take 329"].firstMatch
+		let sent = message("Take 329", in: app)
 		XCTAssertTrue(sent.waitToExist(timeout: 15), "Command+Return must send the reply into the conversation")
 		waitUntil("Sending must clear the reply bar", timeout: 10) { (reply.value as? String)?.isEmpty == true }
 		capture(app.windows.firstMatch, "the conversation after the reply")
@@ -189,7 +189,7 @@ final class UserInboxUITests: XCTestCase {
 		XCTAssertTrue(row.waitToExist(timeout: 15), "Send must start the conversation")
 		XCTAssertEqual(row.label, "To Echo, Notes", "Its row says who it's to")
 		XCTAssertTrue(app.textViews["user-inbox-reply"].firstMatch.waitToExist(timeout: 10), "It opens, with the reply bar")
-		XCTAssertTrue(app.staticTexts["Draft them."].firstMatch.exists, "with the message in it")
+		XCTAssertTrue(message("Draft them.", in: app).exists, "with the message in it")
 		XCTAssertFalse(app.buttons["user-inbox-mark-unread"].firstMatch.isEnabled, "Nothing to mark unread until the agent writes")
 		capture(app.windows["main"].firstMatch, "the conversation the user started")
 	}
@@ -247,6 +247,11 @@ final class UserInboxUITests: XCTestCase {
 			subject.value as? String == "Notes!" && body.value as? String == "Hi"
 		}
 		capture(app.windows["main"].firstMatch, "a new message written by keyboard")
+	}
+
+	/// A message in the conversation: selectable text, a text view whose value is its text, not a static text.
+	private func message(_ text: String, in app: XCUIApplication) -> XCUIElement {
+		app.textViews.matching(NSPredicate(format: "value == %@", text)).firstMatch
 	}
 
 	private func capture(_ element: XCUIElement, _ name: String) {
