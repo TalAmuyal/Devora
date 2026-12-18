@@ -57,7 +57,7 @@ pub(crate) fn prefilled(profile: &Path, global_config: &Path) -> Result<Inputs, 
     let template = match config.template_file {
         Some(file) => std::fs::read_to_string(&file)
             .map_err(|e| format!("couldn't read the agent template {}: {e}", file.display()))?,
-        None => template::DEFAULT.into(),
+        None => template::DEFAULT.clone(),
     };
     Ok(Inputs {
         template,

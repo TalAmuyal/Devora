@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub mod bases;
+mod inventory;
 pub mod sections;
 pub mod settings;
+pub mod templates;
 
 pub const DEFAULT_COMPACT_THRESHOLD: u8 = 40;
 

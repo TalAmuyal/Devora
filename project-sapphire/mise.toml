@@ -166,8 +166,8 @@ run = "npm install --no-audit --no-fund"
 [tasks.test-tools]
 description = "Build real Debi and CCC fixtures for preview and recorded CLI tests"
 sources = ["../project-debi/**/*.go", "../project-debi/go.mod", "../project-debi/go.sum", "../project-core/crates/**/*.rs", "../project-core/crates/**/Cargo.toml", "../project-core/Cargo.toml", "../project-core/Cargo.lock",
-  # The built-in prompt sections, compiled into the core.
-  "../prompt-sections/**/*.md"]
+  # The built-in prompt sections and templates, compiled into the core.
+  "../prompt-sections/**/*.md", "../prompt-templates/**/*.template"]
 outputs = ["build/test-tools/debi", "build/test-tools/ccc"]
 run = '''
 set -e

@@ -1,7 +1,14 @@
+use devora_config::agent::templates;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
-/// The built-in template, used when no `agent.template-file` is configured.
-pub const DEFAULT: &str = include_str!("default-template.md");
+/// The built-in template, used when no `agent.template-file` is configured: the default built-in template's sections,
+/// then the agent's own sections.
+pub static DEFAULT: LazyLock<String> = LazyLock::new(|| {
+    let composed = templates::compose_builtin(templates::DEFAULT)
+        .expect("the default built-in template names built-in sections only");
+    composed + "\n{{custom.sections}}\n"
+});
 
 /// Placeholders of the built-in template that may stay empty; they default to an empty value, so an unset optional section doesn't block creation.
 pub const OPTIONAL: [&str; 2] = ["intro", "custom.sections"];
@@ -146,15 +153,26 @@ mod tests {
             .collect()
     }
 
-    // Until a template is what brings a section in, the default template holds the built-in sections' text as well:
-    // the two can't drift apart. What separates two sections in the template isn't part of either.
+    // The built-in template's text as it was before it was made of the built-in sections: composing them must give
+    // every agent the very same instructions.
     #[test]
-    fn every_built_in_section_is_still_in_the_default_template() {
+    fn the_built_in_template_made_of_sections_is_the_text_it_was_before() {
+        let before = include_str!("../tests/fixtures/default-template-before-sections.md");
+        assert_eq!(DEFAULT.as_str(), before);
+    }
+
+    // A built-in section was checked as strictly as a template while its text was the template's: still check it so.
+    #[test]
+    fn every_built_in_sections_placeholders_are_known_and_its_braces_are_placeholders() {
+        let known: Vec<&str> = crate::inputs::DERIVED_KEYS
+            .into_iter()
+            .chain(["agent.role", "intro"])
+            .collect();
+        let values = inputs(&known.iter().map(|key| (*key, "x")).collect::<Vec<_>>());
         for (name, text) in devora_config::agent::sections::builtins() {
-            assert!(
-                DEFAULT.contains(text.trim_end()),
-                "the built-in section {name:?} isn't in the default template as it is"
-            );
+            if let Err(error) = render(text, &values) {
+                panic!("the built-in section {name:?}: {error}");
+            }
         }
     }
 
