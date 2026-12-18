@@ -117,7 +117,12 @@ struct AgentModelPopover: View {
 									row: row, current: row.completion == presentation.current,
 									highlighted: row.completion == highlighted
 								)
-								.onPress { onPick(row.completion) }
+								// On release, as a button, not at the press as the other lists: the pick closes the popover, and closed at the
+								// press, its release went to the closing popover's window, after which Command-Q no longer reached the app.
+								// A button's merged accessibility costs nothing here: the row is one element anyway.
+								.onClick { onPick(row.completion) }
+								.accessibilityAddTraits(row.completion == presentation.current ? .isSelected : [])
+								.accessibilityIdentifier("agent-model-row-\(row.completion)")
 								.id(row.completion)
 							}
 						}
@@ -184,8 +189,5 @@ private struct ModelPickerRow: View {
 		.padding(.horizontal, 8).padding(.vertical, 4)
 		.background(highlighted ? AnyShapeStyle(.selection) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 5))
 		.contentShape(.rect)
-		.accessibilityElement(children: .combine)
-		.accessibilityAddTraits(current ? .isSelected : [])
-		.accessibilityIdentifier("agent-model-row-\(row.completion)")
 	}
 }

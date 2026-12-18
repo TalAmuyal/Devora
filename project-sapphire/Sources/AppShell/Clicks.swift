@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 extension View {
-	/// The view as a click target: a plain button, drawn as the view alone, that acts when a press that started on it is
-	/// released on it.
+	/// The view as a click target: a button drawn as the view alone, pressed or not, that acts when a press that started on
+	/// it is released on it.
 	///
 	/// Not a SwiftUI tap gesture: SwiftUI judges a tap by when the app handles its events, so a press whose release the app
 	/// handles about 0.75 s or more after its press isn't a tap, and does nothing. That is a main thread busy for a moment
@@ -14,7 +14,7 @@ extension View {
 	/// Enter, a dialog's Escape), which a focusable button would compete with.
 	func onClick(perform action: @escaping () -> Void) -> some View {
 		Button(action: action) { self }
-			.buttonStyle(.plain)
+			.buttonStyle(AsDrawn())
 			.focusable(false)
 	}
 
@@ -34,6 +34,12 @@ extension View {
 		.accessibilityElement(children: .contain)
 		.accessibilityAction { action() }
 	}
+}
+
+/// A button style that draws the label as it is: `.plain` dims it while pressed, which on a backdrop would flash the whole
+/// window lighter under the pointer.
+private struct AsDrawn: ButtonStyle {
+	func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 /// UI tests only (`DEVORA_TEST_MODE`): a click made with Fn held holds the main thread for a second once its mouse-down is

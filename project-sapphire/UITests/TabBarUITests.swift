@@ -1,6 +1,6 @@
 import XCTest
 
-/// A click on a tab selects it even when the app handles its release late, as a busy main thread makes it.
+/// A tab takes its click at the press: even when the app handles the release late, as a busy main thread makes it, and only the tab's own press, not its close button's.
 final class TabBarUITests: XCTestCase {
 	private var scratch: URL!
 
@@ -33,5 +33,27 @@ final class TabBarUITests: XCTestCase {
 		// With Fn held, the app holds its main thread for a second after the press, so it handles the release a second late.
 		XCUIElement.perform(withKeyModifiers: .function) { first.click() }
 		waitUntil("the clicked tab is selected", timeout: 10) { first.isSelected }
+	}
+
+	/// The press that selects a tab is the tab's, not its close button's: closing an inactive tab leaves the active one active.
+	@MainActor
+	func testClosingAnInactiveTabLeavesTheActiveOneActive() throws {
+		let config = try writeConfigWithAProfile(in: scratch)
+		let app = XCUIApplication.underTest()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		app.launch()
+		app.openFirstShell()
+		app.openShell()
+		app.openShell()
+		let tabs = app.groups.matching(identifier: "tab")
+		let active = tabs.element(boundBy: 2)
+		XCTAssertTrue(active.isSelected, "the third shell, opened last, is the active tab")
+
+		tabs.element(boundBy: 0).buttons["Close"].click()
+		waitUntil("the first tab closes", timeout: 10) { tabs.count == 2 }
+		// Had the press selected the first tab before closing it, the tab beside it would be active now, not the last.
+		XCTAssertTrue(tabs.element(boundBy: 1).isSelected, "the tab that was active stays active")
+		XCTAssertFalse(tabs.element(boundBy: 0).isSelected)
 	}
 }

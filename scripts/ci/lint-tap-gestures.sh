@@ -5,6 +5,7 @@
 # ones. A click target is a button (`onClick`, project-sapphire/Sources/AppShell/Clicks.swift); a row that also opens on a
 # double click acts at the mouse-down with AppKit's click count (`onRowClicks`, Settings/RowClicks.swift).
 # A case that truly needs a tap gesture says why on its own line, with a trailing `// tap-gesture: <why>`, which this skips.
+# The UI tests aren't checked, on purpose: they drive the app with XCUITest and draw no SwiftUI views of their own.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if git grep --untracked -nE '(onTapGesture|TapGesture *\()' -- 'project-sapphire/Sources/*.swift' 'project-sapphire/Packages/*.swift' |
