@@ -11,10 +11,18 @@ use devora_test_programs::{copy_program, write_program};
 
 use serde_json::{json, Value};
 
-const ENV_KEYS: [&str; 3] = [
+/// Devora's environment defaults (`devora_agent::ENV_DEFAULTS`), and the switch it no longer defaults.
+const ENV_KEYS: [&str; 10] = [
+    "CLAUDE_CODE_ARTIFACT",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
     "CLAUDE_CODE_ENABLE_TELEMETRY",
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
+    "DISABLE_AUTOUPDATER",
+    "DISABLE_BUG_COMMAND",
+    "DISABLE_ERROR_REPORTING",
+    "DISABLE_FEEDBACK_COMMAND",
+    "DISABLE_TELEMETRY",
 ];
 
 /// The variables a launch's model settings reach Claude Code as.
