@@ -22,6 +22,10 @@ extension View {
 	/// button merges its label's accessibility into one element (a tab's close button would leave the accessibility tree,
 	/// and a row's texts would become one label). A drag gesture of no distance reports the press with no time limit, for
 	/// the reason `onClick` gives. An accessibility press acts too, which the gesture alone wouldn't offer.
+	///
+	/// Only for an action that leaves the target where it is (moving a selection): one that removes what's under the pointer
+	/// sends the release to whatever replaces it. The model picker's pick closed its popover at the press, and the release
+	/// went to the closing popover's window, after which Command-Q no longer reached the app; such a target is an `onClick`.
 	func onPress(perform action: @escaping () -> Void) -> some View {
 		gesture(
 			DragGesture(minimumDistance: 0).onChanged { _ in
