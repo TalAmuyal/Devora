@@ -22,7 +22,7 @@ struct AgentList: View {
 					ForEach(items, id: \.name) { space in
 						AgentRow(space: space, status: statuses[space.name], isFocused: space.name == focused)
 							.id(space.name)
-							.onTapGesture { section.select(space) }
+							.onPress { section.select(space) }
 					}
 				}
 				.padding(6)

@@ -117,7 +117,7 @@ struct AgentModelPopover: View {
 									row: row, current: row.completion == presentation.current,
 									highlighted: row.completion == highlighted
 								)
-								.onTapGesture { onPick(row.completion) }
+								.onPress { onPick(row.completion) }
 								.id(row.completion)
 							}
 						}

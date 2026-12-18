@@ -80,7 +80,7 @@ struct ConfirmationDialogView: View {
 		ZStack {
 			Color.black.opacity(0.35)
 				.contentShape(.rect)
-				.onTapGesture { model.cancel() }
+				.onClick { model.cancel() }
 				.accessibilityHidden(true)
 			VStack(alignment: .leading, spacing: 12) {
 				Text(confirmation.title).font(.title3.weight(.semibold))

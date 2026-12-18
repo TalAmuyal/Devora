@@ -91,7 +91,7 @@ struct RepoDialogFrame<Content: View>: View {
 		ZStack {
 			Color.black.opacity(0.35)
 				.contentShape(.rect)
-				.onTapGesture(perform: onBackdropClick)
+				.onClick(perform: onBackdropClick)
 				.accessibilityHidden(true)
 			VStack(alignment: .leading, spacing: 10) {
 				content
