@@ -217,12 +217,16 @@ struct ConfigDisplayTests {
 	}
 }
 
-/// The Settings Hub's master list keys, which a field's typing must never reach.
+/// The Settings Hub's keys: the list is used with the pointer and has none of its own, and a field's typing never
+/// reaches the page's.
 @MainActor
 @Suite(.timeLimit(.minutes(2)))
 struct SettingsHubKeyTests {
 	let j = KeyPress(keyCode: 0x26, characters: "j")
 	let d = KeyPress(keyCode: 0x02, characters: "d")
+	let n = KeyPress(keyCode: 0x2D, characters: "n")
+	let down = KeyPress(keyCode: KeyCode.downArrow, characters: "")
+	let enter = KeyPress(keyCode: KeyCode.returnKey, characters: "\r")
 	let escape = KeyPress(keyCode: KeyCode.escape, characters: "\u{1B}")
 
 	final class Focus {
@@ -230,29 +234,115 @@ struct SettingsHubKeyTests {
 		var cleared = 0
 	}
 
-	func hub(_ focus: Focus) async throws -> SettingsHubModel {
+	func hub(_ focus: Focus, opening: SettingsHubModel.Opening = .list) async throws -> SettingsHubModel {
 		let log = try AppLog.open(path: FileManager.default.temporaryDirectory.appending(path: "settings-\(UUID()).log").path)
 		let store = Store(configPath: "/nonexistent/config.json", state: .inMemory, log: log)
-		let model = SettingsHubModel(store: store, opening: .list, isEditingText: { focus.editing }, clearFocus: { focus.cleared += 1 })
+		let model = SettingsHubModel(store: store, opening: opening, isEditingText: { focus.editing }, clearFocus: { focus.cleared += 1 })
 		model.load()
 		try await eventually { model.loaded }
 		return model
 	}
 
-	@Test func jMovesDownTheListButTypesIntoAFocusedField() async throws {
+	@Test func theListHasNoKeysAndAFieldsTypingStaysInTheField() async throws {
 		let focus = Focus()
 		let model = try await hub(focus)
 		#expect(model.focusedRow == .userDefaults)
 
 		focus.editing = true
 		#expect(!model.handleKey(j), "a key typed into a field goes on to the field")
-		#expect(!model.handleKey(d))
-		#expect(model.focusedRow == .userDefaults)
-
+		#expect(!model.handleKey(n))
 		#expect(model.handleKey(escape), "Escape leaves the field")
 		#expect(focus.cleared > 0)
 		focus.editing = false
-		#expect(model.handleKey(j))
-		#expect(model.focusedRow == .newProfile)
+
+		// Out of a field, j, k, the arrows, Enter, d and n no longer move, activate, delete or open the form: the page
+		// takes them and nothing changes.
+		for key in [j, d, n, down, enter] {
+			#expect(model.handleKey(key), "the page takes \(key.characters)")
+			#expect(model.focusedRow == .userDefaults)
+		}
+		#expect(model.form == nil)
+
+		model.select(.newProfile)
+		#expect(model.form?.focus == .name, "choosing the New Profile row puts the typing in its name field")
+	}
+
+	/// The section shown is kept across a change of profile, and choosing one from the New Profile row goes back to the
+	/// row selected before it, which has the settings to show.
+	@Test func theSectionIsKeptAcrossRowsAndNeverShownForTheNewProfileForm() async throws {
+		let model = try await hub(Focus())
+		#expect(model.section == .general, "General is shown when the Hub opens")
+		model.select(.agentPrompt)
+		model.select(.newProfile)
+		#expect(model.section == .agentPrompt)
+		model.select(.general)
+		#expect(model.focusedRow == .userDefaults, "a section isn't shown for the New Profile form")
+		#expect(model.section == .general)
+	}
+
+	/// The Command Palette's "Prompt Sections" opens on Agent Prompt, on the active profile's row, whose editor has the
+	/// profile's sections beside the global ones.
+	@Test func theAgentPromptOpeningShowsTheActiveProfilesSectionsEditor() async throws {
+		let directory = FileManager.default.temporaryDirectory.appending(path: "settings-agent-prompt-\(UUID())")
+		let work = directory.appending(path: "Work")
+		try FileManager.default.createDirectory(at: work.appending(path: "repos"), withIntermediateDirectories: true)
+		try #"{"name": "Work"}"#.write(to: work.appending(path: "config.json"), atomically: true, encoding: .utf8)
+		let config = directory.appending(path: "config.json")
+		try #"{"repo-update":{"enabled":false},"profiles": ["\#(work.path)"]}"#.write(to: config, atomically: true, encoding: .utf8)
+		let store = Store(configPath: config.path, state: .inMemory, log: try AppLog.open(path: directory.appending(path: "app.log").path))
+		await store.listProfiles()
+		store.activateProfile(work.path)
+		try await eventually { store.selectedProfilePath == work.path }
+
+		let model = SettingsHubModel(store: store, opening: .agentPrompt, isEditingText: { false }, clearFocus: {})
+		model.load()
+		try await eventually { model.loaded }
+		#expect(model.section == .agentPrompt)
+		#expect(model.focusedRow == .profile(try #require(store.profiles.first)), "the active profile's row")
+		#expect(model.promptSections?.profilePath == work.path, "its editor has the profile's sections")
+	}
+
+	/// Leaving Agent Prompt's editor with a section's unsaved draft asks first, and stays until the user discards it.
+	@Test func leavingAnUnsavedSectionAsksBeforeDiscardingIt() async throws {
+		let model = try await hub(Focus())
+		var asked: [() -> Void] = []
+		model.confirm = { _, discard in asked.append(discard) }
+		model.select(.agentPrompt)
+		let editor = try #require(model.promptSections)
+		editor.add(.write, in: nil)
+		#expect(editor.isDirty)
+
+		model.select(.newProfile)
+		#expect(asked.count == 1, "the unsaved draft is asked about")
+		#expect(model.focusedRow == .userDefaults, "nothing changes before the user answers")
+		model.select(.general)
+		#expect(model.section == .agentPrompt)
+
+		asked[0]()
+		#expect(model.focusedRow == .newProfile, "discarding goes on to the row chosen")
+	}
+
+	/// Discarding drops the draft: leaving for General and coming back doesn't bring back what was discarded, and
+	/// nothing unsaved is left for closing to ask about.
+	@Test func aDiscardedDraftStaysDiscardedWhenAgentPromptIsShownAgain() async throws {
+		let model = try await hub(Focus())
+		var asked: [() -> Void] = []
+		model.confirm = { _, discard in asked.append(discard) }
+		model.select(.agentPrompt)
+		let editor = try #require(model.promptSections)
+		editor.add(.write, in: nil)
+		editor.draft?.content = "## Style\n\nPlain words."
+
+		model.select(.general)
+		#expect(asked.count == 1, "leaving the section asks first")
+		asked[0]()
+		#expect(model.section == .general)
+		#expect(editor.draft == nil, "the discarded draft is dropped")
+
+		model.select(.agentPrompt)
+		#expect(model.promptSections === editor, "the same row keeps its editor")
+		#expect(editor.draft == nil && !editor.isDirty, "and what was discarded doesn't come back")
+		model.requestClose()
+		#expect(asked.count == 1, "so closing has nothing to ask about")
 	}
 }

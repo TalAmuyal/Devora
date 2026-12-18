@@ -33,16 +33,28 @@ Then('the Settings Hub should list {int} profile(s) and a New Profile row', asyn
   assert.strictEqual(settings.rows.filter((row) => row.kind === 'newProfile').length, 1, 'the pinned New Profile row');
 });
 
-Then('the focused profile should be {string}', async function (this: SapphireWorld, name: string) {
-  await waitForSettings(this, `${name} to be focused`, (settings) => settings.focused === name);
-});
-
 When('the user opens the {string} settings detail', async function (this: SapphireWorld, label: string) {
   await waitForSettings(this, 'the Settings Hub', (settings) => settings.loaded);
   await this.bridge.settings({ action: 'selectRow', label });
   await waitForSettings(this, `the ${label} settings`, (settings) =>
     settings.focused === label && settings.scope?.loaded === true && settings.scope.agent?.loaded === true,
   );
+});
+
+When('the user opens the {string} settings section', async function (this: SapphireWorld, label: 'General' | 'Agent Prompt') {
+  await waitForSettings(this, 'the Settings Hub', (settings) => settings.loaded);
+  await this.bridge.settings({ action: 'selectSection', label });
+  await waitForSettings(this, `the ${label} section`, (settings) => settings.section === label);
+});
+
+When('the user opens the New Profile form', async function (this: SapphireWorld) {
+  await waitForSettings(this, 'the Settings Hub', (settings) => settings.loaded);
+  await this.bridge.settings({ action: 'selectRow', label: 'New Profile…' });
+  await this.bridge.waitFor('the New Profile form', () => this.bridge.state(), (s) => s.profileForm !== null);
+});
+
+When("the user clicks the profile's {string} button", async function (this: SapphireWorld, label: string) {
+  await this.bridge.settings({ action: 'profileButton', label });
 });
 
 Then('the profile directory {string} should still exist on disk', function (this: SapphireWorld, name: string) {

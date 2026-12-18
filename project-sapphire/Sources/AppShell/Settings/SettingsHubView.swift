@@ -27,9 +27,7 @@ struct SettingsHubView: View {
 					.layoutPriority(1)
 			}
 			Divider()
-			KeyHintBar(hints: [
-				("j/k", "navigate"), ("Enter", "set active"), ("n", "new profile"), ("d", "delete"), ("q/Esc", "close"),
-			])
+			KeyHintBar(hints: model.keyHints)
 		}
 		.background(.windowBackground)
 		.accessibilityElement(children: .contain)
@@ -68,8 +66,27 @@ private struct MasterList: View {
 			ScrollView {
 				VStack(spacing: 2) {
 					ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-						MasterRow(row: row, isActive: isActive(row), isFocused: index == focused)
-							.onTapGesture { model.select(row) }
+						// Buttons, not tap gestures, which SwiftUI judges by when the app handles the click and so can drop one
+						// under load (`RowClicks.swift`).
+						Button { model.select(row) } label: {
+							MasterRow(row: row, isActive: isActive(row), isFocused: index == focused)
+						}
+						.buttonStyle(.plain)
+						.accessibilityAddTraits(index == focused ? .isSelected : [])
+						// By what the row is, not by its text, which the detail's heading repeats.
+						.accessibilityIdentifier(MasterRow.identifier(row))
+					}
+					// The settings sections of the focused row's scope, as the macOS Settings' list.
+					Divider().padding(.horizontal, MasterRow.padding).padding(.vertical, 6)
+					// No section is marked for the New Profile form, which has none of a scope's settings.
+					let shown: SettingsSection? = model.focusedRow == .newProfile ? nil : model.section
+					ForEach(SettingsSection.allCases) { section in
+						Button { model.select(section) } label: {
+							SectionRow(section: section, isSelected: shown == section)
+						}
+						.buttonStyle(.plain)
+						.accessibilityAddTraits(shown == section ? .isSelected : [])
+						.accessibilityIdentifier("settings-section-\(section.rawValue)")
 					}
 				}
 				.padding(MasterList.inset)
@@ -101,7 +118,7 @@ private struct MasterRow: View {
 		HStack(spacing: Self.spacing) {
 			switch row {
 			case .userDefaults:
-				Image(systemName: "gearshape").frame(width: Self.iconWidth)
+				Image(systemName: "globe").frame(width: Self.iconWidth)
 				Text("User Defaults")
 			case .profile(let profile):
 				StatusDotView(dot: isActive ? .clean : .pending)
@@ -123,8 +140,14 @@ private struct MasterRow: View {
 		.padding(.vertical, 7)
 		.background(isFocused ? AnyShapeStyle(.selection) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
 		.contentShape(.rect)
-		.accessibilityElement(children: .combine)
-		.accessibilityAddTraits(isFocused ? .isSelected : [])
+	}
+
+	static func identifier(_ row: SettingsRow) -> String {
+		switch row {
+		case .userDefaults: "settings-row-user-defaults"
+		case .profile(let profile): "settings-row-profile-\(profile.name)"
+		case .newProfile: "settings-row-new-profile"
+		}
 	}
 }
 
@@ -138,24 +161,88 @@ private struct DetailPanel: View {
 					switch model.focusedRow {
 					case .userDefaults:
 						Text("User Defaults").font(.title2.weight(.semibold))
-						Text("Applied to every profile unless a profile overrides a setting.").foregroundStyle(.secondary)
-						if let scope = model.scope { ScopeCards(scope: scope) }
+						if model.section == .general {
+							Text("Applied to every profile unless a profile overrides a setting.").foregroundStyle(.secondary)
+						}
+						SectionHeading(section: model.section)
+						AgentPromptDetail(model: model)
+						if let scope = model.scope { ScopeCards(scope: scope, section: model.section) }
 					case .profile(let profile):
-						ProfileDetailView(profile: profile, model: model)
-						if let scope = model.scope { ScopeCards(scope: scope) }
+						if model.section == .general {
+							ProfileDetailView(profile: profile, model: model)
+						} else {
+							Text(profile.name).font(.title2.weight(.semibold))
+						}
+						SectionHeading(section: model.section)
+						AgentPromptDetail(model: model)
+						if let scope = model.scope { ScopeCards(scope: scope, section: model.section) }
 					case .newProfile:
 						Text("New Profile").font(.title2.weight(.semibold))
 						if let form = model.form { ProfileFormView(model: form) }
 					}
 				}
 				.padding(20)
-				.frame(maxWidth: 760, alignment: .leading)
+				.frame(maxWidth: model.section == .general ? 760 : .infinity, alignment: .leading)
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.accessibilityIdentifier("settings-detail-scroll")
 		} else {
 			Color.clear
 		}
+	}
+}
+
+/// The sections editor in the Agent Prompt section, as the Prompt Sections page has it.
+private struct AgentPromptDetail: View {
+	let model: SettingsHubModel
+
+	var body: some View {
+		if model.section == .agentPrompt, let sections = model.promptSections {
+			PromptSectionsView(model: sections, embedded: true)
+				// Short of the detail's visible height by 230 points: about 130 for the headings above it (the scope's name,
+				// the section's and its line) and 100 for the next card's heading, which shows under it as a hint that the
+				// section has more. A heading added above the editor adds to the 130. The editor's own lists scroll, and the
+				// floor keeps it usable in a short window, where the next heading is a scroll away.
+				.containerRelativeFrame(.vertical) { height, _ in max(420, height - 230) }
+				.background(.background)
+				.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
+				.accessibilityIdentifier("settings-agent-prompt-editor")
+		}
+	}
+}
+
+/// The section's name at the top of the detail, with a line on what it holds.
+private struct SectionHeading: View {
+	let section: SettingsSection
+
+	var body: some View {
+		Text(section.rawValue).font(.title3.weight(.semibold)).accessibilityIdentifier("settings-section-title")
+		if section == .agentPrompt {
+			Text("What an agent's instructions are made of.")
+				.font(.callout).foregroundStyle(.secondary)
+		}
+	}
+}
+
+/// A settings section's row in the master list.
+private struct SectionRow: View {
+	let section: SettingsSection
+	let isSelected: Bool
+
+	var body: some View {
+		HStack(spacing: MasterRow.spacing) {
+			Image(systemName: section.symbol).frame(width: MasterRow.iconWidth)
+			Text(section.rawValue)
+			Spacer(minLength: 0)
+		}
+		.font(.body)
+		.padding(.horizontal, MasterRow.padding)
+		.padding(.vertical, 7)
+		// The section shown is marked in the accent color, where a profile's focused row is marked in the sidebar's grey:
+		// two choices, two looks.
+		.foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+		.background(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+		.contentShape(.rect)
 	}
 }
 
@@ -242,17 +329,27 @@ struct SettingsCard<Content: View>: View {
 	}
 }
 
-/// The settings cards of one scope, which share its settings and the focus of its inputs.
+/// The settings cards of one scope and section, which share its settings and the focus of its inputs.
 private struct ScopeCards: View {
 	let scope: ConfigSettingsModel
+	let section: SettingsSection
 	@FocusState private var focus: String?
 
+	/// The config cards of the section: the Agent card alone in Agent Prompt, every other one in General.
+	private var configCards: [ConfigCard] {
+		ConfigCard.all.filter { card in
+			(card.title == ConfigCard.agent.title) == (section == .agentPrompt)
+				&& card.fields.contains(where: scope.isVisible)
+		}
+	}
+
 	var body: some View {
-		if let bases = scope.bases { KnowledgeBasesCard(model: bases) }
-		if let sections = scope.sections { PromptSectionsCard(model: sections) }
-		if let claude = scope.claude { ClaudeSettingsCard(model: claude) }
-		if let models = scope.models { ModelEntriesCard(model: models) }
-		ForEach(ConfigCard.all.filter { $0.fields.contains(where: scope.isVisible) }, id: \.title) { card in
+		if section == .general {
+			if let bases = scope.bases { KnowledgeBasesCard(model: bases) }
+			if let claude = scope.claude { ClaudeSettingsCard(model: claude) }
+			if let models = scope.models { ModelEntriesCard(model: models) }
+		}
+		ForEach(configCards, id: \.title) { card in
 			SettingsCard(title: card.title) {
 				if scope.settings == nil {
 					Text("Loading...").foregroundStyle(.secondary)

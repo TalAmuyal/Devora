@@ -8,8 +8,8 @@ Feature: Dialog keys
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
-    When the user presses "j"
-    And the user presses "d"
+    When the user opens the "Personal" settings detail
+    And the user clicks the profile's "Delete" button
     Then a confirmation dialog should be visible
     When the user presses "Tab"
     And the user presses "Enter"

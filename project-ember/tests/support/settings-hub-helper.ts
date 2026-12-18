@@ -22,12 +22,6 @@ export async function waitForProfileItems(
   );
 }
 
-export async function getFocusedProfileName(driver: AppDriver): Promise<string | null> {
-  return await driver.eval(
-    `return document.querySelector('.pm-master-focused .pm-name')?.textContent?.trim() ?? null`,
-  );
-}
-
 /** Fill the profile form (Settings Hub detail panel or first-run welcome).
  * Types the path directly — never clicks Browse…, which would open a native macOS dialog that the harness cannot drive.
  * Waits for the path validation round-trip to settle (the status line appears).

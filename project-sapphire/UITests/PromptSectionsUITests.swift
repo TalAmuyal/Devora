@@ -1,8 +1,8 @@
 import AppKit
 import XCTest
 
-/// The Prompt Sections page with real input: keys typed into its name field and its editor stay text there, and
-/// Escape asks before discarding what isn't saved, none of which the test bridge can drive.
+/// The sections editor, in the Settings Hub's Agent Prompt section, with real input: keys typed into its name field and
+/// its editor stay text there, and leaving asks before discarding what isn't saved, none of which the test bridge can drive.
 final class PromptSectionsUITests: XCTestCase {
 	private var scratch: URL!
 	private var app: XCUIApplication!
@@ -28,13 +28,16 @@ final class PromptSectionsUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the launch opens the Workspace Hub")
 
-		app.openSettingsFromHubMenu()
-		let add = element("prompt-sections-card-add")
-		XCTAssertTrue(add.waitToExist(timeout: 5), "the profile's Prompt Sections card loads")
+		openAgentPrompt()
+		let add = element("prompt-sections-add")
+		XCTAssertTrue(add.waitToExist(timeout: 5), "the profile's sections editor loads")
+		// The editor is laid out to the window's height, which can land a turn after the button exists.
 		app.scrollSettingsDetail(to: add)
+		waitUntil("Add can be clicked", timeout: 5) { add.isHittable }
 		add.click()
-		let write = app.menuItems["Write a Section…"].firstMatch
-		XCTAssertTrue(write.waitToExist(timeout: 5), "Add offers to write a section")
+		// The menu's second "Write a Section…" is the profile's, under the global inventory's.
+		let write = app.menuItems.matching(NSPredicate(format: "title == %@", "Write a Section…")).element(boundBy: 1)
+		XCTAssertTrue(write.waitToExist(timeout: 5), "Add offers to write a section in the profile")
 		write.click()
 
 		let name = element("prompt-section-name")
@@ -52,8 +55,10 @@ final class PromptSectionsUITests: XCTestCase {
 		}
 
 		app.typeKey(.escape, modifierFlags: [])
+		waitUntil("Escape leaves the editor", timeout: 5) { content.matches("hasKeyboardFocus == false") }
+		app.typeKey(.escape, modifierFlags: [])
 		let dialog = element("confirmation-dialog")
-		XCTAssertTrue(dialog.waitToExist(timeout: 5), "Escape asks before discarding the unsaved section")
+		XCTAssertTrue(dialog.waitToExist(timeout: 5), "closing Settings asks before discarding the unsaved section")
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(dialog.waitToDisappear(timeout: 5), "a second Escape closes the question, keeping the section")
 		XCTAssertTrue(content.matches("value == 'Be brief. jd'"), "keeping it keeps what was typed")
@@ -78,11 +83,7 @@ final class PromptSectionsUITests: XCTestCase {
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
-		app.openSettingsFromHubMenu()
-		let open = element("prompt-sections-card-open")
-		XCTAssertTrue(open.waitToExist(timeout: 5), "the profile's Prompt Sections card loads")
-		app.scrollSettingsDetail(to: open)
-		open.click()
+		openAgentPrompt()
 
 		for name in ["The Workspace", "Memory", "Our relationship", "Proactiveness", "Devora's tools", "Version Control"] {
 			XCTAssertTrue(element("prompt-section-builtin-\(name)").waitToExist(timeout: 5), "\(name) is listed")
@@ -95,6 +96,14 @@ final class PromptSectionsUITests: XCTestCase {
 		XCTAssertFalse(element("prompt-section-content").exists, "with no editor")
 		XCTAssertFalse(element("prompt-section-save").exists, "and nothing to save")
 		XCTAssertFalse(element("prompt-sections-remove").isEnabled, "and nothing to remove it with")
+	}
+
+	/// Opens Settings from the hub's menu, on the active profile's row, and its Agent Prompt section.
+	@MainActor
+	private func openAgentPrompt() {
+		app.openSettingsFromHubMenu()
+		app.openSettingsSection("Agent Prompt")
+		XCTAssertTrue(element("settings-agent-prompt-editor").waitToExist(timeout: 5), "Agent Prompt shows the sections editor")
 	}
 
 	private func element(_ identifier: String) -> XCUIElement {

@@ -39,4 +39,27 @@ struct PromptSectionsPageTests {
 		#expect(model.selected == .builtin("Memory"), "it stays selected")
 		#expect(model.refusal == nil)
 	}
+
+	/// Discarding an edit to a stored section puts back what is stored, so the editor shows it unchanged again.
+	@Test func discardingAnEditPutsBackTheStoredSection() async throws {
+		let (model, root) = try page()
+		try "## Style\n\nPlain words.\n".write(to: root.appending(path: "sections/Style.md"), atomically: true, encoding: .utf8)
+		await model.reload()
+		var asked: [() -> Void] = []
+		model.confirm = { _, discard in asked.append(discard) }
+		model.choose(PromptSectionsModel.Key(profilePath: nil, name: "Style"))
+		try await eventually(looks: 1_000) { model.draft?.original == "Style" }
+
+		model.draft?.content = "## Style\n\nFancy words.\n"
+		model.draft?.name = "Tone"
+		var left = false
+		model.discardingChanges { left = true }
+		#expect(asked.count == 1 && !left, "it asks first")
+		asked[0]()
+		#expect(left)
+		#expect(model.draft?.content == "## Style\n\nPlain words.\n", "the stored text is back")
+		#expect(model.draft?.name == "Style")
+		#expect(!model.isDirty)
+		#expect(model.selected == PromptSectionsModel.Key(profilePath: nil, name: "Style"), "and it stays selected")
+	}
 }

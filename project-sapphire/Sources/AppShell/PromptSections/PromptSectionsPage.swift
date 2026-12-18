@@ -243,13 +243,35 @@ final class PromptSectionsModel {
 		}
 	}
 
-	private func discardingChanges(_ then: @escaping () -> Void) {
+	/// Runs `then` at once, or, with an unsaved draft, once the user agrees to discard it: the draft is dropped first, so
+	/// that an editor kept open (Settings' section, left and shown again) doesn't bring back what was discarded.
+	func discardingChanges(_ then: @escaping () -> Void) {
 		guard isDirty, let draft else { return then() }
 		confirm(
 			Confirmation(
 				title: "Discard the changes to \"\(draft.name.isEmpty ? "the new section" : draft.name)\"?",
-				intro: "They aren't saved.", confirmLabel: "Discard"),
-			then)
+				intro: "They aren't saved.", confirmLabel: "Discard")
+		) { [weak self] in
+			self?.discardDraft()
+			then()
+		}
+	}
+
+	/// Back to the entry as it is stored, or, for a new one, to no entry.
+	private func discardDraft() {
+		guard var draft, draft.original != nil else {
+			draft = nil
+			selected = nil
+			return
+		}
+		let relink = draft.linkedFile != draft.savedLinkedFile
+		draft.name = draft.savedName ?? draft.name
+		draft.content = draft.saved
+		draft.linkedFile = draft.savedLinkedFile
+		if relink { draft.fileProblem = nil }
+		self.draft = draft
+		refusal = nil
+		if relink, let file = draft.linkedFile { readLinked(file) }
 	}
 
 	func requestClose() {
@@ -267,18 +289,22 @@ final class PromptSectionsModel {
 
 struct PromptSectionsView: View {
 	@Bindable var model: PromptSectionsModel
+	/// Shown inside another page, which has its own title and way out: without the header.
+	var embedded = false
 
 	var body: some View {
 		VStack(spacing: 0) {
-			HStack {
-				Text("Prompt Sections").font(.title2.weight(.semibold))
-				Spacer()
-				if let name = model.profileName { Text("Profile: \(name)").foregroundStyle(.secondary) }
-				Button("Done") { model.requestClose() }
-					.accessibilityIdentifier("prompt-sections-done")
+			if !embedded {
+				HStack {
+					Text("Prompt Sections").font(.title2.weight(.semibold))
+					Spacer()
+					if let name = model.profileName { Text("Profile: \(name)").foregroundStyle(.secondary) }
+					Button("Done") { model.requestClose() }
+						.accessibilityIdentifier("prompt-sections-done")
+				}
+				.padding(16)
+				Divider()
 			}
-			.padding(16)
-			Divider()
 			HStack(spacing: 0) {
 				sidebar.frame(width: 300)
 				Divider()
@@ -304,6 +330,9 @@ struct PromptSectionsView: View {
 				}
 			}
 			.listStyle(.sidebar)
+			// Inside Settings' card the sidebar's material would show the desktop through it, which no other card does.
+			.scrollContentBackground(embedded ? .hidden : .automatic)
+			.background(embedded ? AnyShapeStyle(.background.secondary) : AnyShapeStyle(.clear))
 			.accessibilityIdentifier("prompt-sections-list")
 			Divider()
 			HStack(spacing: 8) {
@@ -318,10 +347,14 @@ struct PromptSectionsView: View {
 		}
 	}
 
+	/// An inventory's group, which isn't shown while it has no entries: the Add menu is how one is started.
+	@ViewBuilder
 	private func scopeSection(_ profilePath: String?, _ title: String) -> some View {
-		Section(title) {
-			ForEach(model.entries(profilePath) ?? [], id: \.name) { entry in
-				row(entry).tag(PromptSectionsModel.Key(profilePath: profilePath, name: entry.name))
+		if let entries = model.entries(profilePath), !entries.isEmpty {
+			Section(title) {
+				ForEach(entries, id: \.name) { entry in
+					row(entry).tag(PromptSectionsModel.Key(profilePath: profilePath, name: entry.name))
+				}
 			}
 		}
 	}

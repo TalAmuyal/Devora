@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-/// The Settings Hub with real input: typing into a settings card's input, where Enter commits and the list's keys (`j`, `d`) type rather than act, none of which the test bridge can drive.
+/// The Settings Hub with real input: typing into a settings card's input, where Enter commits and letters type rather than act, none of which the test bridge can drive.
 final class SettingsHubUITests: XCTestCase {
 	private var scratch: URL!
 	private var app: XCUIApplication!
@@ -52,8 +52,9 @@ final class SettingsHubUITests: XCTestCase {
 		app.typeKey(.escape, modifierFlags: [])
 		waitUntil("Escape leaves the input", timeout: 5) { input.matches("hasKeyboardFocus == false") }
 		XCTAssertTrue(settings.exists, "and doesn't close the Settings Hub")
-		app.typeKey("j", modifierFlags: [])
-		XCTAssertTrue(element("profile-form-name").waitToExist(timeout: 5), "out of the input, j moves to the New Profile row")
+		// The page has the keys again: q closes it rather than typing into the input.
+		app.typeKey("q", modifierFlags: [])
+		XCTAssertTrue(settings.waitToDisappear(timeout: 5), "out of the input, q closes the Settings Hub")
 	}
 
 	@MainActor
@@ -68,6 +69,7 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
 
 		app.openSettingsFromHubMenu()
+		app.openSettingsSection("Agent Prompt")
 		let segments = element("config-segments-agent.prompt-editor-spell-file")
 		XCTAssertTrue(segments.waitToExist(timeout: 5), "the Agent card has the Spell file row")
 		app.scrollSettingsDetail(to: segments)
@@ -164,11 +166,11 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertEqual(detail.frame, opened, "Closing it must not either")
 
 		// The New Profile page has no Claude card, and needs less room: the list keeps its width all the same.
-		app.typeKey("j", modifierFlags: [])
-		XCTAssertTrue(element("profile-form-name").waitToExist(timeout: 5), "j moves to the New Profile row")
+		element("settings-row-new-profile").click()
+		XCTAssertTrue(element("profile-form-name").waitToExist(timeout: 5), "the New Profile row opens its form")
 		XCTAssertEqual(detail.frame, opened, "The New Profile page must keep the same split")
-		app.typeKey("k", modifierFlags: [])
-		XCTAssertTrue(segments.waitToExist(timeout: 5), "k moves back to the profile")
+		element("settings-row-profile-Work").click()
+		XCTAssertTrue(segments.waitToExist(timeout: 5), "the profile's row shows its settings again")
 		XCTAssertEqual(detail.frame, opened, "And so must the profile, again")
 	}
 
@@ -198,8 +200,8 @@ final class SettingsHubUITests: XCTestCase {
 		let opened = detail.frame
 		XCTAssertTrue(window.contains(opened), "The detail \(opened) must be inside the window \(window)")
 
-		app.typeKey("k", modifierFlags: [])
-		XCTAssertTrue(element("claude-segments-effort").waitToExist(timeout: 5), "k moves to the profile, with its Claude card")
+		element("settings-row-profile-Work").click()
+		XCTAssertTrue(element("claude-segments-effort").waitToExist(timeout: 5), "the profile's row shows its Claude card")
 		XCTAssertEqual(detail.frame, opened, "The profile's page must keep the split New Profile opened with")
 		XCTAssertGreaterThanOrEqual(opened.width, element("claude-settings-card").frame.width, "The Claude card must fit it")
 	}

@@ -235,8 +235,8 @@ A section goes into the instructions as written, so start it with its own `##` h
 Its placeholders take the agent's values, like a template's (`{{agent.name}}`, `{{space.path}}`).
 A placeholder Devora doesn't know leaves the agent with the instructions it already had, and Devora tells you so in your inbox, once; braces that aren't a placeholder, such as a snippet quoted from another tool, stay as written.
 
-Open the **Prompt Sections** page from the Prompt Sections card on a Settings page (Add, Edit…, Open Page), or from the Command Palette.
-It lists the global sections and the active profile's, with their sizes and the agents that use each; a section over 8 KB is marked, as a budget, not a limit.
+Manage them in the Settings Hub's **Agent Prompt** section, of User Defaults (the global ones) or of a profile, which the Command Palette's "Prompt Sections" opens on the active profile.
+It lists the global sections and, on a profile, the profile's, with their sizes and the agents that use each; a section over 8 KB is marked, as a budget, not a limit.
 It also lists, in a group of their own, the sections Devora's own part of an agent's instructions is made of (**Built-in**), which can be read but not changed.
 Renaming a section renames it in every agent that uses it.
 
@@ -369,8 +369,9 @@ The next periodic interval starts when the round completes.
 
 Devora's behavior is configured from the **[Settings Hub](#profiles)** (the Workspace Hub's burger menu, or the Command Palette).
 Each setting is edited at the **User Defaults** (global) scope and per-profile: a profile setting overrides the User Default, and leaving a setting on **Default** inherits it (profile → User Defaults → Devora's built-in).
+Pick the scope in the left bar, and under it the section: **General** (shown when the Hub opens), or **Agent Prompt**, which has the [prompt sections](#prompt-sections) and the Agent card.
 
-The Settings Hub manages:
+General manages:
 
 - **Claude Launch Settings** — the Claude Code command, the default model, the model for each tier, the effort level, and the permission mode (see [The `ccc` Command](#the-ccc-command) below)
 - **Terminal & Session** — the per-session app launched instead of a bare shell (e.g. `nvim`), whether Devora exposes Debi's [git shortcuts](#git-shortcuts), and the prepare command run after each worktree is created

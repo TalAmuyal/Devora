@@ -1,5 +1,5 @@
 Feature: Settings Hub profiles
-  The Settings Hub is a page over the Workspace Hub (the burger menu's "Settings", or the Command Palette) for listing the profiles, switching the active one, creating or registering one (the inline form behind the pinned "New Profile…" row), and deleting one from the registry.
+  The Settings Hub is a page over the Workspace Hub (the burger menu's "Settings", or the Command Palette) for listing the profiles, switching the active one, creating or registering one (the inline form behind the pinned "New Profile…" row, opened by clicking it), and deleting one from the registry.
 
   Scenario: Opening the Settings Hub from the Workspace Hub menu and returning with q
     Given a profile "Work" with 1 active workspaces
@@ -29,7 +29,7 @@ Feature: Settings Hub profiles
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 1 profile and a New Profile row
-    When the user presses "n"
+    When the user opens the New Profile form
     And the user enters profile name "Personal" and path "personal" under the fixture root
     Then the profile form should report a new profile
     When the user submits the profile form
@@ -43,7 +43,7 @@ Feature: Settings Hub profiles
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 1 profile and a New Profile row
-    When the user presses "n"
+    When the user opens the New Profile form
     And the user enters path "Legacy" under the fixture root in the profile form
     Then the profile form should detect the existing profile "Legacy"
     And the profile form submit button should read "Register Profile"
@@ -58,9 +58,8 @@ Feature: Settings Hub profiles
     Then the Workspace Hub should show 2 workspace items
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
-    When the user presses "j"
-    Then the focused profile should be "Personal"
-    When the user presses "Enter"
+    When the user opens the "Personal" settings detail
+    And the user clicks the profile's "Set Active" button
     Then the Workspace Hub overlay should be present
     And the Workspace Hub should show 1 workspace items
     And the profile dropdown should be labeled "Personal"
@@ -71,8 +70,8 @@ Feature: Settings Hub profiles
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
-    When the user presses "j"
-    And the user presses "d"
+    When the user opens the "Personal" settings detail
+    And the user clicks the profile's "Delete" button
     Then a confirmation dialog should be visible
     And the confirmation dialog should mention "remains on disk"
     When the user confirms the dialog
@@ -87,40 +86,27 @@ Feature: Settings Hub profiles
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
-    When the user presses "j"
-    And the user presses "d"
+    When the user opens the "Personal" settings detail
+    And the user clicks the profile's "Delete" button
     Then a confirmation dialog should be visible
     When the user presses "Escape"
     Then no confirmation dialog should appear
     And the Settings Hub should be visible
     And the global config should list 2 profiles
 
-  # Enter is consumed by the modal (confirm), not by the Settings row beneath it.
-  Scenario: Enter on the delete-profile confirmation confirms instead of acting on the Settings row
+  # Enter is consumed by the modal (confirm), not by the Settings Hub beneath it.
+  Scenario: Enter on the delete-profile confirmation confirms it
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 2 profiles and a New Profile row
-    When the user presses "j"
-    And the user presses "d"
+    When the user opens the "Personal" settings detail
+    And the user clicks the profile's "Delete" button
     Then a confirmation dialog should be visible
     When the user presses "Enter"
     Then the Settings Hub should list 1 profile and a New Profile row
     And the global config should list 1 profile
-
-  # The modal barrier stops a second "d" from reaching the Settings Hub, so no second dialog stacks.
-  Scenario: Pressing d again over the delete confirmation opens only one dialog
-    Given a profile "Work" with 1 active workspace with worktrees
-    And a profile "Personal" with 1 active workspace with worktrees
-    And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
-    Then the Settings Hub should list 2 profiles and a New Profile row
-    When the user presses "j"
-    And the user presses "d"
-    Then a confirmation dialog should be visible
-    When the user presses "d"
-    Then exactly 1 confirmation dialog should be visible
 
   Scenario: Deleting a profile is blocked while it has open sessions
     Given a profile "Work" with 1 active workspace with worktrees
@@ -130,7 +116,8 @@ Feature: Settings Hub profiles
     When the Workspace Hub is open
     And the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 1 profile and a New Profile row
-    When the user presses "d"
+    When the user opens the "Work" settings detail
+    And the user clicks the profile's "Delete" button
     Then a notice dialog titled "Cannot delete profile" should be visible
     And the notice dialog should have no cancel button
     When the user confirms the dialog
@@ -142,7 +129,8 @@ Feature: Settings Hub profiles
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should list 1 profile and a New Profile row
-    When the user presses "d"
+    When the user opens the "Work" settings detail
+    And the user clicks the profile's "Delete" button
     And the user confirms the dialog
     Then the Workspace Hub overlay should be present
     And the first-run welcome card should be visible
