@@ -323,7 +323,7 @@ struct TranscriptRow: View {
 		case .thinking(let text, _):
 			VStack(alignment: .leading, spacing: 4) {
 				summary { Text("Thinking") }
-				if model.expanded { markdown(text).foregroundStyle(theme.secondary) }
+				if model.expanded { markdown(text).environment(\.transcriptTheme, theme.quieter) }
 			}
 		case .tool(_, let name, let input, let verdict, let result):
 			VStack(alignment: .leading, spacing: 4) {
@@ -359,7 +359,7 @@ struct TranscriptRow: View {
 
 	/// A row's Markdown, from its parsed document (`fallback` only before one exists).
 	@ViewBuilder private func markdown(_ fallback: String) -> some View {
-		if let document = model.document { MarkdownView(blocks: document.blocks) } else { Text(fallback) }
+		if let document = model.document { MessageText(blocks: document.blocks) } else { Text(fallback) }
 	}
 
 	/// The web transcript's `<summary>`: a disclosure triangle and the label, which toggle the row.

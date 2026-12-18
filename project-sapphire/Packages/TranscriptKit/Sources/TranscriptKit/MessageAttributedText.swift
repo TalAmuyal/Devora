@@ -218,11 +218,17 @@ final class MessageAttachment: NSTextAttachment {
 	let kind: Kind
 	/// In a quote, or a thinking row: drawn in the quieter colour.
 	let secondary: Bool
+	/// Puts its view in its message's SwiftUI environment (theme, diagrams, link opening); set by the text view.
+	var environment: ((AnyView) -> AnyView)?
+	/// Its size at the last width it was measured at.
+	var measured: CGSize?
 
 	init(_ kind: Kind, secondary: Bool) {
 		self.kind = kind
 		self.secondary = secondary
 		super.init(data: nil, ofType: nil)
+		// Without an image, TextKit draws a document icon under the attachment's view.
+		image = NSImage(size: NSSize(width: 1, height: 1))
 	}
 
 	required init?(coder: NSCoder) { fatalError("not coded") }
