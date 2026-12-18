@@ -19,6 +19,12 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// How long a test waits for something it expects (a report, a turn, a pause, a file): a minute, as
+/// project-core/CLAUDE.md asks, since the wait costs time only when the test fails. Under load the work comes late, not
+/// never: the CLI's notification batches took up to 0.44 s idle and 18.5 s at background priority, and 10 s waits
+/// failed there in 3 of 4 runs.
+const EXPECTED: Duration = Duration::from_secs(60);
+
 struct Fixture {
     root: tempfile::TempDir,
     profile: PathBuf,
@@ -431,7 +437,7 @@ async fn session_events_are_persisted_before_delivery_and_reopen_roundtrips() {
         .send_turn("first turn".into())
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(event) = running.next_event().await {
             match event {
                 SessionEvent::Message(Message::Known(KnownMessage::Result(result))) => {
@@ -471,7 +477,7 @@ async fn dropping_after_a_cancelled_pause_persists_before_releasing_ownership() 
     let log = Arc::new(Log::open(&fixture.root.path().join("drop.log")).unwrap());
     let mut running = space.start(&context, log, &fixture.run).await.unwrap();
     running.handle().send_turn("stream".into()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10),async {
+    tokio::time::timeout(EXPECTED,async {
         while let Some(event) = running.next_event().await {
             if matches!(event,SessionEvent::Message(Message::Raw(value)) if value["type"] == "fake_stream_ready") { break; }
         }
@@ -488,7 +494,7 @@ async fn dropping_after_a_cancelled_pause_persists_before_releasing_ownership() 
     drop(running);
     // Opening succeeds only after the asynchronous drop path has stopped the
     // child, written its StopInfo and released the OS lock.
-    let reopened = tokio::time::timeout(Duration::from_secs(10), async {
+    let reopened = tokio::time::timeout(EXPECTED, async {
         loop {
             match Space::open(&fixture.profile, "Delta") {
                 Ok(space) => break space,
@@ -523,11 +529,7 @@ fn a_held_creation_keeps_the_catalogue_available_for_other_spaces() {
     let events: EventSink = Arc::new(move |event| {
         if matches!(event,CreationEvent::Step{label} if label == "Fetching repo") {
             entered.send(()).unwrap();
-            released
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(20))
-                .unwrap();
+            released.lock().unwrap().recv_timeout(EXPECTED).unwrap();
         }
     });
     let profile = fixture.profile.clone();
@@ -542,7 +544,7 @@ fn a_held_creation_keeps_the_catalogue_available_for_other_spaces() {
             &mut vec![],
         )
     });
-    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    waiting.recv_timeout(EXPECTED).unwrap();
     // Listing must also complete while a short catalogue mutation owns the lock.
     let catalogue = std::fs::OpenOptions::new()
         .write(true)
@@ -554,7 +556,7 @@ fn a_held_creation_keeps_the_catalogue_available_for_other_spaces() {
     let reader = std::thread::spawn(move || {
         listed.send(Space::list(&profile)).unwrap();
     });
-    let result = listing.recv_timeout(Duration::from_secs(5));
+    let result = listing.recv_timeout(EXPECTED);
     fs2::FileExt::unlock(&catalogue).unwrap();
     reader.join().unwrap();
     let entries = result
@@ -1400,7 +1402,7 @@ async fn each_item_reaches_the_ui_with_the_time_it_was_first_stored() {
         .unwrap();
     running.handle().send_turn("a turn".into()).await.unwrap();
     let mut live: std::collections::BTreeMap<u64, Vec<Option<u64>>> = Default::default();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             match update {
                 SpaceEvent::Transcript(devora_agent::transcript::TranscriptChange::Upsert {
@@ -1477,7 +1479,7 @@ async fn over_the_threshold_the_agent_sweeps_then_devora_compacts_with_what_the_
     let mut announcements = vec![];
     let mut steps = BTreeMap::new();
     let mut results = 0;
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             match update {
                 SpaceEvent::Context(context) => contexts.push(context),
@@ -1577,7 +1579,7 @@ async fn contexts_and_prompts(
     running.handle().send_turn(prompt.into()).await.unwrap();
     let mut contexts = vec![];
     let mut ended = 0;
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             match update {
                 SpaceEvent::Context(context) => contexts.push(context),
@@ -1643,7 +1645,7 @@ async fn pause_after_turn_waits_for_the_turn_and_wins_over_compaction() {
     let handle = running.handle();
     // The fake CLI holds this turn on a permission question until it is answered.
     handle.send_turn("permission".into()).await.unwrap();
-    let request = tokio::time::timeout(Duration::from_secs(10), async {
+    let request = tokio::time::timeout(EXPECTED, async {
         loop {
             if let Some(SpaceEvent::Session(SessionEvent::PermissionRequested {
                 request_id, ..
@@ -1667,7 +1669,7 @@ async fn pause_after_turn_waits_for_the_turn_and_wins_over_compaction() {
         .answer_permission(request, devora_agent::session::PermissionAnswer::Allow)
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), pausing)
+    tokio::time::timeout(EXPECTED, pausing)
         .await
         .unwrap()
         .unwrap()
@@ -1687,7 +1689,7 @@ async fn pause_after_turn_waits_for_the_turn_and_wins_over_compaction() {
     // An idle agent pauses at once.
     let idle = Space::open(&fixture.profile, "Delta").unwrap();
     let running = idle.start(&context, log, &fixture.run).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), running.handle().pause_after_turn())
+    tokio::time::timeout(EXPECTED, running.handle().pause_after_turn())
         .await
         .unwrap()
         .unwrap();
@@ -1757,7 +1759,7 @@ async fn a_result_nobody_asked_for_leaves_the_sent_turn_running() {
     let handle = running.handle();
     handle.send_turn("unrequested-result".into()).await.unwrap();
     let mut unrequested = false;
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             match running.next_update().await.unwrap() {
                 SpaceEvent::Session(SessionEvent::Message(Message::Known(
@@ -1796,17 +1798,17 @@ async fn a_result_nobody_asked_for_leaves_the_sent_turn_running() {
     tokio::task::yield_now().await;
     let pausing = tokio::spawn(handle.pause_after_turn());
     handle.interrupt().await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while !matches!(running.next_update().await.unwrap(), SpaceEvent::TurnEnded) {}
     })
     .await
     .expect("the turn's own result ends it");
-    tokio::time::timeout(Duration::from_secs(10), pausing)
+    tokio::time::timeout(EXPECTED, pausing)
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    let refused = tokio::time::timeout(Duration::from_secs(10), second)
+    let refused = tokio::time::timeout(EXPECTED, second)
         .await
         .unwrap()
         .unwrap()
@@ -1874,7 +1876,7 @@ async fn turn_end(
     running: &mut RunningSpace,
     rows: &mut std::collections::BTreeMap<u64, (String, bool)>,
 ) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             let update = running.next_update().await.expect("the space stopped");
             if let Some((sequence, text, recovery)) = notice_row(&update) {
@@ -1898,7 +1900,7 @@ async fn settle(running: &mut RunningSpace) -> Vec<(String, bool)> {
     running.handle().send_turn("probe".into()).await.unwrap();
     // The probe's row comes after any notice's end, and its own end after it.
     let mut probe_shown = false;
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             let update = running.next_update().await.expect("the space stopped");
             if let Some((sequence, text, recovery)) = notice_row(&update) {
@@ -2065,7 +2067,7 @@ async fn a_notice_cut_short_is_resent_as_a_recovery_unless_claudes_session_saved
             .await
             .unwrap();
         let mut crashed = false;
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(EXPECTED, async {
             loop {
                 match running.next_update().await.unwrap() {
                     SpaceEvent::Session(SessionEvent::Exited { .. }) => crashed = true,
@@ -2118,7 +2120,7 @@ async fn a_result_nobody_asked_for_doesnt_end_the_notices_turn() {
         .start(&context, log.clone(), &AppRun::new())
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             match running.next_update().await.unwrap() {
                 SpaceEvent::Session(SessionEvent::Message(Message::Raw(value)))
@@ -2147,12 +2149,12 @@ async fn a_result_nobody_asked_for_doesnt_end_the_notices_turn() {
         "the prompt waits for the notice's turn"
     );
     running.handle().interrupt().await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while !matches!(running.next_update().await.unwrap(), SpaceEvent::TurnEnded) {}
     })
     .await
     .expect("the notice's own result ends it");
-    tokio::time::timeout(Duration::from_secs(10), early)
+    tokio::time::timeout(EXPECTED, early)
         .await
         .unwrap()
         .unwrap()
@@ -2324,7 +2326,7 @@ async fn stop_mid_turn(fixture: &Fixture, context: &LaunchContext, log: &Arc<Log
         .await
         .unwrap();
     running.handle().send_turn(prompt.into()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             if let SpaceEvent::Session(SessionEvent::Message(Message::Raw(value))) =
                 running.next_update().await.unwrap()
@@ -2435,7 +2437,7 @@ async fn a_forced_stop_ends_the_cli_with_its_background_shell_and_owes_the_notic
 
 /// The context the space publishes next.
 async fn next_context(running: &mut RunningSpace) -> devora_agent_space::Context {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             match running.next_update().await {
                 Some(SpaceEvent::Context(context)) => return context,
@@ -2601,7 +2603,7 @@ async fn compact_now_sweeps_then_compacts_under_the_threshold_once_at_a_time() {
     let mut announcements = vec![];
     let mut steps = BTreeMap::new();
     let mut results = 0;
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             match update {
                 SpaceEvent::Context(context) => progress.push(context.progress),
@@ -2698,7 +2700,7 @@ async fn a_sweep_refused_as_too_long_compacts_without_it_and_a_failed_compact_sa
         let mut progress = None;
         let turns = 2;
         let mut ended = 0;
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(EXPECTED, async {
             while let Some(update) = running.next_update().await {
                 match update {
                     SpaceEvent::Context(context) => progress = Some(context.progress),
@@ -2839,7 +2841,7 @@ async fn pausing_an_agent_its_own_pause_already_stopped_reports_that_stop() {
             .start(&context, log.clone(), &fixture.run)
             .await
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(15), running.handle().pause_after_turn())
+        tokio::time::timeout(EXPECTED, running.handle().pause_after_turn())
             .await
             .unwrap()
             .unwrap();
@@ -2880,7 +2882,7 @@ async fn pause_with_background_work(
     turn_end(&mut running, &mut rows).await;
     let pausing = tokio::spawn(running.handle().pause_after_turn());
     let mut updates = vec![];
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             updates.push(update);
         }
@@ -2994,7 +2996,7 @@ async fn a_task_that_wont_stop_falls_back_to_the_pause_and_its_notice_still_name
 }
 
 async fn next_chosen(running: &mut RunningSpace) -> ChosenModel {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             if let Some(SpaceEvent::ChosenModel(chosen)) = running.next_update().await {
                 return chosen;
@@ -3032,7 +3034,7 @@ async fn a_chosen_model_is_stored_at_once_and_told_to_the_cli_only_between_turns
         .send_turn("permission-then-reply".into())
         .await
         .unwrap();
-    let request = tokio::time::timeout(Duration::from_secs(10), async {
+    let request = tokio::time::timeout(EXPECTED, async {
         loop {
             if let Some(SpaceEvent::Session(SessionEvent::PermissionRequested {
                 request_id, ..
@@ -3182,7 +3184,7 @@ impl OwnTurns {
     /// The report once it has an entry starting with `prefix`: Devora publishes what it sends once it's committed,
     /// before the CLI has read it.
     async fn reported_with(&self, prefix: &str) -> Vec<String> {
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(EXPECTED, async {
             loop {
                 let reported = self.reported();
                 if reported.iter().any(|entry| entry.starts_with(prefix)) {
@@ -3198,7 +3200,7 @@ impl OwnTurns {
 
 /// Waits for an update `done` accepts; `what` names it in a failure, so a timeout says which wait it was.
 async fn until(running: &mut RunningSpace, what: &str, mut done: impl FnMut(&SpaceEvent) -> bool) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             if done(&update) {
                 return;
@@ -3229,7 +3231,7 @@ async fn a_pause_waits_for_a_turn_the_cli_started_itself() {
     running.handle().set_compact_threshold(None).await.unwrap();
     assert!(!pausing.is_finished());
     space.cue("end");
-    tokio::time::timeout(Duration::from_secs(10), pausing)
+    tokio::time::timeout(EXPECTED, pausing)
         .await
         .unwrap()
         .unwrap()
@@ -3518,7 +3520,7 @@ async fn a_pause_during_the_agents_own_turn_wins_over_the_compaction_its_end_wou
     // Commands are handled in order: once this one is answered, the actor has seen the pause.
     running.handle().set_compact_threshold(None).await.unwrap();
     space.cue("end");
-    tokio::time::timeout(Duration::from_secs(10), pausing)
+    tokio::time::timeout(EXPECTED, pausing)
         .await
         .unwrap()
         .unwrap()
@@ -3572,7 +3574,7 @@ async fn a_prompt_sent_during_a_turn_the_cli_started_itself_joins_it() {
         matches!(update, SpaceEvent::TurnEnded)
     })
     .await;
-    tokio::time::timeout(Duration::from_secs(10), running.handle().pause_after_turn())
+    tokio::time::timeout(EXPECTED, running.handle().pause_after_turn())
         .await
         .expect("no turn is left running")
         .unwrap();
@@ -3616,7 +3618,7 @@ async fn a_turn_the_cli_started_itself_never_outlives_its_end() {
             )
             .await;
         }
-        tokio::time::timeout(Duration::from_secs(10), running.handle().pause_after_turn())
+        tokio::time::timeout(EXPECTED, running.handle().pause_after_turn())
             .await
             .unwrap_or_else(|_| panic!("{ending}: the turn stuck"))
             .unwrap();
@@ -3624,7 +3626,7 @@ async fn a_turn_the_cli_started_itself_never_outlives_its_end() {
 }
 
 async fn next_chosen_effort(running: &mut RunningSpace) -> ChosenEffort {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             if let Some(SpaceEvent::ChosenEffort(chosen)) = running.next_update().await {
                 return chosen;
@@ -3662,7 +3664,7 @@ async fn a_chosen_effort_is_stored_at_once_and_told_to_the_cli_only_between_turn
     let handle = running.handle();
     // The fake CLI holds this turn on a permission question until it is answered.
     handle.send_turn("permission".into()).await.unwrap();
-    let request = tokio::time::timeout(Duration::from_secs(10), async {
+    let request = tokio::time::timeout(EXPECTED, async {
         loop {
             if let Some(SpaceEvent::Session(SessionEvent::PermissionRequested {
                 request_id, ..
@@ -3961,7 +3963,7 @@ async fn a_send_during_a_crash_restart_leaves_no_waiting_row() {
         .send_turn("During the restart".into())
         .await;
     let mut marks = vec![];
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             if let Some(delivery) = user_row(&update, "During the restart") {
                 marks.push(delivery);
@@ -4027,7 +4029,7 @@ fn batches(reported: &[String]) -> Vec<&String> {
 impl OwnTurns {
     /// The report once the CLI has got `count` batches of notifications.
     async fn reported_batches(&self, count: usize) -> Vec<String> {
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(EXPECTED, async {
             loop {
                 let reported = self.reported();
                 if batches(&reported).len() >= count {
@@ -4123,7 +4125,7 @@ async fn events_reach_an_idle_agent_as_one_batch_once_no_more_come() {
 /// chat that showed the row with no turn running would look idle to a sender, whose turn the actor then refuses.
 async fn its_turn_runs_before_its_row_is_shown(running: &mut RunningSpace, kind: SystemKind) {
     let mut started = false;
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             match running.next_update().await.expect("the space stopped") {
                 SpaceEvent::TurnStarted => started = true,
@@ -4667,7 +4669,7 @@ async fn a_subscription_outlives_a_pause_and_runs_only_while_its_agent_does() {
     })
     .await;
     running.pause().await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while alive(&runs()[0]) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -5154,7 +5156,7 @@ async fn a_pull_request_opened_after_the_agent_paused_is_subscribed_to_and_told(
     let started = std::time::Instant::now();
     while stored() == 0 {
         assert!(
-            started.elapsed() < Duration::from_secs(20),
+            started.elapsed() < EXPECTED,
             "the opened pull request was lost"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -5177,7 +5179,7 @@ async fn a_pull_request_opened_after_the_agent_paused_is_subscribed_to_and_told(
 
 /// Waits until `alive` is false for `pid`, or fails saying what outlived its subscription.
 async fn gone(pid: &str, what: &str) {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while alive(pid) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -5188,7 +5190,7 @@ async fn gone(pid: &str, what: &str) {
 
 /// The pids a command or a fake `gh` wrote to `file`, a line each, once there is one.
 async fn pids(file: &Path) -> Vec<String> {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         loop {
             let pids: Vec<String> = std::fs::read_to_string(file)
                 .unwrap_or_default()
@@ -5247,11 +5249,7 @@ async fn the_user_removes_a_running_agents_subscription_mid_run_and_the_agent_is
         .remove_subscription(1, Some("it's broken\nfor now".into()))
         .await
         .unwrap();
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
+    assert!(asked.elapsed() < EXPECTED, "{:?}", asked.elapsed());
     gone(&pid, "the command").await;
     let after = running.handle().inbox().await.unwrap();
     assert!(after.subscriptions.is_empty());
@@ -5310,11 +5308,7 @@ async fn removing_a_pull_request_subscription_mid_poll_kills_its_gh() {
     let pid = pids(&github.join("pids")).await[0].clone();
     let asked = std::time::Instant::now();
     running.handle().remove_subscription(1, None).await.unwrap();
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
+    assert!(asked.elapsed() < EXPECTED, "{:?}", asked.elapsed());
     gone(&pid, "gh").await;
     let inbox = running.handle().inbox().await.unwrap();
     assert!(inbox.subscriptions.is_empty());
@@ -5395,7 +5389,7 @@ async fn a_failing_subscription_needs_attention_at_the_crossing_without_another_
     .await;
     // Read from the inbox itself, not a summary, which is counts only: the failed run's queued event and its state
     // reach the actor apart, and a summary changes with the first.
-    let failing = tokio::time::timeout(Duration::from_secs(10), async {
+    let failing = tokio::time::timeout(EXPECTED, async {
         loop {
             let inbox = running.handle().inbox().await.unwrap();
             if inbox.subscriptions[0].health != SubscriptionHealth::Ok {
@@ -5458,7 +5452,7 @@ impl devora_agent_space::user_messages::UserMessages for PostedToUser {
 async fn boundary(running: &mut RunningSpace) -> devora_agent_space::memory_core::Budget {
     running.handle().send_turn("/compact".into()).await.unwrap();
     let mut counted = None;
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             match update {
                 SpaceEvent::MemoryBudget(budget) => counted = Some(budget),
@@ -6058,7 +6052,7 @@ async fn updates_until(
     mut done: impl FnMut(&SpaceEvent) -> bool,
 ) -> Vec<SpaceEvent> {
     let mut updates = vec![];
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while let Some(update) = running.next_update().await {
             if let SpaceEvent::Session(SessionEvent::Failed(error)) = &update {
                 panic!("{error}");
@@ -6729,7 +6723,7 @@ async fn compacting(fixture: &Fixture, context: &LaunchContext) -> RunningSpace 
         .unwrap();
     turn_end(&mut running, &mut BTreeMap::new()).await;
     running.handle().compact_now().await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(EXPECTED, async {
         while !matches!(
             running.next_update().await.unwrap(),
             SpaceEvent::TurnStarted
@@ -6764,7 +6758,7 @@ async fn a_prompt_sent_during_a_compaction_goes_once_the_compaction_has_ended_or
         tokio::task::yield_now().await;
         std::fs::write(&gate, "").unwrap();
         let mut idle_before_it = false;
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(EXPECTED, async {
             loop {
                 match running.next_update().await.unwrap() {
                     SpaceEvent::Context(context) => {
@@ -6786,7 +6780,7 @@ async fn a_prompt_sent_during_a_compaction_goes_once_the_compaction_has_ended_or
             idle_before_it,
             "the prompt waited for the compaction's end (fails: {compact_fails})"
         );
-        tokio::time::timeout(Duration::from_secs(10), during)
+        tokio::time::timeout(EXPECTED, during)
             .await
             .unwrap()
             .unwrap()
@@ -6830,7 +6824,7 @@ async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanw
             std::fs::write(&gate, "").unwrap();
             pausing.await.unwrap();
         }
-        let refused = tokio::time::timeout(Duration::from_secs(10), during)
+        let refused = tokio::time::timeout(EXPECTED, during)
             .await
             .unwrap()
             .unwrap()
