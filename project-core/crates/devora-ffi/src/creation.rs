@@ -239,7 +239,9 @@ pub(crate) fn recover_pending(state: &feeds::Store, log: &crate::AppLog) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{core, label, profile, pull_all, Profile};
+    use crate::test_support::{
+        core, label, profile, pull_all, Profile, KILLED_WITHIN, LONG_PREPARE,
+    };
     use devora_core::state::{AppState, Tab};
     use futures_lite::future::block_on;
     use std::path::Path;
@@ -332,7 +334,7 @@ mod tests {
 
     #[test]
     fn a_cancel_while_preparing_kills_the_prepare_command_and_undoes_the_work() {
-        let profile = profile(Some("sleep 30"));
+        let profile = profile(Some(LONG_PREPARE));
         let (core, _log) = core();
         let started = std::time::Instant::now();
 
@@ -344,7 +346,11 @@ mod tests {
         });
 
         assert_eq!(events.last(), Some(&CreationEvent::Cancelled));
-        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        assert!(
+            started.elapsed() < KILLED_WITHIN,
+            "the prepare-command wasn't killed: {:?}",
+            started.elapsed()
+        );
         assert_eq!(tab(&core, creation.tab), None);
         assert!(!profile.workspace("ws-1").exists());
         // Cancelling a creation that has ended is harmless.
@@ -353,7 +359,7 @@ mod tests {
 
     #[test]
     fn a_quit_cancels_a_creation_in_flight_undoes_it_and_refuses_new_ones() {
-        let profile = profile(Some("sleep 30"));
+        let profile = profile(Some(LONG_PREPARE));
         let (core, _log) = core();
         let started = std::time::Instant::now();
 
@@ -365,7 +371,11 @@ mod tests {
         });
 
         assert_eq!(events.last(), Some(&CreationEvent::Cancelled));
-        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        assert!(
+            started.elapsed() < KILLED_WITHIN,
+            "the prepare-command wasn't killed: {:?}",
+            started.elapsed()
+        );
         assert_eq!(tab(&core, creation.tab), None);
         assert!(!profile.workspace("ws-1").exists());
         let refused = core.clone().create_workspace(

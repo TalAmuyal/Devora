@@ -97,7 +97,9 @@ impl DevoraCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{core, git, label, profile, pull_all, Profile};
+    use crate::test_support::{
+        core, git, label, profile, pull_all, Profile, KILLED_WITHIN, LONG_PREPARE,
+    };
     use devora_core::workspace::CreatedWorkspace;
     use futures_lite::future::block_on;
     use std::fs;
@@ -198,7 +200,7 @@ mod tests {
 
     #[test]
     fn a_cancel_while_preparing_removes_the_added_worktree_and_leaves_the_workspace_as_it_was() {
-        let profile = profile(Some("sleep 30"));
+        let profile = profile(Some(LONG_PREPARE));
         let ws = workspace(&profile);
         let (core, _log) = core();
         let started = std::time::Instant::now();
@@ -211,7 +213,11 @@ mod tests {
         });
 
         assert_eq!(events.last(), Some(&CreationEvent::Cancelled));
-        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        assert!(
+            started.elapsed() < KILLED_WITHIN,
+            "the prepare-command wasn't killed: {:?}",
+            started.elapsed()
+        );
         assert!(!ws.join("repo-ref").exists());
         assert!(!worktrees(&profile.repo).contains("repo-ref"));
         assert!(ws.join("repo").join("file.txt").exists());
