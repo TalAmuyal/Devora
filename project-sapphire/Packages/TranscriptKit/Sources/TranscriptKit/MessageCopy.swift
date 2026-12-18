@@ -27,18 +27,23 @@ enum MessageCopy {
 	/// in front of a nested list's marker, and each attachment as its text.
 	private static func expanded(_ text: NSAttributedString) -> NSMutableAttributedString {
 		let result = NSMutableAttributedString(attributedString: text)
-		var insertions: [(Int, String)] = []
+		// At one location, the blank line goes before the tabs: a quote's paragraph inside a list item may end where its
+		// nested list's marker starts.
+		var blankLines = Set<Int>()
+		var tabs: [Int: String] = [:]
 		let whole = NSRange(location: 0, length: result.length)
 		result.enumerateAttribute(.messageBlockEnd, in: whole) { value, range, _ in
-			if value != nil { insertions.append((NSMaxRange(range), "\n")) }
+			// Not at the selection's end: a selection of a whole paragraph ends on its newline already.
+			if value != nil, NSMaxRange(range) < result.length { blankLines.insert(NSMaxRange(range)) }
 		}
 		result.enumerateAttribute(.messageListDepth, in: whole) { value, range, _ in
-			// Only at the marker's start: a selection may begin inside a marker.
+			// At a nested marker's start, and at the selection's start, which may be inside a marker and still gets its depth.
 			if let depth = value as? Int, depth > 1, range.location == 0 || text.attribute(.messageListDepth, at: range.location - 1, effectiveRange: nil) == nil {
-				insertions.append((range.location, String(repeating: "\t", count: depth - 1)))
+				tabs[range.location] = String(repeating: "\t", count: depth - 1)
 			}
 		}
-		for (location, string) in insertions.sorted(by: { $0.0 > $1.0 }) {
+		for location in blankLines.union(tabs.keys).sorted(by: >) {
+			let string = (blankLines.contains(location) ? "\n" : "") + (tabs[location] ?? "")
 			var attributes = location < result.length ? result.attributes(at: location, effectiveRange: nil) : [:]
 			attributes[.attachment] = nil
 			result.insert(NSAttributedString(string: string, attributes: attributes), at: location)

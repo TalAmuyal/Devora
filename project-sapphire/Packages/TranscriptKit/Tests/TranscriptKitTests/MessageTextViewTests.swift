@@ -121,6 +121,7 @@ struct MessageTextViewTests {
 		let quoteY = view.fittingSize(width: 300).height - 8
 		let edge = try #require(colour(atX: 1, y: quoteY))
 		#expect(edge.greenComponent > 0.5 && edge.redComponent < 0.5, "the quote's edge: \(edge), quote at \(quote)")
+		#expect(view.textLayoutManager != nil, "still on TextKit 2 after drawing")
 	}
 
 	@Test func aMessageFollowsTheAppearance() throws {
@@ -156,6 +157,7 @@ struct MessageTextViewTests {
 			if let colour = value as? NSColor, colour.usingColorSpace(.sRGB) != NSColor.black.usingColorSpace(.sRGB) { coloured = true }
 		}
 		#expect(!coloured)
+		#expect(text.textLayoutManager != nil, "still on TextKit 2 after a selection is written out")
 	}
 
 	@Test func itNeverTakesTheKeyFocus() {
@@ -191,6 +193,19 @@ struct MessageTextIncrementalTests {
 			previous = built
 			// A kept table is the attachment from before, the same by what it shows (`MessageTextView.same`).
 			#expect(MessageTextView.alike(view.attributedString(), built), "after \(step.debugDescription)")
+		}
+	}
+
+	@Test func withoutAttachmentsItEndsEqualToBuiltFromScratch() {
+		// `alike` compares attachments by what they show; without any, the update must give the very same string.
+		let style = MessageAttributedText.Style(TranscriptTheme(), drawsDiagrams: false)
+		let view = MessageTextView()
+		var keeping = false
+		for step in ["Intro", "Intro text\n\n- one", "Intro text\n\n- one\n- two\n\n```\nlet a", "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```\n\nDone."] {
+			let built = MessageAttributedText.build(MarkdownDocument(step).blocks, style: style)
+			view.show(built, attachmentEnvironment: { $0 }, codeBlockFill: .gray, border: .gray, quoteEdge: .gray, keepingTheSame: keeping)
+			keeping = true
+			#expect(view.attributedString().isEqual(to: built), "after \(step.debugDescription)")
 		}
 	}
 

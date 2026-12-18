@@ -391,7 +391,6 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 		codeCopy.copy(attributedString().attributedSubstring(from: range))
 	}
 
-	/// The message's own menu, in place of the text view's (Look Up, Translate, Services and the rest).
 	/// Dragging a selection out writes what a copy does (`MessageCopy`), not the drawn text with its colours.
 	override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.rtf, .string] }
 
@@ -409,6 +408,7 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 	override func quickLook(with event: NSEvent) {}
 	override func quickLookPreviewItems(_ sender: Any?) {}
 
+	/// The message's own menu, in place of the text view's (Look Up, Translate, Services and the rest).
 	override func menu(for event: NSEvent) -> NSMenu? {
 		let menu = NSMenu()
 		let copy = NSMenuItem(title: "Copy", action: #selector(copySelectionFromMenu), keyEquivalent: "")

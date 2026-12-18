@@ -87,6 +87,16 @@ struct MessageAttributedTextTests {
 		#expect(try attribute(.messageCodeBlock, at: "let a", in: string) == "let a = 1")
 	}
 
+	@Test func aWholeParagraphSelectedCopiesWithoutABlankLineAfterIt() throws {
+		let string = built("First.\n\nSecond.")
+		#expect(MessageCopy.plain(string.attributedSubstring(from: try range(of: "First.\n", in: string))) == "First.\n")
+	}
+
+	@Test func aBlankLineComesBeforeANestedMarkersTabs() {
+		// The quote's paragraph ends where the nested list's marker starts.
+		#expect(MessageCopy.plain(built("- a\n\n  > para\n  >\n  > - nested")) == "•\ta\npara\n\n\t•\tnested")
+	}
+
 	@Test func inlineStylesAreFontsAndLinksKeepTheirTargets() throws {
 		let string = built()
 		let bold: NSFont = try #require(try attribute(.font, at: "bold", in: string))
