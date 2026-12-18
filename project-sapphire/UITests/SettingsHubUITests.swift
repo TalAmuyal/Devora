@@ -329,6 +329,7 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertTrue(row.exists, "with the model as it was")
 	}
 
+	@MainActor
 	private func element(_ identifier: String) -> XCUIElement {
 		app.descendants(matching: .any)[identifier].firstMatch
 	}
