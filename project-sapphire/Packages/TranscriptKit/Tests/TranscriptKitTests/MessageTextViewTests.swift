@@ -141,6 +141,25 @@ struct MessageTextViewTests {
 		#expect(try drawn(.darkAqua) > 0.7, "light text in Dark")
 	}
 
+	@Test func aSelectedLinkKeepsItsColourInDark() throws {
+		let shown = Shown("[linklinklinklink](https://example.com)", width: 300)
+		defer { shown.close() }
+		shown.window.appearance = NSAppearance(named: .darkAqua)
+		shown.host.layoutSubtreeIfNeeded()
+		let text = shown.text
+		text.setSelectedRange(NSRange(location: 0, length: (text.string as NSString).length))
+		text.layoutSubtreeIfNeeded()
+		let bitmap = try #require(text.bitmapImageRepForCachingDisplay(in: text.bounds))
+		text.cacheDisplay(in: text.bounds, to: bitmap)
+		var blue = 0
+		for x in 0..<bitmap.pixelsWide {
+			for y in 0..<bitmap.pixelsHigh {
+				if let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.blueComponent - c.redComponent > 0.4 { blue += 1 }
+			}
+		}
+		#expect(blue > 20, "the link drawn in its own colour, not the selected text's white")
+	}
+
 	@Test func draggingASelectionOutWritesWhatACopyDoes() throws {
 		let shown = Shown("Some **bold** text\n\nand more", width: 400)
 		defer { shown.close() }

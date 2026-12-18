@@ -98,6 +98,8 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 		isHorizontallyResizable = false
 		// The links draw as the theme says; only the pointer changes over them.
 		linkTextAttributes = [.cursor: NSCursor.pointingHand]
+		// A selection keeps the text's own colours: the default also sets `selectedTextColor`, white in Dark, over the links.
+		selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor]
 		delegate = self
 		// Read by VoiceOver as text with its links, as the inbox shows it; a transcript row is one element of its own,
 		// which ignores what's inside it (ADR-014's accessibility).
