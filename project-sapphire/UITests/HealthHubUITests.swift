@@ -29,7 +29,7 @@ final class HealthHubUITests: XCTestCase {
 		app.allowSlowShiftDoubleTaps()
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The Workspace Hub shows at launch")
 		// The palette opens only with no window surface up: the launch's Workspace Hub closes first.
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(app.hubHeader.waitToDisappear(timeout: 5), "Escape closes the launch's Workspace Hub")

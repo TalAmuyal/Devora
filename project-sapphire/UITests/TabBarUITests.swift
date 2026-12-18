@@ -54,6 +54,6 @@ final class TabBarUITests: XCTestCase {
 		waitUntil("the first tab closes", timeout: 10) { tabs.count == 2 }
 		// Had the press selected the first tab before closing it, the tab beside it would be active now, not the last.
 		XCTAssertTrue(tabs.element(boundBy: 1).isSelected, "the tab that was active stays active")
-		XCTAssertFalse(tabs.element(boundBy: 0).isSelected)
+		XCTAssertFalse(tabs.element(boundBy: 0).isSelected, "the closed tab's neighbour isn't selected instead")
 	}
 }

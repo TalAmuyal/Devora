@@ -52,19 +52,19 @@ final class TerminalFocusUITests: XCTestCase {
 		app.typeText("printf '\\e[?1004h'; stty -icanon; cat >$UITEST_OUT/focus\n")
 		let reports = scratch.appending(path: "focus")
 		func received() -> String { (try? String(contentsOf: reports, encoding: .utf8)) ?? "" }
-		XCTAssertTrue(waitUntil("the shell starts cat", timeout: 15) { FileManager.default.fileExists(atPath: reports.path) })
+		waitUntil("the shell starts cat", timeout: 15) { FileManager.default.fileExists(atPath: reports.path) }
 
 		// Finder, to put another app in front: it is always running and needs no window. Devora comes back to the front
 		// even when the test fails, so that whatever runs after it starts with Devora in front.
 		addTeardownBlock { @MainActor in if app.state != .notRunning { app.activate() } }
 		XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
-		XCTAssertTrue(waitUntil("the program hears the focus go, not \(received().debugDescription)", timeout: 15) {
+		waitUntil("the program hears the focus go, not \(received().debugDescription)", timeout: 15) {
 			received().hasSuffix("\u{1B}[O")
-		})
+		}
 		app.activate()
-		XCTAssertTrue(waitUntil("the program hears the focus come back, not \(received().debugDescription)", timeout: 15) {
+		waitUntil("the program hears the focus come back, not \(received().debugDescription)", timeout: 15) {
 			received().hasSuffix("\u{1B}[O\u{1B}[I")
-		})
+		}
 	}
 
 	/// Types a command that writes the focused terminal's id to a file, and reads it back.

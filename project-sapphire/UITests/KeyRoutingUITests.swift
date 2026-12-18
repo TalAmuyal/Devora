@@ -72,7 +72,7 @@ final class KeyRoutingUITests: XCTestCase {
 		shiftShift(in: app, typing: "q", opens: field, failure: "Shift-Shift must open the command palette")
 		XCTAssertEqual(field.value as? String, "q")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(field.waitToDisappear(timeout: 5))
+		XCTAssertTrue(field.waitToDisappear(timeout: 5), "Escape must close the command palette")
 		shiftShift(in: app, typing: "", opens: field, failure: "Shift-Shift must reopen the command palette after Escape closed it")
 		// The dim behind the palette closes it on a click, as a button around a colour that fills the window.
 		app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).click()

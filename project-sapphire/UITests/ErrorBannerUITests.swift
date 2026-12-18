@@ -29,7 +29,7 @@ final class ErrorBannerUITests: XCTestCase {
 		XCTAssertTrue(banner.descendants(matching: .any).matching(failure).firstMatch.exists, banner.debugDescription)
 
 		banner.buttons["Dismiss error"].click()
-		XCTAssertTrue(banner.waitToDisappear(timeout: 5))
+		XCTAssertTrue(banner.waitToDisappear(timeout: 5), "Dismiss error closes the banner")
 		app.terminate()
 	}
 }
