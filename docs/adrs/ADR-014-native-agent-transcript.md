@@ -15,11 +15,10 @@ A time-boxed spike built a throwaway native transcript in Sapphire and measured 
 
 ## Decision
 
-The transcript becomes native: an `NSTableView` whose rows host SwiftUI views, fed `AgentChat`'s items.
+The transcript becomes native, drawn with AppKit and SwiftUI views and fed `AgentChat`'s items: a table of rows whose heights are estimated until measured.
 
-- Row heights are estimated until measured.
-- Markdown is parsed by `swift-markdown` (over `swift-cmark`), Sapphire's first external package, into plain values that the rows draw.
-- Selection and Copy are per row; selecting across rows is shelved.
+- Markdown is parsed by `swift-markdown` (over `swift-cmark`), Sapphire's first external package, into plain values that the rows draw. How a row draws them (SwiftUI views, or a text view) is the implementation's choice, made on what it measures.
+- A selection covers a whole message, and Copy copies it; selecting across rows is shelved.
 - Mermaid diagrams are drawn by one shared, offscreen web renderer into images.
 - The test bridge observes the transcript from its view and model rather than from a web page.
 
@@ -30,8 +29,6 @@ The web renderer stays for previews and the User Guide.
 - **Keep the web transcript**, and make its updates incremental instead of rendering the whole transcript each time.
 	It was the spike's recommendation: at 200 rows native gains little, and it costs several weeks, cross-row selection and a second Mermaid path.
 	Native was chosen for its memory, its constant cost per update on long transcripts, and a transcript drawn like the rest of the app, which the bubbles, spinner and timestamps that follow build on.
-- **An `NSTextView` (TextKit 2) per row**, which would allow selecting across a reply's paragraphs.
-	Deferred: hosted SwiftUI rows measured reliably and are simpler to lay out; it remains the route if cross-paragraph selection becomes a requirement.
 
 ## Consequences
 
