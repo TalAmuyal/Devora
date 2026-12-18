@@ -12,6 +12,7 @@ mod models;
 mod operations;
 mod plan;
 mod prompt_sections;
+mod templates_migration;
 pub use prompt_sections::{ListedSection, MIGRATED_INTRO, MIGRATED_SECTIONS};
 mod running;
 mod user_inbox;

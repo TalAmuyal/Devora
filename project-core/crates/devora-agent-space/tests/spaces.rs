@@ -6865,3 +6865,120 @@ async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanw
         );
     }
 }
+
+// Template v2: an agent's instructions made of its template's sections are the very text the first version rendered,
+// for each shape of agent the migration moves: no intro and no sections, its own intro (whose placeholders take its
+// values), and sections it picked, which a template extending the built-in one lists after it.
+#[test]
+fn a_templates_sections_render_the_text_the_built_in_template_and_the_agents_picks_did() {
+    use devora_agent_space::sections::{TemplateLink, TemplateScope};
+    use devora_config::agent::templates;
+    let fixture = Fixture::new();
+    let profile = inventory::folder(&fixture.profile);
+    inventory::save(
+        &profile,
+        "Review",
+        "## Review\n\nRead {{agent.name}}'s diffs whole.\n",
+    )
+    .unwrap();
+    inventory::save(&profile, "Quoted", "## Quoted\n\n${{ secrets.TOKEN }}\n").unwrap();
+    templates::save(
+        &templates::folder(&fixture.profile),
+        "Picks",
+        "extends: built-in/Devora\nReview\nQuoted\n",
+    )
+    .unwrap();
+    let shapes: [(&str, Option<&str>, Vec<&str>); 3] = [
+        ("Echo", None, vec![]),
+        (
+            "Delta",
+            Some("You work with {{agent.name}} on billing."),
+            vec![],
+        ),
+        (
+            "Golf",
+            Some("Mind the {{ braces }}."),
+            vec!["Review", "Quoted"],
+        ),
+    ];
+    for (name, intro, picks) in shapes {
+        let mut before = fixture.form(name);
+        if let Some(intro) = intro {
+            before.inputs.insert("intro".into(), intro.into());
+        }
+        before.sections = Sections {
+            list: picks
+                .iter()
+                .map(|pick| link(SectionScope::Profile, pick))
+                .collect(),
+            ..Sections::new()
+        };
+        let mut after = before.clone();
+        after.sections = Sections {
+            template: Some(if picks.is_empty() {
+                TemplateLink::default_builtin()
+            } else {
+                TemplateLink {
+                    scope: TemplateScope::Profile,
+                    name: "Picks".into(),
+                }
+            }),
+            ..Sections::new()
+        };
+        let then = devora_agent_space::preview(&fixture.profile, &fixture.global, &before).unwrap();
+        let now = devora_agent_space::preview(&fixture.profile, &fixture.global, &after).unwrap();
+        assert_eq!(now, then, "{name}");
+    }
+}
+
+// Template v2: the creation form's fields are the placeholders of the chosen template's sections, braces that aren't
+// one aside, and the profile's template file isn't read for a form with a template, so a broken one doesn't stop it.
+#[test]
+fn a_templates_fields_come_from_its_sections_and_the_template_file_is_not_read() {
+    use devora_agent_space::sections::{TemplateLink, TemplateScope};
+    use devora_config::agent::templates;
+    let fixture = Fixture::new();
+    inventory::save(
+        &inventory::folder(&fixture.profile),
+        "Ticket",
+        "## Ticket\n\nWork on {{ticket.id}}; ${{ secrets.TOKEN }} stays.\n",
+    )
+    .unwrap();
+    templates::save(
+        &templates::folder(&fixture.profile),
+        "Tickets",
+        "extends: built-in/Devora\nTicket\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"prepare-command":"true","agent":{"template-file":"missing.md"}}).to_string(),
+    )
+    .unwrap();
+    let mut form = fixture.form("Echo");
+    form.sections = Sections {
+        template: Some(TemplateLink {
+            scope: TemplateScope::Profile,
+            name: "Tickets".into(),
+        }),
+        ..Sections::new()
+    };
+    let keys: Vec<String> = devora_agent_space::fields(&fixture.profile, &fixture.global, &form)
+        .unwrap()
+        .into_iter()
+        .map(|field| field.key)
+        .collect();
+    for key in ["ticket.id", "agent.name", "agent.role", "intro"] {
+        assert!(keys.iter().any(|found| found == key), "{key} in {keys:?}");
+    }
+    assert!(
+        !keys.iter().any(|found| found.contains("secrets")),
+        "{keys:?}"
+    );
+    form.inputs.insert("ticket.id".into(), "BILL-7".into());
+    let text = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap();
+    assert!(
+        text.contains("Work on BILL-7; ${{ secrets.TOKEN }} stays."),
+        "{text}"
+    );
+}

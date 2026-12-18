@@ -14,6 +14,7 @@
 use crate::db::Db;
 use crate::CreationForm;
 use devora_config::agent::sections as inventory;
+use devora_config::agent::templates;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,45 @@ pub struct Sections {
     pub intro: Option<Link>,
     #[serde(default)]
     pub list: Vec<Link>,
+    /// The template the agent's instructions are made of (Template v2): when there is one, it alone says what the
+    /// sections are, and `intro` and `list` are empty; none for a form from before templates, not migrated yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateLink>,
+}
+
+/// The template an agent uses, by scope and name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateLink {
+    pub scope: TemplateScope,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TemplateScope {
+    BuiltIn,
+    Global,
+    Profile,
+}
+
+impl TemplateLink {
+    /// The built-in template a profile uses when it has none of its own.
+    pub fn default_builtin() -> Self {
+        TemplateLink {
+            scope: TemplateScope::BuiltIn,
+            name: templates::DEFAULT.into(),
+        }
+    }
+
+    /// The template as `devora_config::agent::templates` names one.
+    pub fn to_ref(&self) -> templates::Ref {
+        let scope = match self.scope {
+            TemplateScope::BuiltIn => templates::Scope::BuiltIn,
+            TemplateScope::Global => templates::Scope::Global,
+            TemplateScope::Profile => templates::Scope::Profile,
+        };
+        templates::Ref::new(scope, &self.name)
+    }
 }
 
 impl Sections {
@@ -37,6 +77,7 @@ impl Sections {
             version: VERSION,
             intro: None,
             list: vec![],
+            template: None,
         }
     }
 
@@ -105,6 +146,9 @@ pub(crate) struct Rendered {
     pub problems: Vec<Problem>,
     /// The entries read this time, by scope and name's key, for the space to keep (`keep`).
     pub read: Vec<(Scope, String, String)>,
+    /// Whether `texts` are a template's sections, the whole of the instructions, rather than the intro and sections
+    /// that fill a template's text.
+    pub composed: bool,
 }
 
 /// A text that goes between the template's other text: an agent's intro or one of its sections.
@@ -210,6 +254,45 @@ pub(crate) fn render(
             }
         }
     };
+    if let Some(template) = &sections.template {
+        let scopes = templates::Scopes {
+            global: global_config.parent().unwrap_or(Path::new(".")),
+            profile: Some(profile),
+        };
+        let resolved = templates::resolve(scopes, &template.to_ref())?;
+        for section in resolved.sections {
+            let text = match section.scope {
+                templates::Scope::BuiltIn => inventory::builtin(&section.name)
+                    .ok_or_else(|| {
+                        format!("There's no built-in section named \"{}\".", section.name)
+                    })?
+                    .to_owned(),
+                templates::Scope::Global => read(
+                    &Link {
+                        scope: Scope::Global,
+                        name: section.name.clone(),
+                    },
+                    &mut rendered,
+                )?,
+                templates::Scope::Profile => read(
+                    &Link {
+                        scope: Scope::Profile,
+                        name: section.name.clone(),
+                    },
+                    &mut rendered,
+                )?,
+            };
+            if !text.trim().is_empty() {
+                rendered.texts.push(Text {
+                    name: format!("the section {:?}", section.name),
+                    is_intro: false,
+                    text: text.trim_end().to_owned(),
+                });
+            }
+        }
+        rendered.composed = true;
+        return Ok(rendered);
+    }
     if let Some(intro) = &sections.intro {
         let text = read(intro, &mut rendered)?;
         rendered.texts.push(Text {
@@ -287,5 +370,12 @@ pub enum Change {
         intro: Option<Link>,
         sections: Option<Link>,
         global_config: PathBuf,
+    },
+    /// Template v2's migration: the agent uses `template`, which lists what its intro entry and sections were, and
+    /// links nothing itself; `intro`, when given, becomes its own intro (an intro entry a template couldn't place). A
+    /// form that already has a template is left as it is.
+    UseTemplate {
+        template: TemplateLink,
+        intro: Option<String>,
     },
 }

@@ -66,6 +66,11 @@ pub enum Scope {
 #[derive(Debug, Clone, Default)]
 pub struct AgentConfig {
     pub template_file: Option<PathBuf>,
+    /// The config that set `template_file`.
+    pub template_file_scope: Option<Scope>,
+    /// `template`: the template a new agent uses unless its form picks another, as a template names one
+    /// (`templates`, "built-in/Devora"), with the config that set it; `None` for the default built-in one.
+    pub template: Option<(String, Scope)>,
     /// `compact-threshold`: the share of the context window, in percent, at which
     /// Devora sweeps and compacts (ADR-012); `None` for the default.
     pub compact_threshold: Option<u8>,
@@ -152,6 +157,14 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
                 });
             }
             Some(_) => return Err("agent.template-file must be a path string".into()),
+        }
+        if matches!(section.get("template-file"), Some(Value::String(_))) {
+            config.template_file_scope = Some(scope);
+        }
+        match section.get("template") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(name)) => config.template = Some((name.clone(), scope)),
+            Some(_) => return Err("agent.template must be a template's name".into()),
         }
     }
     Ok(config)
@@ -243,6 +256,25 @@ pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> 
 /// Removes the intro and the custom sections from a config file, once they are inventory entries (`sections`); a file
 /// without them is left as it is. The first template's role and user details stay, since a custom template may still
 /// name `user.details`.
+/// Replaces a config file's `agent.template-file` with `agent.template` naming `template` (Template v2's migration);
+/// nothing when the file has no template file.
+pub fn replace_template_file(file: &Path, template: &str) -> Result<(), String> {
+    let Some(section) = section(file)? else {
+        return Ok(());
+    };
+    if !section.contains_key("template-file") {
+        return Ok(());
+    }
+    ConfigDoc::edit(file, |document, _| {
+        let Some(section) = document.get_mut("agent").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        section.remove("template-file");
+        section.insert("template".into(), Value::String(template.into()));
+        Ok(())
+    })
+}
+
 pub fn remove_intro_and_sections(file: &Path) -> Result<(), String> {
     let Some(section) = section(file)? else {
         return Ok(());

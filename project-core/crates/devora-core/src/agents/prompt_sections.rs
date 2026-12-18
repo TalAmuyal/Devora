@@ -234,6 +234,7 @@ impl Agents {
                 version: VERSION,
                 intro: intro_entry,
                 list: sections,
+                template: None,
             },
         };
         self.deliver(profile, name, ForAgent::Sections(change))

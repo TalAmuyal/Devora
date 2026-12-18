@@ -117,6 +117,15 @@ impl DevoraCore {
             .migrate_sections(&self.config_path, &profiles)
             .await?)
     }
+
+    /// Template v2's migration (`devora_core`'s `templates_migration`), after the sections'.
+    pub(crate) async fn migrate_prompt_templates(&self) -> Result<(), CoreError> {
+        let profiles = self.profiles()?;
+        Ok(self
+            .agents
+            .migrate_templates(&self.config_path, &profiles)
+            .await?)
+    }
 }
 
 #[uniffi::export]

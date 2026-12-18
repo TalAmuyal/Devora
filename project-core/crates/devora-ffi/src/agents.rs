@@ -1245,6 +1245,12 @@ impl DevoraCore {
                 "The intro and custom sections couldn't all become prompt sections: {error}"
             ));
         }
+        // Then templates, which need every form's links.
+        if let Err(error) = self.migrate_prompt_templates().await {
+            self.log.report(&format!(
+                "The agents couldn't all move to prompt templates: {error}"
+            ));
+        }
         self.agents.restore(context).await?;
         Ok(())
     }

@@ -28,15 +28,35 @@ pub struct Field {
 }
 
 pub(crate) struct Inputs {
+    /// The text the form's placeholders come from: the template file's, or, for a form with a template (Template v2),
+    /// its sections' texts one after another.
     pub template: String,
+    /// Whether `template` is a template's sections, whose braces are read under the rule for text a user wrote.
+    pub composed: bool,
     pub values: BTreeMap<String, (String, Source)>,
     /// The profile's knowledge bases, which the derived `knowledge.*` values list.
     pub bases: Vec<crate::bases::KnowledgeBase>,
 }
 
+impl Inputs {
+    /// The placeholders `template` names, in order, each once.
+    pub(crate) fn placeholders(&self) -> Result<Vec<String>, String> {
+        if self.composed {
+            Ok(template::section_placeholders(&self.template))
+        } else {
+            template::placeholders(&self.template)
+        }
+    }
+}
+
 /// The inputs before the form: the default role, then the global and profile
-/// config, each overriding the previous one per key.
-pub(crate) fn prefilled(profile: &Path, global_config: &Path) -> Result<Inputs, String> {
+/// config, each overriding the previous one per key. `sections` are the form's, whose template, when it has one, says
+/// what the placeholders are; the profile's template file is read only for a form without one.
+pub(crate) fn prefilled(
+    profile: &Path,
+    global_config: &Path,
+    sections: &crate::sections::Sections,
+) -> Result<Inputs, String> {
     let config = agent::read(global_config, profile)?;
     let mut values = BTreeMap::new();
     values
@@ -54,13 +74,25 @@ pub(crate) fn prefilled(profile: &Path, global_config: &Path) -> Result<Inputs, 
         };
         values.insert(key, (value, source));
     }
-    let template = match config.template_file {
-        Some(file) => std::fs::read_to_string(&file)
+    let composed = sections.template.is_some();
+    let template = match (composed, config.template_file) {
+        (true, _) => {
+            let rendered =
+                crate::sections::render(sections, profile, global_config, &|_, _| Ok(None))?;
+            let texts: Vec<&str> = rendered
+                .texts
+                .iter()
+                .map(|text| text.text.as_str())
+                .collect();
+            texts.join("\n\n")
+        }
+        (false, Some(file)) => std::fs::read_to_string(&file)
             .map_err(|e| format!("couldn't read the agent template {}: {e}", file.display()))?,
-        None => template::DEFAULT.clone(),
+        (false, None) => template::DEFAULT.clone(),
     };
     Ok(Inputs {
         template,
+        composed,
         values,
         bases: crate::bases::list(profile)?,
     })
@@ -148,6 +180,9 @@ pub(crate) fn render(
             text: text.clone(),
         })
     };
+    if form.sections.template.is_some() {
+        return Ok((role, compose(texts, &inputs, &others)?));
+    }
     // What the links hold nothing of comes from the form: an intro written for this agent alone when it has no intro
     // entry, and, for a form from before the links, the profile's sections.
     let mut all = texts.to_vec();
@@ -179,11 +214,38 @@ pub(crate) fn render(
     Ok((role, text))
 }
 
+/// A template's sections (`texts`, in order) as the instructions: each takes the agent's values on its own, under the
+/// rule for text a user wrote, so an error names it; then they're joined, each separated from the next by a blank
+/// line. The intro is a value like any other, which takes the agent's values itself first, as it did when it filled a
+/// template's text.
+fn compose(
+    texts: &[sections::Text],
+    inputs: &BTreeMap<String, String>,
+    others: &BTreeMap<String, String>,
+) -> Result<String, String> {
+    let mut values = others.clone();
+    let intro = inputs.get("intro").map(String::as_str).unwrap_or_default();
+    let intro = template::render_section(intro, others)
+        .map_err(|error| format!("In the intro: {error}"))?;
+    values.insert("intro".into(), intro);
+    // A section kept from a template file of the first version may still say where the agent's own sections went.
+    values.insert("custom.sections".into(), String::new());
+    let mut rendered = vec![];
+    for text in texts {
+        let section = template::render_section(&text.text, &values)
+            .map_err(|error| format!("In {}: {error}", text.name))?;
+        if !section.trim().is_empty() {
+            rendered.push(section.trim_end().to_owned());
+        }
+    }
+    Ok(template::tidy(&(rendered.join("\n\n") + "\n")))
+}
+
 /// `form` with only the agent's own values (ADR-012): the inputs the template names that differ from `prefilled`, and
 /// the role when it differs from the pre-filled one. Everything else follows the profile, so a re-render puts the
 /// agent's own values over whatever the profile has then.
 pub(crate) fn own(prefilled: &Inputs, mut form: CreationForm) -> Result<CreationForm, String> {
-    let named = template::placeholders(&prefilled.template)?;
+    let named = prefilled.placeholders()?;
     let differs = |key: &str, value: &str| {
         prefilled
             .values
@@ -249,7 +311,8 @@ pub fn preview(
         form = rendered.fill(&form);
         texts = rendered.texts;
     }
-    render(prefilled(&profile, global_config)?, &form, &space, &texts).map(|(_, text)| text)
+    let prefilled = prefilled(&profile, global_config, &form.sections)?;
+    render(prefilled, &form, &space, &texts).map(|(_, text)| text)
 }
 
 /// The template's placeholders for the creation form: the ones only the form can
@@ -261,14 +324,15 @@ pub fn fields(
     form: &CreationForm,
 ) -> Result<Vec<Field>, String> {
     let profile = std::fs::canonicalize(profile).map_err(crate::db::storage)?;
-    let inputs = prefilled(&profile, global_config)?;
+    let inputs = prefilled(&profile, global_config, &form.sections)?;
     let derived = (!form.name.is_empty())
         .then(|| {
             crate::agent_spaces(&profile)
                 .map(|root| derived(&root.join(&form.name), form, &inputs.bases))
         })
         .transpose()?;
-    let mut fields: Vec<Field> = template::placeholders(&inputs.template)?
+    let mut fields: Vec<Field> = inputs
+        .placeholders()?
         .into_iter()
         .map(|key| {
             if let Some(index) = DERIVED_KEYS.iter().position(|k| *k == key) {

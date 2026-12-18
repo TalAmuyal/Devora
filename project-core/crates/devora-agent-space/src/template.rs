@@ -84,6 +84,21 @@ pub fn tidy(rendered: &str) -> String {
 }
 
 /// The template's placeholders, in order of first appearance, under the same syntax rules as [`render`].
+/// [`placeholders`] for the text of a prompt section, read as [`render_section`] reads it: braces that aren't a
+/// placeholder are text.
+pub fn section_placeholders(text: &str) -> Vec<String> {
+    let mut keys: Vec<String> = vec![];
+    let _ = walk(text, true, |piece| {
+        if let Piece::Placeholder(key) = piece {
+            if !keys.iter().any(|k| k == key) {
+                keys.push(key.into());
+            }
+        }
+        Ok(())
+    });
+    keys
+}
+
 pub fn placeholders(template: &str) -> Result<Vec<String>, String> {
     let mut keys: Vec<String> = vec![];
     walk(template, false, |piece| {

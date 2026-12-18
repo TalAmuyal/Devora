@@ -364,7 +364,7 @@ impl Space {
                     return Err(format!("duplicate or reserved repo name: {name}"));
                 }
             }
-            let prefilled = inputs::prefilled(&profile, global_config)?;
+            let prefilled = inputs::prefilled(&profile, global_config, &form.sections)?;
             let form = inputs::own(&prefilled, form)?;
             let linked = (form.sections.version >= sections::VERSION)
                 .then(|| {
@@ -496,7 +496,7 @@ impl Space {
         let rendered = sections::render(&form.sections, &profile, global_config, &|scope, key| {
             sections::kept(&db, scope, key)
         })?;
-        let prefilled = inputs::prefilled(&profile, global_config)?;
+        let prefilled = inputs::prefilled(&profile, global_config, &form.sections)?;
         inputs::render(prefilled, &rendered.fill(&form), &path, &rendered.texts)
             .map(|(_, text)| text)
     }
@@ -677,7 +677,7 @@ impl Space {
         global_config: &Path,
         log: &Log,
     ) -> Result<(String, String), String> {
-        let prefilled = inputs::prefilled(&self.profile, global_config)?;
+        let prefilled = inputs::prefilled(&self.profile, global_config, &self.form.sections)?;
         self.keep_own_inputs(&prefilled, log)?;
         if self.form.sections.version < sections::VERSION {
             self.section_problems.clear();
@@ -732,7 +732,7 @@ impl Space {
         if let sections::Change::Migrate { global_config, .. } = change {
             // What is the agent's own is known only once its form keeps nothing else, which needs the config's intro
             // and custom sections, still there while this migration runs.
-            let prefilled = inputs::prefilled(&self.profile, global_config)?;
+            let prefilled = inputs::prefilled(&self.profile, global_config, &self.form.sections)?;
             self.keep_own_inputs(&prefilled, log)?;
         }
         let mut form = self.form.clone();
@@ -751,6 +751,20 @@ impl Space {
                 sections,
             } => {
                 form = sections::set(&self.identity.name, &form, role, intro, sections)?;
+            }
+            sections::Change::UseTemplate { template, intro } => {
+                if form.sections.template.is_some() {
+                    return Ok(false);
+                }
+                if let Some(intro) = intro {
+                    form.inputs.insert("intro".into(), intro.clone());
+                }
+                form.sections = sections::Sections {
+                    version: sections::VERSION,
+                    intro: None,
+                    list: vec![],
+                    template: Some(template.clone()),
+                };
             }
             sections::Change::Migrate {
                 intro,
@@ -788,6 +802,7 @@ impl Space {
                     version: sections::VERSION,
                     intro,
                     list,
+                    template: None,
                 };
             }
         }
