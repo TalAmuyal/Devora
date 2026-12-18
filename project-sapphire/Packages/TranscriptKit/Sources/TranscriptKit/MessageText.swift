@@ -5,6 +5,8 @@ import SwiftUI
 /// (ADR-014): the transcript's user bubbles, replies and thinking, and the inbox's messages.
 struct MessageText: NSViewRepresentable {
 	let blocks: [MarkdownBlock]
+	/// The message as written, which its menu's "Copy Message as Markdown" copies.
+	let markdown: String
 	@Environment(\.transcriptTheme) private var theme
 	@Environment(\.diagrams) private var diagrams
 	@Environment(\.colorScheme) private var scheme
@@ -33,6 +35,7 @@ struct MessageText: NSViewRepresentable {
 		view.codeCopy = environment.codeCopy
 		view.codeBlockAppeared = environment.codeBlockAppeared
 		view.linkOpening = environment.linkOpening
+		view.markdown = markdown
 		let source = Source(blocks: blocks, theme: theme, diagrams: diagrams, scheme: scheme)
 		guard view.source != source else { return }
 		// Only the blocks changed (a reply streaming): what's the same as before is kept, and laid out again only from
@@ -63,6 +66,9 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 	var codeCopy = CodeCopy.app(environment: ProcessInfo.processInfo.environment)
 	var codeBlockAppeared: (@MainActor (CodeBlockCopyControl) -> Void)?
 	var linkOpening = LinkOpening.app(environment: ProcessInfo.processInfo.environment)
+	var markdown = ""
+	/// Set while the view changes its own selection, which isn't the reader starting one.
+	private var settingSelection = false
 
 	private var codeBlockFill = NSColor.tertiarySystemFill
 	private var border = NSColor.separatorColor
@@ -93,8 +99,8 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 		// The links draw as the theme says; only the pointer changes over them.
 		linkTextAttributes = [.cursor: NSCursor.pointingHand]
 		delegate = self
-		// The row is one element for VoiceOver, with the message as its value (ADR-014's accessibility).
-		setAccessibilityElement(false)
+		// Read by VoiceOver as text with its links, as the inbox shows it; a transcript row is one element of its own,
+		// which ignores what's inside it (ADR-014's accessibility).
 	}
 
 	required init?(coder: NSCoder) { fatalError("not coded") }
@@ -118,6 +124,8 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 			(value as? MessageAttachment)?.environment = attachmentEnvironment
 		}
 		let selection = selectedRange()
+		settingSelection = true
+		defer { settingSelection = false }
 		if let storage = textStorage {
 			let kept = keepingTheSame ? Self.sameParagraphs(storage, text) : 0
 			storage.replaceCharacters(
@@ -126,6 +134,7 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 		}
 		// A finished message keeps a selection through its row being drawn again; a streaming one loses it.
 		setSelectedRange(NSMaxRange(selection) <= text.length && selection.length > 0 ? selection : NSRange(location: 0, length: 0))
+		if selectedRange().length == 0 { MessageSelection.ended(in: self) }
 		noteBlocks(text)
 		codeBlocksStale = true
 		sizes = [:]
@@ -213,6 +222,7 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 
 	override func viewDidMoveToWindow() {
 		super.viewDidMoveToWindow()
+		if window == nil { MessageSelection.ended(in: self) }
 		// Its code blocks' buttons, which it builds only in a window.
 		if window != nil, codeBlocksStale { needsLayout = true }
 	}
@@ -341,6 +351,47 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 			}
 		}
 	}
+
+	// MARK: Selection, Copy and the menu
+
+	func textViewDidChangeSelection(_ notification: Notification) {
+		guard !settingSelection else { return }
+		if selectedRange().length > 0 { MessageSelection.began(in: self) } else { MessageSelection.ended(in: self) }
+	}
+
+	/// Another message's selection began.
+	func clearSelection() {
+		settingSelection = true
+		defer { settingSelection = false }
+		setSelectedRange(NSRange(location: 0, length: 0))
+	}
+
+	/// Copies the selection as plain and rich text (`MessageCopy`), through `CodeCopy` as every Copy does.
+	func copySelection() {
+		let range = selectedRange()
+		guard range.length > 0 else { return }
+		codeCopy.copy(attributedString().attributedSubstring(from: range))
+	}
+
+	/// The message's own menu, in place of the text view's (Look Up, Translate, Services and the rest).
+	override func menu(for event: NSEvent) -> NSMenu? {
+		let menu = NSMenu()
+		let copy = NSMenuItem(title: "Copy", action: #selector(copySelectionFromMenu), keyEquivalent: "")
+		copy.target = self
+		copy.isEnabled = selectedRange().length > 0
+		menu.addItem(copy)
+		let whole = NSMenuItem(title: Self.copyMessage, action: #selector(copyMarkdown), keyEquivalent: "")
+		whole.target = self
+		menu.addItem(whole)
+		menu.autoenablesItems = false
+		return menu
+	}
+
+	/// The menu item that copies the whole message as it was written, here and on the rest of its row.
+	static let copyMessage = "Copy Message as Markdown"
+
+	@objc private func copySelectionFromMenu() { copySelection() }
+	@objc private func copyMarkdown() { codeCopy.copy(markdown) }
 
 	// MARK: Links
 

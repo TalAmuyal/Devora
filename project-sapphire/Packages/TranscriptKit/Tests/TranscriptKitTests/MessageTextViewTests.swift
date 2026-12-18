@@ -13,7 +13,7 @@ struct MessageTextViewTests {
 		init(_ markdown: String, width: CGFloat, linkOpening: LinkOpening? = nil) {
 			window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
 			window.isReleasedWhenClosed = false
-			var view = AnyView(MessageText(blocks: MarkdownDocument(markdown).blocks).fixedSize(horizontal: false, vertical: true))
+			var view = AnyView(MessageText(blocks: MarkdownDocument(markdown).blocks, markdown: markdown).fixedSize(horizontal: false, vertical: true))
 			if let linkOpening { view = AnyView(view.environment(\.linkOpening, linkOpening)) }
 			host = NSHostingView(rootView: AnyView(view.frame(width: width, alignment: .topLeading)))
 			host.frame = window.contentView!.bounds

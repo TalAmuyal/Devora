@@ -6,14 +6,16 @@ import SwiftUI
 /// (`TranscriptRow.opensLink`), since what an agent writes is untrusted.
 public struct MarkdownText: View {
 	private let document: MarkdownDocument
+	private let source: String
 	@Environment(\.linkOpening) private var linkOpening: LinkOpening
 
 	public init(_ source: String) {
 		document = MarkdownDocument(source)
+		self.source = source
 	}
 
 	public var body: some View {
-		MessageText(blocks: document.blocks)
+		MessageText(blocks: document.blocks, markdown: source)
 			.environment(\.openURL, linkOpening.action)
 	}
 

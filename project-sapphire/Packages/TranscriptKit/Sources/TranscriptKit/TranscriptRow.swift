@@ -178,7 +178,7 @@ struct TranscriptRow: View {
 			.environment(\.openURL, linkOpening.action)
 			.environment(\.diagrams, model.diagrams)
 			.contextMenu {
-				Button("Copy") { copy.copy(model.source) }
+				Button(MessageTextView.copyMessage) { copy.copy(model.source) }
 			}
 			// One element per row, in reading order: its kind, then its text (ADR-014's accessibility).
 			.accessibilityElement(children: .ignore)
@@ -359,7 +359,7 @@ struct TranscriptRow: View {
 
 	/// A row's Markdown, from its parsed document (`fallback` only before one exists).
 	@ViewBuilder private func markdown(_ fallback: String) -> some View {
-		if let document = model.document { MessageText(blocks: document.blocks) } else { Text(fallback) }
+		if let document = model.document { MessageText(blocks: document.blocks, markdown: fallback) } else { Text(fallback) }
 	}
 
 	/// The web transcript's `<summary>`: a disclosure triangle and the label, which toggle the row.

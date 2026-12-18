@@ -89,6 +89,49 @@ final class UserInboxUITests: XCTestCase {
 		XCTAssertEqual(recorded(), "https://example.invalid/runs/7\n", "A file: link must not open")
 	}
 
+	/// A drag across an agent's message, from inside its first paragraph to inside its last, selects all between, list
+	/// included, while the reply bar keeps the keys; Command+C copies it. The app copies to a pasteboard of this test's
+	/// own, never the clipboard of whoever's Mac this runs on.
+	@MainActor
+	func testADragSelectsAcrossAMessageAndCommandCCopiesIt() throws {
+		continueAfterFailure = false
+		let copies = "devora-uitest-\(UUID().uuidString)"
+		addTeardownBlock { NSPasteboard(name: NSPasteboard.Name(copies)).releaseGlobally() }
+		let (app, editor, _) = try launchWithANewAgent(
+			self, scratchName: "sapphire-user-inbox-select", environment: ["DEVORA_TEST_PASTEBOARD": copies])
+		editor.click()
+		// A paragraph, a two-item list and a paragraph (`fake_cli.py`'s `SHORTHANDS`).
+		editor.typeText("tell-user-markdown")
+		waitUntil("The agent must be ready for its first turn", timeout: 15) { app.buttons["Send"].isEnabled }
+		editor.typeKey(.return, modifierFlags: .command)
+		let button = app.buttons["user-inbox-button"].firstMatch
+		waitUntil("The inbox button must count the message", timeout: 15) { button.exists && button.label == "Inbox, 1 unread" }
+		button.click()
+		let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
+		XCTAssertTrue(row.waitToExist(timeout: 10), "The button must open the inbox, listing the message")
+		row.click()
+		let reply = app.textViews["user-inbox-reply"].firstMatch
+		XCTAssertTrue(reply.waitToExist(timeout: 10), "Opening an agent's conversation must show the reply bar")
+		reply.click()
+		let message = app.textViews.matching(NSPredicate(format: "value BEGINSWITH %@", "Build 7 failed")).firstMatch
+		XCTAssertTrue(message.waitToExist(timeout: 10), "The message must be drawn as text VoiceOver reads")
+
+		// Inside its first line, to inside its last (four lines: a paragraph, two items, a paragraph).
+		let origin = message.coordinate(withNormalizedOffset: .zero)
+		let start = origin.withOffset(CGVector(dx: 30, dy: 8))
+		let end = message.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1)).withOffset(CGVector(dx: 60, dy: -8))
+		start.click(forDuration: 0.2, thenDragTo: end)
+		reply.typeText("x")
+		waitUntil("Typing after a selection must still reach the reply bar", timeout: 10) { (reply.value as? String) == "x" }
+		app.typeKey("c", modifierFlags: .command)
+		let pasteboard = NSPasteboard(name: NSPasteboard.Name(copies))
+		waitUntil("Command+C must copy the selection across the message, its list included", timeout: 10) {
+			let copied = pasteboard.string(forType: .string) ?? ""
+			return copied.contains("•\tone flaky test\n•\tone real failure\nThe") && !copied.hasPrefix("Build 7 failed")
+		}
+		XCTAssertNotNil(pasteboard.data(forType: .rtf), "and as rich text too")
+	}
+
 	/// The user starts a conversation with an agent: To's suggestions (an agent picked from them), Cancel's choice to
 	/// keep a draft, which New Message… brings back, and the conversation Send opens.
 	@MainActor

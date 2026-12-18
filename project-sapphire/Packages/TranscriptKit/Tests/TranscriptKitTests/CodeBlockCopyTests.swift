@@ -189,7 +189,7 @@ struct CodeBlockHoverTests {
 		stack.alignment = .leading
 		for row in rows {
 			let host = NSHostingView(
-				rootView: MessageText(blocks: MarkdownDocument(row).blocks).frame(width: 480, alignment: .leading)
+				rootView: MessageText(blocks: MarkdownDocument(row).blocks, markdown: row).frame(width: 480, alignment: .leading)
 					.environment(\.codeBlockAppeared) { [weak shown] in shown?.controls.append($0) })
 			stack.addArrangedSubview(host)
 		}
@@ -266,7 +266,7 @@ struct CodeBlockHoverTests {
 		let waits = Waits()
 		var controls: [CodeBlockCopyControl] = []
 		func row(_ text: String) -> some View {
-			MessageText(blocks: MarkdownDocument(text).blocks).frame(width: 480, alignment: .leading)
+			MessageText(blocks: MarkdownDocument(text).blocks, markdown: text).frame(width: 480, alignment: .leading)
 				.environment(\.codeCopy, CodeCopy(pasteboard: { pasteboard }, wait: waits.wait))
 				.environment(\.codeBlockAppeared) { controls.append($0) }
 		}
