@@ -20,7 +20,7 @@ final class AgentEffortUITests: XCTestCase {
 		widget.click()
 		let max = app.menuItems["max"]
 		XCTAssertTrue(max.waitToExist(timeout: 10), "Clicking the widget must open its menu, with the model's levels")
-		XCTAssertTrue(app.menuItems["Claude Code default"].exists)
+		XCTAssertTrue(app.menuItems["Claude Code default"].exists, "The menu must offer Claude Code's default too")
 		max.click()
 
 		let report = scratch.appending(path: "fake-report.jsonl")

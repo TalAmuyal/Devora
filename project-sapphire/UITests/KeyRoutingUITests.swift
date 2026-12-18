@@ -72,7 +72,7 @@ final class KeyRoutingUITests: XCTestCase {
 		shiftShift(in: app, typing: "q", opens: field, failure: "Shift-Shift must open the command palette")
 		XCTAssertEqual(field.value as? String, "q")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(field.waitToDisappear(timeout: 5))
+		XCTAssertTrue(field.waitToDisappear(timeout: 5), "Escape must close the command palette")
 		shiftShift(in: app, typing: "", opens: field, failure: "Shift-Shift must reopen the command palette after Escape closed it")
 	}
 

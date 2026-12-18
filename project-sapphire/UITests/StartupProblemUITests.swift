@@ -26,7 +26,7 @@ final class StartupProblemUITests: XCTestCase {
 		app.launchEnvironment["DEVORA_STATE_DIR"] = stateDir.path
 
 		app.launch()
-		XCTAssertTrue(app.staticTexts["The saved tabs couldn't be opened"].waitToExist(timeout: 10))
+		XCTAssertTrue(app.staticTexts["The saved tabs couldn't be opened"].waitToExist(timeout: 10), "a saved tab that can't open shows the startup problem")
 		app.buttons["Quit"].click()
 		XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "Quit should quit")
 		XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: stateDir.path), ["state.db"])

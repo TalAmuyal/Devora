@@ -82,7 +82,7 @@ final class PromptSectionsUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The Workspace Hub must show at launch")
 		openAgentPrompt()
 
 		for name in ["The Workspace", "Memory", "Our relationship", "Proactiveness", "Devora's tools", "Version Control"] {

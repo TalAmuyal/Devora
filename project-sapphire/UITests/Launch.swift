@@ -112,7 +112,7 @@ extension XCUIApplication {
 	func openFirstShell() {
 		XCTAssertTrue(hubHeader.waitToExist(timeout: 10), "a launch with no tabs to restore opens the Workspace Hub")
 		typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(hubHeader.waitToDisappear(timeout: 5))
+		XCTAssertTrue(hubHeader.waitToDisappear(timeout: 5), "Escape closes the launch's Workspace Hub")
 		openShell()
 	}
 

@@ -90,7 +90,7 @@ final class NeovimComposerUITests: XCTestCase {
 		XCTAssertTrue(element("hub-header").waitToExist(timeout: 10), "Control+S opens the Workspace Hub")
 		XCTAssertTrue(output.waitToDisappear(timeout: 10), "The hub covering the composer hides the output panel")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(element("hub-header").waitToDisappear(timeout: 10))
+		XCTAssertTrue(element("hub-header").waitToDisappear(timeout: 10), "Escape closes the hub")
 		editor.click()
 		XCTAssertTrue(output.waitToExist(timeout: 10), "Back in the editor, the panel is still waiting for its key")
 		// Finder, to make the app inactive: it is always running and needs no window. The app is activated again below,
@@ -103,7 +103,7 @@ final class NeovimComposerUITests: XCTestCase {
 		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Return closes the output panel")
 
 		editor.typeText(":ls\r")
-		XCTAssertTrue(output.waitToExist(timeout: 10))
+		XCTAssertTrue(output.waitToExist(timeout: 10), ":ls shows the output panel again")
 		app.buttons["user-inbox-button"].firstMatch.click()
 		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Another tab hides the output panel")
 		app.typeKey(.leftArrow, modifierFlags: .control)

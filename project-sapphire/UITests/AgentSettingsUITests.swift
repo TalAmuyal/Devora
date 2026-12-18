@@ -53,15 +53,15 @@ final class AgentSettingsUITests: XCTestCase {
 		app.scrollSettingsDetail(to: templateMode)
 		templateMode.radioButtons["Set"].click()
 		let pathInput = app.textFields["agent-input-template-file"]
-		XCTAssertTrue(pathInput.waitToExist(timeout: 5))
+		XCTAssertTrue(pathInput.waitToExist(timeout: 5), "Set shows the template path field")
 		app.buttons["agent-template-browse"].click()
 		let picker = app.sheets.firstMatch
 		XCTAssertTrue(picker.waitToExist(timeout: 5), "Browse opens the file picker")
 		picker.buttons["Cancel"].click()
-		XCTAssertTrue(picker.waitToDisappear(timeout: 5))
+		XCTAssertTrue(picker.waitToDisappear(timeout: 5), "Cancel closes the file picker")
 		XCTAssertEqual(pathInput.value as? String, "", "Cancel preserves the path draft")
 		app.buttons["agent-template-browse"].click()
-		XCTAssertTrue(picker.waitToExist(timeout: 5))
+		XCTAssertTrue(picker.waitToExist(timeout: 5), "Browse opens the file picker again")
 		app.typeKey("g", modifierFlags: [.command, .shift])
 		app.typeText(template.path)
 		app.typeKey(.return, modifierFlags: [])
