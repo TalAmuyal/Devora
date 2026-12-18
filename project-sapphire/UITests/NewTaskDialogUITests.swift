@@ -93,6 +93,25 @@ final class NewTaskDialogUITests: XCTestCase {
 		XCTAssertTrue(app.hubHeader.exists)
 	}
 
+	/// The dimmed backdrop closes the dialog on a click, and only on a press that began on it: a press in the dialog dragged out and released on the backdrop (a text selection, say) leaves it open.
+	@MainActor
+	func testAClickOnTheBackdropClosesTheDialogButAPressDraggedOutOfItDoesNot() throws {
+		try launchWithProfile()
+		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 10))
+		app.buttons["+ New Task"].click()
+		let dialog = element("new-task-dialog")
+		XCTAssertTrue(dialog.waitToExist(timeout: 5))
+		let backdrop = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5))
+
+		element("new-task-title").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+			.click(forDuration: 0.2, thenDragTo: backdrop)
+		XCTAssertTrue(dialog.exists, "a press that began in the dialog doesn't close it where it's released")
+
+		backdrop.click()
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5), "a click on the backdrop closes the dialog")
+		XCTAssertTrue(app.hubHeader.exists)
+	}
+
 	/// The Clone Repo dialog over the New Task dialog: its URL field has the keyboard, Escape closes it alone, and Enter clones, after which the New Task list has the clone, selected.
 	@MainActor
 	func testCloneRepoTakesTheKeysAndItsCloneJoinsTheNewTaskList() throws {

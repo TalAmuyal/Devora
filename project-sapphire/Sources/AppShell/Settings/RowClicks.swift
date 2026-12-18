@@ -10,7 +10,7 @@ extension View {
 	/// falls between the clicks (`onTapGesture(count: 2)`), and drops a click when it falls between a click's down and up
 	/// (`onTapGesture`: the press looks too long to be a tap). A drag gesture of no distance reports the mouse-down
 	/// without a time limit, and the double click is AppKit's click count, from the clicks' own timing and the user's
-	/// double-click speed. `scripts/ci/lint-double-taps.sh` refuses a SwiftUI double tap.
+	/// double-click speed. `scripts/ci/lint-tap-gestures.sh` refuses a SwiftUI tap gesture.
 	///
 	/// A gesture reading `NSApp.currentEvent` rather than an AppKit view's `mouseDown(with:)`, which would be handed the
 	/// event: a view laid over the row would take its hit testing and hover from SwiftUI (the cell's `.help` tooltip) and

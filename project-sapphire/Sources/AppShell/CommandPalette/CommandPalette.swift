@@ -101,7 +101,7 @@ struct CommandPaletteView: View {
 
 	var body: some View {
 		ZStack(alignment: .top) {
-			Color.black.opacity(0.38).ignoresSafeArea().onTapGesture { model.close() }
+			Color.black.opacity(0.38).ignoresSafeArea().onClick { model.close() }
 			VStack(spacing: 0) {
 				TextField("Search commands…", text: $model.filter)
 					.textFieldStyle(.plain).font(.title3).padding(16)

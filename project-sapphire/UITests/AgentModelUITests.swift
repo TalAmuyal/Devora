@@ -1,7 +1,7 @@
 import XCTest
 
-/// The Model widget's popover with real keys: the search field has the focus when it opens, the arrows move the
-/// highlight, Return picks it and Escape closes. What the pick sends is read from the fake CLI's report.
+/// The Model widget's popover with real input: the search field has the focus when it opens, the arrows move the
+/// highlight, Return picks it, Escape closes, and a click picks a row. What the pick sends is read from the fake CLI's report.
 final class AgentModelUITests: XCTestCase {
 	@MainActor
 	func testTheModelPopoverIsDrivenFromTheKeyboardAndAPickReachesTheCLI() throws {
@@ -65,5 +65,17 @@ final class AgentModelUITests: XCTestCase {
 		XCTAssertTrue(popover.waitToDisappear(timeout: 10), "Return must pick the typed model and close the popover")
 		waitUntil("A second pick must reach the CLI", timeout: 15) { told()?.count == 2 }
 		XCTAssertEqual(told(), ["claude-sonnet-5-5", "claude-sonnet-4-6"], "Return must pick the model whose ID was typed")
+
+		// A click on a row picks it, on release, and closes the popover; nothing beneath acts on the click (no second pick,
+		// no popover reopened), and the app still takes Command-Q, which teardown sends.
+		widget.click()
+		XCTAssertTrue(popover.waitToExist(timeout: 10), "The popover opens again")
+		let opus = app.descendants(matching: .any)["agent-model-row-opus"].firstMatch
+		XCTAssertTrue(opus.waitToExist(timeout: 15), "The full list shows again")
+		opus.click()
+		XCTAssertTrue(popover.waitToDisappear(timeout: 10), "A click on a row must pick it and close the popover")
+		waitUntil("The clicked pick must reach the CLI", timeout: 15) { told()?.count == 3 }
+		XCTAssertEqual(told(), ["claude-sonnet-5-5", "claude-sonnet-4-6", "opus"], "The click must pick its row, once")
+		XCTAssertFalse(popover.exists, "The release must not reopen the popover")
 	}
 }
