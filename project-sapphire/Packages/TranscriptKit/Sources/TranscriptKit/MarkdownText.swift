@@ -2,18 +2,20 @@ import Foundation
 import SwiftUI
 
 /// Markdown drawn as the transcript draws it, for a view outside the transcript (the user inbox's messages): the same
-/// parse (`MarkdownDocument`) and blocks (`MarkdownView`), and links that open only on the web, as a row's do
+/// parse (`MarkdownDocument`) and text view (`MessageText`), and links that open only on the web, as a row's do
 /// (`TranscriptRow.opensLink`), since what an agent writes is untrusted.
 public struct MarkdownText: View {
 	private let document: MarkdownDocument
+	private let source: String
 	@Environment(\.linkOpening) private var linkOpening: LinkOpening
 
 	public init(_ source: String) {
 		document = MarkdownDocument(source)
+		self.source = source
 	}
 
 	public var body: some View {
-		MarkdownView(blocks: document.blocks)
+		MessageText(blocks: document.blocks, markdown: source)
 			.environment(\.openURL, linkOpening.action)
 	}
 

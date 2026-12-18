@@ -498,6 +498,13 @@ for line in sys.stdin:
             assistant["message"]["content"] = [{"type":"text","text":"Done with the tools"}]
             emit(assistant)
             result()
+        elif text == "paragraphs":
+            # A reply of three paragraphs, for a selection across them.
+            assistant = recorded("assistant")
+            assistant["message"]["id"] = "paragraphs"
+            assistant["message"]["content"] = [{"type":"text","text":"First paragraph of the reply.\n\nSecond paragraph, in the middle.\n\nThird paragraph at the end."}]
+            emit(assistant)
+            result()
         elif text == "small-code":
             # A reply with a short code block, for its copy button.
             assistant = recorded("assistant")
@@ -505,12 +512,14 @@ for line in sys.stdin:
             assistant["message"]["content"] = [{"type":"text","text":"Small code:\n\n```sh\necho 'copied  as written'\n```"}]
             emit(assistant)
             result()
-        elif text == "wide-code":
-            # A code block much wider than any transcript, for scrolling over it.
-            lines = "\n".join(f"line {n}: " + "wide " * 80 for n in range(15))
+        elif text == "wide-table":
+            # A table much wider than any transcript, which scrolls sideways, for scrolling over it.
+            header = "| " + " | ".join(f"column {n}" for n in range(40)) + " |"
+            rule = "|" + "---|" * 40
+            rows = "\n".join("| " + " | ".join(f"row {r} wide cell" for _ in range(40)) + " |" for r in range(15))
             assistant = recorded("assistant")
-            assistant["message"]["id"] = "wide-code"
-            assistant["message"]["content"] = [{"type":"text","text":f"Wide code:\n\n```\n{lines}\n```"}]
+            assistant["message"]["id"] = "wide-table"
+            assistant["message"]["content"] = [{"type":"text","text":f"Wide table:\n\n{header}\n{rule}\n{rows}"}]
             emit(assistant)
             result()
         elif text in ("mermaid", "bad-mermaid"):

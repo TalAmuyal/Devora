@@ -289,10 +289,6 @@ A profile's entry replaces the User Defaults' entry with the same `id` whole.
 An edit needs no restart: it shows the next time Devora reads the models (a model field opening, an agent's next reply from another model).
 A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: the Models card shows what is wrong, naming the file and the entry, in place of its list, and the log has it too.
 
-## Copying code from the chat
-
-A code block in the chat shows a copy button at its top-right corner while the pointer is over it; a click copies exactly the block's text, and the button is a checkmark for a moment. With VoiceOver, each code block is an action of its row ("Copy code block 1"). A row's context menu still has Copy, for the whole message as written.
-
 ## Agent notifications
 
 An agent can ask Devora to watch something for it, instead of keeping a background task alive to wait: Devora gives each agent tools for that, to subscribe, to list its subscriptions and to end one, and to submit a pull request and subscribe to it at once (`submit_pr`, which does what `debi pr submit` does in a worktree of its space). What a subscription finds reaches the agent as a notification: Devora collects them and sends them to the agent as one prompt once it is idle, shown in the chat as a collapsed row ("3 notifications") that a click opens.

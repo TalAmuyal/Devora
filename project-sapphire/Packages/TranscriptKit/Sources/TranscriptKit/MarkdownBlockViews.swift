@@ -1,72 +1,43 @@
 import SwiftUI
 
-/// Draws a `MarkdownDocument`'s blocks, one SwiftUI view per block.
-struct MarkdownView: View {
-	let blocks: [MarkdownBlock]
+/// A Markdown table, inside a message's text (`MessageAttachment`): a grid as wide as its cells need, scrolling sideways
+/// when that's wider than the message, as nothing else in the text does.
+struct MarkdownTableView: View {
+	let alignments: [TableAlignment]
+	let header: [[InlineRun]]
+	let rows: [[[InlineRun]]]
 	@Environment(\.transcriptTheme) private var theme
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 6) {
-			ForEach(blocks.indices, id: \.self) { index in
-				MarkdownBlockView(block: blocks[index])
-			}
+		// A table that fits is only its grid: a scroll view would keep room for its scroller under it.
+		ViewThatFits(in: .horizontal) {
+			grid
+			ScrollView(.horizontal) { grid }
 		}
-		// A link takes the tint, which the row sets from the page's theme: a bubble's own theme sets it again.
 		.tint(theme.link)
 	}
-}
 
-private struct MarkdownBlockView: View {
-	let block: MarkdownBlock
-	@Environment(\.transcriptTheme) private var theme
-
-	var body: some View {
-		switch block {
-		case .heading(let level, let runs):
-			Text(attributed(runs)).font(level <= 1 ? .title2 : level == 2 ? .title3 : .headline).foregroundStyle(theme.heading)
-		case .paragraph(let runs):
-			Text(attributed(runs))
-		case .list(let start, let items):
-			VStack(alignment: .leading, spacing: 3) {
-				ForEach(items.indices, id: \.self) { index in
-					HStack(alignment: .firstTextBaseline, spacing: 6) {
-						Text(start.map { "\($0 + index)." } ?? "•").monospacedDigit()
-						MarkdownView(blocks: items[index])
-					}
+	private var grid: some View {
+		Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+			GridRow {
+				ForEach(header.indices, id: \.self) { column in
+					Text(attributed(header[column])).bold()
+						.gridColumnAlignment(horizontal(column < alignments.count ? alignments[column] : .leading))
 				}
 			}
-		case .code(let language, let text) where language?.lowercased() == "mermaid":
-			DiagramBlockView(source: text)
-		case .code(_, let text):
-			CodeBlockView(text: text)
-		case .table(let alignments, let header, let rows):
-			Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-				GridRow {
-					ForEach(header.indices, id: \.self) { column in
-						Text(attributed(header[column])).bold()
-							.gridColumnAlignment(horizontal(column < alignments.count ? alignments[column] : .leading))
-					}
-				}
-				Rectangle().fill(theme.border).frame(height: 1)
-				ForEach(rows.indices, id: \.self) { row in
-					GridRow {
-						ForEach(rows[row].indices, id: \.self) { column in
-							Text(attributed(rows[row][column]))
-						}
-					}
-				}
-			}
-		case .quote(let blocks):
-			HStack(alignment: .top, spacing: 8) {
-				RoundedRectangle(cornerRadius: 1).fill(theme.quoteEdge).frame(width: 3)
-				MarkdownView(blocks: blocks).foregroundStyle(theme.secondary)
-			}
-		case .thematicBreak:
 			Rectangle().fill(theme.border).frame(height: 1)
+			ForEach(rows.indices, id: \.self) { row in
+				GridRow {
+					ForEach(rows[row].indices, id: \.self) { column in
+						Text(attributed(rows[row][column]))
+					}
+				}
+			}
 		}
+		.fixedSize()
 	}
 
-	/// A block's inline runs as one attributed string.
+	/// A cell's inline runs as one attributed string.
 	private func attributed(_ runs: [InlineRun]) -> AttributedString {
 		var result = AttributedString()
 		for run in runs {
@@ -128,7 +99,7 @@ extension EnvironmentValues {
 
 /// A Mermaid block: its drawn image, a placeholder of a stable height until it is drawn, or its source with the web
 /// transcript's warning when it can't be.
-private struct DiagramBlockView: View {
+struct DiagramBlockView: View {
 	let source: String
 	@Environment(\.diagrams) private var diagrams
 	@Environment(\.transcriptTheme) private var theme
