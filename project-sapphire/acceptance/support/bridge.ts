@@ -334,14 +334,6 @@ export interface SectionLinkState {
   name: string;
 }
 
-/** The New Agent dialog's (or an agent sheet's) section picker. */
-export interface SectionPickerState {
-  intro: SectionLinkState | { own: string } | null;
-  sections: SectionLinkState[];
-  /** Whether both inventories have been read for its menus. */
-  loaded: boolean;
-}
-
 /** The open Prompt Sections page. */
 export interface PromptSectionsState {
   global: { name: string; size: number; usedBy: string[]; problem: string | null }[] | null;
@@ -358,8 +350,11 @@ export type PromptSectionsAction =
   | { action: 'setName' | 'setContent'; value: string };
 
 export interface NewAgentState {
-  /** The intro and the sections it picks; null without a selected profile. */
-  sections: SectionPickerState | null;
+  /** The template it uses (null until the profile's default is read), the ones it can pick, and the template's
+   * sections, in order. */
+  template: { scope: TemplateScope; name: string } | null;
+  templates: { scope: TemplateScope; name: string }[];
+  templateSections: string[];
   name: string;
   focus: string;
   canCreate: boolean;
@@ -394,11 +389,10 @@ export type NewAgentAction =
   | { action: 'save'; key: string }
   | { action: 'setGitHubIdentity' }
   | { action: 'create' }
-  | { action: 'intro'; scope?: 'global' | 'profile'; name?: string }
-  | { action: 'ownIntro'; value: string }
-  | { action: 'addSection'; scope: 'global' | 'profile'; name: string }
-  | { action: 'moveSection'; name: string; by: -1 | 1 }
-  | { action: 'removeSection'; name: string };
+  | { action: 'setTemplate'; scope: TemplateScope; name: string };
+
+/** Where a template is kept, as the bridge names it. */
+export type TemplateScope = 'builtIn' | 'global' | 'profile';
 
 /** The open GitHub identity sheet, the New Agent dialog's or the active agent chat's. */
 export interface GitHubIdentitySheetState {

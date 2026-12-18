@@ -228,22 +228,29 @@ A paused agent shows its context, but its threshold and Compact Now wait until i
 
 ## Prompt sections
 
-An agent's instructions are its role, its intro, Devora's own part, then its sections, in order.
-The intro and the sections come from inventories of **prompt sections**: the global one (User Defaults) and each profile's.
+An agent's instructions are its **prompt template**'s sections, in order, with the agent's values filled in.
+Devora's own template, **Devora** (built in), starts with **Introduction**, which greets the agent with its name and role and then its intro, and goes on with Devora's own sections.
+
+**Prompt sections** come from inventories: the global one (User Defaults), each profile's, and Devora's built-in ones, which can be read but not changed.
 A section is either written in Devora, or a file you keep (a team's guidelines in a knowledge base, say), which Devora reads and never writes to.
 A section goes into the instructions as written, so start it with its own `##` heading.
-Its placeholders take the agent's values, like a template's (`{{agent.name}}`, `{{space.path}}`).
+Its placeholders take the agent's values (`{{agent.name}}`, `{{space.path}}`).
 A placeholder Devora doesn't know leaves the agent with the instructions it already had, and Devora tells you so in your inbox, once; braces that aren't a placeholder, such as a snippet quoted from another tool, stay as written.
 
-Manage them in the Settings Hub's **Agent Prompt** section, of User Defaults (the global ones) or of a profile, which the Command Palette's "Prompt Sections" opens on the active profile.
-It lists the global sections and, on a profile, the profile's, with their sizes and the agents that use each; a section over 8 KB is marked, as a budget, not a limit.
-It also lists, in a group of their own, the sections Devora's own part of an agent's instructions is made of (**Built-in**), which can be read but not changed.
-Renaming a section renames it in every agent that uses it.
+Manage both in the Settings Hub's **Agent Prompt** section, of User Defaults (the global ones) or of a profile, which the Command Palette's "Prompt Sections" opens on the active profile.
+The sections list shows their sizes, the agents that use each and the templates that list it; a section over 8 KB is marked, as a budget, not a limit.
+Under it, **Prompt Templates** lists the global templates, the profile's and the built-in ones, each with the agents that use it.
+A template either **extends** another, and follows it: its base's sections come first, greyed, and a later change to the base reaches it; then its own sections, which you add, reorder and remove. Or it's a list of its own, as a **copy** is: a later change to the template it was copied from doesn't reach it.
+The + menu makes a new template, a copy of the selected one, or one that extends it, in the profile or globally; a global template can't name a profile's section.
+Renaming a section or a template renames it in every template, setting and agent that names it.
+A section a template lists, and a template an agent uses, another extends or a setting names as its default, can't be removed.
 
-Pick an agent's intro (a section, or text written for that agent alone) and its sections, in order, in the New Agent dialog, or later with **Instructions…** in the ⋯ menu of its widget bar.
-Reorder the sections by dragging them, or with their up and down buttons.
-An edit to a section, a change of an agent's sections, and an edit to a linked file reach the agents that use it as any change to their instructions does: the agent is asked to refresh its session.
+The Agent card's **Default template** (`agent.template`) is the template the New Agent dialog starts with; pick another there, where its sections are listed, or later with **Instructions…** in the ⋯ menu of an agent's widget bar.
+An edit to a section, a template or a linked file reaches every agent whose template lists it, through every template that extends it, as any change to its instructions does: the agent is asked to refresh its session.
 A section that can't be read (removed, its file missing, too large or not text) leaves the agent with the text it last had, and its chat says so above the prompt.
+
+An agent from before templates moves to one at Devora's first start with them, keeping its instructions exactly as they were: an agent with sections of its own gets a template that extends the profile's with them, named after what it adds ("Devora + Review"), and a profile's `agent.template-file` becomes a template that links the file, so your edits to the file still reach its agents.
+An agent whose instructions would change can't move: it stays as it was, and Devora tells you once, in your inbox, as it does when a template file is no longer read or an intro section became an agent's own intro.
 
 ## Agent memory core
 
@@ -369,7 +376,7 @@ The next periodic interval starts when the round completes.
 
 Devora's behavior is configured from the **[Settings Hub](#profiles)** (the Workspace Hub's burger menu, or the Command Palette).
 Each setting is edited at the **User Defaults** (global) scope and per-profile: a profile setting overrides the User Default, and leaving a setting on **Default** inherits it (profile → User Defaults → Devora's built-in).
-Pick the scope in the left bar, and under it the section: **General** (shown when the Hub opens), or **Agent Prompt**, which has the [prompt sections](#prompt-sections) and the Agent card.
+Pick the scope in the left bar, and under it the section: **General** (shown when the Hub opens), or **Agent Prompt**, which has the [prompt sections and templates](#prompt-sections) and the Agent card.
 
 General manages:
 

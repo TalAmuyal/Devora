@@ -212,8 +212,9 @@ private struct AgentPromptDetail: View {
 				Text("Prompt Templates").font(.headline).padding(.top, 10)
 				Text("What a template is made of: the sections an agent's instructions list, in order. An agent uses one template.")
 					.font(.callout).foregroundStyle(.secondary)
+				// As tall as its editor, whose section list grows with its rows, and never shorter than a usable list.
 				PromptTemplatesView(model: templates)
-					.containerRelativeFrame(.vertical) { height, _ in max(420, height - 230) }
+					.frame(minHeight: 420)
 					.background(.background)
 					.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
 					.accessibilityIdentifier("settings-agent-prompt-templates")

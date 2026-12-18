@@ -325,7 +325,12 @@ struct PromptTemplatesView: View {
 	@ViewBuilder private var detail: some View {
 		if let draft = Binding($model.draft) {
 			VStack(spacing: 0) {
-				ScrollView { PromptTemplateEditor(model: model, draft: draft).padding(20) }
+				// Grows with its sections rather than scrolling inside the card (the Settings page scrolls instead), so every
+				// row of a long template shows at once.
+				PromptTemplateEditor(model: model, draft: draft).padding(20)
+					.fixedSize(horizontal: false, vertical: true)
+					.frame(maxWidth: .infinity, alignment: .topLeading)
+				Spacer(minLength: 0)
 				if !draft.wrappedValue.readOnly {
 					Divider()
 					HStack {
@@ -424,9 +429,7 @@ private struct PromptTemplateEditor: View {
 			Text(templateScopeName(section.scope, profile: model.profileName))
 				.font(.caption).foregroundStyle(.tertiary)
 			Spacer()
-			if inherited {
-				Text("from \(draft.base?.name ?? "")").font(.caption).foregroundStyle(.tertiary)
-			} else if let index, !draft.readOnly {
+			if !inherited, let index, !draft.readOnly {
 				Button { model.moveSection(at: index, by: -1) } label: { Image(systemName: "chevron.up") }
 					.disabled(index == 0).help("Move up")
 				Button { model.moveSection(at: index, by: 1) } label: { Image(systemName: "chevron.down") }
