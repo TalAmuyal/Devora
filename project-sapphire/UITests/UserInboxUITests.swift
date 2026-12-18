@@ -249,9 +249,11 @@ final class UserInboxUITests: XCTestCase {
 		capture(app.windows["main"].firstMatch, "a new message written by keyboard")
 	}
 
-	/// A message in the conversation: selectable text, a text view whose value is its text, not a static text.
+	/// A message in the conversation: selectable text, a text view whose value is its text, not a static text. Not the
+	/// reply bar or the new message's body, which are text views too and hold the same text until it's sent.
 	private func message(_ text: String, in app: XCUIApplication) -> XCUIElement {
-		app.textViews.matching(NSPredicate(format: "value == %@", text)).firstMatch
+		app.textViews.matching(NSPredicate(
+			format: "value == %@ AND NOT (identifier IN %@)", text, ["user-inbox-reply", "user-inbox-new-message-body"])).firstMatch
 	}
 
 	private func capture(_ element: XCUIElement, _ name: String) {
