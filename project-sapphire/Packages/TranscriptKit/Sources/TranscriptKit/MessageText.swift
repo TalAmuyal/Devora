@@ -121,6 +121,8 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 		self.border = border
 		self.quoteEdge = quoteEdge
 		text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+			// Only the new build's: an attachment kept from before (`keepingTheSame`) keeps its environment and size, which
+			// stay right because the look is the same.
 			(value as? MessageAttachment)?.environment = attachmentEnvironment
 		}
 		let selection = selectedRange()
@@ -132,7 +134,8 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 				in: NSRange(location: kept, length: storage.length - kept),
 				with: text.attributedSubstring(from: NSRange(location: kept, length: text.length - kept)))
 		}
-		// A finished message keeps a selection through its row being drawn again; a streaming one loses it.
+		// A selection that still fits is kept: a finished message's through its row being drawn again, a streaming one's
+		// through its next delta.
 		setSelectedRange(NSMaxRange(selection) <= text.length && selection.length > 0 ? selection : NSRange(location: 0, length: 0))
 		if selectedRange().length == 0 { MessageSelection.ended(in: self) }
 		noteBlocks(text)
@@ -165,6 +168,18 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 		return previous.location == NSNotFound ? 0 : NSMaxRange(previous)
 	}
 
+	/// The same text with the same attributes, by `same`'s rule.
+	static func alike(_ a: NSAttributedString, _ b: NSAttributedString) -> Bool {
+		guard a.string == b.string else { return false }
+		var location = 0
+		while location < a.length {
+			var aRun = NSRange(), bRun = NSRange()
+			guard same(a.attributes(at: location, effectiveRange: &aRun), b.attributes(at: location, effectiveRange: &bRun)) else { return false }
+			location = min(NSMaxRange(aRun), NSMaxRange(bRun))
+		}
+		return true
+	}
+
 	/// Attributes alike, a table, diagram or rule being the same when it shows the same (each build makes new ones).
 	private static func same(_ old: [NSAttributedString.Key: Any], _ new: [NSAttributedString.Key: Any]) -> Bool {
 		var old = old, new = new
@@ -176,7 +191,9 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 
 	/// The size the text takes at `width`: its height, and its width when it needs less (a short message's bubble
 	/// hugs it).
-	func fittingSize(width: CGFloat) -> CGSize {
+	func fittingSize(width proposed: CGFloat) -> CGSize {
+		// SwiftUI may propose no width (infinity) or none at all (zero).
+		let width = proposed.isFinite ? min(max(proposed, 1), Self.unboundedWidth) : Self.unboundedWidth
 		if let size = sizes[width] { return size }
 		let size = laidOut(width: width)
 		sizes[width] = size
@@ -332,8 +349,9 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 	override func drawBackground(in rect: NSRect) {
 		super.drawBackground(in: rect)
 		guard let storage = textStorage else { return }
-		for block in codeBlocks {
-			guard let fill = fillFrame(of: block.range), fill.intersects(rect) else { continue }
+		// Its blocks' ranges, not their buttons, which only a view in a window has.
+		for range in codeBlockRanges {
+			guard let fill = fillFrame(of: range), fill.intersects(rect) else { continue }
 			let path = NSBezierPath(roundedRect: fill, xRadius: 6, yRadius: 6)
 			codeBlockFill.setFill()
 			path.fill()
@@ -374,6 +392,23 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 	}
 
 	/// The message's own menu, in place of the text view's (Look Up, Translate, Services and the rest).
+	/// Dragging a selection out writes what a copy does (`MessageCopy`), not the drawn text with its colours.
+	override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.rtf, .string] }
+
+	override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+		let range = selectedRange()
+		guard range.length > 0 else { return false }
+		let selected = attributedString().attributedSubstring(from: range)
+		pboard.declareTypes([.rtf, .string], owner: nil)
+		let rich = MessageCopy.rich(selected)
+		if let rtf = rich.rtf(from: NSRange(location: 0, length: rich.length), documentAttributes: [:]) { pboard.setData(rtf, forType: .rtf) }
+		return pboard.setString(MessageCopy.plain(selected), forType: .string)
+	}
+
+	/// No Look Up: on a link, its preview loads the page outside `LinkOpening`, and the text is the agent's, untrusted.
+	override func quickLook(with event: NSEvent) {}
+	override func quickLookPreviewItems(_ sender: Any?) {}
+
 	override func menu(for event: NSEvent) -> NSMenu? {
 		let menu = NSMenu()
 		let copy = NSMenuItem(title: "Copy", action: #selector(copySelectionFromMenu), keyEquivalent: "")

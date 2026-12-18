@@ -86,7 +86,7 @@ Reference those homes rather than restating them.
 - [ADR-011: Sapphire Testing](docs/adrs/ADR-011-sapphire-testing.md) — unit tests against the real core, Gherkin shared with Ember, XCUITests for real input and drawing
 - [ADR-012: Agent Spaces](docs/adrs/ADR-012-agent-spaces.md) — a persistent agent per directory, with its own memory and database
 - [ADR-013: Global Pause](docs/adrs/ADR-013-global-pause.md) — a durable per-app hold with graceful work boundaries
-- [ADR-014: Native Agent Transcript](docs/adrs/ADR-014-native-agent-transcript.md) — the chat transcript as a native table of rows, a selection covering a whole message
+- [ADR-014: Native Agent Transcript](docs/adrs/ADR-014-native-agent-transcript.md) — the chat transcript as an `NSTableView` of hosted SwiftUI rows
 - [ADR-015: One Module Map for CI Test Selection](docs/adrs/ADR-015-ci-module-map.md) — CI runs a module's tests only when its inputs changed, from one declared module map
 
 ## Pull Request Guidelines

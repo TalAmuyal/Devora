@@ -127,7 +127,7 @@ final class UserInboxUITests: XCTestCase {
 		let pasteboard = NSPasteboard(name: NSPasteboard.Name(copies))
 		waitUntil("Command+C must copy the selection across the message, its list included", timeout: 10) {
 			let copied = pasteboard.string(forType: .string) ?? ""
-			return copied.contains("•\tone flaky test\n•\tone real failure\nThe") && !copied.hasPrefix("Build 7 failed")
+			return copied.contains("•\tone flaky test\n•\tone real failure\n\nThe") && !copied.hasPrefix("Build 7 failed")
 		}
 		XCTAssertNotNil(pasteboard.data(forType: .rtf), "and as rich text too")
 	}

@@ -135,7 +135,8 @@ final class NativeTranscriptUITests: XCTestCase {
 	}
 
 	/// A drag from the middle of a reply's first paragraph to the middle of its last selects everything between, while the
-	/// composer keeps the keys: typing goes on into it, and Command+C copies the selection, with its line breaks. The app
+	/// composer keeps the keys: typing goes on into it, and Command+C copies the selection, a blank line between its
+	/// paragraphs. The app
 	/// copies to a pasteboard of this test's own, never the clipboard of whoever's Mac this runs on.
 	@MainActor
 	func testADragSelectsAcrossAReplysParagraphsAndCommandCCopiesIt() throws {
@@ -158,7 +159,7 @@ final class NativeTranscriptUITests: XCTestCase {
 			poll(timeout: 5) {
 				let copied = pasteboard.string(forType: .string) ?? ""
 				// From inside the first paragraph to inside the last, through all of the second.
-				return copied.contains("\nSecond paragraph, in the middle.\nThird") && !copied.hasPrefix("First paragraph") && !copied.hasSuffix("the end.")
+				return copied.contains("\n\nSecond paragraph, in the middle.\n\nThird") && !copied.hasPrefix("First paragraph") && !copied.hasSuffix("the end.")
 			},
 			"Command+C must copy what the drag selected, across the paragraphs, not \(pasteboard.string(forType: .string) ?? "nothing") (dragged \(start.screenPoint) to \(end.screenPoint) in \(reply.frame))")
 		XCTAssertNotNil(pasteboard.data(forType: .rtf), "and as rich text too")

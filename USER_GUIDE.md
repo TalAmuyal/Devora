@@ -289,9 +289,11 @@ A profile's entry replaces the User Defaults' entry with the same `id` whole.
 An edit needs no restart: it shows the next time Devora reads the models (a model field opening, an agent's next reply from another model).
 A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: the Models card shows what is wrong, naming the file and the entry, in place of its list, and the log has it too.
 
-## Copying code from the chat
+## Copying from the chat and the inbox
 
-A code block in the chat shows a copy button at its top-right corner while the pointer is over it; a click copies exactly the block's text, and the button is a checkmark for a moment. With VoiceOver, each code block is an action of its row ("Copy code block 1"). A row's context menu still has Copy, for the whole message as written.
+A drag selects across a whole message, its paragraphs, lists and code included, in the chat and in the inbox; the keys stay where they were, so typing goes on into the prompt. Command+C copies the selection, as plain text with its line breaks and as rich text (bold, italics, code and links, without the chat's colours) for apps that take it. A message's context menu has Copy, for the selection, and Copy Message as Markdown, for the whole message as written. One message is selected in at a time: a selection in another message replaces it. Starting one clears the prompt's selection, and Command+C copies the prompt's own selection when it has one.
+
+A code block wraps its long lines, so that a selection takes it whole. It shows a copy button at its top-right corner while the pointer is over it; a click copies exactly the block's text, and the button is a checkmark for a moment. With VoiceOver, each code block is an action of its row ("Copy code block 1"). A table wider than the message scrolls sideways.
 
 ## Agent notifications
 

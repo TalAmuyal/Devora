@@ -64,7 +64,7 @@ struct MessageTextViewTests {
 		let table = try #require(hosts(text).first { $0.frame.height > 20 })
 		#expect(table.frame.width > 300, "as wide as the text, not its cells")
 		let after = (text.string as NSString).range(of: "After")
-		#expect(MessageCopy.plain(text.attributedString()) == "Before\nA\tB\n1\t2\nAfter")
+		#expect(MessageCopy.plain(text.attributedString()) == "Before\n\nA\tB\n1\t2\n\nAfter")
 		#expect(after.location != NSNotFound)
 	}
 
@@ -76,6 +76,86 @@ struct MessageTextViewTests {
 		#expect(text.delegate?.textView?(text, clickedOnLink: URL(string: "https://example.com/a")!, at: 4) == true)
 		#expect(text.delegate?.textView?(text, clickedOnLink: URL(string: "file:///etc/hosts")!, at: 15) == true, "taken, not opened")
 		#expect(opened == [URL(string: "https://example.com/a")!])
+	}
+
+	@Test func aMeasurementAtAnotherWidthDoesntLeaveTheTextLaidOutThere() throws {
+		let shown = Shown(String(repeating: "word ", count: 60), width: 400)
+		defer { shown.close() }
+		let text = shown.text
+		text.layoutSubtreeIfNeeded()
+		let width = text.bounds.width
+		_ = text.fittingSize(width: MessageTextView.unboundedWidth)
+		text.layoutSubtreeIfNeeded()
+		#expect(text.textContainer?.size.width == width, "drawn at its own width, not the ideal size's")
+		#expect(text.fittingSize(width: .infinity).height == text.fittingSize(width: MessageTextView.unboundedWidth).height)
+		#expect(text.fittingSize(width: 0).height > 0)
+	}
+
+	@Test func itStaysOnTextKit2() {
+		let shown = Shown(MessageAttributedTextTests.markdown, width: 400)
+		defer { shown.close() }
+		shown.text.layoutSubtreeIfNeeded()
+		// Anything that touches `layoutManager` switches the view to TextKit 1, where nothing here measures or draws.
+		#expect(shown.text.textLayoutManager != nil)
+	}
+
+	@Test func aCodeBlocksFillAndAQuotesEdgeAreDrawn() throws {
+		let view = MessageTextView()
+		view.frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+		let style = MessageAttributedText.Style(TranscriptTheme(), drawsDiagrams: false)
+		view.show(
+			MessageAttributedText.build(MarkdownDocument("```\nlet a = 1\n```\n\n> quoted").blocks, style: style),
+			attachmentEnvironment: { $0 }, codeBlockFill: .systemRed, border: .systemRed, quoteEdge: .systemGreen, keepingTheSame: false)
+		view.frame.size = view.fittingSize(width: 300)
+		view.layoutSubtreeIfNeeded()
+		let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+		view.cacheDisplay(in: view.bounds, to: bitmap)
+		func colour(atX x: CGFloat, y: CGFloat) -> NSColor? {
+			// The bitmap's rows run top down, as the (flipped) view's do; it may be at twice the points.
+			let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+			return bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB)
+		}
+		let fill = try #require(colour(atX: 280, y: 4))
+		#expect(fill.redComponent > 0.6 && fill.greenComponent < 0.5, "the code block's fill, beside its code: \(fill)")
+		let quote = (view.string as NSString).range(of: "quoted")
+		let quoteY = view.fittingSize(width: 300).height - 8
+		let edge = try #require(colour(atX: 1, y: quoteY))
+		#expect(edge.greenComponent > 0.5 && edge.redComponent < 0.5, "the quote's edge: \(edge), quote at \(quote)")
+	}
+
+	@Test func aMessageFollowsTheAppearance() throws {
+		let shown = Shown("Some text", width: 400)
+		defer { shown.close() }
+		func drawn(_ name: NSAppearance.Name) throws -> CGFloat {
+			shown.window.appearance = NSAppearance(named: name)
+			shown.host.layoutSubtreeIfNeeded()
+			let colour = try #require(shown.text.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+			var brightness: CGFloat = 0
+			NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+				brightness = colour.usingColorSpace(.sRGB)?.brightnessComponent ?? -1
+			}
+			return brightness
+		}
+		#expect(try drawn(.aqua) < 0.3, "dark text in Light")
+		#expect(try drawn(.darkAqua) > 0.7, "light text in Dark")
+	}
+
+	@Test func draggingASelectionOutWritesWhatACopyDoes() throws {
+		let shown = Shown("Some **bold** text\n\nand more", width: 400)
+		defer { shown.close() }
+		let text = shown.text
+		text.setSelectedRange(NSRange(location: 0, length: (text.string as NSString).length))
+		let pasteboard = NSPasteboard.withUniqueName()
+		defer { pasteboard.releaseGlobally() }
+		#expect(text.writeSelection(to: pasteboard, types: text.writablePasteboardTypes))
+		#expect(pasteboard.string(forType: .string) == "Some bold text\n\nand more")
+		let rtf = try #require(pasteboard.data(forType: .rtf))
+		let rich = try NSAttributedString(data: rtf, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
+		var coloured = false
+		rich.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: rich.length)) { value, _, _ in
+			if let colour = value as? NSColor, colour.usingColorSpace(.sRGB) != NSColor.black.usingColorSpace(.sRGB) { coloured = true }
+		}
+		#expect(!coloured)
 	}
 
 	@Test func itNeverTakesTheKeyFocus() {
@@ -95,7 +175,9 @@ struct MessageTextIncrementalTests {
 		// block growing, a table arriving, and text after it.
 		["Intro", "Intro text", "Intro text\n\n- one", "Intro text\n\n- one\n- two", "Intro text\n\n- one\n- two\n\n```\nlet a",
 		 "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```", "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |",
-		 "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nDone."],
+		 "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nDone.",
+		 // The table kept, with its attachment from before.
+		 "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nDone. And more."],
 		// A message edited in the middle and shortened.
 		["# Title\n\nFirst.\n\nSecond.", "# Title\n\nChanged.\n\nSecond.", "# Title"],
 	])
@@ -107,7 +189,8 @@ struct MessageTextIncrementalTests {
 			let built = MessageAttributedText.build(MarkdownDocument(step).blocks, style: style)
 			view.show(built, attachmentEnvironment: { $0 }, codeBlockFill: .gray, border: .gray, quoteEdge: .gray, keepingTheSame: previous != nil)
 			previous = built
-			#expect(view.attributedString().isEqual(to: built), "after \(step.debugDescription)")
+			// A kept table is the attachment from before, the same by what it shows (`MessageTextView.same`).
+			#expect(MessageTextView.alike(view.attributedString(), built), "after \(step.debugDescription)")
 		}
 	}
 

@@ -79,15 +79,26 @@ enum MessageAttributedText {
 		var style: Style
 		var indent: CGFloat = 0
 		var quoteDepth = 0
+		var listDepth = 0
 		var secondary = false
 
 		var textColor: NSColor { secondary ? style.text.withAlphaComponent(style.text.alphaComponent * 0.6) : style.text }
 	}
 
-	private static func append(_ blocks: [MarkdownBlock], to result: NSMutableAttributedString, context: Context, spacing: CGFloat = blockSpacing) {
+	/// `marksEnds`: a copy gives a blank line between these blocks; not between a list item's own, which would split a
+	/// tight list (an item's text and its nested list).
+	private static func append(
+		_ blocks: [MarkdownBlock], to result: NSMutableAttributedString, context: Context, spacing: CGFloat = blockSpacing,
+		marksEnds: Bool = true
+	) {
 		for (index, block) in blocks.enumerated() {
-			let after = index == blocks.count - 1 ? spacing : blockSpacing
-			append(block, to: result, context: context, spacingAfter: after)
+			let last = index == blocks.count - 1
+			append(block, to: result, context: context, spacingAfter: last ? spacing : blockSpacing)
+			// A block followed by another, at its level: a copy gives a blank line between them, as the space drawn
+			// between them (not between a list's items, whose list marks its own end).
+			if marksEnds, !last, result.length > 0 {
+				result.addAttribute(.messageBlockEnd, value: true, range: NSRange(location: result.length - 1, length: 1))
+			}
 		}
 	}
 
@@ -119,13 +130,26 @@ enum MessageAttributedText {
 			for (index, item) in items.enumerated() {
 				var inner = context
 				inner.indent = textIndent
+				inner.listDepth += 1
 				let itemStart = result.length
-				result.append(NSAttributedString(string: markers[index] + "\t", attributes: attributes.merging([
-					.font: context.style.bodyFont, .foregroundColor: context.textColor,
-				]) { $1 }))
+				let markerAttributes = attributes.merging([
+					.font: context.style.bodyFont, .foregroundColor: context.textColor, .messageListDepth: inner.listDepth,
+				]) { $1 }
 				let after = index == items.count - 1 ? spacingAfter : itemSpacing
-				// The item's first block shares the marker's line; its other blocks follow, indented.
-				append(item.isEmpty ? [.paragraph([])] : item, to: result, context: inner, spacing: after)
+				let blocks = item.isEmpty ? [MarkdownBlock.paragraph([])] : item
+				switch blocks[0] {
+				case .paragraph, .heading:
+					// The item's first block shares the marker's line; its other blocks follow, indented.
+					result.append(NSAttributedString(string: markers[index] + "\t", attributes: markerAttributes))
+				default:
+					// A code block, a table or a nested list can't share a line with it: the marker has a line of its own.
+					result.append(NSAttributedString(string: markers[index], attributes: markerAttributes))
+					result.append(newline(paragraphStyle(context, after: itemSpacing), attributes, font: context.style.bodyFont))
+					apply(paragraphStyle(context, after: itemSpacing), toParagraphEndingAt: result)
+					append(blocks, to: result, context: inner, spacing: after, marksEnds: false)
+					continue
+				}
+				append(blocks, to: result, context: inner, spacing: after, marksEnds: false)
 				let firstEnd = result.mutableString.range(of: "\n", range: NSRange(location: itemStart, length: result.length - itemStart)).location
 				let first = NSRange(location: itemStart, length: (firstEnd == NSNotFound ? result.length : firstEnd + 1) - itemStart)
 				if let existing = result.attribute(.paragraphStyle, at: max(first.upperBound - 1, itemStart), effectiveRange: nil) as? NSParagraphStyle,
@@ -221,6 +245,10 @@ extension NSAttributedString.Key {
 	static let messageCodeBlock = NSAttributedString.Key("DevoraMessageCodeBlock")
 	/// On a quote's text: how many quotes deep it is, one edge drawn for each.
 	static let messageQuoteDepth = NSAttributedString.Key("DevoraMessageQuoteDepth")
+	/// On the newline that ends a block followed by another: a copy adds a blank line there.
+	static let messageBlockEnd = NSAttributedString.Key("DevoraMessageBlockEnd")
+	/// On a list item's marker: how deep the list is, which a copy shows as a tab per level in front of it.
+	static let messageListDepth = NSAttributedString.Key("DevoraMessageListDepth")
 }
 
 /// What a message shows in its text as a view of its own: a table, a drawn diagram, a horizontal rule.
@@ -249,13 +277,13 @@ final class MessageAttachment: NSTextAttachment {
 
 	required init?(coder: NSCoder) { fatalError("not coded") }
 
-	/// What a copy gives for it: a table's rows as tab-separated cells, a diagram's source, nothing for a rule.
+	/// What a copy gives for it: a table's rows as tab-separated cells, a diagram's source, a rule as Markdown writes it.
 	var copyText: String {
 		switch kind {
 		case .table(_, let header, let rows):
 			([header] + rows).map { $0.map { $0.map(\.text).joined() }.joined(separator: "\t") }.joined(separator: "\n")
 		case .diagram(let source): source
-		case .rule: ""
+		case .rule: "---"
 		}
 	}
 }

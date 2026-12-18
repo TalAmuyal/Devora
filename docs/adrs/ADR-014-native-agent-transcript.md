@@ -15,10 +15,11 @@ A time-boxed spike built a throwaway native transcript in Sapphire and measured 
 
 ## Decision
 
-The transcript becomes native, drawn with AppKit and SwiftUI views and fed `AgentChat`'s items: a table of rows whose heights are estimated until measured.
+The transcript becomes native: an `NSTableView` whose rows host SwiftUI views, fed `AgentChat`'s items.
 
-- Markdown is parsed by `swift-markdown` (over `swift-cmark`), Sapphire's first external package, into plain values that the rows draw. How a row draws them (SwiftUI views, or a text view) is the implementation's choice, made on what it measures.
-- A selection covers a whole message, and Copy copies it; selecting across rows is shelved.
+- Row heights are estimated until measured.
+- Markdown is parsed by `swift-markdown` (over `swift-cmark`), Sapphire's first external package, into plain values that the rows draw.
+- Selecting across rows is shelved.
 - Mermaid diagrams are drawn by one shared, offscreen web renderer into images.
 - The test bridge observes the transcript from its view and model rather than from a web page.
 

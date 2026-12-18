@@ -50,24 +50,41 @@ struct MessageAttributedTextTests {
 	}
 
 	@Test func aWholeMessageCopiesAsReadablePlainText() {
+		// A blank line between blocks, not between a list's items; a nested item a tab in.
 		#expect(MessageCopy.plain(built()) == """
 			Plan
+
 			First bold and italic, with code and a link.
 			A hard
 			break.
+
 			•\tone
 			•\ttwo
-			•\tnested
+			\t•\tnested
+
 			3.\tthird
 			4.\tfourth
+
 			let a = 1
 			print(a)
+
 			quoted
+
 			Name\tSize
 			a\t1
 
+			---
+
 			End.
 			""")
+	}
+
+	@Test func anItemOpeningWithACodeBlockHasItsMarkerOnALineOfItsOwn() throws {
+		let string = built("1. ```\n   let a = 1\n   ```\n2. two")
+		#expect(MessageCopy.plain(string) == "1.\nlet a = 1\n2.\ttwo")
+		let code: NSParagraphStyle = try #require(try attribute(.paragraphStyle, at: "let a", in: string))
+		#expect(code.firstLineHeadIndent == code.headIndent && code.headIndent > MessageAttributedText.codePadding, "the code keeps its padding, indented under the marker")
+		#expect(try attribute(.messageCodeBlock, at: "let a", in: string) == "let a = 1")
 	}
 
 	@Test func inlineStylesAreFontsAndLinksKeepTheirTargets() throws {
@@ -143,10 +160,10 @@ struct MessageAttributedTextTests {
 		let string = built()
 		copy.copy(string.attributedSubstring(from: try range(of: "two\n•\tnested", in: string)))
 
-		#expect(pasteboard.string(forType: .string) == "two\n•\tnested")
+		#expect(pasteboard.string(forType: .string) == "two\n\t•\tnested")
 		let rtf = try #require(pasteboard.data(forType: .rtf))
 		let rich = try NSAttributedString(data: rtf, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
-		#expect(rich.string == "two\n•\tnested")
+		#expect(rich.string == "two\n\t•\tnested")
 		var coloured = false
 		rich.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: rich.length)) { value, _, _ in
 			// RTF read back gives black where there was no colour.
