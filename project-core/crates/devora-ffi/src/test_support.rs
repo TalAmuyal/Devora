@@ -65,6 +65,15 @@ pub(crate) fn profile(prepare: Option<&str>) -> Profile {
     Profile { root, path, repo }
 }
 
+/// A prepare-command for the tests that cancel it while it runs: it outlasts `KILLED_WITHIN` tenfold, so an operation
+/// that ends within that budget shows the cancel killed it.
+pub(crate) const LONG_PREPARE: &str = "sleep 600";
+
+/// How long an operation whose prepare-command was cancelled may take to end: a minute, as for any expected event
+/// (project-core/CLAUDE.md). Under load the cancel comes late, not never: 0.3 s idle took up to 9 s at background
+/// priority, and with 20 s against a `sleep 30` these tests failed there.
+pub(crate) const KILLED_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub(crate) fn core() -> (Arc<DevoraCore>, Arc<AppLog>) {
     let log = crate::log::test_log();
     let core = DevoraCore::new(Some("/nonexistent/config.json".into()), None, log.clone()).unwrap();
