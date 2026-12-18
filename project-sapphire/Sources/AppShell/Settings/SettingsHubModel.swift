@@ -299,6 +299,7 @@ final class SettingsHubModel {
 		promptSections = sections
 		let templates = PromptTemplatesModel(store: store, profilePath: profilePath, profileName: sections.profileName)
 		templates.confirm = { [weak self] confirmation, action in self?.confirm(confirmation, action) }
+		linkPromptCards(sections: sections, templates: templates)
 		promptTemplates = templates
 		promptSectionsLoaded = false
 		loadPromptSectionsIfShown()

@@ -1,7 +1,7 @@
 import CoreBindings
 
-/// The prompt templates (Template v2): a scope's (a profile's, or the global ones: `profilePath` nil), the built-in
-/// ones, and the template an agent uses. Reads that fail have their banner; a write the user can correct (a loop, a
+/// The prompt templates (Template v2): a scope's (a profile's, or the global ones: `profilePath` nil), and the built-in
+/// ones. Reads that fail have their banner; a write the user can correct (a loop, a
 /// section twice, a template in use) is answered for the page to show instead.
 extension Store {
 	public func builtinPromptTemplates() -> [String]? {
@@ -59,23 +59,6 @@ extension Store {
 	public func defaultPromptTemplate(profilePath: String) async -> PromptTemplateRef? {
 		guard let core else { return nil }
 		return try? await call("default_prompt_template") { try core.defaultPromptTemplate(profilePath: profilePath) }
-	}
-
-	public func agentTemplate(profilePath: String, name: String) async -> PromptTemplateRef? {
-		guard let core else { return nil }
-		return (try? await call("agent_template") { try core.agentTemplate(profilePath: profilePath, name: name) }) ?? nil
-	}
-
-	/// Sets the template an agent uses; false when the core refused, which has its banner.
-	public func setAgentTemplate(profilePath: String, name: String, template: PromptTemplateRef) async -> Bool {
-		guard let core else { return false }
-		do {
-			try await core.setAgentTemplate(profilePath: profilePath, name: name, template: template)
-			return true
-		} catch {
-			_ = shown(error, of: "set_agent_template")
-			return false
-		}
 	}
 
 	private func templateRefusal(_ write: @escaping @Sendable (DevoraCore) throws -> Void) async -> String? {

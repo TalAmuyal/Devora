@@ -238,7 +238,7 @@ Its placeholders take the agent's values (`{{agent.name}}`, `{{space.path}}`).
 A placeholder Devora doesn't know leaves the agent with the instructions it already had, and Devora tells you so in your inbox, once; braces that aren't a placeholder, such as a snippet quoted from another tool, stay as written.
 
 Manage both in the Settings Hub's **Agent Prompt** section, of User Defaults (the global ones) or of a profile, which the Command Palette's "Prompt Sections" opens on the active profile.
-The sections list shows their sizes, the agents that use each and the templates that list it; a section over 8 KB is marked, as a budget, not a limit.
+The sections list shows their sizes, and the selected one shows the agents that use it and the templates that list it; a section over 8 KB is marked, as a budget, not a limit.
 Under it, **Prompt Templates** lists the global templates, the profile's and the built-in ones, each with the agents that use it.
 A template either **extends** another, and follows it: its base's sections come first, greyed, and a later change to the base reaches it; then its own sections, which you add, reorder and remove. Or it's a list of its own, as a **copy** is: a later change to the template it was copied from doesn't reach it.
 The + menu makes a new template, a copy of the selected one, or one that extends it, in the profile or globally; a global template can't name a profile's section.

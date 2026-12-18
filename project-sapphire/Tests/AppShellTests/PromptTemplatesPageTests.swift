@@ -69,4 +69,90 @@ struct PromptTemplatesPageTests {
 		#expect(confirmations == 0, "removing a built-in template asks nothing")
 		#expect(model.selected == .init(scope: .builtIn, name: "Devora"))
 	}
+
+	/// The two cards on the Agent Prompt page, linked as Settings links them.
+	private func cards() throws -> (sections: PromptSectionsModel, templates: PromptTemplatesModel, root: URL) {
+		let (templates, root) = try page()
+		let sections = PromptSectionsModel(store: templates.store, profilePath: nil, profileName: nil)
+		linkPromptCards(sections: sections, templates: templates)
+		return (sections, templates, root)
+	}
+
+	/// A section written in the card above is in Add Section below at once, without reopening the page.
+	@Test func aSectionWrittenOnThePageCanBeAddedToATemplate() async throws {
+		let (sections, templates, _) = try cards()
+		await sections.reload()
+		await templates.reload()
+		templates.add(.empty, in: .global)
+		try await eventually(looks: 1_000) { templates.draft != nil }
+		sections.add(.write, in: nil)
+		sections.draft?.name = "Style"
+		sections.draft?.content = "## Style\n\nPlain words.\n"
+		sections.save()
+		try await eventually(looks: 1_000) {
+			templates.addable(for: templates.draft!).contains { $0.0 == .global && $0.1.contains("Style") }
+		}
+	}
+
+	/// A section's rename reaches an open template's draft, whose changes stay unsaved but name the section as it is now.
+	@Test func aSectionsRenameReachesAnOpenTemplateDraft() async throws {
+		let (sections, templates, root) = try cards()
+		try FileManager.default.createDirectory(at: root.appending(path: "templates"), withIntermediateDirectories: true)
+		try "Team\n".write(to: root.appending(path: "templates/Rules.template"), atomically: true, encoding: .utf8)
+		await sections.reload()
+		await templates.reload()
+		templates.choose(.init(scope: .global, name: "Rules"))
+		try await eventually(looks: 1_000) { templates.draft?.sections.map(\.name) == ["Team"] }
+		templates.addSection(PromptTemplateRef(scope: .builtIn, name: "Memory"))
+		#expect(templates.isDirty)
+		sections.choose(.init(profilePath: nil, name: "Team"))
+		try await eventually(looks: 1_000) { sections.draft?.original == "Team" }
+		sections.draft?.name = "Crew"
+		sections.save()
+		try await eventually(looks: 1_000) { templates.draft?.sections.first?.name == "Crew" }
+		#expect(templates.draft?.sections.map(\.name) == ["Crew", "Memory"])
+		#expect(templates.draft?.saved?.sections.map(\.name) == ["Crew"], "the rename is no change of the draft's own")
+		#expect(try String(contentsOf: root.appending(path: "templates/Rules.template"), encoding: .utf8) == "Crew\n")
+	}
+
+	/// Saving a template shows on the sections card: the section names the templates that list it.
+	@Test func aSavedTemplateShowsOnTheSectionsItLists() async throws {
+		let (sections, templates, _) = try cards()
+		await sections.reload()
+		await templates.reload()
+		templates.add(.empty, in: .global)
+		try await eventually(looks: 1_000) { templates.draft != nil }
+		templates.draft?.name = "Rules"
+		templates.addSection(PromptTemplateRef(scope: .global, name: "Team"))
+		templates.save()
+		try await eventually(looks: 1_000) { sections.entry(.init(profilePath: nil, name: "Team"))?.inTemplates.isEmpty == false }
+	}
+
+	/// A template that can't be read opens read-only with its problem, so it can't be saved over as an empty one.
+	@Test func aTemplateThatCantBeReadIsShownReadOnlyWithItsProblem() async throws {
+		let (model, root) = try page()
+		try FileManager.default.createDirectory(at: root.appending(path: "templates"), withIntermediateDirectories: true)
+		try Data([0xff, 0xfe, 0x00]).write(to: root.appending(path: "templates/Broken.template"))
+		await model.reload()
+		#expect(model.template(.init(scope: .global, name: "Broken"))?.problem != nil)
+		model.choose(.init(scope: .global, name: "Broken"))
+		try await eventually(looks: 1_000) { model.draft?.original == "Broken" }
+		#expect(model.draft?.readOnly == true)
+		#expect(model.draft?.problem != nil)
+		model.addSection(PromptTemplateRef(scope: .global, name: "Team"))
+		#expect(!model.isDirty, "nothing to save over it")
+	}
+
+	/// The name field is checked by the core's rule as it's typed, and Save waits for a name it accepts.
+	@Test func aTemplateNameTheCoreRefusesIsShownAndNotSaved() async throws {
+		let (model, root) = try page()
+		await model.reload()
+		model.add(.empty, in: .global)
+		try await eventually(looks: 1_000) { model.draft != nil }
+		model.draft?.name = "a/b"
+		model.addSection(PromptTemplateRef(scope: .global, name: "Team"))
+		#expect(model.nameRefusal != nil)
+		model.save()
+		#expect(!FileManager.default.fileExists(atPath: root.appending(path: "templates").path), "nothing was written")
+	}
 }

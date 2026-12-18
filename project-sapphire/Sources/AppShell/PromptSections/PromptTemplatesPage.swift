@@ -26,8 +26,10 @@ final class PromptTemplatesModel {
 		var base: PromptTemplateRef?
 		var sections: [PromptTemplateRef]
 		var saved: Saved?
-		/// A built-in template, shown as it is.
+		/// A built-in template, or one that can't be read, shown as it is.
 		var readOnly = false
+		/// Why the template can't be read; saving over it would lose what it had.
+		var problem: String?
 
 		struct Saved: Equatable {
 			var name: String
@@ -57,9 +59,13 @@ final class PromptTemplatesModel {
 	/// The sections the draft's base brings, through its bases, shown greyed before its own.
 	private(set) var baseSections: [PromptTemplateRef] = []
 	private(set) var refusal: String?
+	/// The agents a rename couldn't reach, which show the template missing.
+	private(set) var unreached: [String] = []
 
 	@ObservationIgnored let store: Store
 	@ObservationIgnored var confirm: (Confirmation, @escaping () -> Void) -> Void = { _, _ in }
+	/// Called after a template is saved, renamed or removed, so the sections card shows which templates list each.
+	@ObservationIgnored var changed: () -> Void = {}
 
 	init(store: Store, profilePath: String?, profileName: String?) {
 		self.store = store
@@ -80,6 +86,31 @@ final class PromptTemplatesModel {
 		sections[.global] = (await store.promptSections(profilePath: nil) ?? []).map(\.name)
 		if let profilePath { sections[.profile] = (await store.promptSections(profilePath: profilePath) ?? []).map(\.name) }
 		self.sections = sections
+	}
+
+	/// After the sections card wrote, renamed or removed a section: the Add Section menu lists the sections as they are now,
+	/// and a section's rename (which the core made in every template) is made in the draft too, saved or not.
+	func sectionsChanged(renamed: (scope: PromptTemplateScope, from: String, to: String)? = nil) async {
+		await reload()
+		if let renamed {
+			let rename = { (refs: [PromptTemplateRef]) in
+				refs.map {
+					$0.scope == renamed.scope && $0.name.lowercased() == renamed.from.lowercased()
+						? PromptTemplateRef(scope: $0.scope, name: renamed.to) : $0
+				}
+			}
+			if var renaming = draft {
+				renaming.sections = rename(renaming.sections)
+				if let saved = renaming.saved { renaming.saved?.sections = rename(saved.sections) }
+				draft = renaming
+			}
+		}
+		await loadBase()
+	}
+
+	var nameRefusal: String? {
+		guard let draft, !draft.readOnly, !draft.name.isEmpty else { return nil }
+		return store.checkPromptTemplateName(draft.name)
 	}
 
 	func templates(_ scope: PromptTemplateScope) -> [PromptTemplate]? {
@@ -124,12 +155,14 @@ final class PromptTemplatesModel {
 	func select(_ key: Key) async {
 		selected = key
 		refusal = nil
-		let content = await store.promptTemplateContent(profilePath: profilePath, template: key.ref)
+		let problem = template(key)?.problem
+		let content = problem == nil ? await store.promptTemplateContent(profilePath: profilePath, template: key.ref) : nil
 		let base = content?.base
 		let own = content?.sections ?? []
 		draft = Draft(
 			scope: key.scope, original: key.name, name: key.name, base: base, sections: own,
-			saved: .init(name: key.name, base: base, sections: own), readOnly: key.scope == .builtIn)
+			saved: .init(name: key.name, base: base, sections: own), readOnly: key.scope == .builtIn || problem != nil,
+			problem: problem)
 		await loadBase()
 	}
 
@@ -177,21 +210,32 @@ final class PromptTemplatesModel {
 	}
 
 	func save() {
-		guard let draft, isDirty else { return }
+		guard let draft, isDirty, nameRefusal == nil else { return }
 		Task {
+			refusal = nil
+			unreached = []
 			let path = draft.scope == .profile ? profilePath : nil
 			if let original = draft.original, original != draft.name {
 				switch await store.renamePromptTemplate(profilePath: path, from: original, to: draft.name) {
 				case .failure(let refusal): self.refusal = refusal.message; return
-				case .success: break
+				case .success(let unreached): self.unreached = unreached
 				}
 			}
 			if let refusal = await store.savePromptTemplate(
 				profilePath: path, name: draft.name, base: draft.base, sections: draft.sections)
 			{
 				self.refusal = refusal
+				if draft.original != draft.name {
+					// The rename was made: the draft goes on under its new name, its other changes still to save.
+					self.draft?.original = draft.name
+					self.draft?.saved?.name = draft.name
+					changed()
+					await reload()
+					selected = Key(scope: draft.scope, name: draft.name)
+				}
 				return
 			}
+			changed()
 			await reload()
 			await select(Key(scope: draft.scope, name: draft.name))
 		}
@@ -210,6 +254,7 @@ final class PromptTemplatesModel {
 				}
 				self.selected = nil
 				self.draft = nil
+				self.changed()
 				await self.reload()
 			}
 		}
@@ -221,6 +266,18 @@ final class PromptTemplatesModel {
 			then()
 		}
 	}
+}
+
+/// Makes each of the Agent Prompt page's two cards show what the other writes: the sections a template can add, and the
+/// templates that list a section.
+@MainActor func linkPromptCards(sections: PromptSectionsModel, templates: PromptTemplatesModel) {
+	sections.changed = { [weak templates] renamed in
+		Task {
+			await templates?.sectionsChanged(
+				renamed: renamed.map { (scope: $0.profilePath == nil ? .global : .profile, from: $0.from, to: $0.to) })
+		}
+	}
+	templates.changed = { [weak sections] in Task { await sections?.reload() } }
 }
 
 /// How a template names its scope in the editor.
@@ -340,7 +397,9 @@ struct PromptTemplatesView: View {
 						Spacer()
 						Button(draft.wrappedValue.original == nil ? "Add" : "Save") { model.save() }
 							.buttonStyle(.borderedProminent)
-							.disabled(!model.isDirty || draft.wrappedValue.name.trimmingCharacters(in: .whitespaces).isEmpty)
+							.disabled(
+							!model.isDirty || model.nameRefusal != nil
+								|| draft.wrappedValue.name.trimmingCharacters(in: .whitespaces).isEmpty)
 							.accessibilityIdentifier("prompt-template-save")
 					}
 					.padding(.horizontal, 20).padding(.vertical, 12)
@@ -366,12 +425,20 @@ private struct PromptTemplateEditor: View {
 			caption("Name")
 			if draft.readOnly {
 				Text(draft.name)
-				Text("Built into Devora. Read-only: copy or extend it with + to make your own.")
-					.font(.caption).foregroundStyle(.secondary)
+				if let problem = draft.problem {
+					Text("\(problem) Fix its file, or remove the template.")
+						.font(.callout).foregroundStyle(.red).accessibilityIdentifier("prompt-template-problem")
+				} else {
+					Text("Built into Devora. Read-only: copy or extend it with + to make your own.")
+						.font(.caption).foregroundStyle(.secondary)
+				}
 			} else {
 				TextField("e.g. Reviewer", text: $draft.name)
 					.textFieldStyle(.roundedBorder)
 					.accessibilityIdentifier("prompt-template-name")
+				if let refusal = model.nameRefusal {
+					Text(refusal).font(.caption).foregroundStyle(.red)
+				}
 			}
 			if !draft.readOnly || draft.base != nil {
 				caption("Extends")
@@ -420,6 +487,10 @@ private struct PromptTemplateEditor: View {
 			}
 			Text("A change reaches the agents that use it, and those using a template that extends it.")
 				.font(.caption).foregroundStyle(.secondary)
+			if !model.unreached.isEmpty {
+				Text("These agents couldn't follow the rename, so they show it missing: \(model.unreached.joined(separator: ", ")).")
+					.font(.callout).foregroundStyle(.orange)
+			}
 		}
 	}
 
