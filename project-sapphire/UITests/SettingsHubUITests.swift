@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-/// The Settings Hub with real input: typing into a settings card's input, where Enter commits and the list's keys (`j`, `d`) type rather than act, none of which the test bridge can drive.
+/// The Settings Hub with real input: typing into a settings card's input, where Enter commits and letters type rather than act, none of which the test bridge can drive.
 final class SettingsHubUITests: XCTestCase {
 	private var scratch: URL!
 	private var app: XCUIApplication!
@@ -329,7 +329,6 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertTrue(row.exists, "with the model as it was")
 	}
 
-	@MainActor
 	private func element(_ identifier: String) -> XCUIElement {
 		app.descendants(matching: .any)[identifier].firstMatch
 	}

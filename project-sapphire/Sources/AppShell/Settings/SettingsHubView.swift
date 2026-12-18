@@ -7,7 +7,6 @@ import SwiftUI
 struct SettingsHubView: View {
 	let model: SettingsHubModel
 
-
 	var body: some View {
 		VStack(spacing: 0) {
 			HStack(spacing: 0) {
@@ -67,7 +66,8 @@ private struct MasterList: View {
 			ScrollView {
 				VStack(spacing: 2) {
 					ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-						// Buttons, so that with macOS's keyboard navigation on, Tab reaches a row and Space selects it.
+						// Buttons, not tap gestures, which SwiftUI judges by when the app handles the click and so can drop one
+						// under load (`RowClicks.swift`).
 						Button { model.select(row) } label: {
 							MasterRow(row: row, isActive: isActive(row), isFocused: index == focused)
 						}
@@ -199,9 +199,10 @@ private struct AgentPromptDetail: View {
 	var body: some View {
 		if model.section == .agentPrompt, let sections = model.promptSections {
 			PromptSectionsView(model: sections, embedded: true)
-				// Short of the window's height by the headings above it and the next card's heading, which shows under it as a
-				// hint that the section has more: the editor's own lists scroll, and its bottom line (the size, the budget)
-				// stays in view.
+				// Short of the detail's visible height by 230 points: about 130 for the headings above it (the scope's name,
+				// the section's and its line) and 100 for the next card's heading, which shows under it as a hint that the
+				// section has more. A heading added above the editor adds to the 130. The editor's own lists scroll, and the
+				// floor keeps it usable in a short window, where the next heading is a scroll away.
 				.containerRelativeFrame(.vertical) { height, _ in max(420, height - 230) }
 				.background(.background)
 				.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
@@ -248,6 +249,7 @@ private struct SectionRow: View {
 private struct ProfileDetailView: View {
 	let profile: Profile
 	let model: SettingsHubModel
+
 	var body: some View {
 		let detail = model.details[profile.path]
 		let isActive = model.isActive(profile)
@@ -327,7 +329,6 @@ struct SettingsCard<Content: View>: View {
 	}
 }
 
-/// The settings cards of one scope, which share its settings and the focus of its inputs.
 /// The settings cards of one scope and section, which share its settings and the focus of its inputs.
 private struct ScopeCards: View {
 	let scope: ConfigSettingsModel

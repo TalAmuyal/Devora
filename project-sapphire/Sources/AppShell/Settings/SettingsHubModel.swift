@@ -214,7 +214,7 @@ final class SettingsHubModel {
 		}
 	}
 
-	/// The page's keys: only `q` and Escape, which close it; the list is used with the pointer (or Tab and Space), so it has no keys of its own.
+	/// The page's keys: only `q` and Escape, which close it; the list is used with the pointer, so it has no keys of its own.
 	/// Keys typed into a field are the field's, Escape leaving it; the form's keys are its own while it has the focus; `q` and Escape go on to the stack's dismissal.
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		if let form, form.focus != nil { return handleFormKey(key, form: form) }

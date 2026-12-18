@@ -95,7 +95,7 @@ Feature: Settings Hub profiles
     And the global config should list 2 profiles
 
   # Enter is consumed by the modal (confirm), not by the Settings Hub beneath it.
-  Scenario: Enter on the delete-profile confirmation confirms instead of acting on the Settings row
+  Scenario: Enter on the delete-profile confirmation confirms it
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open

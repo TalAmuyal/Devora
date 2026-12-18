@@ -280,12 +280,26 @@ struct SettingsHubKeyTests {
 		#expect(model.section == .general)
 	}
 
-	/// The Command Palette's "Prompt Sections" opens on Agent Prompt, whose editor is the selected row's scope's.
-	@Test func theAgentPromptOpeningShowsTheSectionsEditorOfTheSelectedRow() async throws {
-		let model = try await hub(Focus(), opening: .agentPrompt)
+	/// The Command Palette's "Prompt Sections" opens on Agent Prompt, on the active profile's row, whose editor has the
+	/// profile's sections beside the global ones.
+	@Test func theAgentPromptOpeningShowsTheActiveProfilesSectionsEditor() async throws {
+		let directory = FileManager.default.temporaryDirectory.appending(path: "settings-agent-prompt-\(UUID())")
+		let work = directory.appending(path: "Work")
+		try FileManager.default.createDirectory(at: work.appending(path: "repos"), withIntermediateDirectories: true)
+		try #"{"name": "Work"}"#.write(to: work.appending(path: "config.json"), atomically: true, encoding: .utf8)
+		let config = directory.appending(path: "config.json")
+		try #"{"repo-update":{"enabled":false},"profiles": ["\#(work.path)"]}"#.write(to: config, atomically: true, encoding: .utf8)
+		let store = Store(configPath: config.path, state: .inMemory, log: try AppLog.open(path: directory.appending(path: "app.log").path))
+		await store.listProfiles()
+		store.activateProfile(work.path)
+		try await eventually { store.selectedProfilePath == work.path }
+
+		let model = SettingsHubModel(store: store, opening: .agentPrompt, isEditingText: { false }, clearFocus: {})
+		model.load()
+		try await eventually { model.loaded }
 		#expect(model.section == .agentPrompt)
-		#expect(model.focusedRow == .userDefaults)
-		#expect(model.promptSections?.profilePath == nil, "User Defaults' editor is the global inventory's")
+		#expect(model.focusedRow == .profile(try #require(store.profiles.first)), "the active profile's row")
+		#expect(model.promptSections?.profilePath == work.path, "its editor has the profile's sections")
 	}
 
 	/// Leaving Agent Prompt's editor with a section's unsaved draft asks first, and stays until the user discards it.
@@ -306,5 +320,29 @@ struct SettingsHubKeyTests {
 
 		asked[0]()
 		#expect(model.focusedRow == .newProfile, "discarding goes on to the row chosen")
+	}
+
+	/// Discarding drops the draft: leaving for General and coming back doesn't bring back what was discarded, and
+	/// nothing unsaved is left for closing to ask about.
+	@Test func aDiscardedDraftStaysDiscardedWhenAgentPromptIsShownAgain() async throws {
+		let model = try await hub(Focus())
+		var asked: [() -> Void] = []
+		model.confirm = { _, discard in asked.append(discard) }
+		model.select(.agentPrompt)
+		let editor = try #require(model.promptSections)
+		editor.add(.write, in: nil)
+		editor.draft?.content = "## Style\n\nPlain words."
+
+		model.select(.general)
+		#expect(asked.count == 1, "leaving the section asks first")
+		asked[0]()
+		#expect(model.section == .general)
+		#expect(editor.draft == nil, "the discarded draft is dropped")
+
+		model.select(.agentPrompt)
+		#expect(model.promptSections === editor, "the same row keeps its editor")
+		#expect(editor.draft == nil && !editor.isDirty, "and what was discarded doesn't come back")
+		model.requestClose()
+		#expect(asked.count == 1, "so closing has nothing to ask about")
 	}
 }

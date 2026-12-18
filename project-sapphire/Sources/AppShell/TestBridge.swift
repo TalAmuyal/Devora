@@ -1503,7 +1503,6 @@ final class TestBridge {
 		}
 	}
 
-	/// The open Prompt Sections page: both inventories, the selection and the editor.
 	/// The sections editor on screen: the Prompt Sections page's (over the New Agent dialog), or else the Settings Hub's Agent Prompt section's.
 	private var shownPromptSections: PromptSectionsModel? {
 		if let page = surfaces.promptSections { return page }
@@ -1511,6 +1510,7 @@ final class TestBridge {
 		return settings.promptSections
 	}
 
+	/// The sections editor on screen: both inventories, the selection and the editor.
 	private func promptSectionsState() -> Any {
 		guard let page = shownPromptSections else { return NSNull() }
 		let entries = { (sections: [PromptSection]?) -> Any in

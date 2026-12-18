@@ -243,14 +243,35 @@ final class PromptSectionsModel {
 		}
 	}
 
-	/// Runs `then` at once, or, with an unsaved draft, once the user agrees to discard it.
+	/// Runs `then` at once, or, with an unsaved draft, once the user agrees to discard it: the draft is dropped first, so
+	/// that an editor kept open (Settings' section, left and shown again) doesn't bring back what was discarded.
 	func discardingChanges(_ then: @escaping () -> Void) {
 		guard isDirty, let draft else { return then() }
 		confirm(
 			Confirmation(
 				title: "Discard the changes to \"\(draft.name.isEmpty ? "the new section" : draft.name)\"?",
-				intro: "They aren't saved.", confirmLabel: "Discard"),
-			then)
+				intro: "They aren't saved.", confirmLabel: "Discard")
+		) { [weak self] in
+			self?.discardDraft()
+			then()
+		}
+	}
+
+	/// Back to the entry as it is stored, or, for a new one, to no entry.
+	private func discardDraft() {
+		guard var draft, draft.original != nil else {
+			draft = nil
+			selected = nil
+			return
+		}
+		let relink = draft.linkedFile != draft.savedLinkedFile
+		draft.name = draft.savedName ?? draft.name
+		draft.content = draft.saved
+		draft.linkedFile = draft.savedLinkedFile
+		if relink { draft.fileProblem = nil }
+		self.draft = draft
+		refusal = nil
+		if relink, let file = draft.linkedFile { readLinked(file) }
 	}
 
 	func requestClose() {
