@@ -9,27 +9,32 @@ struct MarkdownTableView: View {
 	@Environment(\.transcriptTheme) private var theme
 
 	var body: some View {
-		ScrollView(.horizontal) {
-			Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-				GridRow {
-					ForEach(header.indices, id: \.self) { column in
-						Text(attributed(header[column])).bold()
-							.gridColumnAlignment(horizontal(column < alignments.count ? alignments[column] : .leading))
-					}
+		// A table that fits is only its grid: a scroll view would keep room for its scroller under it.
+		ViewThatFits(in: .horizontal) {
+			grid
+			ScrollView(.horizontal) { grid }
+		}
+		.tint(theme.link)
+	}
+
+	private var grid: some View {
+		Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+			GridRow {
+				ForEach(header.indices, id: \.self) { column in
+					Text(attributed(header[column])).bold()
+						.gridColumnAlignment(horizontal(column < alignments.count ? alignments[column] : .leading))
 				}
-				Rectangle().fill(theme.border).frame(height: 1)
-				ForEach(rows.indices, id: \.self) { row in
-					GridRow {
-						ForEach(rows[row].indices, id: \.self) { column in
-							Text(attributed(rows[row][column]))
-						}
+			}
+			Rectangle().fill(theme.border).frame(height: 1)
+			ForEach(rows.indices, id: \.self) { row in
+				GridRow {
+					ForEach(rows[row].indices, id: \.self) { column in
+						Text(attributed(rows[row][column]))
 					}
 				}
 			}
-			.fixedSize()
 		}
-		.scrollIndicators(.automatic)
-		.tint(theme.link)
+		.fixedSize()
 	}
 
 	/// A cell's inline runs as one attributed string.

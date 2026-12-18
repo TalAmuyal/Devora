@@ -35,6 +35,9 @@ struct MessageText: NSViewRepresentable {
 		view.linkOpening = environment.linkOpening
 		let source = Source(blocks: blocks, theme: theme, diagrams: diagrams, scheme: scheme)
 		guard view.source != source else { return }
+		// Only the blocks changed (a reply streaming): what's the same as before is kept, and laid out again only from
+		// where it changes.
+		let sameLook = view.source.map { $0.theme == theme && $0.diagrams == diagrams && $0.scheme == scheme } ?? false
 		view.source = source
 		view.show(
 			MessageAttributedText.build(blocks, style: .init(theme, drawsDiagrams: diagrams != nil)),
@@ -42,7 +45,8 @@ struct MessageText: NSViewRepresentable {
 				AnyView(content.environment(\.transcriptTheme, theme).environment(\.diagrams, diagrams)
 					.environment(\.colorScheme, scheme).environment(\.openURL, environment.linkOpening.action))
 			},
-			codeBlockFill: NSColor(theme.codeBlock), border: NSColor(theme.border), quoteEdge: NSColor(theme.quoteEdge))
+			codeBlockFill: NSColor(theme.codeBlock), border: NSColor(theme.border), quoteEdge: NSColor(theme.quoteEdge),
+			keepingTheSame: sameLook)
 	}
 
 	func sizeThatFits(_ proposal: ProposedViewSize, nsView view: MessageTextView, context: Context) -> CGSize? {
@@ -65,7 +69,10 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 	private var quoteEdge = NSColor.controlAccentColor
 	/// Each code block's copy button and the sensor that tells it of the pointer, in reading order.
 	private var codeBlocks: [(range: NSRange, code: String, control: CodeBlockCopyControl, sensor: PointerSensorView, button: NSView)] = []
-	private var laidOutWidth: CGFloat = -1
+	/// The text's size at each width it was asked for, until the text changes: SwiftUI asks at several widths per
+	/// update (the ideal one included), and each new width lays the whole text out again.
+	private var sizes: [CGFloat: CGSize] = [:]
+	private var codeBlocksStale = false
 
 	init() {
 		let storage = NSTextContentStorage()
@@ -102,7 +109,7 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 
 	func show(
 		_ text: NSAttributedString, attachmentEnvironment: @escaping (AnyView) -> AnyView, codeBlockFill: NSColor, border: NSColor,
-		quoteEdge: NSColor
+		quoteEdge: NSColor, keepingTheSame: Bool
 	) {
 		self.codeBlockFill = codeBlockFill
 		self.border = border
@@ -111,33 +118,114 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 			(value as? MessageAttachment)?.environment = attachmentEnvironment
 		}
 		let selection = selectedRange()
-		textStorage?.setAttributedString(text)
+		if let storage = textStorage {
+			let kept = keepingTheSame ? Self.sameParagraphs(storage, text) : 0
+			storage.replaceCharacters(
+				in: NSRange(location: kept, length: storage.length - kept),
+				with: text.attributedSubstring(from: NSRange(location: kept, length: text.length - kept)))
+		}
 		// A finished message keeps a selection through its row being drawn again; a streaming one loses it.
 		setSelectedRange(NSMaxRange(selection) <= text.length && selection.length > 0 ? selection : NSRange(location: 0, length: 0))
-		rebuildCodeBlocks(text)
-		laidOutWidth = -1
+		noteBlocks(text)
+		codeBlocksStale = true
+		sizes = [:]
 		needsLayout = true
 		needsDisplay = true
+	}
+
+	/// How much of `old` `new` starts with, in whole paragraphs, text and attributes both: TextKit lays out again only
+	/// what is replaced, so a long reply streaming doesn't lay all of itself out at each delta.
+	static func sameParagraphs(_ old: NSAttributedString, _ new: NSAttributedString) -> Int {
+		let oldString = old.string as NSString, newString = new.string as NSString
+		let limit = min(oldString.length, newString.length)
+		var same = 0
+		while same < limit, oldString.character(at: same) == newString.character(at: same) { same += 1 }
+		// Attributes can differ in the same text (a list's last item gets the list's spacing): the first run that does.
+		var location = 0
+		while location < same {
+			var oldRun = NSRange(), newRun = NSRange()
+			let oldAttributes = old.attributes(at: location, effectiveRange: &oldRun)
+			let newAttributes = new.attributes(at: location, effectiveRange: &newRun)
+			guard Self.same(oldAttributes, newAttributes) else { break }
+			location = min(NSMaxRange(oldRun), NSMaxRange(newRun))
+		}
+		same = min(same, location)
+		// Back to the start of its paragraph: a paragraph is laid out whole.
+		guard same > 0 else { return 0 }
+		let previous = oldString.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: same))
+		return previous.location == NSNotFound ? 0 : NSMaxRange(previous)
+	}
+
+	/// Attributes alike, a table, diagram or rule being the same when it shows the same (each build makes new ones).
+	private static func same(_ old: [NSAttributedString.Key: Any], _ new: [NSAttributedString.Key: Any]) -> Bool {
+		var old = old, new = new
+		if let a = old.removeValue(forKey: .attachment) as? MessageAttachment {
+			guard let b = new.removeValue(forKey: .attachment) as? MessageAttachment, a.kind == b.kind, a.secondary == b.secondary else { return false }
+		}
+		return (old as NSDictionary).isEqual(to: new)
 	}
 
 	/// The size the text takes at `width`: its height, and its width when it needs less (a short message's bubble
 	/// hugs it).
 	func fittingSize(width: CGFloat) -> CGSize {
+		if let size = sizes[width] { return size }
+		let size = laidOut(width: width)
+		sizes[width] = size
+		// Measured at another width than it's drawn at: drawn at its own again at the next layout.
+		if bounds.width > 0, width != bounds.width { needsLayout = true }
+		return size
+	}
+
+	private func laidOut(width: CGFloat) -> CGSize {
 		guard let manager = textLayoutManager, let container = manager.textContainer else { return .zero }
 		if container.size.width != width {
 			container.size = CGSize(width: width, height: .greatestFiniteMagnitude)
 		}
 		manager.ensureLayout(for: manager.documentRange)
 		let used = manager.usageBoundsForTextContainer
-		return CGSize(width: min(width, ceil(used.maxX)), height: ceil(used.maxY))
+		// A code block, table or rule spans the width it's given; only text alone hugs it (a short message's bubble).
+		// Asked for its ideal width (no width given), it's as wide as its text.
+		let fills = (codeBlockRanges.isEmpty == false || hasAttachment) && width < Self.unboundedWidth
+		return CGSize(width: fills ? width : min(width, ceil(used.maxX)), height: ceil(used.maxY) + ends.top + ends.bottom)
+	}
+
+	/// The room a code block's fill needs at the text's start and end, which TextKit's paragraph spacing leaves out
+	/// there.
+	private var ends: (top: CGFloat, bottom: CGFloat) = (0, 0)
+	private var codeBlockRanges: [NSRange] = []
+	private var hasAttachment = false
+
+	override var textContainerOrigin: NSPoint { NSPoint(x: 0, y: ends.top) }
+
+	private func noteBlocks(_ text: NSAttributedString) {
+		codeBlockRanges = []
+		hasAttachment = false
+		let whole = NSRange(location: 0, length: text.length)
+		text.enumerateAttribute(.messageCodeBlock, in: whole) { value, range, _ in if value != nil { codeBlockRanges.append(range) } }
+		text.enumerateAttribute(.attachment, in: whole) { value, _, stop in
+			if value != nil { hasAttachment = true; stop.pointee = true }
+		}
+		let padding = MessageAttributedText.codePadding
+		ends = (
+			codeBlockRanges.first?.location == 0 ? padding : 0,
+			codeBlockRanges.last.map { NSMaxRange($0) >= text.length } == true ? padding : 0)
+	}
+
+	override func viewDidMoveToWindow() {
+		super.viewDidMoveToWindow()
+		// Its code blocks' buttons, which it builds only in a window.
+		if window != nil, codeBlocksStale { needsLayout = true }
 	}
 
 	override func layout() {
 		super.layout()
-		if laidOutWidth != bounds.width {
-			laidOutWidth = bounds.width
-			_ = fittingSize(width: bounds.width)
+		// Only a text view in a window has buttons: the transcript measures its rows in a view of their own, offscreen.
+		if codeBlocksStale, window != nil, let text = textStorage {
+			codeBlocksStale = false
+			rebuildCodeBlocks(text)
 		}
+		// Drawn at its own width: a measurement may have laid it out at another.
+		if textContainer?.size.width != bounds.width { _ = laidOut(width: bounds.width) }
 		placeCodeBlockControls()
 	}
 
@@ -158,7 +246,8 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 			let (range, code) = block
 			if index < codeBlocks.count {
 				let kept = codeBlocks[index]
-				(kept.button as? NSHostingView<AnyView>)?.rootView = button(code, kept.control)
+				// Only the block still streaming changes: the others keep their button as it is.
+				if kept.code != code { (kept.button as? NSHostingView<AnyView>)?.rootView = button(code, kept.control) }
 				return (range, code, kept.control, kept.sensor, kept.button)
 			}
 			let control = CodeBlockCopyControl()
@@ -171,6 +260,15 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 			codeBlockAppeared?(control)
 			return (range, code, control, sensor, host)
 		}
+	}
+
+	/// The copy button's size, the same for every block: measured once, since measuring a hosted view is slow.
+	private static var measuredButtonSize: CGSize?
+	private static func buttonSize(_ button: NSView) -> CGSize {
+		if let measuredButtonSize { return measuredButtonSize }
+		let size = button.fittingSize
+		measuredButtonSize = size
+		return size
 	}
 
 	private func button(_ code: String, _ control: CodeBlockCopyControl) -> AnyView {
@@ -190,8 +288,10 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 			guard fragment.rangeInElement.location.compare(end) == .orderedAscending else { return false }
 			if fragment.rangeInElement.intersects(textRange) {
 				let origin = fragment.layoutFragmentFrame.origin
+				// In the view's coordinates: the container starts below the top's room.
+				let offset = ends.top
 				for line in fragment.textLineFragments {
-					let bounds = line.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
+					let bounds = line.typographicBounds.offsetBy(dx: origin.x, dy: origin.y + offset)
 					frame = frame.map { $0.union(bounds) } ?? bounds
 				}
 			}
@@ -214,7 +314,7 @@ final class MessageTextView: NSTextView, NSTextViewDelegate {
 		for block in codeBlocks {
 			guard let fill = fillFrame(of: block.range) else { continue }
 			block.sensor.frame = fill
-			let size = block.button.fittingSize
+			let size = Self.buttonSize(block.button)
 			block.button.frame = CGRect(x: fill.maxX - size.width, y: fill.minY, width: size.width, height: size.height)
 		}
 	}
@@ -278,7 +378,9 @@ final class MessageAttachmentViewProvider: NSTextAttachmentViewProvider {
 		guard let attachment = (textAttachment as? MessageAttachment).map(MainThreadOnly.init) else { return .zero }
 		let indent = (attributes[.paragraphStyle] as? NSParagraphStyle)?.headIndent ?? 0
 		let width = max(1, (textContainer?.size.width ?? proposedLineFragment.width) - indent)
-		return CGRect(origin: .zero, size: MainActor.assumeIsolated { attachment.value.size(width: width) })
+		// On the font's descender line, not its baseline: the line is then the attachment's height, with no gap under it.
+		let descender = attachment.value.kind == .rule ? 0 : (attributes[.font] as? NSFont)?.descender ?? 0
+		return CGRect(origin: CGPoint(x: 0, y: descender), size: MainActor.assumeIsolated { attachment.value.size(width: width) })
 	}
 }
 
@@ -315,5 +417,7 @@ extension MessageAttachment {
 
 private struct RuleView: View {
 	@Environment(\.transcriptTheme) private var theme
-	var body: some View { Rectangle().fill(theme.border).frame(height: 1).padding(.vertical, 2) }
+	var body: some View {
+		Rectangle().fill(theme.border).frame(height: 1).padding(.vertical, (MessageAttributedText.ruleHeight - 1) / 2)
+	}
 }

@@ -22,6 +22,14 @@ enum MessageAttributedText {
 		/// Whether a Mermaid block is a diagram (the transcript's, once it can draw them) or shows its source as code.
 		var drawsDiagrams: Bool
 
+		/// Looked up once per message: a lookup per run made a long reply's text slow to build.
+		let bodyFont = Style.body
+		let codeFont = Style.code
+		let inlineCodeFont = Style.inlineCode
+		let headingFonts = [Style.heading(1), Style.heading(2), Style.heading(3)]
+
+		func headingFont(_ level: Int) -> NSFont { headingFonts[min(max(level, 1), 3) - 1] }
+
 		init(_ theme: TranscriptTheme, drawsDiagrams: Bool) {
 			self.drawsDiagrams = drawsDiagrams
 			text = NSColor(theme.text)
@@ -55,12 +63,14 @@ enum MessageAttributedText {
 	/// The space inside a code block's fill, around its text.
 	static let codePadding: CGFloat = 8
 	static let lineSeparator = "\u{2028}"
+	/// A horizontal rule: its line, and the room above and below it.
+	static let ruleHeight: CGFloat = 5
 
 	static func build(_ blocks: [MarkdownBlock], style: Style) -> NSAttributedString {
 		let result = NSMutableAttributedString()
 		append(blocks, to: result, context: Context(style: style))
 		// The last block's newline would leave an empty line under the message.
-		if result.string.hasSuffix("\n") { result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1)) }
+		if result.mutableString.hasSuffix("\n") { result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1)) }
 		return result
 	}
 
@@ -95,28 +105,28 @@ enum MessageAttributedText {
 		switch block {
 		case .heading(let level, let runs):
 			let color = context.secondary ? context.textColor : context.style.heading
-			result.append(inline(runs, font: Style.heading(level), color: color, style: context.style, extra: attributes))
-			result.append(newline(paragraphStyle(context, after: spacingAfter), attributes))
+			result.append(inline(runs, font: context.style.headingFont(level), color: color, style: context.style, extra: attributes))
+			result.append(newline(paragraphStyle(context, after: spacingAfter), attributes, font: context.style.bodyFont))
 			apply(paragraphStyle(context, after: spacingAfter), toParagraphEndingAt: result)
 		case .paragraph(let runs):
-			result.append(inline(runs, font: Style.body, color: context.textColor, style: context.style, extra: attributes))
-			result.append(newline(paragraphStyle(context, after: spacingAfter), attributes))
+			result.append(inline(runs, font: context.style.bodyFont, color: context.textColor, style: context.style, extra: attributes))
+			result.append(newline(paragraphStyle(context, after: spacingAfter), attributes, font: context.style.bodyFont))
 			apply(paragraphStyle(context, after: spacingAfter), toParagraphEndingAt: result)
 		case .list(let start, let items):
 			let markers = items.indices.map { index in start.map { "\($0 + index)." } ?? "•" }
-			let markerWidth = markers.map { ($0 as NSString).size(withAttributes: [.font: Style.body]).width }.max() ?? 0
+			let markerWidth = markers.map { ($0 as NSString).size(withAttributes: [.font: context.style.bodyFont]).width }.max() ?? 0
 			let textIndent = context.indent + ceil(markerWidth) + markerGap
 			for (index, item) in items.enumerated() {
 				var inner = context
 				inner.indent = textIndent
 				let itemStart = result.length
 				result.append(NSAttributedString(string: markers[index] + "\t", attributes: attributes.merging([
-					.font: Style.body, .foregroundColor: context.textColor,
+					.font: context.style.bodyFont, .foregroundColor: context.textColor,
 				]) { $1 }))
 				let after = index == items.count - 1 ? spacingAfter : itemSpacing
 				// The item's first block shares the marker's line; its other blocks follow, indented.
 				append(item.isEmpty ? [.paragraph([])] : item, to: result, context: inner, spacing: after)
-				let firstEnd = (result.string as NSString).range(of: "\n", range: NSRange(location: itemStart, length: result.length - itemStart)).location
+				let firstEnd = result.mutableString.range(of: "\n", range: NSRange(location: itemStart, length: result.length - itemStart)).location
 				let first = NSRange(location: itemStart, length: (firstEnd == NSNotFound ? result.length : firstEnd + 1) - itemStart)
 				if let existing = result.attribute(.paragraphStyle, at: max(first.upperBound - 1, itemStart), effectiveRange: nil) as? NSParagraphStyle,
 					let style = existing.mutableCopy() as? NSMutableParagraphStyle {
@@ -135,7 +145,7 @@ enum MessageAttributedText {
 			style.paragraphSpacingBefore = codePadding
 			let body = text.replacingOccurrences(of: "\n", with: lineSeparator)
 			result.append(NSAttributedString(string: body + "\n", attributes: attributes.merging([
-				.font: Style.code, .foregroundColor: context.textColor, .paragraphStyle: style, .messageCodeBlock: text,
+				.font: context.style.codeFont, .foregroundColor: context.textColor, .paragraphStyle: style, .messageCodeBlock: text,
 			]) { $1 }))
 		case .table(let alignments, let header, let rows):
 			result.append(attachment(.table(alignments: alignments, header: header, rows: rows), context: context, after: spacingAfter, attributes))
@@ -151,13 +161,13 @@ enum MessageAttributedText {
 	}
 
 	/// A newline ending a paragraph: it carries the paragraph's style, which TextKit reads from the paragraph's end.
-	private static func newline(_ style: NSParagraphStyle, _ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
-		NSAttributedString(string: "\n", attributes: attributes.merging([.font: Style.body, .paragraphStyle: style]) { $1 })
+	private static func newline(_ style: NSParagraphStyle, _ attributes: [NSAttributedString.Key: Any], font: NSFont) -> NSAttributedString {
+		NSAttributedString(string: "\n", attributes: attributes.merging([.font: font, .paragraphStyle: style]) { $1 })
 	}
 
 	/// Gives the whole of the paragraph that ends the string `style`.
 	private static func apply(_ style: NSParagraphStyle, toParagraphEndingAt result: NSMutableAttributedString) {
-		let string = result.string as NSString
+		let string = result.mutableString
 		let end = result.length
 		let previous = end >= 2 ? string.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: end - 1)) : NSRange(location: NSNotFound, length: 0)
 		let start = previous.location == NSNotFound ? 0 : previous.upperBound
@@ -167,7 +177,13 @@ enum MessageAttributedText {
 	private static func attachment(_ kind: MessageAttachment.Kind, context: Context, after: CGFloat, _ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
 		let string = NSMutableAttributedString(attachment: MessageAttachment(kind, secondary: context.secondary))
 		string.append(NSAttributedString(string: "\n"))
-		string.addAttributes(attributes.merging([.font: Style.body, .paragraphStyle: paragraphStyle(context, after: after)]) { $1 },
+		let style = paragraphStyle(context, after: after)
+		if kind == .rule {
+			// The rule's line is its own height, not a line of text's.
+			style.minimumLineHeight = ruleHeight
+			style.maximumLineHeight = ruleHeight
+		}
+		string.addAttributes(attributes.merging([.font: context.style.bodyFont, .paragraphStyle: style]) { $1 },
 			range: NSRange(location: 0, length: string.length))
 		return string
 	}
@@ -176,7 +192,7 @@ enum MessageAttributedText {
 	static func inline(_ runs: [InlineRun], font: NSFont, color: NSColor, style: Style, extra: [NSAttributedString.Key: Any] = [:]) -> NSAttributedString {
 		let result = NSMutableAttributedString()
 		for run in runs {
-			var runFont = run.style.contains(.code) ? Style.inlineCode : font
+			var runFont = run.style.contains(.code) ? style.inlineCodeFont : font
 			var traits: NSFontDescriptor.SymbolicTraits = []
 			if run.style.contains(.strong) { traits.insert(.bold) }
 			if run.style.contains(.emphasis) { traits.insert(.italic) }

@@ -44,6 +44,16 @@ struct MessageTextViewTests {
 		#expect(long.text.fittingSize(width: 200).height > longSize.height * 1.5, "narrower is taller")
 	}
 
+	@Test func aCodeBlockSpansTheWidthAndHasRoomForItsFillAtTheEnds() {
+		let shown = Shown("```\nlet a = 1\n```", width: 400)
+		defer { shown.close() }
+		let size = shown.text.fittingSize(width: 400)
+		#expect(size.width == 400, "the fill spans the message, not its code")
+		let line = NSLayoutManager().defaultLineHeight(for: MessageAttributedText.Style.code)
+		#expect(size.height >= floor(line) + 2 * MessageAttributedText.codePadding, "its padding above and below")
+		#expect(shown.text.fittingSize(width: MessageTextView.unboundedWidth).width < 200, "its ideal width is its code's")
+	}
+
 	@Test func aTableIsAViewInTheTextAtItsWidth() throws {
 		let shown = Shown("Before\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nAfter", width: 400)
 		defer { shown.close() }
@@ -74,5 +84,37 @@ struct MessageTextViewTests {
 		#expect(!shown.text.acceptsFirstResponder)
 		shown.window.makeFirstResponder(shown.text)
 		#expect(shown.window.firstResponder !== shown.text)
+	}
+}
+
+/// A message built again keeps what didn't change and replaces the rest, and ends exactly as built from scratch.
+@MainActor
+struct MessageTextIncrementalTests {
+	@Test(arguments: [
+		// A reply streaming: a paragraph growing, a list gaining an item (its old last item's spacing changes), a code
+		// block growing, a table arriving, and text after it.
+		["Intro", "Intro text", "Intro text\n\n- one", "Intro text\n\n- one\n- two", "Intro text\n\n- one\n- two\n\n```\nlet a",
+		 "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```", "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |",
+		 "Intro text\n\n- one\n- two\n\n```\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nDone."],
+		// A message edited in the middle and shortened.
+		["# Title\n\nFirst.\n\nSecond.", "# Title\n\nChanged.\n\nSecond.", "# Title"],
+	])
+	func itEndsAsBuiltFromScratch(steps: [String]) {
+		let style = MessageAttributedText.Style(TranscriptTheme(), drawsDiagrams: false)
+		let view = MessageTextView()
+		var previous: NSAttributedString?
+		for step in steps {
+			let built = MessageAttributedText.build(MarkdownDocument(step).blocks, style: style)
+			view.show(built, attachmentEnvironment: { $0 }, codeBlockFill: .gray, border: .gray, quoteEdge: .gray, keepingTheSame: previous != nil)
+			previous = built
+			#expect(view.attributedString().isEqual(to: built), "after \(step.debugDescription)")
+		}
+	}
+
+	@Test func whatsKeptIsWholeParagraphsUpToTheFirstChange() {
+		let style = MessageAttributedText.Style(TranscriptTheme(), drawsDiagrams: false)
+		let old = MessageAttributedText.build(MarkdownDocument("One.\n\nTwo.\n\nThree").blocks, style: style)
+		let new = MessageAttributedText.build(MarkdownDocument("One.\n\nTwo.\n\nThree more").blocks, style: style)
+		#expect(MessageTextView.sameParagraphs(old, new) == ("One.\nTwo.\n" as NSString).length)
 	}
 }
