@@ -98,6 +98,15 @@ extension XCUIApplication {
 		settings.click()
 	}
 
+	/// Clicks a section of the open Settings Hub's list ("General", "Agent Prompt") and waits for the detail to show it.
+	func openSettingsSection(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+		let section = descendants(matching: .any)["settings-section-\(name)"].firstMatch
+		XCTAssertTrue(section.waitToExist(timeout: 5), "the Settings Hub lists its \(name) section", file: file, line: line)
+		section.click()
+		let title = descendants(matching: .any)["settings-section-title"].firstMatch
+		waitUntil("the detail shows \(name)", timeout: 5, file: file, line: line) { title.exists && (title.value as? String ?? title.label) == name }
+	}
+
 	/// From a launch on a fresh app state, which opens the Workspace Hub: closes it with Escape and opens a shell tab with `+`, as a user would.
 	@MainActor
 	func openFirstShell() {

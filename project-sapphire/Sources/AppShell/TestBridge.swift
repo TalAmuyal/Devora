@@ -682,7 +682,7 @@ final class TestBridge {
 		surfaces.settings?.form ?? surfaces.hub?.welcome
 	}
 
-	/// Clicks what the open Settings Hub draws: a master row (`selectRow` by its label), a profile detail's button (`setActive`, `cloneRepo`, `delete`), or a settings card's control on the focused row's scope:
+	/// Clicks what the open Settings Hub draws: a master row (`selectRow` by its label), a section (`selectSection` by its name), a button of the selected profile's detail (`profileButton` by its label: "Set Active", "Clone Repo" or "Delete", shown in General), or a settings card's control on the focused row's scope:
 	/// a segment (`selectSegment` with a `key` and the segment's `label`), typing into a revealed input (`type` with a `key` and a `value`), Enter in it (`commit`), or its Save button (`save`, a 409 while it is hidden).
 	private func settingsAction(_ body: [String: Any]) throws {
 		guard let settings = surfaces.settings else { throw BridgeError(status: 409, "the Settings Hub isn't open") }
@@ -694,6 +694,25 @@ final class TestBridge {
 				throw BridgeError(status: 404, "no row \(label ?? "nil") in the Settings Hub")
 			}
 			settings.select(row)
+			return
+		case "selectSection":
+			guard let section = SettingsSection(rawValue: body["label"] as? String ?? "") else {
+				throw BridgeError(status: 404, "no section \(body["label"] ?? "nil") in the Settings Hub")
+			}
+			settings.select(section)
+			return
+		case "profileButton":
+			guard case .profile(let profile) = settings.focusedRow, settings.section == .general else {
+				throw BridgeError(status: 409, "no profile's buttons are shown")
+			}
+			switch body["label"] as? String {
+			case "Set Active":
+				guard !settings.isActive(profile) else { throw BridgeError(status: 409, "Set Active is disabled for the active profile") }
+				settings.setActive(profile)
+			case "Clone Repo": settings.cloneRepo(into: profile)
+			case "Delete": settings.delete(profile)
+			default: throw BridgeError(status: 404, "no profile button \(body["label"] ?? "nil")")
+			}
 			return
 		default:
 			break
@@ -1010,6 +1029,7 @@ final class TestBridge {
 		}
 		return [
 			"loaded": settings.loaded,
+			"section": settings.section.rawValue,
 			"rows": settings.rows.map { row -> [String: Any] in
 				var state: [String: Any] = ["label": Self.label(of: row), "focused": row.id == focused.id]
 				switch row {
@@ -1484,8 +1504,15 @@ final class TestBridge {
 	}
 
 	/// The open Prompt Sections page: both inventories, the selection and the editor.
+	/// The sections editor on screen: the Prompt Sections page's (over the New Agent dialog), or else the Settings Hub's Agent Prompt section's.
+	private var shownPromptSections: PromptSectionsModel? {
+		if let page = surfaces.promptSections { return page }
+		guard let settings = surfaces.settings, settings.section == .agentPrompt else { return nil }
+		return settings.promptSections
+	}
+
 	private func promptSectionsState() -> Any {
-		guard let page = surfaces.promptSections else { return NSNull() }
+		guard let page = shownPromptSections else { return NSNull() }
 		let entries = { (sections: [PromptSection]?) -> Any in
 			sections.map { $0.map { ["name": $0.name, "size": $0.size ?? 0, "usedBy": $0.usedBy, "problem": $0.problem ?? NSNull()] as [String: Any] } } ?? NSNull()
 		}
@@ -1504,7 +1531,7 @@ final class TestBridge {
 			surfaces.openPromptSections(profilePath: store.selectedProfilePath)
 			return
 		}
-		guard let page = surfaces.promptSections else { throw BridgeError(status: 409, "the Prompt Sections page isn't open") }
+		guard let page = shownPromptSections else { throw BridgeError(status: 409, "no sections editor is shown") }
 		switch body["action"] as? String {
 		case "write": page.add(.write, in: scope)
 		case "select":

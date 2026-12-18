@@ -12,7 +12,6 @@ import {
 import {
   waitForSettingsHub,
   waitForProfileItems,
-  getFocusedProfileName,
   fillProfileForm,
   submitProfileForm,
 } from '../support/settings-hub-helper';
@@ -143,14 +142,6 @@ Then(
   },
 );
 
-Then(
-  'the focused profile should be {string}',
-  async function (this: EmberWorld, expected: string) {
-    const name = await getFocusedProfileName(this.driver);
-    assert.strictEqual(name, expected);
-  },
-);
-
 When(
   'the user opens the {string} settings detail',
   async function (this: EmberWorld, rowName: string) {
@@ -164,6 +155,22 @@ When(
       rowName,
       5_000,
     );
+  },
+);
+
+When('the user opens the New Profile form', async function (this: EmberWorld) {
+  await this.driver.eval(`need(document.querySelector('.pm-new-row'), 'the New Profile row').click();`);
+  await this.driver.pollFor(`return document.querySelector('.pm-form-name') !== null`, true, 5_000);
+});
+
+When(
+  "the user clicks the profile's {string} button",
+  async function (this: EmberWorld, label: string) {
+    await this.driver.eval(`
+      const buttons = Array.from(document.querySelectorAll('.pm-action-row button'));
+      const button = buttons.find((b) => b.textContent === ${JSON.stringify(label)});
+      need(button, 'profile button ' + ${JSON.stringify(label)}).click();
+    `);
   },
 );
 

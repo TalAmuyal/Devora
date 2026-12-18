@@ -21,6 +21,7 @@ final class AgentSettingsUITests: XCTestCase {
 		}
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The initial hub must load")
 		app.openSettingsFromHubMenu()
+		app.openSettingsSection("Agent Prompt")
 		let roleMode = app.descendants(matching: .any)["agent-mode-role"].firstMatch
 		XCTAssertTrue(roleMode.waitToExist(timeout: 10), "The profile Agent card must load")
 		let preview = app.descendants(matching: .any)["agent-settings-preview-text"].firstMatch

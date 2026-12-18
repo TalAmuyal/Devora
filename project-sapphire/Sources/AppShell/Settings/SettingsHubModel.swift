@@ -19,6 +19,23 @@ enum SettingsRow: Equatable {
 	}
 }
 
+/// A section of the settings a scope has, listed under the profiles in the master list: the cards the detail shows.
+enum SettingsSection: String, CaseIterable, Identifiable {
+	/// Everything of a scope that isn't about what an agent is told.
+	case general = "General"
+	/// What an agent's instructions are made of: its sections, and its templates.
+	case agentPrompt = "Agent Prompt"
+
+	var id: String { rawValue }
+
+	var symbol: String {
+		switch self {
+		case .general: "gearshape"
+		case .agentPrompt: "text.bubble"
+		}
+	}
+}
+
 /// The counts and repos of a profile's detail, loaded when its row is first focused.
 struct ProfileDetail: Equatable {
 	var repos: [RepoInfo]
@@ -39,18 +56,30 @@ final class SettingsHubModel {
 	enum Opening {
 		case list
 		case newProfile
+		/// The active profile's row, on the Agent Prompt section (the Command Palette's "Prompt Sections").
+		case agentPrompt
 	}
 
 	let store: Store
 	/// False until the profiles are listed, while the list shows its loading placeholder.
 	private(set) var loaded = false
 	private(set) var cursor = ListCursor()
+	/// The section of the focused row's settings the detail shows; General when the Hub opens.
+	private(set) var section = SettingsSection.general
+	/// The last row with settings (the User Defaults or a profile) that was selected: choosing a section while the New
+	/// Profile row is selected goes back to it, since the New Profile form has no settings.
+	private(set) var lastScopeRow = SettingsRow.userDefaults
+
+	/// The footer's key hints. The list has no keys of its own: it is used with the pointer.
+	let keyHints: [(String, String)] = [("q/Esc", "close")]
 	/// The loaded details, by profile path.
 	private(set) var details: [String: ProfileDetail] = [:]
 	/// The focused row's settings, for the User Defaults or a profile.
 	private(set) var scope: ConfigSettingsModel?
 	/// The New Profile row's form, while that row is focused.
 	private(set) var form: ProfileFormModel?
+	/// The sections editor of the selected row's scope, which the Agent Prompt section shows; loaded when first shown.
+	private(set) var promptSections: PromptSectionsModel?
 	/// The row `scope` and `form` were made for.
 	@ObservationIgnored private var detailRow: String?
 
@@ -60,13 +89,11 @@ final class SettingsHubModel {
 	@ObservationIgnored var confirm: (Confirmation, @escaping () -> Void) -> Void = { _, _ in }
 	/// Opens the Clone Repo dialog for a profile; the closure runs once the repo was cloned.
 	@ObservationIgnored var cloneRepo: (_ profilePath: String, _ onCloned: @escaping () -> Void) -> Void = { _, _ in }
-	/// Opens the Prompt Sections page for a scope (nil: global), on an entry or adding one; the closure runs once it closes.
-	@ObservationIgnored var openPromptSections:
-		(_ profilePath: String?, _ select: String?, _ adding: PromptSectionsModel.Adding?, _ closed: @escaping () -> Void) -> Void = { _, _, _, _ in }
 	@ObservationIgnored private let opening: Opening
 	@ObservationIgnored private let isEditingText: () -> Bool
 	@ObservationIgnored private let clearFocus: () -> Void
 	@ObservationIgnored private var detailLoads: Set<String> = []
+	@ObservationIgnored private var promptSectionsLoaded = false
 
 	init(store: Store, opening: Opening, isEditingText: @escaping () -> Bool, clearFocus: @escaping () -> Void) {
 		self.store = store
@@ -96,18 +123,61 @@ final class SettingsHubModel {
 				cursor.select(rows.count - 1)
 			case .list:
 				cursor.select(activeRowIndex)
+			case .agentPrompt:
+				section = .agentPrompt
+				cursor.select(activeRowIndex)
 			}
 			focusChanged()
 		}
 	}
 
+	/// Selects a row, once the user agreed to discard an unsaved section's draft; the New Profile row's gives its name
+	/// field the focus, since the form is all it has.
 	func select(_ row: SettingsRow) {
+		guard rows.contains(row), row.id != focusedRow.id else { return }
+		leavingPromptSections { [weak self] in
+			if row == .newProfile { self?.focusForm() } else { self?.show(row) }
+		}
+	}
+
+	private func show(_ row: SettingsRow) {
 		guard let index = rows.firstIndex(of: row) else { return }
 		cursor.select(index)
 		focusChanged()
 	}
 
-	/// Makes the profile the active one and closes, as Ember's Set Active and Enter do; the Workspace Hub then lists its workspaces.
+	/// Shows the section for the selected row; from the New Profile row, for the row selected before it.
+	func select(_ section: SettingsSection) {
+		guard section != self.section || focusedRow == .newProfile else { return }
+		leavingPromptSections { [weak self] in
+			guard let self else { return }
+			self.section = section
+			if case .newProfile = focusedRow, let index = rows.firstIndex(of: lastScopeRow) {
+				cursor.select(index)
+				focusChanged()
+			}
+			loadPromptSectionsIfShown()
+		}
+	}
+
+	/// Closes, once the user agreed to discard an unsaved section's draft.
+	func requestClose() {
+		leavingPromptSections { [weak self] in self?.close() }
+	}
+
+	/// Runs `then`, asking first while the Agent Prompt section shows a section's unsaved draft.
+	private func leavingPromptSections(_ then: @escaping () -> Void) {
+		guard section == .agentPrompt, let promptSections else { return then() }
+		promptSections.discardingChanges(then)
+	}
+
+	private func loadPromptSectionsIfShown() {
+		guard section == .agentPrompt, let promptSections, !promptSectionsLoaded else { return }
+		promptSectionsLoaded = true
+		Task { await promptSections.reload() }
+	}
+
+	/// Makes the profile the active one and closes, as Ember's Set Active does; the Workspace Hub then lists its workspaces.
 	func setActive(_ profile: Profile) {
 		store.activateProfile(profile.path)
 		close()
@@ -144,7 +214,7 @@ final class SettingsHubModel {
 		}
 	}
 
-	/// The page's keys, Ember's: `j`/`k` and the arrows move, Enter sets the focused profile active (or focuses the form), `n` goes to the New Profile form and `d` deletes.
+	/// The page's keys: only `q` and Escape, which close it; the list is used with the pointer (or Tab and Space), so it has no keys of its own.
 	/// Keys typed into a field are the field's, Escape leaving it; the form's keys are its own while it has the focus; `q` and Escape go on to the stack's dismissal.
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		if let form, form.focus != nil { return handleFormKey(key, form: form) }
@@ -156,23 +226,9 @@ final class SettingsHubModel {
 		}
 		guard loaded, key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }
 		switch key.characters {
-		case "j": move(by: 1)
-		case "k": move(by: -1)
-		case "n": focusForm()
-		case "d":
-			if case .profile(let profile) = focusedRow { delete(profile) }
+		case "q": requestClose()
 		default:
-			switch key.keyCode {
-			case KeyCode.downArrow: move(by: 1)
-			case KeyCode.upArrow: move(by: -1)
-			case KeyCode.returnKey, KeyCode.keypadEnter:
-				switch focusedRow {
-				case .profile(let profile): setActive(profile)
-				case .newProfile: focusForm()
-				case .userDefaults: break
-				}
-			default: return key.isUnusedOnAPage
-			}
+			if key.keyCode == KeyCode.escape { requestClose() } else { return key.isUnusedOnAPage }
 		}
 		return true
 	}
@@ -189,25 +245,22 @@ final class SettingsHubModel {
 		return form.handleKey(key)
 	}
 
-	private func move(by delta: Int) {
-		cursor.move(by: delta, in: rows.count)
-		focusChanged()
-	}
-
 	/// Focuses the New Profile row and gives its name field the focus, which reaches the field the form's view makes on
 	/// the main actor's next turn (`.syncedFocus`).
 	private func focusForm() {
-		select(.newProfile)
+		show(.newProfile)
 		form?.focus = .name
 	}
 
 	/// Makes the focused row's detail when the row changed, and loads a profile's counts the first time its row is focused.
 	private func focusChanged() {
 		let row = focusedRow
+		if case .newProfile = row {} else { lastScopeRow = row }
 		guard row.id != detailRow else { return }
 		detailRow = row.id
 		form = nil
 		scope = nil
+		promptSections = nil
 		clearFocus()
 		switch row {
 		case .userDefaults:
@@ -229,11 +282,16 @@ final class SettingsHubModel {
 
 	private func showScope(profilePath: String?) {
 		let scope = ConfigSettingsModel(store: store, profilePath: profilePath)
-		scope.sections?.open = { [weak self, weak scope] select, adding in
-			self?.openPromptSections(profilePath, select, adding) { Task { await scope?.sections?.reload() } }
-		}
 		self.scope = scope
 		Task { await scope.reload() }
+		let sections = PromptSectionsModel(
+			store: store, profilePath: profilePath,
+			profileName: profilePath.flatMap { path in store.profiles.first { $0.path == path }?.name })
+		sections.isEditingText = isEditingText
+		sections.confirm = { [weak self] confirmation, action in self?.confirm(confirmation, action) }
+		promptSections = sections
+		promptSectionsLoaded = false
+		loadPromptSectionsIfShown()
 	}
 
 	/// The form's Cancel goes back to the active profile's row, as Ember's does.

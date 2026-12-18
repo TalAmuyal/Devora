@@ -178,6 +178,8 @@ export interface SettingState {
 /** The open Settings Hub; `detail` is the focused profile's, null on the User Defaults and the New Profile rows. */
 export interface SettingsState {
   loaded: boolean;
+  /** The section the detail shows. */
+  section: 'General' | 'Agent Prompt';
   rows: { kind: 'userDefaults' | 'profile' | 'newProfile'; label: string; focused: boolean; active?: boolean; repoCount?: number }[];
   focused: string;
   detail: {
@@ -208,7 +210,7 @@ export interface SettingsState {
 
 export type ModelEntryFieldName = 'id' | 'name' | 'family' | 'version';
 
-/** A click on what the open Settings Hub draws: a master row, or a settings card's control. */
+/** A click on what the open Settings Hub draws: a master row, a section, a profile's button, or a settings card's control. */
 export type SettingsAction =
   | { action: 'modelEntry'; do: 'add' | 'save' | 'cancel' | 'remove' }
   | { action: 'modelEntry'; do: 'select' | 'edit'; id: string }
@@ -217,6 +219,8 @@ export type SettingsAction =
   | { action: 'knowledgeBase'; do: 'add' | 'save' | 'cancel' | 'remove' }
   | { action: 'knowledgeBase'; do: 'select' | 'edit' | 'kind' | 'repo' | 'folder' | 'purpose' | 'contribute'; value: string }
   | { action: 'selectRow'; label: string }
+  | { action: 'selectSection'; label: 'General' | 'Agent Prompt' }
+  | { action: 'profileButton'; label: 'Set Active' | 'Clone Repo' | 'Delete' }
   | { action: 'selectSegment'; key: string; label: string }
   | { action: 'type'; key: string; value: string }
   | { action: 'commit'; key: string }

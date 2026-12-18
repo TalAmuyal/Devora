@@ -111,7 +111,8 @@ final class Surfaces {
 		case .health: openHealthHub()
 		case .newProfile: openSettingsHub(.newProfile)
 		case .settings: openSettingsHub(.list)
-		case .promptSections: openPromptSections(profilePath: store.selectedProfilePath)
+		case .promptSections:
+			if let settings { settings.select(.agentPrompt) } else { openSettingsHub(.agentPrompt) }
 		case .switchProfile(let path):
 			Task { [unowned self, store] in
 				await store.dispatch(.selectProfile(path: path)).value
@@ -587,9 +588,6 @@ final class Surfaces {
 		model.confirm = { [unowned self] confirmation, action in confirm(confirmation, then: action) }
 		model.cloneRepo = { [unowned self] profilePath, onCloned in
 			openCloneRepoDialog(profilePath: profilePath) { _ in onCloned() }
-		}
-		model.openPromptSections = { [unowned self] profilePath, select, adding, closed in
-			openPromptSections(profilePath: profilePath, select: select, adding: adding, closed: closed)
 		}
 		settings = model
 		model.load()

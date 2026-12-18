@@ -200,8 +200,6 @@ final class ConfigSettingsModel {
 	var models: ModelEntriesModel?
 	/// A profile's knowledge bases; User Defaults has none.
 	var bases: KnowledgeBasesModel?
-	/// The scope's prompt sections.
-	var sections: PromptSectionsCardModel?
 	/// Nil until the first read.
 	private(set) var settings: ConfigSettings?
 	/// The text settings switched to Set and not committed yet.
@@ -372,7 +370,6 @@ extension ConfigSettingsModel {
 			store: store, profilePath: profilePath, writes: writeQueue, offered: { [weak self] in self?.claude?.modelSuggestions },
 			reloadScope: { [weak self] in await self?.reload() })
 		bases = profilePath.flatMap { KnowledgeBasesModel(store: store, profilePath: $0, writes: writeQueue) }
-		sections = PromptSectionsCardModel(store: store, profilePath: profilePath)
 		agent = AgentSettingsModel(
 			writes: writeQueue,
 			read: { await store.agentSettings(profilePath: profilePath) },

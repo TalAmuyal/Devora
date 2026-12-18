@@ -14,6 +14,7 @@ Feature: An agent's instructions follow its profile
     Given the Workspace Hub is open
     When the user opens Settings from the Workspace Hub menu
     And the user opens the "Work" settings detail
+    And the user opens the "Agent Prompt" settings section
     And the user sets "agent.role" to "Reviews pull requests"
     And the user returns to the agent prompt
     Then the agent chat shows its instructions changed

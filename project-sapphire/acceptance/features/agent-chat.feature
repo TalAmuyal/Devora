@@ -87,6 +87,7 @@ Feature: Agent chat panel
     When the user opens Settings from the Workspace Hub menu
     Then the Settings Hub should be visible
     When the user opens the "Work" settings detail
+    And the user opens the "Agent Prompt" settings section
     And the user switches "agent.enter-sends" to "On"
     And the user returns to the agent prompt
     And the user drafts the agent prompt "Send with Enter"
