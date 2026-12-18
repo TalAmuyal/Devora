@@ -688,7 +688,7 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
         ]
         .map(std::ffi::OsString::from)
     );
-    let env_defaults = devora_agent::ENV_DEFAULTS.map(|(k, v)| (k.to_owned(), v.to_owned()));
+    let env_defaults = devora_agent::ENV_DEFAULTS.map(|(k, v, _)| (k.to_owned(), v.to_owned()));
     assert_eq!(ccc.env, env_defaults);
     let models = settings.model_env();
     assert_eq!(models["ANTHROPIC_MODEL"], model.clone().unwrap());
@@ -699,7 +699,7 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
 
     // An agent: the model tiers at every launch, and permission mode `auto` rather than the setting, since its prompts
     // go to Devora. Its plugins and environment defaults are its host's: `devora-core`'s `agents::launch` takes them
-    // from `devora_agent::plugin_dirs` and `ENV_DEFAULTS`, the sources `ccc` takes its own from.
+    // from `devora_agent::plugin_dirs` and `env_defaults`, the sources `ccc` takes its own from.
     let context = fixture.context();
     let agent_takes = |options: &devora_agent::session::SessionOptions| {
         for (variable, value) in &model_tiers {
