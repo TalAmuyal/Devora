@@ -8,11 +8,33 @@
 //!
 //! Names are compared after NFC normalization and a case fold, since macOS's disk ignores case and hands names back
 //! decomposed while Linux's doesn't: "Intro" and "intro" are one entry everywhere.
-use super::sections::{Entry, Kind, NAME_LIMIT, READ_LIMIT};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
+
+/// The size over which the UI warns about an entry: a budget, not a refusal.
+pub const BUDGET: u64 = 8 * 1024;
+/// The most of an entry that is ever read, so that a mistaken link can't put a large file into every launch.
+pub const READ_LIMIT: u64 = 256 * 1024;
+pub const NAME_LIMIT: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    Stored,
+    /// The file the link points at, as an absolute path.
+    Linked(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub kind: Kind,
+    /// The content's size in bytes, when it can be read.
+    pub size: Option<u64>,
+    /// Why the entry can't be used, when it can't: its file is missing, too large, or not text.
+    pub problem: Option<String>,
+}
 
 /// One kind of entry: the folder a scope keeps them in, their files' extension, and what the messages call one.
 pub(crate) struct Inventory {
@@ -178,7 +200,7 @@ impl Inventory {
         }
     }
 
-    /// The entries' names and paths, from the folder's `.md` files and links; none when the folder doesn't exist.
+    /// The entries' names and paths, from the folder's files of the kind's extension, and links to files; none when the folder doesn't exist.
     fn files(&self, folder: &Path) -> Result<Vec<(String, PathBuf)>, String> {
         let read = match fs::read_dir(folder) {
             Ok(read) => read,

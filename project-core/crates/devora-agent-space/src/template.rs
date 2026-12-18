@@ -154,7 +154,8 @@ mod tests {
     }
 
     // The built-in template's text as it was before it was made of the built-in sections: composing them must give
-    // every agent the very same instructions.
+    // every agent the very same instructions. It proves that one step only: the first intended edit to a built-in
+    // section or template fails it, and deletes this test and its fixture, rather than editing the fixture to match.
     #[test]
     fn the_built_in_template_made_of_sections_is_the_text_it_was_before() {
         let before = include_str!("../tests/fixtures/default-template-before-sections.md");

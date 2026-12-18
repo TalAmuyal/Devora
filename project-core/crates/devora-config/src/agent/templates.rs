@@ -10,6 +10,10 @@
 //! A template that extends itself through its bases, or names a section its bases already have, or a global one that
 //! names something of a profile, is refused when saved (`check`); in a file edited by hand, a loop is an error when the
 //! template is resolved, and a repeated section keeps its first place.
+//!
+//! A line that can't be read (a name that can't be one, an `extends:` that isn't first) makes the template fail to
+//! resolve, as a loop does, rather than leave a section out: an agent's instructions then stay as they were, and the
+//! user is told, as for any render that fails. A repeated section loses nothing, so it is only reported.
 use super::inventory::Inventory;
 use super::sections;
 use std::path::{Path, PathBuf};
@@ -157,7 +161,7 @@ pub fn parse(text: &str, own: Scope) -> (Template, Vec<String>) {
     let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     for (index, line) in lines.enumerate() {
         if let Some(base) = line.strip_prefix(EXTENDS) {
-            match (index, name_ref(base.trim(), own)) {
+            match (index, name_ref(base.trim(), own, check_name)) {
                 (0, Ok(base)) => template.base = Some(base),
                 (0, Err(problem)) => problems.push(problem),
                 _ => problems.push(format!(
@@ -166,7 +170,7 @@ pub fn parse(text: &str, own: Scope) -> (Template, Vec<String>) {
             }
             continue;
         }
-        match name_ref(line, own) {
+        match name_ref(line, own, sections::check_name) {
             Ok(section) => template.sections.push(section),
             Err(problem) => problems.push(problem),
         }
@@ -184,7 +188,12 @@ pub fn write(template: &Template, own: Scope) -> String {
     base.chain(sections).map(|line| line + "\n").collect()
 }
 
-fn name_ref(written: &str, own: Scope) -> Result<Ref, String> {
+/// The section or template a line names; `check` is the rule its name must meet.
+fn name_ref(
+    written: &str,
+    own: Scope,
+    check: fn(&str) -> Result<(), String>,
+) -> Result<Ref, String> {
     let (scope, name) = match written.split_once('/') {
         Some(("built-in", name)) => (Scope::BuiltIn, name),
         Some(("global", name)) => (Scope::Global, name),
@@ -203,7 +212,9 @@ fn name_ref(written: &str, own: Scope) -> Result<Ref, String> {
             scope.prefix()
         ));
     }
-    Ok(Ref::new(scope, name.trim()))
+    let name = name.trim();
+    check(name).map_err(|problem| format!("\"{written}\": {problem}"))?;
+    Ok(Ref::new(scope, name))
 }
 
 /// Where a scope's inventories are: the global config file's directory, and the profile's, if there is one.
@@ -237,12 +248,12 @@ impl Scopes<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
     pub sections: Vec<Ref>,
-    /// What a file edited by hand got wrong, which was left out; each names its template.
+    /// The sections a file edited by hand repeats, each kept at its first place; each names its template.
     pub problems: Vec<String>,
 }
 
-/// The sections `template` is made of, through its bases. An error when it, or a base, can't be read or extends
-/// itself.
+/// The sections `template` is made of, through its bases. An error when it, or a base, can't be read, has a line that
+/// can't be, or extends itself.
 pub fn resolve(scopes: Scopes, template: &Ref) -> Result<Resolved, String> {
     let mut resolved = Resolved {
         sections: vec![],
@@ -271,8 +282,12 @@ fn resolve_into(
     }
     let text = scopes.template_text(template)?;
     let (parsed, problems) = parse(&text, template.scope);
-    let named = |problem: String| format!("{}: {problem}", template.describe());
-    resolved.problems.extend(problems.into_iter().map(named));
+    if let Some(problem) = problems.into_iter().next() {
+        return Err(format!(
+            "The template \"{}\": {problem}",
+            template.describe()
+        ));
+    }
     visiting.push(template.clone());
     if let Some(base) = &parsed.base {
         resolve_into(scopes, base, visiting, resolved)?;
@@ -337,14 +352,21 @@ pub fn compose_builtin(name: &str) -> Option<String> {
     Some(texts.join("\n\n") + "\n")
 }
 
-/// The section names of a template's text, in order, as its lines give them (no scopes read).
-pub fn names(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().map(str::trim).filter(|line| !line.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The default built-in template's section names, in order.
+    fn default_names() -> Vec<String> {
+        let (template, problems) = parse(builtin(DEFAULT).unwrap(), Scope::BuiltIn);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(template.base.is_none());
+        template
+            .sections
+            .into_iter()
+            .map(|section| section.name)
+            .collect()
+    }
 
     struct Fixture {
         _root: tempfile::TempDir,
@@ -390,10 +412,13 @@ mod tests {
 
     #[test]
     fn the_default_template_is_built_in_and_every_section_it_names_is_built_in() {
-        let text = builtin(DEFAULT).expect("the repository's prompt-templates/ directory holds it");
-        for name in names(text) {
+        assert!(
+            builtin(DEFAULT).is_some(),
+            "the repository's prompt-templates/ directory holds it"
+        );
+        for name in default_names() {
             assert!(
-                sections::builtin(name).is_some(),
+                sections::builtin(&name).is_some(),
                 "{name:?} isn't a built-in section"
             );
         }
@@ -402,7 +427,7 @@ mod tests {
 
     #[test]
     fn every_built_in_section_is_in_the_default_template_once() {
-        let listed: Vec<String> = names(builtin(DEFAULT).unwrap()).map(key).collect();
+        let listed: Vec<String> = default_names().iter().map(|name| key(name)).collect();
         for (name, _) in sections::builtins() {
             let times = listed.iter().filter(|found| **found == key(name)).count();
             assert_eq!(
@@ -415,8 +440,8 @@ mod tests {
     #[test]
     fn sections_are_joined_by_a_blank_line_and_the_text_ends_in_one_newline() {
         let composed = compose_builtin(DEFAULT).unwrap();
-        let first = names(builtin(DEFAULT).unwrap()).next().unwrap();
-        assert!(composed.starts_with(sections::builtin(first).unwrap().trim_end()));
+        let first = default_names().remove(0);
+        assert!(composed.starts_with(sections::builtin(&first).unwrap().trim_end()));
         assert!(composed.ends_with('\n') && !composed.ends_with("\n\n"));
         assert!(compose_builtin("No such template").is_none());
     }
@@ -465,6 +490,47 @@ mod tests {
     }
 
     #[test]
+    fn a_line_must_name_something_a_name_can_be() {
+        for line in [
+            "global/",
+            "built-in/a/b",
+            "extends:",
+            "extends: global/",
+            "profile/.hidden",
+        ] {
+            let (template, problems) = parse(line, Scope::Profile);
+            assert_eq!(problems.len(), 1, "{line:?}: {problems:?}");
+            assert!(
+                template.base.is_none() && template.sections.is_empty(),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_that_cant_be_read_makes_the_template_fail_to_resolve_rather_than_lose_a_section() {
+        let fixture = Fixture::new();
+        fixture.save(
+            Scope::Profile,
+            "Base",
+            "One
+global/
+",
+        );
+        fixture.save(
+            Scope::Profile,
+            "Extension",
+            "extends: Base
+Two
+",
+        );
+        for name in ["Base", "Extension"] {
+            let error = fixture.resolve(Scope::Profile, name).unwrap_err();
+            assert!(error.contains("profile/Base"), "{error}");
+        }
+    }
+
+    #[test]
     fn a_template_written_and_read_back_is_the_same() {
         let template = Template {
             base: Some(Ref::new(Scope::Global, "Team")),
@@ -488,7 +554,8 @@ mod tests {
             "extends: global/Team\nNotes\nReview\n",
         );
         let resolved = fixture.resolve(Scope::Profile, "Mine").unwrap();
-        let mut expected: Vec<String> = names(builtin(DEFAULT).unwrap())
+        let mut expected: Vec<String> = default_names()
+            .into_iter()
             .map(|name| format!("built-in/{name}"))
             .collect();
         expected.extend([

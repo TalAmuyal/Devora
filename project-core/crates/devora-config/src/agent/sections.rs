@@ -3,13 +3,8 @@
 use super::inventory::Inventory;
 use std::path::{Path, PathBuf};
 
-pub use super::inventory::{key, read_file};
+pub use super::inventory::{key, read_file, Entry, Kind, BUDGET, NAME_LIMIT, READ_LIMIT};
 
-/// The size over which the UI warns about an entry: a budget, not a refusal.
-pub const BUDGET: u64 = 8 * 1024;
-/// The most of an entry that is ever read, so that a mistaken link can't put a large file into every launch.
-pub const READ_LIMIT: u64 = 256 * 1024;
-pub const NAME_LIMIT: usize = 100;
 const SECTIONS: Inventory = Inventory {
     folder: "sections",
     extension: "md",
@@ -42,23 +37,6 @@ pub fn builtin(name: &str) -> Option<&'static str> {
         .iter()
         .find(|(found, _)| key(found) == wanted)
         .map(|(_, text)| *text)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kind {
-    Stored,
-    /// The file the link points at, as an absolute path.
-    Linked(PathBuf),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    pub name: String,
-    pub kind: Kind,
-    /// The content's size in bytes, when it can be read.
-    pub size: Option<u64>,
-    /// Why the entry can't be used, when it can't: its file is missing, too large, or not text.
-    pub problem: Option<String>,
 }
 
 /// Whether `name` can name an entry: it is its file's name, so it must work as one.

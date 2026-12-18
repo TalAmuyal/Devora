@@ -34,7 +34,7 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 	- A scope's inventory is a folder per kind, one file per entry: a regular file for an entry Devora stores, a symlink to the file for an entry the user keeps elsewhere. So the folder is the whole inventory: it backs up, diffs and edits by hand, with no index to keep in step.
 	- Devora edits only what it stores: a linked file is read, never written, since writing a file in a profile's clone would stop that clone's updates.
 	- An agent links to its template, which refers to its base and sections by name, so an edit to any of them reaches the agent as any other change to what its instructions are rendered from. It also keeps the text each section last rendered to, so a section that is deleted, missing or unreadable leaves its instructions as they were, and the user is told.
-	- Something in use can't be removed.
+	- A section or template in use can't be removed.
 - **An agent's space holds its sessions one after another**
 	- A session ends and the next starts from a handoff the agent writes, as clearing the conversation does without one; the earlier transcript is kept.
 - **Devora configures Claude itself, without relying on the user's configuration**
