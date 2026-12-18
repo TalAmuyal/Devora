@@ -5249,11 +5249,7 @@ async fn the_user_removes_a_running_agents_subscription_mid_run_and_the_agent_is
         .remove_subscription(1, Some("it's broken\nfor now".into()))
         .await
         .unwrap();
-    assert!(
-        asked.elapsed() < EXPECTED,
-        "{:?}",
-        asked.elapsed()
-    );
+    assert!(asked.elapsed() < EXPECTED, "{:?}", asked.elapsed());
     gone(&pid, "the command").await;
     let after = running.handle().inbox().await.unwrap();
     assert!(after.subscriptions.is_empty());
@@ -5312,11 +5308,7 @@ async fn removing_a_pull_request_subscription_mid_poll_kills_its_gh() {
     let pid = pids(&github.join("pids")).await[0].clone();
     let asked = std::time::Instant::now();
     running.handle().remove_subscription(1, None).await.unwrap();
-    assert!(
-        asked.elapsed() < EXPECTED,
-        "{:?}",
-        asked.elapsed()
-    );
+    assert!(asked.elapsed() < EXPECTED, "{:?}", asked.elapsed());
     gone(&pid, "gh").await;
     let inbox = running.handle().inbox().await.unwrap();
     assert!(inbox.subscriptions.is_empty());
