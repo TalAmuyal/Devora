@@ -54,10 +54,8 @@ impl Base {
 }
 
 /// Where the migration tells the user what they should know of (a link that ended, a file no longer read, an agent
-/// left as it was): an FYI from Devora in their inbox, each told before the step that makes it true is stored, so a
-/// stop in between tells it again rather than never, and each told once: what makes it true is its record (the
-/// agent's form, the config), and a refusal, which nothing else records, is kept in the agent's space
-/// (`SectionsChange::Told`).
+/// left as it was): an FYI from Devora in their inbox, each once. An agent's is recorded in its space
+/// (`Agents::tell_of`); a file's is told as its config stops naming it, so the config is its record.
 struct Telling<'a> {
     messages: &'a dyn UserMessages,
     /// The profile a notice of the global config goes to, since every message is a profile's.
@@ -228,13 +226,14 @@ impl Agents {
         };
         let migration = &telling;
         let mut global_done = true;
-        let mut global_template = None;
+        // What each profile made of the global config's template file: linked, or cut where its agents' sections go.
+        let mut global_bases = vec![];
         for profile in profiles {
             match self
                 .migrate_profile_templates(global_config, profile, migration)
                 .await
             {
-                Ok(used) => global_template = global_template.or(used),
+                Ok(used) => global_bases.extend(used.map(|base| (profile.clone(), base))),
                 Err(error) => {
                     self.log.write(
                         Level::Warn,
@@ -250,15 +249,24 @@ impl Agents {
         if global_done {
             let config = devora_config::agent::read_global(global_config)?;
             if let Some(file) = config.template_file {
-                // The template a profile made of the global file, or, when no profile used it, one made now, so the
-                // global setting isn't lost.
-                let base = match global_template {
+                // The config names one template for every profile: a linked one when a profile made one (the file is
+                // still read), else a cut one, else, when no profile used it, one made now, so the global setting
+                // isn't lost. Each profile that cut it is told, in its own inbox.
+                for (profile, base) in &global_bases {
+                    migration.cut(self, Some(profile), base);
+                }
+                let named = global_bases
+                    .iter()
+                    .map(|(_, base)| base)
+                    .find(|base| matches!(base, Base::Template(_)))
+                    .or_else(|| global_bases.first().map(|(_, base)| base))
+                    .cloned();
+                let base = match named {
                     Some(base) => base,
                     None => {
                         self.file_template(global_config, None, ConfigScope::Global, &file, false)?
                     }
                 };
-                migration.cut(self, None, &base);
                 devora_config::agent::replace_template_file(
                     global_config,
                     &written(base.template()),
@@ -486,30 +494,54 @@ impl Agents {
         preview?;
         if !same {
             let body = format!("{name} keeps its instructions as they are: with a template they would change, so it doesn't use one yet. Devora tries again at each start.");
-            if Space::template_notice(moving.profile, name)?.as_deref() != Some(body.as_str()) {
-                migration.tell(
-                    self,
-                    Some(moving.profile),
-                    &format!("{name} doesn't use a template yet"),
-                    &body,
-                );
-                let told = SectionsChange::Told { notice: body };
-                self.deliver(moving.profile, name, ForAgent::Sections(told))
-                    .await?;
-            }
+            self.tell_of(
+                moving,
+                migration,
+                name,
+                &format!("{name} doesn't use a template yet"),
+                body,
+            )
+            .await?;
             return Err("its instructions would change".into());
         }
-        // Told before the change: once the agent has a template nothing tells it again.
         if let Some(section) = ended_link {
-            migration.tell(
-                self,
-                Some(moving.profile),
+            let body = format!("{name}'s intro was the prompt section \"{section}\". With your template file it's now {name}'s own intro, so a later edit to the section won't reach it.");
+            self.tell_of(
+                moving,
+                migration,
+                name,
                 &format!("{name}'s intro is now its own"),
-                &format!("{name}'s intro was the prompt section \"{section}\". With your template file it's now {name}'s own intro, so a later edit to the section won't reach it."),
-            );
+                body,
+            )
+            .await?;
         }
         self.deliver(moving.profile, name, ForAgent::Sections(change))
             .await?;
+        Ok(())
+    }
+}
+
+impl Agents {
+    /// Tells the user `body` of the agent `name` unless its space records it as told: recorded first, which also
+    /// shows the agent can be reached, so an agent that can't be isn't told again at every start; a stop between the
+    /// record and the post, two local writes, is the one way it goes untold.
+    async fn tell_of(
+        &self,
+        moving: &Moving<'_>,
+        migration: &Telling<'_>,
+        name: &str,
+        subject: &str,
+        body: String,
+    ) -> Result<(), String> {
+        if Space::template_notice(moving.profile, name)?.as_deref() == Some(body.as_str()) {
+            return Ok(());
+        }
+        let told = SectionsChange::Told {
+            notice: body.clone(),
+        };
+        self.deliver(moving.profile, name, ForAgent::Sections(told))
+            .await?;
+        migration.tell(self, Some(moving.profile), subject, &body);
         Ok(())
     }
 }

@@ -1468,6 +1468,36 @@ mod tests {
     }
 
     #[test]
+    fn the_template_notice_is_kept_replaced_and_none_in_a_space_from_before_it() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("space.db");
+        let mut db = created(&path);
+        assert_eq!(db.template_notice().unwrap(), None);
+        db.set_template_notice("told once").unwrap();
+        assert_eq!(db.template_notice().unwrap().as_deref(), Some("told once"));
+        db.set_template_notice("a different reason").unwrap();
+        assert_eq!(
+            db.template_notice().unwrap().as_deref(),
+            Some("a different reason")
+        );
+        db.conn
+            .execute_batch(
+                "ALTER TABLE space DROP COLUMN template_notice; PRAGMA user_version = 14;",
+            )
+            .unwrap();
+        drop(db);
+        let old = Db::open(&path, true).unwrap();
+        assert_eq!(
+            old.template_notice().unwrap(),
+            None,
+            "a read takes an older version as it is"
+        );
+        drop(old);
+        let upgraded = Db::open(&path, false).unwrap();
+        assert_eq!(upgraded.template_notice().unwrap(), None);
+    }
+
+    #[test]
     fn a_version_12_space_upgrades_to_running_on_its_instructions_with_its_previous_model_kept() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("space.db");

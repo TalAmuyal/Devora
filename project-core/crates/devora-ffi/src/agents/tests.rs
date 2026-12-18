@@ -5766,3 +5766,114 @@ fn a_templates_change_reaches_its_users_through_every_extension_across_profiles(
     assert_eq!(reached(Some(&home), "Apart"), ["home/Delta"]);
     assert_eq!(reached(Some(&home), "Home"), ["home/Charlie"]);
 }
+
+/// A global template file one profile links and another cuts (its agents' sections go in the middle): the global
+/// config names the linked template, which still reads the file, and only the profile that cut it is told.
+#[test]
+fn a_global_template_file_linked_by_one_profile_and_cut_by_another_is_told_where_it_was_cut() {
+    let f = Fixture::new(false);
+    f.list_profile();
+    let home = f.second_profile();
+    let global = f.profile.root.path();
+    fs::write(
+        global.join("team.md"),
+        "Hello {{agent.name}}.\n\n{{custom.sections}}\n\nBe brief.\n",
+    )
+    .unwrap();
+    f.set_agent_config(Path::new(&f.config), json!({"template-file": "team.md"}));
+    f.core
+        .save_prompt_section(
+            Some(f.profile.path_string()),
+            "Review".into(),
+            "Read diffs.".into(),
+        )
+        .unwrap();
+    f.agent_with("Picks", None, None, &["Review"]);
+    f.create_using(&home, "Plain", None);
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert!(f.has_template("Picks"));
+    let global_config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&f.config).unwrap()).unwrap();
+    let named = global_config["agent"]["template"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("global/")
+        .unwrap()
+        .to_owned();
+    let listed = f.template_file(global, &named);
+    assert!(
+        !listed.contains("(start)"),
+        "the linked one, not the cut one: {listed}"
+    );
+    let told_in = |profile: &Path| -> Vec<String> {
+        f.core
+            .user_inbox_list(devora_core::user_inbox::List {
+                profile: Some(profile.to_string_lossy().into_owned()),
+                filter: devora_core::user_inbox::Filter::All,
+                before: None,
+                limit: 100,
+            })
+            .unwrap()
+            .into_iter()
+            .map(|conversation| conversation.subject)
+            .collect()
+    };
+    assert_eq!(
+        told_in(&f.profile.path).len(),
+        1,
+        "{:?}",
+        told_in(&f.profile.path)
+    );
+    assert_eq!(told_in(&home), Vec::<String>::new());
+}
+
+/// Saving a template renders again the running agents that reach it through an extension, a global template's in
+/// another profile's extension included.
+#[test]
+fn saving_a_template_renders_again_a_running_agent_that_uses_it_through_an_extension() {
+    use crate::prompt_templates::PromptTemplateScope::*;
+    let f = Fixture::new(true);
+    f.list_profile();
+    f.core
+        .save_prompt_section(None, "Team".into(), "We ship on Thursdays.\n".into())
+        .unwrap();
+    f.core
+        .save_prompt_template(
+            None,
+            "Base".into(),
+            Some(template_ref(BuiltIn, "Devora")),
+            vec![],
+        )
+        .unwrap();
+    f.core
+        .save_prompt_template(
+            Some(f.profile.path_string()),
+            "Ext".into(),
+            Some(template_ref(Global, "Base")),
+            vec![],
+        )
+        .unwrap();
+    f.create_using(
+        &f.profile.path,
+        "Pending",
+        Some(template_ref(Profile, "Ext")),
+    );
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Pending");
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    assert!(!chat.instructions.pending);
+
+    f.core
+        .save_prompt_template(
+            None,
+            "Base".into(),
+            Some(template_ref(BuiltIn, "Devora")),
+            vec![template_ref(Global, "Team")],
+        )
+        .unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && c.instructions.pending && notifications(c).len() == 1 && !c.turn_running
+    });
+    assert!(notifications(&chat)[0].contains(devora_agent_space::refresh::NOTICE_LINE));
+    block_on(f.core.shutdown_agents()).unwrap();
+}

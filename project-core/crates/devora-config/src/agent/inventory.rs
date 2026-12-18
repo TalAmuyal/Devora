@@ -182,7 +182,9 @@ impl Inventory {
     /// The first step of a rename that a stop can't break: `new_name` gets the entry's content (a stored entry's copy,
     /// or a linked one's link to the same file), and the old one stays until the caller removes it, once everything
     /// that names it has followed. A `new_name` that already has the same content is a rename resumed, and left as it
-    /// is; one with other content is refused.
+    /// is; one with other content is refused. Accepted: a rename onto an unrelated entry that happens to hold the same
+    /// text merges the two (the old name's users move to it and the old name goes), which renders every agent the same,
+    /// rather than marking renames in flight.
     pub(crate) fn copy(&self, folder: &Path, name: &str, new_name: &str) -> Result<(), String> {
         self.check_name(new_name)?;
         let from = self.existing(folder, name)?;
