@@ -289,12 +289,6 @@ A profile's entry replaces the User Defaults' entry with the same `id` whole.
 An edit needs no restart: it shows the next time Devora reads the models (a model field opening, an agent's next reply from another model).
 A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: the Models card shows what is wrong, naming the file and the entry, in place of its list, and the log has it too.
 
-## Copying from the chat and the inbox
-
-A drag selects across a whole message, its paragraphs, lists and code included, in the chat and in the inbox; the keys stay where they were, so typing goes on into the prompt. Command+C copies the selection, as plain text with its line breaks and as rich text (bold, italics, code and links, without the chat's colours) for apps that take it. A message's context menu has Copy, for the selection, and Copy Message as Markdown, for the whole message as written. Only one message has a selection at a time: selecting in another message clears the first one. Starting one clears the prompt's selection, and Command+C copies the prompt's own selection when it has one.
-
-A code block wraps its long lines, so that a selection takes it whole. It shows a copy button at its top-right corner while the pointer is over it; a click copies exactly the block's text, and the button is a checkmark for a moment. With VoiceOver, each code block is an action of its row ("Copy code block 1"). A table wider than the message scrolls sideways.
-
 ## Agent notifications
 
 An agent can ask Devora to watch something for it, instead of keeping a background task alive to wait: Devora gives each agent tools for that, to subscribe, to list its subscriptions and to end one, and to submit a pull request and subscribe to it at once (`submit_pr`, which does what `debi pr submit` does in a worktree of its space). What a subscription finds reaches the agent as a notification: Devora collects them and sends them to the agent as one prompt once it is idle, shown in the chat as a collapsed row ("3 notifications") that a click opens.

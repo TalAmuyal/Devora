@@ -19,7 +19,6 @@ The transcript becomes native: an `NSTableView` whose rows host SwiftUI views, f
 
 - Row heights are estimated until measured.
 - Markdown is parsed by `swift-markdown` (over `swift-cmark`), Sapphire's first external package, into plain values that the rows draw.
-- Selecting across rows is shelved.
 - Mermaid diagrams are drawn by one shared, offscreen web renderer into images.
 - The test bridge observes the transcript from its view and model rather than from a web page.
 
