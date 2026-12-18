@@ -19,6 +19,15 @@ pub fn decide(request: &Request) -> Verdict {
         "Edit" => Verdict::known(RuleId::ToolEdit),
         "Write" => Verdict::known(RuleId::ToolWrite),
         "AskUserQuestion" => Verdict::known(RuleId::ToolAskUserQuestion),
+        // Claude Code's Artifact tools, every action deletion included, are left to its own permission flow (an agent's
+        // auto mode) by decision: an Artifact is private to the user's account until they share it. The model calls
+        // them by either name, the built-in family's or its MCP server's.
+        "Artifact" | "ArtifactComments" | "ArtifactData" | "ArtifactCheck" => {
+            Verdict::known(RuleId::ToolArtifact)
+        }
+        other if other.starts_with("mcp__claude-artifacts__") => {
+            Verdict::known(RuleId::ToolArtifact)
+        }
         "mcp__devora__subscribe" => devora_subscribe(input),
         "mcp__devora__submit_pr" => devora_submit_pr(input),
         "mcp__devora__list"

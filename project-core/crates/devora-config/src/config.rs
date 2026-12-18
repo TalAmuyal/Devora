@@ -351,7 +351,7 @@ pub struct Resolved<T> {
 ///
 /// What each launch adds:
 /// - `ccc` (`devora_agent::ccc`): the user's arguments, whose `--effort`, `--permission-mode` and `--model` win over
-///   these; every bundled plugin; the environment defaults (`devora_agent::ENV_DEFAULTS`).
+///   these; every bundled plugin; the environment defaults (`devora_agent::env_defaults`).
 /// - An agent (`devora_agent_space`): the model and effort chosen at its creation, which win over these (and `opus`,
 ///   not [`ClaudeLaunchSettings::model`], is the model a new agent starts with); permission mode `auto`, since its
 ///   prompts go to Devora; the command stored at its creation; the plugins and settings its host chose; and the

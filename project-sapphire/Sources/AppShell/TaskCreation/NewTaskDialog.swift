@@ -98,7 +98,7 @@ struct NewTaskDialogView: View {
 		ZStack {
 			Color.black.opacity(0.35)
 				.contentShape(.rect)
-				.onTapGesture { model.cancel() }
+				.onClick { model.cancel() }
 				.accessibilityHidden(true)
 			VStack(alignment: .leading, spacing: 10) {
 				Text(model.heading).font(.title3.weight(.semibold))

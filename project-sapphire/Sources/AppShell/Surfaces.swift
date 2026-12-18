@@ -712,6 +712,7 @@ struct KeyRouterInstaller: NSViewRepresentable {
 			if let window {
 				router.install(in: window)
 				shortcuts.install(in: window)
+				BusyClick.install()
 				InputTrace.traceEvents()
 			} else {
 				router.uninstall()

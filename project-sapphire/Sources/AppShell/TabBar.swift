@@ -57,7 +57,9 @@ private struct TabButton: View {
 		.frame(maxWidth: 220)
 		.background(isActive ? AnyShapeStyle(.selection) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
 		.contentShape(.rect)
-		.onTapGesture(perform: select)
+		.onPress(perform: select)
+		.accessibilityAddTraits(isActive ? .isSelected : [])
+		.accessibilityIdentifier("tab")
 	}
 
 	private var icon: String {

@@ -34,6 +34,16 @@ extension TranscriptTheme {
 	}
 }
 
+extension TranscriptTheme {
+	/// Its text and headings in its quieter colour: a thinking row's.
+	var quieter: TranscriptTheme {
+		var theme = self
+		theme.text = secondary
+		theme.heading = secondary
+		return theme
+	}
+}
+
 extension EnvironmentValues {
 	@Entry var transcriptTheme = TranscriptTheme()
 }

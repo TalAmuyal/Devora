@@ -55,7 +55,7 @@ final class WorkspaceOperationsUITests: XCTestCase {
 
 		app.buttons["Remove Task"].click()
 		let dialog = element("confirmation-dialog")
-		XCTAssertTrue(dialog.waitToExist(timeout: 5))
+		XCTAssertTrue(dialog.waitToExist(timeout: 5), "Remove Task asks for confirmation")
 		let confirm = dialog.buttons["Remove Task"]
 		let cancel = dialog.buttons["Cancel"]
 		XCTAssertEqual(confirm.value as? String, "focused")
@@ -70,25 +70,25 @@ final class WorkspaceOperationsUITests: XCTestCase {
 		XCTAssertEqual(element("hub-filter").value as? String ?? "", "", "no key reaches the hub beneath")
 
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5), "Escape closes the confirmation")
 		XCTAssertTrue(app.hubHeader.exists, "Escape closes only the dialog")
-		XCTAssertTrue(FileManager.default.fileExists(atPath: task.path))
+		XCTAssertTrue(FileManager.default.fileExists(atPath: task.path), "Escape keeps the task on disk")
 
 		app.buttons["Remove Task"].click()
-		XCTAssertTrue(dialog.waitToExist(timeout: 5))
+		XCTAssertTrue(dialog.waitToExist(timeout: 5), "Remove Task asks again")
 		app.typeKey(.tab, modifierFlags: [])
 		XCTAssertEqual(cancel.value as? String, "focused")
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5), "Enter on the focused Cancel closes the confirmation")
 		XCTAssertTrue(FileManager.default.fileExists(atPath: task.path), "Enter on the focused Cancel cancels")
 
 		app.buttons["Remove Task"].click()
-		XCTAssertTrue(dialog.waitToExist(timeout: 5))
+		XCTAssertTrue(dialog.waitToExist(timeout: 5), "Remove Task asks a third time")
 		XCTAssertEqual(confirm.value as? String, "focused")
 		app.typeKey(.return, modifierFlags: [])
-		XCTAssertTrue(dialog.waitToDisappear(timeout: 5))
+		XCTAssertTrue(dialog.waitToDisappear(timeout: 5), "Enter on the focused confirm button closes the confirmation")
 		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 10), "Enter on the focused confirm button confirms")
-		XCTAssertFalse(FileManager.default.fileExists(atPath: task.path))
+		XCTAssertFalse(FileManager.default.fileExists(atPath: task.path), "the confirmed removal deletes the task from disk")
 	}
 
 	@MainActor
@@ -96,25 +96,39 @@ final class WorkspaceOperationsUITests: XCTestCase {
 		let work = try makeProfile("Work", title: "Fix alpha")
 		let home = try makeProfile("Home", title: "Fix the porch")
 		try launch(profiles: [work, home])
-		XCTAssertTrue(app.staticTexts["Fix alpha"].waitToExist(timeout: 10))
+		XCTAssertTrue(app.staticTexts["Fix alpha"].waitToExist(timeout: 10), "the hub lists the first profile's task at launch")
 
 		element("hub-profile-dropdown").click()
 		let profiles = element("hub-dropdown-profiles")
-		XCTAssertTrue(profiles.waitToExist(timeout: 5))
+		XCTAssertTrue(profiles.waitToExist(timeout: 5), "the profile dropdown opens")
 		XCTAssertTrue(profiles.buttons["New Profile…"].isEnabled, "New Profile… opens the profile form")
 		XCTAssertTrue(profiles.buttons["Work"].isSelected, "the selected profile is checked")
 		profiles.buttons["Home"].click()
-		XCTAssertTrue(profiles.waitToDisappear(timeout: 5))
-		XCTAssertTrue(app.staticTexts["Fix the porch"].waitToExist(timeout: 10))
+		XCTAssertTrue(profiles.waitToDisappear(timeout: 5), "picking a profile closes the dropdown")
+		XCTAssertTrue(app.staticTexts["Fix the porch"].waitToExist(timeout: 10), "the hub lists the picked profile's task")
 
 		element("hub-menu").click()
 		let menu = element("hub-dropdown-main")
-		XCTAssertTrue(menu.waitToExist(timeout: 5))
+		XCTAssertTrue(menu.waitToExist(timeout: 5), "the hub's menu opens")
 		XCTAssertTrue(menu.buttons["Settings"].isEnabled, "Settings opens the Settings Hub")
 		menu.buttons["Save loading latencies"].click()
-		XCTAssertTrue(element("hub-toast").waitToExist(timeout: 5))
+		XCTAssertTrue(element("hub-toast").waitToExist(timeout: 5), "saving the latencies shows a toast")
 		let diagnostics = try FileManager.default.contentsOfDirectory(atPath: home.appending(path: "diagnostics").path)
 		XCTAssertEqual(diagnostics.filter { $0.hasPrefix("hub-profile-") }.count, 1)
+	}
+
+	/// The hub's menu closes on a click outside it, on the clear layer behind it, which takes the click as a button.
+	@MainActor
+	func testAClickOutsideTheHubMenuClosesIt() throws {
+		try launch(profiles: [try makeProfile("Work", title: "Fix alpha")])
+		XCTAssertTrue(app.staticTexts["Fix alpha"].waitToExist(timeout: 10), "the hub lists the task at launch")
+		element("hub-menu").click()
+		let menu = element("hub-dropdown-main")
+		XCTAssertTrue(menu.waitToExist(timeout: 5), "the hub's menu opens")
+
+		app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).click()
+		XCTAssertTrue(menu.waitToDisappear(timeout: 5), "a click outside the menu closes it")
+		XCTAssertTrue(app.hubHeader.exists, "and only the menu")
 	}
 
 	@MainActor

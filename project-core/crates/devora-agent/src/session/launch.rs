@@ -168,6 +168,8 @@ impl SessionOptions {
         Ok(LaunchSpec {
             args,
             env: environment.into_iter().collect(),
+            // The whole environment, which the process starts from alone.
+            env_remove: Vec::new(),
         })
     }
 }

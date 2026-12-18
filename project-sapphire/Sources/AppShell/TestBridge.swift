@@ -1466,46 +1466,6 @@ final class TestBridge {
 		}
 	}
 
-	/// What the picker shows: the intro, and the sections in order, by scope and name.
-	private static func sectionPickerState(_ picker: SectionPickerModel) -> Any {
-		let intro: Any = switch picker.intro {
-		case .none: NSNull()
-		case .entry(let link): ["scope": "\(link.scope)", "name": link.name]
-		case .own(let text): ["own": text]
-		}
-		return [
-			"intro": intro,
-			"sections": picker.sections.map { ["scope": "\($0.scope)", "name": $0.name] },
-			"loaded": picker.global != nil && picker.profile != nil,
-		] as [String: Any]
-	}
-
-	/// Acts on a section picker as its menus and its rows' actions (Move Up, Move Down, Remove) do.
-	private func sectionPickerAction(_ body: [String: Any], picker: SectionPickerModel) throws {
-		let scope: PromptSectionScope = body["scope"] as? String == "global" ? .global : .profile
-		let named = { () throws -> PromptSectionLink in
-			guard let name = body["name"] as? String else { throw BridgeError(status: 400, "missing name") }
-			guard let entry = picker.entry(PromptSectionLink(scope: scope, name: name)) else {
-				throw BridgeError(status: 404, "no \(scope) section \(name) in the picker's menus")
-			}
-			return PromptSectionLink(scope: scope, name: entry.name)
-		}
-		let index = { () throws -> Int in
-			guard let name = body["name"] as? String, let index = picker.sections.firstIndex(where: { $0.name == name }) else {
-				throw BridgeError(status: 404, "no picked section \(String(describing: body["name"]))")
-			}
-			return index
-		}
-		switch body["action"] as? String {
-		case "intro": picker.intro = body["name"] == nil ? .none : .entry(try named())
-		case "ownIntro": picker.intro = .own(body["value"] as? String ?? "")
-		case "addSection": picker.add(try named())
-		case "moveSection": picker.move(at: try index(), by: body["by"] as? Int ?? 0)
-		case "removeSection": picker.remove(at: try index())
-		default: throw BridgeError(status: 400, "unknown picker action")
-		}
-	}
-
 	/// The sections editor on screen: the Prompt Sections page's (over the New Agent dialog), or else the Settings Hub's Agent Prompt section's.
 	private var shownPromptSections: PromptSectionsModel? {
 		if let page = surfaces.promptSections { return page }

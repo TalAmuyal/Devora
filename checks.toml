@@ -10,6 +10,7 @@ set -e
 bash scripts/test-install.sh
 bash scripts/ci/test-outcomes/test.sh
 bash scripts/ci/flake-report.test.sh
+bash scripts/ci/lint-ui-assert-messages.test.sh
 bash scripts/ci/rerun-runner-stalls.test.sh
 bash scripts/with-ui-lock.test.sh
 bash project-sapphire/scripts/check-ui-scrolls.test.sh
@@ -36,12 +37,13 @@ set -e
 bash scripts/lint-shell.sh
 bash scripts/ci/lint-swift-indentation.sh
 bash scripts/ci/lint-ui-waits.sh
+mise exec python@3.13 -- python scripts/ci/lint-ui-assert-messages.py
 bash scripts/ci/lint-ui-launches.sh
-bash scripts/ci/lint-double-taps.sh
+bash scripts/ci/lint-tap-gestures.sh
 mise run -C project-core lint
 mise run -C project-judgess lint
 """
-description = "Lint every shell script, check Swift indentation, the UI tests' waits and launches, and that no SwiftUI double tap is used, Rust formatting/clippy (core, judgess; Ember has ember-lint)"
+description = "Lint every shell script, check Swift indentation, the UI tests' waits, launches and assertion messages, and that no SwiftUI tap gesture is used, Rust formatting/clippy (core, judgess; Ember has ember-lint)"
 
 [lint-shell]
 run = "bash scripts/lint-shell.sh"

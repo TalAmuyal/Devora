@@ -339,7 +339,7 @@ struct NewAgentDialogView: View {
 		ZStack {
 			Color.black.opacity(0.35)
 				.contentShape(.rect)
-				.onTapGesture { if model.run == nil { model.cancel() } }
+				.onClick { if model.run == nil { model.cancel() } }
 				.accessibilityHidden(true)
 			VStack(alignment: .leading, spacing: 10) {
 				Text("New Agent").font(.title3.weight(.semibold))

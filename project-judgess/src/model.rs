@@ -121,6 +121,7 @@ rules! {
     ToolEdit => "tool-edit",
     ToolWrite => "tool-write",
     ToolAskUserQuestion => "tool-ask-user-question",
+    ToolArtifact => "tool-artifact",
     WebfetchHttp => "webfetch-http",
 }
 

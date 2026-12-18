@@ -1,6 +1,6 @@
 import XCTest
 
-/// The native transcript (ADR-014) under real input: following the bottom, and the wheel over it and its code blocks,
+/// The native transcript (ADR-014) under real input: following the bottom, and the wheel over it and its wide tables,
 /// with its rows' accessibility elements where the rows are; a card answered by a click.
 /// What the wheel only takes the view to (staying put while scrolled up, loading older history) is tested in process
 /// (`TranscriptScrollViewTests`) and, through the whole app, by agent-chat.feature.
@@ -11,7 +11,7 @@ final class NativeTranscriptUITests: XCTestCase {
 	private var copies: String?
 
 	@MainActor
-	func testTheWheelOverTheTranscriptAndItsCodeBlocks() throws {
+	func testTheWheelOverTheTranscriptAndItsWideTables() throws {
 		let (app, editor, transcript) = try openAgent()
 
 		// A code block's copy button shows while the pointer is over the block, and a click copies the block's text. The
@@ -45,40 +45,40 @@ final class NativeTranscriptUITests: XCTestCase {
 		XCTAssertTrue(view.shows("History turn 239"), "Following the bottom shows the newest reply, not \(view.inViewSummary)")
 		capture(app, "Native transcript following the bottom")
 
-		// Over a code block, which scrolls only sideways, the wheel still scrolls the transcript up and down, and the block
-		// sideways.
+		// Over a wide table, which scrolls only sideways (a code block wraps), the wheel still scrolls the transcript up and
+		// down, and the table sideways.
 		let wideSent = ProcessInfo.processInfo.systemUptime
-		send("wide-code", from: editor, in: app)
-		// A row is one accessibility element (its kind, then its text), so the code block is found by its row's text.
-		let code = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Wide code:")).firstMatch
-		XCTAssertTrue(code.waitToExist(timeout: 10), "The wide code block must be in the transcript")
+		send("wide-table", from: editor, in: app)
+		// A row is one accessibility element (its kind, then its text), so the table is found by its row's text.
+		let code = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Wide table:")).firstMatch
+		XCTAssertTrue(code.waitToExist(timeout: 10), "The wide table must be in the transcript")
 		// The new rows are still being measured after the turn ends, and their corrections move the transcript.
-		let bottom = try settledTop(after: wideSent, "the wide code block's row")
+		let bottom = try settledTop(after: wideSent, "the wide table's row")
 		// At an explicit point: scrolling the element itself, XCUITest picks its own point of the row, which is the row's
-		// label at its top-left (the block's centre hit-tests to the block's own scroll view), not the code block.
-		// Up by 150 over the block's centre, then back down over the label: CI's small window keeps both points in view.
+		// label at its top-left (the table's centre hit-tests to its own scroll view), not the table.
+		// Up by 150 over the table's centre, then back down over the label: CI's small window keeps both points in view.
 		// XCUITest's delta isn't points (150 moves the view about 85), so the check is that it moved, not how far.
 		let centre = code.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-		let overBlock = "at \(centre.screenPoint), code frame \(code.frame), visible area \(transcript.frame)"
+		let overBlock = "at \(centre.screenPoint), table frame \(code.frame), visible area \(transcript.frame)"
 		let (scrolled, overBlockFrames) = try wheelScroll(
-			"the wheel scroll over the code block", aimed: overBlock, in: app, transcript,
+			"the wheel scroll over the table", aimed: overBlock, in: app, transcript,
 			send: { centre.scrollWithPointer(byDeltaX: 0, deltaY: 150) }, landed: { $0 < bottom.top - 30 })
-		XCTAssertLessThan(scrolled.top, bottom.top - 30, "A vertical scroll over a code block must scroll the transcript up (\(overBlock); \(scrolled))\(overBlockFrames)")
+		XCTAssertLessThan(scrolled.top, bottom.top - 30, "A vertical scroll over a table must scroll the transcript up (\(overBlock); \(scrolled))\(overBlockFrames)")
 
 		// The row's label is part of the transcript too. The row is one accessibility element, so the label has none of its
 		// own to aim at: scrolling the element scrolls at XCUITest's own point for it, which is the label (the case that
 		// failed in CI). The app's trace records the point and the view it hit.
-		let overLabel = "XCUITest's own point for the row, code frame \(code.frame), visible area \(transcript.frame)"
+		let overLabel = "XCUITest's own point for the row, table frame \(code.frame), visible area \(transcript.frame)"
 		let (back, overLabelFrames) = try wheelScroll(
 			"the wheel scroll over the row's label", aimed: overLabel, in: app, transcript,
 			send: { code.scrollWithPointer(byDeltaX: 0, deltaY: -150) }, landed: { $0 > scrolled.top + 30 })
 		XCTAssertGreaterThan(back.top, scrolled.top + 30, "A vertical scroll over a row's label must scroll the transcript down (\(overLabel); \(back))\(overLabelFrames)")
 
-		try awaitDrawing(before: "the sideways scroll over the code block")
+		try awaitDrawing(before: "the sideways scroll over the table")
 		let sideways = ProcessInfo.processInfo.systemUptime
 		code.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).scrollWithPointer(byDeltaX: -300, deltaY: 0)
 		let afterSideways = try settledTop(after: sideways, "the sideways scroll")
-		XCTAssertEqual(afterSideways.top, back.top, accuracy: 1, "A sideways scroll over a code block must not scroll the transcript (\(afterSideways))")
+		XCTAssertEqual(afterSideways.top, back.top, accuracy: 1, "A sideways scroll over a table must not scroll the transcript (\(afterSideways))")
 
 		// Up through about half the 200-row tail (3,000 pt of its 5,000), so that the table reuses its cells for the rows coming
 		// into view, and short of the top, where an older page would load.
@@ -132,6 +132,37 @@ final class NativeTranscriptUITests: XCTestCase {
 		app.typeKey("y", modifierFlags: .command)
 		XCTAssertTrue(poll { !card.exists }, "⌘Y answers at once")
 		XCTAssertTrue(poll { !app.buttons["■ Stop"].firstMatch.exists }, "and the turn goes on to its end")
+	}
+
+	/// A drag from the middle of a reply's first paragraph to the middle of its last selects everything between, while the
+	/// composer keeps the keys: typing goes on into it, and Command+C copies the selection, a blank line between its
+	/// paragraphs. The app
+	/// copies to a pasteboard of this test's own, never the clipboard of whoever's Mac this runs on.
+	@MainActor
+	func testADragSelectsAcrossAReplysParagraphsAndCommandCCopiesIt() throws {
+		let (app, editor, transcript) = try openAgent()
+		send("paragraphs", from: editor, in: app)
+		let reply = transcript.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "First paragraph")).firstMatch
+		XCTAssertTrue(reply.waitToExist(timeout: 10), "The reply must be in the transcript")
+		// The row is one accessibility element, its text without one of its own: the points are in the row, at its first
+		// line and its third paragraph's line (three lines of about 16 pt, 6 apart; change with the reply's layout).
+		let origin = reply.coordinate(withNormalizedOffset: .zero)
+		let start = origin.withOffset(CGVector(dx: 60, dy: 8))
+		let end = origin.withOffset(CGVector(dx: 120, dy: 52))
+		start.click(forDuration: 0.2, thenDragTo: end)
+
+		editor.typeText("x")
+		XCTAssertTrue(poll { (editor.value as? String) == "x" }, "Typing after a selection must still reach the composer, not \(editor.value ?? "nothing")")
+		app.typeKey("c", modifierFlags: .command)
+		let pasteboard = NSPasteboard(name: NSPasteboard.Name(try XCTUnwrap(copies)))
+		XCTAssertTrue(
+			poll(timeout: 5) {
+				let copied = pasteboard.string(forType: .string) ?? ""
+				// From inside the first paragraph to inside the last, through all of the second.
+				return copied.contains("\n\nSecond paragraph, in the middle.\n\nThird") && !copied.hasPrefix("First paragraph") && !copied.hasSuffix("the end.")
+			},
+			"Command+C must copy what the drag selected, across the paragraphs, not \(pasteboard.string(forType: .string) ?? "nothing") (dragged \(start.screenPoint) to \(end.screenPoint) in \(reply.frame))")
+		XCTAssertNotNil(pasteboard.data(forType: .rtf), "and as rich text too")
 	}
 
 	/// Launches the app, creates the "Echo" agent (the fake CLI) and focuses its editor.

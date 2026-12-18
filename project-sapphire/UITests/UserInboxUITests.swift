@@ -30,7 +30,7 @@ final class UserInboxUITests: XCTestCase {
 		reply.click()
 		reply.typeText("Take 329")
 		reply.typeKey(.return, modifierFlags: .command)
-		let sent = app.staticTexts["Take 329"].firstMatch
+		let sent = message("Take 329", in: app)
 		XCTAssertTrue(sent.waitToExist(timeout: 15), "Command+Return must send the reply into the conversation")
 		waitUntil("Sending must clear the reply bar", timeout: 10) { (reply.value as? String)?.isEmpty == true }
 		capture(app.windows.firstMatch, "the conversation after the reply")
@@ -89,6 +89,49 @@ final class UserInboxUITests: XCTestCase {
 		XCTAssertEqual(recorded(), "https://example.invalid/runs/7\n", "A file: link must not open")
 	}
 
+	/// A drag across an agent's message, from inside its first paragraph to inside its last, selects all between, list
+	/// included, while the reply bar keeps the keys; Command+C copies it. The app copies to a pasteboard of this test's
+	/// own, never the clipboard of whoever's Mac this runs on.
+	@MainActor
+	func testADragSelectsAcrossAMessageAndCommandCCopiesIt() throws {
+		continueAfterFailure = false
+		let copies = "devora-uitest-\(UUID().uuidString)"
+		addTeardownBlock { NSPasteboard(name: NSPasteboard.Name(copies)).releaseGlobally() }
+		let (app, editor, _) = try launchWithANewAgent(
+			self, scratchName: "sapphire-user-inbox-select", environment: ["DEVORA_TEST_PASTEBOARD": copies])
+		editor.click()
+		// A paragraph, a two-item list and a paragraph (`fake_cli.py`'s `SHORTHANDS`).
+		editor.typeText("tell-user-markdown")
+		waitUntil("The agent must be ready for its first turn", timeout: 15) { app.buttons["Send"].isEnabled }
+		editor.typeKey(.return, modifierFlags: .command)
+		let button = app.buttons["user-inbox-button"].firstMatch
+		waitUntil("The inbox button must count the message", timeout: 15) { button.exists && button.label == "Inbox, 1 unread" }
+		button.click()
+		let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
+		XCTAssertTrue(row.waitToExist(timeout: 10), "The button must open the inbox, listing the message")
+		row.click()
+		let reply = app.textViews["user-inbox-reply"].firstMatch
+		XCTAssertTrue(reply.waitToExist(timeout: 10), "Opening an agent's conversation must show the reply bar")
+		reply.click()
+		let message = app.textViews.matching(NSPredicate(format: "value BEGINSWITH %@", "Build 7 failed")).firstMatch
+		XCTAssertTrue(message.waitToExist(timeout: 10), "The message must be drawn as text VoiceOver reads")
+
+		// Inside its first line, to inside its last (four lines: a paragraph, two items, a paragraph).
+		let origin = message.coordinate(withNormalizedOffset: .zero)
+		let start = origin.withOffset(CGVector(dx: 30, dy: 8))
+		let end = message.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1)).withOffset(CGVector(dx: 60, dy: -8))
+		start.click(forDuration: 0.2, thenDragTo: end)
+		reply.typeText("x")
+		waitUntil("Typing after a selection must still reach the reply bar", timeout: 10) { (reply.value as? String) == "x" }
+		app.typeKey("c", modifierFlags: .command)
+		let pasteboard = NSPasteboard(name: NSPasteboard.Name(copies))
+		waitUntil("Command+C must copy the selection across the message, its list included", timeout: 10) {
+			let copied = pasteboard.string(forType: .string) ?? ""
+			return copied.contains("•\tone flaky test\n•\tone real failure\n\nThe") && !copied.hasPrefix("Build 7 failed")
+		}
+		XCTAssertNotNil(pasteboard.data(forType: .rtf), "and as rich text too")
+	}
+
 	/// The user starts a conversation with an agent: To's suggestions (an agent picked from them), Cancel's choice to
 	/// keep a draft, which New Message… brings back, and the conversation Send opens.
 	@MainActor
@@ -129,7 +172,7 @@ final class UserInboxUITests: XCTestCase {
 		keep.click()
 		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "Keeping the draft closes the new message")
 		newMessage.click()
-		XCTAssertTrue(to.waitToExist(timeout: 10))
+		XCTAssertTrue(to.waitToExist(timeout: 10), "New Message… opens the new message again")
 		waitUntil("New Message… must bring the draft back", timeout: 10) {
 			to.value as? String == "Echo" && subject.value as? String == "Notes"
 		}
@@ -146,7 +189,7 @@ final class UserInboxUITests: XCTestCase {
 		XCTAssertTrue(row.waitToExist(timeout: 15), "Send must start the conversation")
 		XCTAssertEqual(row.label, "To Echo, Notes", "Its row says who it's to")
 		XCTAssertTrue(app.textViews["user-inbox-reply"].firstMatch.waitToExist(timeout: 10), "It opens, with the reply bar")
-		XCTAssertTrue(app.staticTexts["Draft them."].firstMatch.exists, "with the message in it")
+		XCTAssertTrue(message("Draft them.", in: app).exists, "with the message in it")
 		XCTAssertFalse(app.buttons["user-inbox-mark-unread"].firstMatch.isEnabled, "Nothing to mark unread until the agent writes")
 		capture(app.windows["main"].firstMatch, "the conversation the user started")
 	}
@@ -204,6 +247,13 @@ final class UserInboxUITests: XCTestCase {
 			subject.value as? String == "Notes!" && body.value as? String == "Hi"
 		}
 		capture(app.windows["main"].firstMatch, "a new message written by keyboard")
+	}
+
+	/// A message in the conversation: selectable text, a text view whose value is its text, not a static text. Not the
+	/// reply bar or the new message's body, which are text views too and hold the same text until it's sent.
+	private func message(_ text: String, in app: XCUIApplication) -> XCUIElement {
+		app.textViews.matching(NSPredicate(
+			format: "value == %@ AND NOT (identifier IN %@)", text, ["user-inbox-reply", "user-inbox-new-message-body"])).firstMatch
 	}
 
 	private func capture(_ element: XCUIElement, _ name: String) {

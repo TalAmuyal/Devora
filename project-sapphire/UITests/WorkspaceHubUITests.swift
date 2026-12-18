@@ -48,22 +48,22 @@ final class WorkspaceHubUITests: XCTestCase {
 	@MainActor
 	func testTypingInTheFilterNarrowsTheListAndEscapeLeavesItBeforeClosing() throws {
 		try launch()
-		XCTAssertTrue(app.staticTexts["Fix beta"].waitToExist(timeout: 10))
+		XCTAssertTrue(app.staticTexts["Fix beta"].waitToExist(timeout: 10), "the hub lists the tasks at launch")
 
 		app.typeKey("f", modifierFlags: [])
 		// `q` types into the field rather than closing the hub.
 		app.typeText("beta q")
 		XCTAssertEqual(element("hub-filter").value as? String, "beta q")
-		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 5))
+		XCTAssertTrue(app.staticTexts["No workspaces found"].waitToExist(timeout: 5), "a filter matching nothing shows the empty list")
 		app.typeKey(.delete, modifierFlags: [])
 		app.typeKey(.delete, modifierFlags: [])
-		XCTAssertTrue(app.staticTexts["Fix beta"].waitToExist(timeout: 5))
-		XCTAssertFalse(app.staticTexts["Fix alpha"].exists)
+		XCTAssertTrue(app.staticTexts["Fix beta"].waitToExist(timeout: 5), "deleting back to \"beta\" shows its task")
+		XCTAssertFalse(app.staticTexts["Fix alpha"].exists, "the filter \"beta\" hides the other task")
 
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(element("hub-header").exists, "the first Escape only leaves the filter")
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(element("hub-header").waitToDisappear(timeout: 5))
+		XCTAssertTrue(element("hub-header").waitToDisappear(timeout: 5), "the second Escape closes the hub")
 	}
 
 	@MainActor
