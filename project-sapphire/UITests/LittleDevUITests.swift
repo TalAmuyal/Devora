@@ -65,13 +65,13 @@ final class LittleDevUITests: XCTestCase {
 
 		XCTAssertTrue(littleDevWindows.firstMatch.waitToExist(timeout: 10), "Return opens the file in a Little Dev window")
 		let window = littleDevWindows.firstMatch
-		XCTAssertTrue(window.webViews.firstMatch.waitForText("# First version", timeout: 15, "the file's text, as source"))
+		window.webViews.firstMatch.waitForText("# First version", timeout: 15, "the file's text, as source")
 		// Highlighted, the markup shows in pieces (the tag's name, its attributes), as text.
-		XCTAssertTrue(window.webViews.firstMatch.waitForText("onerror", timeout: 5, "markup in the file shows as text"))
+		window.webViews.firstMatch.waitForText("onerror", timeout: 5, "markup in the file shows as text")
 		XCTAssertEqual(window.webViews.firstMatch.images.count, 0, "nothing of the file became an element")
 
 		try "# Second version\n".write(to: file, atomically: true, encoding: .utf8)
-		XCTAssertTrue(window.webViews.firstMatch.waitForText("# Second version", timeout: 30, "a change on disk shows"))
+		window.webViews.firstMatch.waitForText("# Second version", timeout: 30, "a change on disk shows")
 
 		// Opening the shown file again brings its window forward rather than a second one.
 		app.windows["main"].firstMatch.click()

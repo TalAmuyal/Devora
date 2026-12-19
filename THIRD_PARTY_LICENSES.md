@@ -83,3 +83,21 @@ Swift Argument Parser is used only by swift-markdown's command-line tool, which 
 - **License:** BSD 2-clause (Copyright (c) 2014, John MacFarlane), with MIT-licensed parts derived from houdini (Copyright (C) 2012 Vicent Martí), Git (Copyright 2012 GitHub, Inc.) and utf8proc (Copyright 2009 Public Software Group e. V.)
 - **Source:** https://github.com/swiftlang/swift-cmark (version 0.9.0, pinned in `project-sapphire/Package.resolved`)
 - **Note:** linked into Devora Sapphire through swift-markdown; its `COPYING` file has the full texts.
+
+### highlight.js
+
+- **License:** BSD-3-Clause
+- **Source:** https://github.com/highlightjs/highlight.js (the version pinned in `web-renderer/package-lock.json`)
+- **Note:** bundled with Devora Sapphire in its web renderer, unmodified (its common-languages build), to highlight the files Little Dev windows show.
+
+### nucleo-matcher
+
+- **License:** MPL-2.0
+- **Source:** https://github.com/helix-editor/nucleo (the version pinned in `project-core/Cargo.lock`)
+- **Note:** linked into Devora Sapphire, unmodified, as Quick Open's fuzzy matcher; its source is at the link above, as MPL-2.0 asks.
+
+### notify
+
+- **License:** CC0-1.0
+- **Source:** https://github.com/notify-rs/notify (the version pinned in `project-core/Cargo.lock`)
+- **Note:** linked into Devora Sapphire, unmodified, to watch the files Little Dev windows show (FSEvents on macOS).
