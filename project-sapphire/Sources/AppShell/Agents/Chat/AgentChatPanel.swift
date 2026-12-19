@@ -316,12 +316,16 @@ struct AgentWidgetBar: View {
 
 	private var widgets: some View {
 		HStack(spacing: 12) {
-			AgentMoreWidget(
-				command: command, onCommand: onCommand, githubIdentity: githubIdentity, onGitHubIdentity: onGitHubIdentity,
-				onInstructions: onInstructions
-			).fixedSize()
-			AgentContextWidget(context: context)
-				.popover(compaction, onThreshold: onThreshold, onCompactNow: onCompactNow, onAskRefresh: onAskRefresh)
+			// The agent's settings and its context in one capsule, styled as the Messages-only one; still two controls.
+			HStack(spacing: 6) {
+				AgentMoreWidget(
+					command: command, onCommand: onCommand, githubIdentity: githubIdentity, onGitHubIdentity: onGitHubIdentity,
+					onInstructions: onInstructions
+				).fixedSize()
+				AgentContextWidget(context: context)
+					.popover(compaction, onThreshold: onThreshold, onCompactNow: onCompactNow, onAskRefresh: onAskRefresh)
+			}
+			.widgetCapsule()
 			if let plan, AgentPlanPresentation(plan: plan, now: .now).shown {
 				AgentPlanWidget(plan: plan)
 			}
@@ -383,10 +387,17 @@ struct AgentMessagesOnlyToggle: View {
 				// The switch itself is what accessibility sees, which reads its own state as on or off.
 				.accessibilityIdentifier("agent-messages-only")
 		}
-		.padding(.horizontal, 8).padding(.vertical, 3)
-		.background(.quaternary, in: Capsule())
-		.overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+		.widgetCapsule()
 		.help(Self.help(messagesOnly: !showsSystem))
+	}
+}
+
+extension View {
+	/// The Widget Bar's capsule, holding widgets that belong together.
+	func widgetCapsule() -> some View {
+		padding(.horizontal, 8).padding(.vertical, 3)
+			.background(.quaternary, in: Capsule())
+			.overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
 	}
 }
 
@@ -413,9 +424,10 @@ struct AgentContextWidget: View {
 		"\((fraction * 100).formatted(.number.precision(.fractionLength(1)).locale(locale)))%"
 	}
 
+	/// The share alone, or "TBD" while it's unknown; the tooltip and the accessibility label say what it is.
 	var text: String {
-		guard let fraction else { return "Context unknown" }
-		return "Context \(percent(fraction))"
+		guard let fraction else { return "TBD" }
+		return percent(fraction)
 	}
 
 	/// The usage, and the window once it's known.
@@ -424,6 +436,11 @@ struct AgentContextWidget: View {
 		let used = context.usedTokens.formatted(.number.locale(locale))
 		guard context.windowTokens > 0 else { return "\(used) tokens · window size not known yet" }
 		return "\(used) / \(context.windowTokens.formatted(.number.locale(locale))) tokens"
+	}
+
+	/// What VoiceOver reads after "Agent context": the share in words ("unknown" for the screen's "TBD"), then the tooltip.
+	var accessibilityValue: String {
+		"\(fraction == nil ? "unknown" : text), \(tooltip)"
 	}
 
 	/// Whether this agent has a compaction threshold of its own stored, over its profile's, even an equal one.
@@ -439,27 +456,33 @@ struct AgentContextWidget: View {
 	}
 
 	var body: some View {
-		// A constant width: the text reserves its widest forms and the glyph its place, so the widget never moves the
-		// context popover anchored to it (a moved anchor re-presents the popover) nor the Pause widget beside it.
+		// A steady width, so a change of the share (Compact Now in the popover) or the threshold's badge appearing moves neither
+		// the context popover anchored to it (a moved anchor presents it again) nor the widgets after it: the share is
+		// right-aligned in the width of "99.9%", so the ring follows it closely, and only a full window widens it.
 		HStack(spacing: 6) {
-			ZStack(alignment: .leading) {
-				Text("Context \(percent(1))").hidden()
-				Text("Context unknown").hidden()
+			ZStack(alignment: .trailing) {
+				Text(percent(0.999)).hidden()
 				Text(text)
 			}
 			.monospacedDigit()
 			ContextRing(fraction: ringFraction).frame(width: 20, height: 20)
-			Image(systemName: "slider.horizontal.2.square").foregroundStyle(.secondary)
-				.opacity(overridden ? 1 : 0)
-				.accessibilityHidden(true)
+				// A badge on the ring, taking no room, for an agent's own threshold. Always there and only faded in: inserting it
+				// into the label while the popover is open (as the slider sets the threshold) could close the popover.
+				.overlay(alignment: .bottomTrailing) {
+					Image(systemName: "slider.horizontal.2.square").font(.system(size: 9))
+						.foregroundStyle(.secondary).background(.background, in: .rect(cornerRadius: 2))
+						.offset(x: 4, y: 3).opacity(overridden ? 1 : 0).accessibilityHidden(true)
+				}
 		}
+		// A plain button takes clicks only where its label draws: the gaps beside the share would ignore them.
+		.contentShape(.rect)
 		.font(.callout)
 		.foregroundStyle(fraction == nil ? .secondary : .primary)
 		.fixedSize()
 		.help(tooltip)
 		.accessibilityElement(children: .combine)
 		.accessibilityLabel("Agent context")
-		.accessibilityValue(tooltip)
+		.accessibilityValue(accessibilityValue)
 		.accessibilityIdentifier("agent-context")
 	}
 }
