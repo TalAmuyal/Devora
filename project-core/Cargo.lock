@@ -650,6 +650,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "devora-uniffi-bindgen"
+version = "0.1.0"
+dependencies = [
+ "uniffi",
+]
+
+[[package]]
 name = "devora-user-inbox"
 version = "0.1.0"
 dependencies = [

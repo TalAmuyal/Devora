@@ -41,6 +41,8 @@ serde_json = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "net"] }
 unicode-normalization = "0.1"
+# Pinned exactly, and taken from here by both devora-ffi (the runtime) and devora-uniffi-bindgen (the generator), which must match.
+uniffi = "=0.32.2"
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]

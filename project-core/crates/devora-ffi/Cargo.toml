@@ -7,23 +7,14 @@ publish.workspace = true
 
 [lib]
 name = "devora_ffi"
-# Sapphire links the staticlib; the cdylib only exists so uniffi-bindgen can read the metadata in library mode.
+# Sapphire links the staticlib; the cdylib only exists so the bindings generator (devora-uniffi-bindgen) can read the
+# metadata in library mode.
 crate-type = ["staticlib", "cdylib", "lib"]
-
-# Not under src/bin/: the repo's .gitignore ignores every bin/ directory.
-# Behind a feature, so the library Sapphire links doesn't build the bindgen CLI.
-[[bin]]
-name = "uniffi-bindgen"
-path = "uniffi-bindgen.rs"
-required-features = ["bindgen"]
-
-[features]
-bindgen = ["uniffi/cli"]
 
 [dependencies]
 devora-core.workspace = true
 serde_json.workspace = true
-uniffi = "=0.32.2"
+uniffi.workspace = true
 
 [dev-dependencies]
 devora-agent-space.workspace = true
