@@ -214,6 +214,8 @@ enum Action {
         id: i64,
         message: Option<String>,
     },
+    /// The user dropped the queued notification `id`.
+    DropQueued(i64),
     /// The pump's own: a batch of the queued notifications, sent as the turn `id`.
     Batch {
         id: String,
@@ -405,6 +407,10 @@ impl SpaceHandle {
         self.call(Action::RemoveSubscription { id, message })
             .await
             .map(|_| ())
+    }
+    /// Drops the notification `id` queued for the agent, for the user, unless a batch took it already.
+    pub async fn drop_queued(&self, id: i64) -> Result<(), String> {
+        self.call(Action::DropQueued(id)).await.map(|_| ())
     }
     pub async fn set_permission_mode(&self, mode: String) -> Result<Value, String> {
         self.runtime.set_permission_mode(mode).await
@@ -935,6 +941,7 @@ fn begin(
         | Action::SetEffort(_)
         | Action::Inbox
         | Action::RemoveSubscription { .. }
+        | Action::DropQueued(_)
         | Action::Notify(_)
         | Action::AskSessionRefresh => return Err("the pump handles this action itself".into()),
         Action::Permission(id, answer) => {
@@ -1022,6 +1029,7 @@ fn begin(
             | Action::SetEffort(_)
             | Action::Inbox
             | Action::RemoveSubscription { .. }
+            | Action::DropQueued(_)
             | Action::Notify(_)
             | Action::AskSessionRefresh => unreachable!("handled by the pump"),
         };
@@ -1690,6 +1698,10 @@ async fn pump(
                         if outcome.is_ok() {
                             countdown.event(tokio::time::Instant::now());
                         }
+                        let _ = reply.send(outcome.map(|()| Value::Null));
+                    }
+                    Some(Command { action: Action::DropQueued(id), reply }) => {
+                        let outcome = crate::inbox::drop_queued(&mut space.db, id, &space.identity.name, log);
                         let _ = reply.send(outcome.map(|()| Value::Null));
                     }
                     Some(Command { action: Action::Posted(posted), reply }) => {

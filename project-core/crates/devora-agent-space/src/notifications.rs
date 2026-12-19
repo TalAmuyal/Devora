@@ -12,6 +12,7 @@
 //!   together, and then it is sent as a turn with that ID. At a turn's end a pause goes first, then a compaction,
 //!   then the batch; at a launch, the restart notice. A batch carries at most `BATCH_LIMIT` events and says how many
 //!   it left, which follow in the next.
+//! - **Dropped:** until a batch takes it, the user may drop an event (`inbox::drop_queued`); the agent isn't told.
 //! - **Delivered:** the result naming that ID drops the batch's events: the transcript's row keeps what it held.
 //! - **Recovery:** Claude Code keeps a turn's ID as the saved user entry's `uuid`, the only evidence that it took the
 //!   turn. A launch looks each unanswered batch up there (`saved_turn`): found, it was delivered; missing, its events

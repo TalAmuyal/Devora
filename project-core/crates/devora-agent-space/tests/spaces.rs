@@ -5368,6 +5368,87 @@ async fn the_user_sees_and_removes_a_paused_agents_subscription() {
     running.pause().await.unwrap();
 }
 
+// The user drops a running agent's queued notification: it leaves the queue unbeknown to the agent, the log keeps a
+// line of it, the summary follows, and the agent's next batch carries only the rest.
+#[tokio::test]
+async fn the_user_drops_a_running_agents_queued_notification_and_the_agent_never_gets_it() {
+    let space = OwnTurns::new();
+    // Nothing is sent while the test looks at the queue.
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 60_000))
+        .await;
+    for line in ["CI failed", "CI passed"] {
+        running
+            .handle()
+            .notify(event("PR #7", line, None))
+            .await
+            .unwrap();
+    }
+    let stale = running.handle().inbox().await.unwrap().queued[0].id;
+    running.handle().drop_queued(stale).await.unwrap();
+    let lines = |inbox: devora_agent_space::inbox::Inbox| {
+        inbox
+            .queued
+            .into_iter()
+            .map(|queued| queued.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines(running.handle().inbox().await.unwrap()),
+        ["CI passed"]
+    );
+    until(
+        &mut running,
+        "the summary without it",
+        |update| matches!(update, SpaceEvent::Inbox(summary) if summary.queued == 1),
+    )
+    .await;
+    assert_eq!(
+        running.handle().drop_queued(stale).await,
+        Err(
+            "This notification isn't queued any more: it went to the agent, or was dropped.".into()
+        )
+    );
+    let log = std::fs::read_to_string(space.fixture.root.path().join("log")).unwrap();
+    assert!(
+        log.contains("Delta: the user dropped a queued notification (PR #7)"),
+        "{log}"
+    );
+    running.pause().await.unwrap();
+
+    // What was queued goes out at the next launch.
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 60_000))
+        .await;
+    let reported = space.reported_batches(1).await;
+    let batch = batches(&reported)[0];
+    assert!(
+        batch.contains("CI passed") && !batch.contains("CI failed"),
+        "{reported:?}"
+    );
+    until(&mut running, "the batch's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    running.pause().await.unwrap();
+}
+
+// A paused agent's queued notification is dropped through its space.
+#[tokio::test]
+async fn the_user_drops_a_paused_agents_queued_notification() {
+    let space = OwnTurns::new();
+    let mut paused = Space::open(&space.fixture.profile, "Delta").unwrap();
+    for line in ["due", "still due"] {
+        paused.notify(&event("Stand-up", line, None)).unwrap();
+    }
+    let stale = paused.inbox().unwrap().queued[0].id;
+    paused.drop_queued(stale, &space.log).unwrap();
+    assert!(paused.drop_queued(stale, &space.log).is_err());
+    let inbox = paused.inbox().unwrap();
+    assert_eq!(inbox.summary().queued, 1);
+    assert_eq!(inbox.queued[0].line, "still due");
+}
+
 // A subscription failing while online asks for the user once it has failed long enough, without waiting for its next
 // run (an hour away here): the actor publishes the summary at the crossing.
 #[tokio::test]

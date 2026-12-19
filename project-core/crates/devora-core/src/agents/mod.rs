@@ -127,6 +127,8 @@ pub enum ForAgent {
     ReadInbox,
     /// The user removed its subscription `id`, saying `message` to it if anything.
     RemoveSubscription { id: i64, message: Option<String> },
+    /// The user dropped the notification `id` queued for it.
+    DropQueued(i64),
     /// A change to its prompt sections (`devora_agent_space::sections::Change`).
     Sections(SectionsChange),
 }
@@ -158,6 +160,10 @@ impl ForAgent {
                 space.remove_subscription(*id, message.as_deref())?;
                 changed_inbox(space)
             }
+            ForAgent::DropQueued(id) => {
+                space.drop_queued(*id, log)?;
+                changed_inbox(space)
+            }
             // Not running, it renders them again at its next launch.
             ForAgent::Sections(change) => space
                 .change_sections(change, log)
@@ -181,6 +187,7 @@ impl ForAgent {
                 .remove_subscription(id, message)
                 .await
                 .map(|()| Value::Null),
+            ForAgent::DropQueued(id) => handle.drop_queued(id).await.map(|()| Value::Null),
             ForAgent::Sections(change) => {
                 handle.change_sections(change).await.map(|()| Value::Null)
             }
@@ -1073,6 +1080,12 @@ impl Agents {
     ) -> Result<(), String> {
         self.deliver(profile, name, ForAgent::RemoveSubscription { id, message })
             .await
+    }
+
+    /// Drops the notification `id` queued for the agent `name` of `profile`, for the user, through whoever holds its
+    /// space; the agent isn't told. An error says a batch took it already.
+    pub async fn drop_queued(&self, profile: &Path, name: &str, id: i64) -> Result<(), String> {
+        self.deliver(profile, name, ForAgent::DropQueued(id)).await
     }
 
     /// The GitHub identity of the agent `name` of `profile`; none when it acts as the user.

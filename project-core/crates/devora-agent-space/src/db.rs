@@ -1069,6 +1069,19 @@ impl Db {
         Ok(true)
     }
 
+    /// Drops the queued event `id` for the user, answering its subject; none when it isn't queued any more (a batch
+    /// took it, or it was dropped already), and then nothing changes.
+    pub fn drop_queued(&mut self, id: i64) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                "DELETE FROM notifications WHERE id=?1 AND batch IS NULL RETURNING subject",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage)
+    }
+
     /// The events waiting for a batch as the user sees them, oldest first.
     pub fn inbox_queued(&self) -> Result<Vec<crate::inbox::InboxQueued>, String> {
         let mut query = self
@@ -1849,6 +1862,38 @@ mod tests {
         assert_eq!(lines, ["tick", "removed"]);
         // Ids aren't reused: the next subscription's isn't the removed one's.
         assert_ne!(db.add_subscription(&asked).unwrap().id, id);
+    }
+
+    // The user drops a notification that is still queued; one a batch took is on its way to the agent, and stays.
+    #[test]
+    fn only_a_notification_still_queued_can_be_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = created(&dir.path().join("space.db"));
+        for (subject, line) in [("CI", "failed"), ("CI", "passed"), ("Timer", "due")] {
+            db.queue_notification(&Notification::new(subject, line, None).unwrap())
+                .unwrap();
+        }
+        let ids: Vec<i64> = db.inbox_queued().unwrap().iter().map(|q| q.id).collect();
+        let mut row = reply(
+            1,
+            &uuid::Uuid::new_v4().to_string(),
+            ItemState::Pending,
+            "the batch's row",
+        );
+        db.save_batch_attempt(&mut row, "turn-1", &ids[2..])
+            .unwrap();
+
+        assert_eq!(db.drop_queued(ids[0]).unwrap().as_deref(), Some("CI"));
+        assert_eq!(db.drop_queued(ids[0]).unwrap(), None, "dropped already");
+        assert_eq!(db.drop_queued(ids[2]).unwrap(), None, "in a batch");
+        let lines: Vec<_> = db
+            .inbox_queued()
+            .unwrap()
+            .into_iter()
+            .map(|q| q.line)
+            .collect();
+        assert_eq!(lines, ["passed"]);
+        assert_eq!(db.sent_batches().unwrap(), ["turn-1"]);
     }
 }
 
