@@ -247,4 +247,20 @@ mod tests {
         assert!(!is_path("src/main.rs"));
         assert!(!is_path("main"));
     }
+
+    #[test]
+    fn a_workspace_is_searched_in_its_own_folder_and_an_agent_space_in_its_profiles_agent_spaces() {
+        let profile = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(profile.path().join("agent-spaces/Ada")).unwrap();
+        let resolved = std::fs::canonicalize(profile.path()).unwrap();
+
+        let workspace = Space::Workspace(PathBuf::from("/work/repo"));
+        let agent = Space::Agent {
+            profile: profile.path().to_path_buf(),
+            name: "Ada".to_string(),
+        };
+
+        assert_eq!(workspace.directory(), Ok(PathBuf::from("/work/repo")));
+        assert_eq!(agent.directory(), Ok(resolved.join("agent-spaces/Ada")));
+    }
 }
