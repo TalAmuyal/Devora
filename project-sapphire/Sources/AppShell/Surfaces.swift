@@ -314,9 +314,6 @@ final class Surfaces {
 				NewAgentDialogView(model: model)
 			}
 			model.close = { [unowned self] in windowStack.remove(handle) }
-			model.manageSections = { [unowned self] in
-				openPromptSections(profilePath: store.selectedProfilePath) { Task { await model.sections?.reload() } }
-			}
 			model.opened = { [unowned self, store] name in
 				windowStack.remove(handle)
 				if let hub = windowStack.find(WorkspaceHubModel.layerName) { windowStack.remove(hub) }

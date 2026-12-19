@@ -76,8 +76,9 @@ inputs = [
 	"project-code-cleanup/",
 	"project-detached-flow/",
 	"project-team-work/",
-	# The built-in prompt sections, compiled into the core.
+	# The built-in prompt sections and templates, compiled into the core.
 	"prompt-sections/",
+	"prompt-templates/",
 ]
 
 [modules.ember]
@@ -96,6 +97,7 @@ inputs = [
 	"project-code-cleanup/",
 	"project-detached-flow/",
 	"project-team-work/",
-	# The built-in prompt sections, compiled into the core.
+	# The built-in prompt sections and templates, compiled into the core.
 	"prompt-sections/",
+	"prompt-templates/",
 ]

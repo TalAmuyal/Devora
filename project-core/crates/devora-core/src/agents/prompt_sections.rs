@@ -29,6 +29,8 @@ pub struct ListedSection {
     pub entry: inventory::Entry,
     /// "<profile name>/<agent>" for a global entry, the agent's name for a profile's.
     pub used_by: Vec<String>,
+    /// The templates that list it, as `prompt_templates` names them.
+    pub in_templates: Vec<String>,
 }
 
 /// Where a scope's inventory is: the profile's, or the global one (none).
@@ -95,17 +97,25 @@ impl Agents {
                 }
             }
         }
-        Ok(inventory::list(&folder(profile, global_config))?
+        inventory::list(&folder(profile, global_config))?
             .into_iter()
-            .map(|entry| ListedSection {
-                used_by: spaces
-                    .iter()
-                    .filter(|(_, sections)| links_to(sections, scope, &entry.name))
-                    .map(|(name, _)| name.clone())
-                    .collect(),
-                entry,
+            .map(|entry| {
+                Ok(ListedSection {
+                    used_by: spaces
+                        .iter()
+                        .filter(|(_, sections)| links_to(sections, scope, &entry.name))
+                        .map(|(name, _)| name.clone())
+                        .collect(),
+                    in_templates: self.section_templates(
+                        profile,
+                        global_config,
+                        profiles,
+                        &entry.name,
+                    )?,
+                    entry,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Saves a stored entry, creating it when there is none by that name.
@@ -134,19 +144,29 @@ impl Agents {
         Ok(())
     }
 
-    /// Removes an entry; the agents that link to it keep its last text, and are told it's missing.
+    /// Removes an entry, refused while a template lists it; the agents that link to it keep its last text, and are told
+    /// it's missing.
     pub fn remove_section(
         &self,
         profile: Option<&Path>,
         global_config: &Path,
+        profiles: &[PathBuf],
         name: &str,
     ) -> Result<(), String> {
+        let listed_in = self.section_templates(profile, global_config, profiles, name)?;
+        if !listed_in.is_empty() {
+            return Err(format!(
+                "\"{name}\" is in the templates {}.",
+                listed_in.join(", ")
+            ));
+        }
         inventory::remove(&folder(profile, global_config), name)?;
         self.instructions_changed(profile);
         Ok(())
     }
 
-    /// Renames an entry and the links to it; the agents the change couldn't reach, which show it missing.
+    /// Renames an entry, the templates that list it and the links to it; the templates and agents the change couldn't
+    /// reach, which show it missing.
     pub async fn rename_section(
         &self,
         profile: Option<&Path>,
@@ -159,9 +179,24 @@ impl Agents {
         let folder = folder(profile, global_config);
         let from = inventory::find(&folder, from)?
             .ok_or_else(|| format!("There's no section named \"{from}\"."))?;
-        inventory::rename(&folder, &from, to)?;
-        // The entry is renamed already, so a profile or an agent that can't be reached is reported, not an error.
-        let mut unreached = vec![];
+        // Copied to its new name first (which refuses a name that's taken) and removed last, once everything that names
+        // it follows, so a stop in between leaves both and everything names one that is there; a retry resumes. A
+        // change of case only can't be copied, and is renamed in place.
+        let copied = inventory::key(&from) != inventory::key(to);
+        if copied {
+            inventory::copy(&folder, &from, to)?;
+        } else {
+            inventory::rename(&folder, &from, to)?;
+        }
+        let mut unreached = self.rename_in_templates(
+            profile,
+            global_config,
+            profiles,
+            devora_config::agent::templates::Named::Section,
+            &from,
+            to,
+        )?;
+        // A profile or an agent that can't be reached is reported, not an error, and keeps the old entry.
         for reached in reached(profile, profiles) {
             let named = |agent: &str| match profile {
                 Some(_) => agent.to_owned(),
@@ -203,6 +238,10 @@ impl Agents {
                 }
             }
         }
+        // What couldn't follow still names the old one, so it stays.
+        if copied && unreached.is_empty() {
+            inventory::remove(&folder, &from)?;
+        }
         Ok(unreached)
     }
 
@@ -217,24 +256,25 @@ impl Agents {
         Ok(form)
     }
 
-    /// Sets an agent's role (none: the profile's), own intro (none: no intro of its own) and prompt sections.
+    /// Sets an agent's role (none: the profile's), own intro (none: no intro of its own) and links: its template, or
+    /// its intro entry and prompt sections.
     pub async fn set_agent_sections(
         &self,
         profile: &Path,
+        global_config: &Path,
         name: &str,
         role: Option<String>,
         intro: Option<String>,
-        sections: Vec<SectionLink>,
-        intro_entry: Option<SectionLink>,
+        sections: devora_agent_space::sections::Sections,
     ) -> Result<(), String> {
         let change = SectionsChange::Set {
             role,
             intro,
             sections: devora_agent_space::sections::Sections {
                 version: VERSION,
-                intro: intro_entry,
-                list: sections,
+                ..sections
             },
+            global_config: global_config.to_owned(),
         };
         self.deliver(profile, name, ForAgent::Sections(change))
             .await

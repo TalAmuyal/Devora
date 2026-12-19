@@ -23,14 +23,10 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 	- Its own database, in its root, holds the agent's identity and settings.
 		The history uses ADR-008's events model which lives with the space.
 	- Agent Spaces are a Sapphire feature; Ember may adopt them later.
-- **The agent's instructions are rendered from a reusable template, at creation and again whenever what they are rendered from changes**
-	- The space stores what the agent overrides, not a copy of the template or of the config. So a change to the template, to a value the agent doesn't override, or to the profile's knowledge bases re-renders the instructions of the agents that already exist.
+- **The agent's instructions are rendered from an initial templated prompt that is created as part of the agent creation**
+	- The space stores the information needed to re-generate the agent's instructions.
 	- A change reaches an agent when a session starts on it, since Claude Code resends the prompt a conversation started with until it is compacted. Devora tells the agent its instructions changed and asks it to end its session at a good stopping point. If it hasn't by the next compaction, Devora restarts the agent first, so that the compaction applies the change; the restart ends the agent's background commands and subagents, as a pause does.
 	- A change applies by itself: no approval, and no threshold by the size of the change.
-- **The instructions' multi-line parts come from an inventory of prompt sections, global and per profile**
-	- A scope's inventory is a folder of Markdown files, one per entry: a regular file for an entry Devora stores, a symlink to the file for an entry the user keeps elsewhere. So the folder is the whole inventory: it backs up, diffs and edits by hand, with no index to keep in step.
-	- Devora edits only what it stores: a linked file is read, never written, since writing a file in a profile's clone would stop that clone's updates.
-	- The agent keeps links to its entries, not their text, so an edit reaches it as any other change to what its instructions are rendered from. It also keeps the text each entry last rendered to, so an entry that is deleted, missing or unreadable leaves its instructions as they were, and the user is told.
 - **An agent's space holds its sessions one after another**
 	- A session ends and the next starts from a handoff the agent writes, as clearing the conversation does without one; the earlier transcript is kept.
 - **Devora configures Claude itself, without relying on the user's configuration**
@@ -49,7 +45,6 @@ This ADR decides what an agent is in Devora, where it lives, and how the user wo
 		Reopening the tab resumes the agent where it left off.
 	- Quitting the app pauses every agent, and a relaunch restores the open tabs (ADR-008) and resumes their agents.
 - **The UI**
-	- The **creation form** is built from the template's placeholders, so a custom template brings its own fields.
 	- An Agent Space's tab has a **chat panel** as its main panel.
 		Terminal, preview, and web panels can be opened beside it for work beyond the chat.
 	- The prompt editor starts as a plain multi-line text box.

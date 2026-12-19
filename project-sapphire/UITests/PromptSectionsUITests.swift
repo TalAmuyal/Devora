@@ -85,7 +85,7 @@ final class PromptSectionsUITests: XCTestCase {
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The Workspace Hub must show at launch")
 		openAgentPrompt()
 
-		for name in ["The Workspace", "Memory", "Our relationship", "Proactiveness", "Devora's tools", "Version Control"] {
+		for name in ["Introduction", "The Workspace", "Memory", "Our relationship", "Proactiveness", "Devora's tools", "Version Control"] {
 			XCTAssertTrue(element("prompt-section-builtin-\(name)").waitToExist(timeout: 5), "\(name) is listed")
 		}
 		let memory = element("prompt-section-builtin-Memory")

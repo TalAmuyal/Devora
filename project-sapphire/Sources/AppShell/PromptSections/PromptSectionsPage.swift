@@ -60,6 +60,9 @@ final class PromptSectionsModel {
 
 	@ObservationIgnored let store: Store
 	@ObservationIgnored var close: () -> Void = {}
+	/// Called after a section is written, renamed or removed (with the rename; its profilePath is nil for a global section), so the
+	/// templates card offers the sections as they are now.
+	@ObservationIgnored var changed: (_ renamed: (profilePath: String?, from: String, to: String)?) -> Void = { _ in }
 	@ObservationIgnored var confirm: (Confirmation, @escaping () -> Void) -> Void = { _, _ in }
 	/// Picks a file to link (an open panel); nil when the user cancelled.
 	@ObservationIgnored var pickFile: () -> String? = {
@@ -106,7 +109,7 @@ final class PromptSectionsModel {
 	func entry(_ key: Key) -> PromptSection? {
 		if key.builtin {
 			return builtin.first { $0.name == key.name }.map {
-				PromptSection(name: $0.name, key: $0.key, linkedFile: nil, size: $0.size, problem: nil, usedBy: [])
+				PromptSection(name: $0.name, key: $0.key, linkedFile: nil, size: $0.size, problem: nil, usedBy: [], inTemplates: [])
 			}
 		}
 		return entries(key.profilePath)?.first { $0.name == key.name }
@@ -200,9 +203,12 @@ final class PromptSectionsModel {
 		Task {
 			refusal = nil
 			unreached = []
+			var renamed: (profilePath: String?, from: String, to: String)?
 			if let original = draft.original, original != draft.name {
 				switch await store.renamePromptSection(profilePath: draft.profilePath, from: original, to: draft.name) {
-				case .success(let unreached): self.unreached = unreached
+				case .success(let unreached):
+					self.unreached = unreached
+					renamed = (draft.profilePath, original, draft.name)
 				case .failure(let refusal):
 					self.refusal = refusal.message
 					return
@@ -215,6 +221,7 @@ final class PromptSectionsModel {
 			} else if draft.content != draft.saved || draft.original == nil {
 				refusal = await store.savePromptSection(profilePath: draft.profilePath, name: draft.name, content: draft.content)
 			}
+			if refusal == nil || renamed != nil { changed(renamed) }
 			guard refusal == nil else { return }
 			await reload()
 			await select(Key(profilePath: draft.profilePath, name: draft.name))
@@ -238,6 +245,7 @@ final class PromptSectionsModel {
 				guard self.refusal == nil else { return }
 				self.selected = nil
 				self.draft = nil
+				self.changed(nil)
 				await self.reload()
 			}
 		}
@@ -494,6 +502,13 @@ private struct PromptSectionEditor: View {
 						.font(.callout).foregroundStyle(.secondary)
 						.accessibilityIdentifier("prompt-section-used-by")
 				}
+			}
+			if let original = draft.original, let entry = model.entry(.init(profilePath: draft.profilePath, name: original)),
+				!entry.inTemplates.isEmpty
+			{
+				Text("Listed by the templates \(entry.inTemplates.joined(separator: ", "))")
+					.font(.callout).foregroundStyle(.secondary)
+					.accessibilityIdentifier("prompt-section-in-templates")
 			}
 			if let problem = draft.original.flatMap({ model.entry(.init(profilePath: draft.profilePath, name: $0))?.problem }) {
 				Text("\(problem) The agents that use it keep its last text.").font(.caption).foregroundStyle(.red)

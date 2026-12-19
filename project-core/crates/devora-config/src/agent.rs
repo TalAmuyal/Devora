@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub mod bases;
+mod inventory;
 pub mod sections;
 pub mod settings;
+pub mod templates;
 
 pub const DEFAULT_COMPACT_THRESHOLD: u8 = 40;
 
@@ -64,6 +66,11 @@ pub enum Scope {
 #[derive(Debug, Clone, Default)]
 pub struct AgentConfig {
     pub template_file: Option<PathBuf>,
+    /// The config that set `template_file`.
+    pub template_file_scope: Option<Scope>,
+    /// `template`: the template a new agent uses unless its form picks another, as a template names one
+    /// (`templates`, "built-in/Devora"), with the config that set it; `None` for the default built-in one.
+    pub template: Option<(String, Scope)>,
     /// `compact-threshold`: the share of the context window, in percent, at which
     /// Devora sweeps and compacts (ADR-012); `None` for the default.
     pub compact_threshold: Option<u8>,
@@ -151,6 +158,14 @@ fn resolve(sections: &[ConfigSection]) -> Result<AgentConfig, String> {
             }
             Some(_) => return Err("agent.template-file must be a path string".into()),
         }
+        if matches!(section.get("template-file"), Some(Value::String(_))) {
+            config.template_file_scope = Some(scope);
+        }
+        match section.get("template") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(name)) => config.template = Some((name.clone(), scope)),
+            Some(_) => return Err("agent.template must be a template's name".into()),
+        }
     }
     Ok(config)
 }
@@ -233,6 +248,62 @@ pub fn write(file: &Path, placeholder: &str, value: &str) -> Result<(), String> 
                     .ok_or("agent.inputs must be an object")?
                     .insert(placeholder.into(), value);
             }
+        }
+        Ok(())
+    })
+}
+
+/// Replaces a config file's `agent.template-file` with `agent.template` naming `template` (Template v2's migration);
+/// nothing when the file has no template file.
+pub fn replace_template_file(file: &Path, template: &str) -> Result<(), String> {
+    let Some(section) = section(file)? else {
+        return Ok(());
+    };
+    if !section.contains_key("template-file") {
+        return Ok(());
+    }
+    ConfigDoc::edit(file, |document, _| {
+        let Some(section) = document.get_mut("agent").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        section.remove("template-file");
+        section.insert("template".into(), Value::String(template.into()));
+        Ok(())
+    })
+}
+
+/// What a config file's own `agent.template` says, not what it resolves to with the others.
+pub fn template_of(file: &Path) -> Result<Option<String>, String> {
+    Ok(section(file)?.and_then(|section| section.get("template")?.as_str().map(str::to_owned)))
+}
+
+/// Rewrites a config file's `agent.template` to what `renamed` gives for it (a template's rename); nothing when the file
+/// names no template or `renamed` gives none.
+pub fn rename_template(
+    file: &Path,
+    renamed: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let Some(section) = section(file)? else {
+        return Ok(());
+    };
+    if section
+        .get("template")
+        .and_then(Value::as_str)
+        .and_then(&renamed)
+        .is_none()
+    {
+        return Ok(());
+    }
+    ConfigDoc::edit(file, |document, _| {
+        let Some(section) = document.get_mut("agent").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        if let Some(to) = section
+            .get("template")
+            .and_then(Value::as_str)
+            .and_then(&renamed)
+        {
+            section.insert("template".into(), Value::String(to));
         }
         Ok(())
     })

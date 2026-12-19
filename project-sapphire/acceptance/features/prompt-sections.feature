@@ -1,18 +1,22 @@
 Feature: Prompt sections
-  An agent's intro and the sections after Devora's part come from inventories of prompt sections, global and per
-  profile; an agent links to its entries, so an edit to one reaches it as any change to its instructions does.
+  An agent's instructions are its template's prompt sections, in order; the sections come from inventories, global and
+  per profile, so an edit to one reaches every agent whose template lists it, as any change to its instructions does.
 
-  Scenario: A section written on the page reaches a new agent in the order picked, and an edit to it waits for the agent's next session
+  Scenario: A section written on the page reaches a new agent through its template, in the template's order, and an edit to it waits for the agent's next session
     Given an origin-backed profile "Work" with repo "api"
+    And the profile has the prompt template "Reviewing" with:
+      """
+      extends: built-in/Devora
+      Review
+      Style
+      """
     And Devora is running with no sessions open
     And the Workspace Hub shows the agents
     When the user writes the profile prompt section "Style" with "## Style\n\nPlain words."
     And the user writes the profile prompt section "Review" with "## Review\n\nRead it whole."
     And the user opens the New Agent dialog
     And the user names the new agent "Echo"
-    And the user adds the profile section "Style" to the new agent
-    And the user adds the profile section "Review" to the new agent
-    And the user moves the new agent's section "Review" up
+    And the user picks the profile template "Reviewing" for the new agent
     Then the New Agent preview should contain:
       """
       ## Review

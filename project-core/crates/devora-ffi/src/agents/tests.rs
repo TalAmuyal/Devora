@@ -197,6 +197,7 @@ impl Fixture {
             github_identity: None,
             intro_entry: None,
             sections: vec![],
+            template: None,
         });
     }
 
@@ -721,6 +722,7 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
                 github_identity: None,
                 intro_entry: None,
                 sections: vec![],
+                template: None,
             },
         )
         .unwrap();
@@ -757,6 +759,7 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
                 github_identity: None,
                 intro_entry: None,
                 sections: vec![],
+                template: None,
             },
         )
         .unwrap();
@@ -4040,6 +4043,14 @@ fn the_users_pause_wins_over_a_session_refresh_and_their_resume_starts_the_new_s
 impl Fixture {
     /// Registers the profile, gives it a template made of the intro and the custom sections alone, and sets the
     /// global intro and the profile's custom sections, as a config from before the inventory has them.
+    /// Lists the fixture's profile in the global config, as the migrations find profiles.
+    fn list_profile(&self) {
+        let mut global: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&self.config).unwrap()).unwrap();
+        global["profiles"] = json!([self.profile.path_string()]);
+        fs::write(&self.config, global.to_string()).unwrap();
+    }
+
     fn sections_from_before(&self) {
         let mut global: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&self.config).unwrap()).unwrap();
@@ -4309,6 +4320,7 @@ fn instructions_are_set_only_once_migrated_and_a_dropped_link_forgets_its_text()
         intro_entry: None,
         intro: None,
         sections: vec![],
+        template: None,
     };
 
     // Unmigrated, its links aren't known: what the sheet showed isn't what it follows.
@@ -4392,6 +4404,7 @@ fn the_instructions_sheets_preview_is_what_the_agent_is_told_once_saved() {
             scope: PromptSectionScope::Profile,
             name: "Style".into(),
         }],
+        template: None,
     };
 
     let preview = f
@@ -4436,6 +4449,7 @@ fn renaming_an_entry_follows_it_in_a_running_agents_links_and_keeps_its_instruct
         github_identity: None,
         intro_entry: None,
         sections: vec![link("rules")],
+        template: None,
     });
     let events = f.core.subscribe_agent_chats().unwrap();
     let tab = f.open("Linked");
@@ -4761,4 +4775,1105 @@ fn the_built_in_sections_are_listed_and_read() {
     }
     let missing = f.core.read_builtin_prompt_section("No such section".into());
     assert!(missing.is_err());
+}
+
+/// Template v2's migration: every shape of agent ends up using a template with the very text it had, a second run
+/// changes nothing, and agents with the same sections share a template.
+#[test]
+fn the_template_migration_keeps_every_agents_text_and_shares_a_template_between_the_same_picks() {
+    use crate::prompt_sections::{PromptSectionLink, PromptSectionScope};
+    let f = Fixture::new(false);
+    f.list_profile();
+    let profile = f.profile.path_string();
+    for (name, text) in [
+        ("Review", "## Review\n\nRead diffs whole.\n"),
+        ("Intro", "You work on billing.\n"),
+    ] {
+        f.core
+            .save_prompt_section(Some(profile.clone()), name.into(), text.into())
+            .unwrap();
+    }
+    let link = |name: &str| PromptSectionLink {
+        scope: PromptSectionScope::Profile,
+        name: name.into(),
+    };
+    let form = |name: &str, intro: Option<&str>, intro_entry: Option<&str>, picks: &[&str]| {
+        AgentCreationForm {
+            name: name.into(),
+            role: None,
+            repos: vec![],
+            inputs: intro
+                .map(|intro| HashMap::from([("intro".to_string(), intro.to_string())]))
+                .unwrap_or_default(),
+            keep_coding_instructions: true,
+            model: None,
+            github_identity: None,
+            intro_entry: intro_entry.map(link),
+            sections: picks.iter().map(|pick| link(pick)).collect(),
+            template: None,
+        }
+    };
+    f.create_form(form("Plain", None, None, &[]));
+    f.create_form(form(
+        "OwnIntro",
+        Some("You work with {{agent.name}}."),
+        None,
+        &[],
+    ));
+    f.create_form(form("Picks", None, None, &["Review"]));
+    f.create_form(form("SamePicks", None, None, &["Review"]));
+    f.create_form(form("IntroEntry", None, Some("Intro"), &["Review"]));
+    let names = ["Plain", "OwnIntro", "Picks", "SamePicks", "IntroEntry"];
+    let before: Vec<String> = names.iter().map(|name| f.rendered(name)).collect();
+
+    for run in ["first", "second"] {
+        block_on(f.core.migrate_prompt_templates()).unwrap();
+        for (name, text) in names.iter().zip(&before) {
+            assert_eq!(
+                &f.rendered(name),
+                text,
+                "{name} renders as it did, after the {run} run"
+            );
+        }
+    }
+    let template = |name: &str| {
+        devora_agent_space::Space::open(&f.profile.path, name)
+            .unwrap()
+            .form()
+            .sections
+            .template
+            .clone()
+            .unwrap_or_else(|| panic!("{name} has a template"))
+    };
+    use devora_agent_space::sections::{TemplateLink, TemplateScope};
+    assert_eq!(template("Plain"), TemplateLink::default_builtin());
+    assert_eq!(template("OwnIntro"), TemplateLink::default_builtin());
+    assert_eq!(
+        template("Picks"),
+        template("SamePicks"),
+        "the same picks share one"
+    );
+    assert_eq!(template("Picks").scope, TemplateScope::Profile);
+    let folder = devora_core::agent_config::templates::folder(&f.profile.path);
+    let read = |name: &str| {
+        devora_core::agent_config::templates::read(&folder, &template(name).name).unwrap()
+    };
+    assert_eq!(read("Picks"), "extends: built-in/Devora\nReview\n");
+    assert!(
+        read("IntroEntry").starts_with("built-in/Introduction\nIntro\nbuilt-in/The Workspace\n"),
+        "{}",
+        read("IntroEntry")
+    );
+    assert_eq!(
+        devora_core::agent_config::templates::list(&folder)
+            .unwrap()
+            .len(),
+        2,
+        "two templates, after two runs"
+    );
+}
+
+/// A profile's template file becomes a section linked to the file and a template of it, which the config then names,
+/// and the agents keep their text: where its `{{custom.sections}}` is on a line of its own, an agent's sections go
+/// there, between the two stored sections the file was cut into.
+#[test]
+fn the_template_migration_makes_a_template_of_a_profiles_template_file() {
+    use crate::prompt_sections::{PromptSectionLink, PromptSectionScope};
+    let f = Fixture::new(false);
+    f.list_profile();
+    let profile = f.profile.path_string();
+    f.core
+        .save_prompt_section(
+            Some(profile.clone()),
+            "Review".into(),
+            "## Review\n\nRead diffs whole.\n".into(),
+        )
+        .unwrap();
+    let config = f.profile.path.join("config.json");
+    let set_template_file = |text: &str| {
+        fs::write(f.profile.path.join("mine.md"), text).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+        value["agent"] = json!({"template-file": "mine.md"});
+        fs::write(&config, value.to_string()).unwrap();
+    };
+    set_template_file("Hello {{agent.name}}, {{agent.role}}.\n\n{{intro}}\n\nBe brief.\n");
+    f.create("Plain");
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert_eq!(
+        f.rendered("Plain"),
+        "Hello Plain, a general-purpose assistant.\n\nBe brief.\n"
+    );
+    assert_eq!(f.agent_config(&config), json!({"template": "profile/mine"}));
+    let sections = devora_core::agent_config::sections::list(
+        &devora_core::agent_config::sections::folder(&f.profile.path),
+    )
+    .unwrap();
+    assert!(
+        sections.iter().any(|entry| entry.name == "mine"
+            && matches!(
+                &entry.kind,
+                devora_core::agent_config::sections::Kind::Linked(_)
+            )),
+        "{sections:?}"
+    );
+
+    let f = Fixture::new(false);
+    f.list_profile();
+    let profile = f.profile.path_string();
+    f.core
+        .save_prompt_section(
+            Some(profile.clone()),
+            "Review".into(),
+            "## Review\n\nRead diffs whole.\n".into(),
+        )
+        .unwrap();
+    let config = f.profile.path.join("config.json");
+    fs::write(
+        f.profile.path.join("mine.md"),
+        "Hello {{agent.name}}.\n\n{{custom.sections}}\n\nBe brief.\n",
+    )
+    .unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    value["agent"] = json!({"template-file": "mine.md"});
+    fs::write(&config, value.to_string()).unwrap();
+    f.create_form(AgentCreationForm {
+        name: "Picks".into(),
+        role: None,
+        repos: vec![],
+        inputs: HashMap::new(),
+        keep_coding_instructions: true,
+        model: None,
+        github_identity: None,
+        intro_entry: None,
+        sections: vec![PromptSectionLink {
+            scope: PromptSectionScope::Profile,
+            name: "Review".into(),
+        }],
+        template: None,
+    });
+    f.create("Plain");
+    let before = [f.rendered("Picks"), f.rendered("Plain")];
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert_eq!([f.rendered("Picks"), f.rendered("Plain")], before);
+    assert_eq!(f.agent_config(&config), json!({"template": "profile/mine"}));
+    let notices = told(&f);
+    assert_eq!(
+        notices
+            .iter()
+            .filter(|notice| notice.contains("Devora no longer reads the file"))
+            .count(),
+        1,
+        "told as the config stops naming the file: {notices:?}"
+    );
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert_eq!(told(&f).len(), notices.len(), "and not again");
+}
+
+/// An agent the template migration can't reach (another holder has its space) stays as it was, and so does the config's
+/// template file, which it may still use; the next start finishes the job.
+#[test]
+fn the_template_migration_keeps_a_template_file_until_every_agent_has_moved() {
+    let f = Fixture::new(false);
+    f.list_profile();
+    let config = f.profile.path.join("config.json");
+    fs::write(f.profile.path.join("mine.md"), "Hello {{agent.name}}.\n").unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    value["agent"] = json!({"template-file": "mine.md"});
+    fs::write(&config, value.to_string()).unwrap();
+    f.create("Held");
+    f.create("Free");
+    let has_template = |name: &str| {
+        devora_agent_space::Space::open(&f.profile.path, name)
+            .unwrap()
+            .form()
+            .sections
+            .template
+            .is_some()
+    };
+    let held = devora_agent_space::Space::open(&f.profile.path, "Held").unwrap();
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    drop(held);
+    assert!(has_template("Free"), "the one it reached moved");
+    assert!(!has_template("Held"), "the held one didn't");
+    assert_eq!(
+        f.agent_config(&config),
+        json!({"template-file": "mine.md"}),
+        "so the file stays"
+    );
+    assert_eq!(f.rendered("Held"), "Hello Held.\n");
+
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert!(has_template("Held"));
+    assert_eq!(f.agent_config(&config), json!({"template": "profile/mine"}));
+    assert_eq!(
+        [f.rendered("Held"), f.rendered("Free")],
+        ["Hello Held.\n", "Hello Free.\n"]
+    );
+}
+
+/// Template v2 through the FFI: a template made, extended and used by an agent; what uses it is listed and keeps it,
+/// and a section a template lists, from being removed; a rename follows to what extends it and to the agent.
+#[test]
+fn templates_are_saved_used_extended_and_renamed_and_what_uses_one_keeps_it() {
+    use crate::prompt_templates::{PromptTemplateRef, PromptTemplateScope};
+    let f = Fixture::new(false);
+    f.list_profile();
+    let profile = Some(f.profile.path_string());
+    let named = |scope, name: &str| PromptTemplateRef {
+        scope,
+        name: name.into(),
+    };
+    f.core
+        .save_prompt_section(
+            profile.clone(),
+            "Review".into(),
+            "## Review\n\nRead {{agent.name}}'s diffs.\n".into(),
+        )
+        .unwrap();
+    f.core
+        .save_prompt_template(
+            profile.clone(),
+            "Reviewing".into(),
+            Some(named(PromptTemplateScope::BuiltIn, "Devora")),
+            vec![named(PromptTemplateScope::Profile, "Review")],
+        )
+        .unwrap();
+    f.core
+        .save_prompt_template(
+            profile.clone(),
+            "More".into(),
+            Some(named(PromptTemplateScope::Profile, "Reviewing")),
+            vec![],
+        )
+        .unwrap();
+    assert!(
+        f.core
+            .save_prompt_template(
+                profile.clone(),
+                "Loop".into(),
+                Some(named(PromptTemplateScope::Profile, "Loop")),
+                vec![]
+            )
+            .is_err(),
+        "a loop is refused"
+    );
+    assert!(
+        f.core
+            .save_prompt_template(
+                profile.clone(),
+                "Twice".into(),
+                Some(named(PromptTemplateScope::Profile, "Reviewing")),
+                vec![named(PromptTemplateScope::Profile, "Review")]
+            )
+            .is_err(),
+        "so is a section its base has"
+    );
+
+    f.create_form(AgentCreationForm {
+        name: "Golf".into(),
+        role: None,
+        repos: vec![],
+        inputs: HashMap::new(),
+        keep_coding_instructions: true,
+        model: None,
+        github_identity: None,
+        intro_entry: None,
+        sections: vec![],
+        template: Some(named(PromptTemplateScope::Profile, "More")),
+    });
+    assert!(
+        f.rendered("Golf").ends_with("Read Golf's diffs.\n"),
+        "{}",
+        f.rendered("Golf")
+    );
+    assert_eq!(
+        f.core
+            .agent_template(f.profile.path_string(), "Golf".into())
+            .unwrap(),
+        Some(named(PromptTemplateScope::Profile, "More"))
+    );
+    let content = f
+        .core
+        .read_prompt_template(profile.clone(), named(PromptTemplateScope::Profile, "More"))
+        .unwrap();
+    assert_eq!(
+        content.base,
+        Some(named(PromptTemplateScope::Profile, "Reviewing"))
+    );
+    assert_eq!(
+        content.resolved.last(),
+        Some(&named(PromptTemplateScope::Profile, "Review"))
+    );
+    assert_eq!(content.problem, None);
+
+    let listed = f.core.list_prompt_templates(profile.clone()).unwrap();
+    let by_name = |name: &str| {
+        listed
+            .iter()
+            .find(|template| template.name == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_name("More").used_by, ["Golf"]);
+    assert_eq!(by_name("Reviewing").extended_by, ["More"]);
+    assert!(
+        f.core
+            .remove_prompt_template(profile.clone(), "More".into())
+            .is_err(),
+        "used by Golf"
+    );
+    assert!(
+        f.core
+            .remove_prompt_template(profile.clone(), "Reviewing".into())
+            .is_err(),
+        "extended by More"
+    );
+    let sections = f.core.list_prompt_sections(profile.clone()).unwrap();
+    assert_eq!(
+        sections
+            .iter()
+            .find(|section| section.name == "Review")
+            .unwrap()
+            .in_templates,
+        ["Reviewing"]
+    );
+    assert!(
+        f.core
+            .remove_prompt_section(profile.clone(), "Review".into())
+            .is_err(),
+        "a template lists it"
+    );
+
+    let unreached = block_on(f.core.rename_prompt_template(
+        profile.clone(),
+        "Reviewing".into(),
+        "Careful".into(),
+    ))
+    .unwrap();
+    assert!(unreached.is_empty(), "{unreached:?}");
+    let content = f
+        .core
+        .read_prompt_template(profile.clone(), named(PromptTemplateScope::Profile, "More"))
+        .unwrap();
+    assert_eq!(
+        content.base,
+        Some(named(PromptTemplateScope::Profile, "Careful"))
+    );
+    block_on(
+        f.core
+            .rename_prompt_template(profile.clone(), "More".into(), "Most".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        f.core
+            .agent_template(f.profile.path_string(), "Golf".into())
+            .unwrap(),
+        Some(named(PromptTemplateScope::Profile, "Most"))
+    );
+    assert!(f.rendered("Golf").ends_with("Read Golf's diffs.\n"));
+
+    block_on(f.core.set_agent_template(
+        f.profile.path_string(),
+        "Golf".into(),
+        named(PromptTemplateScope::BuiltIn, "Devora"),
+    ))
+    .unwrap();
+    f.core
+        .remove_prompt_template(profile.clone(), "Most".into())
+        .unwrap();
+    assert!(!f.rendered("Golf").contains("diffs"));
+    assert_eq!(
+        f.core
+            .default_prompt_template(f.profile.path_string())
+            .unwrap(),
+        Some(named(PromptTemplateScope::BuiltIn, "Devora"))
+    );
+}
+
+impl Fixture {
+    /// Sets the config file's `agent` to `agent`, keeping its other keys.
+    fn set_agent_config(&self, file: &Path, agent: serde_json::Value) {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        value["agent"] = agent;
+        fs::write(file, value.to_string()).unwrap();
+    }
+
+    fn has_template(&self, name: &str) -> bool {
+        devora_agent_space::Space::open(&self.profile.path, name)
+            .unwrap()
+            .form()
+            .sections
+            .template
+            .is_some()
+    }
+
+    fn agent_with(
+        &self,
+        name: &str,
+        intro: Option<&str>,
+        intro_entry: Option<&str>,
+        picks: &[&str],
+    ) {
+        use crate::prompt_sections::{PromptSectionLink, PromptSectionScope};
+        let link = |name: &str| PromptSectionLink {
+            scope: PromptSectionScope::Profile,
+            name: name.into(),
+        };
+        self.create_form(AgentCreationForm {
+            name: name.into(),
+            role: None,
+            repos: vec![],
+            inputs: intro
+                .map(|intro| HashMap::from([("intro".to_string(), intro.to_string())]))
+                .unwrap_or_default(),
+            keep_coding_instructions: true,
+            model: None,
+            github_identity: None,
+            intro_entry: intro_entry.map(link),
+            sections: picks.iter().map(|pick| link(pick)).collect(),
+            template: None,
+        });
+    }
+}
+
+/// The template migration's cases that end a link, or can't keep the text: each is told to the user; one that would
+/// change an agent's text leaves it, and the template file, as they are.
+#[test]
+fn the_template_migration_tells_what_it_ends_and_leaves_what_it_cant_keep() {
+    // An intro entry with a template file becomes the agent's own intro.
+    let f = Fixture::new(false);
+    f.list_profile();
+    let profile = Some(f.profile.path_string());
+    f.core
+        .save_prompt_section(
+            profile.clone(),
+            "Intro".into(),
+            "You work on billing.".into(),
+        )
+        .unwrap();
+    let config = f.profile.path.join("config.json");
+    fs::write(
+        f.profile.path.join("mine.md"),
+        "Hi {{agent.name}}.\n\n{{intro}}\n\nBe brief.\n",
+    )
+    .unwrap();
+    f.set_agent_config(&config, json!({"template-file": "mine.md"}));
+    f.agent_with("Entry", None, Some("Intro"), &[]);
+    let before = f.rendered("Entry");
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert!(f.has_template("Entry"));
+    assert_eq!(f.rendered("Entry"), before);
+    let notices = told(&f);
+    assert!(
+        notices
+            .iter()
+            .any(|notice| notice.contains("Entry's intro was the prompt section \"Intro\"")),
+        "{notices:?}"
+    );
+
+    // An entry that overrode an older intro of the agent's own, with the built-in template: the older one stays gone.
+    let f = Fixture::new(false);
+    f.list_profile();
+    let profile = Some(f.profile.path_string());
+    f.core
+        .save_prompt_section(
+            profile.clone(),
+            "Intro".into(),
+            "You work on billing.".into(),
+        )
+        .unwrap();
+    f.agent_with("Both", Some("An older intro."), Some("Intro"), &[]);
+    let before = f.rendered("Both");
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert!(f.has_template("Both"));
+    assert_eq!(f.rendered("Both"), before);
+    assert!(!f.rendered("Both").contains("An older intro."));
+
+    // {{custom.sections}} inside a line can't keep the text: the agent and the file stay, and the user is told.
+    let f = Fixture::new(false);
+    f.list_profile();
+    let profile = Some(f.profile.path_string());
+    f.core
+        .save_prompt_section(profile.clone(), "Review".into(), "Read diffs.".into())
+        .unwrap();
+    let config = f.profile.path.join("config.json");
+    fs::write(
+        f.profile.path.join("mine.md"),
+        "Hi {{agent.name}}. {{custom.sections}}\n",
+    )
+    .unwrap();
+    f.set_agent_config(&config, json!({"template-file": "mine.md"}));
+    f.agent_with("Inline", None, None, &["Review"]);
+    let before = f.rendered("Inline");
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert!(!f.has_template("Inline"));
+    assert_eq!(f.rendered("Inline"), before);
+    assert_eq!(f.agent_config(&config), json!({"template-file": "mine.md"}));
+    let refused = |told: &[String]| {
+        told.iter()
+            .filter(|notice| notice.contains("Inline keeps its instructions as they are"))
+            .count()
+    };
+    assert_eq!(refused(&told(&f)), 1, "{:?}", told(&f));
+    assert_eq!(
+        reported_until_now(&f),
+        Vec::<String>::new(),
+        "a notice isn't an error"
+    );
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert_eq!(
+        refused(&told(&f)),
+        1,
+        "told once, though tried at every start"
+    );
+    let templates = fs::read_dir(f.profile.path.join("templates"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(
+        templates, 1,
+        "only the file's own template; none for the agent it couldn't move"
+    );
+}
+
+/// Every message Devora posted to the user's inbox, by its body.
+fn told(f: &Fixture) -> Vec<String> {
+    let conversations = f
+        .core
+        .user_inbox_list(devora_core::user_inbox::List {
+            profile: None,
+            filter: devora_core::user_inbox::Filter::All,
+            before: None,
+            limit: 100,
+        })
+        .unwrap();
+    conversations
+        .iter()
+        .flat_map(|conversation| f.core.user_inbox_thread(conversation.thread).unwrap())
+        .map(|message| message.body)
+        .collect()
+}
+
+/// An agent whose prompt sections aren't migrated yet may still use the template file, so the file stays until it has
+/// moved too; and a template file the global config sets becomes a global template, which the global config names.
+#[test]
+fn the_template_migration_waits_for_unmigrated_agents_and_handles_a_global_template_file() {
+    let f = Fixture::new(false);
+    f.list_profile();
+    let config = f.profile.path.join("config.json");
+    fs::write(f.profile.path.join("mine.md"), "Hi {{agent.name}}.\n").unwrap();
+    f.set_agent_config(&config, json!({"template-file": "mine.md"}));
+    f.create("Moved");
+    f.create_from_before("Before", json!({}));
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert!(f.has_template("Moved"));
+    assert_eq!(
+        f.agent_config(&config),
+        json!({"template-file": "mine.md"}),
+        "Before may still use it"
+    );
+    block_on(f.core.migrate_prompt_sections()).unwrap();
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert!(f.has_template("Before"));
+    assert_eq!(f.agent_config(&config), json!({"template": "profile/mine"}));
+
+    let f = Fixture::new(false);
+    f.list_profile();
+    let profile = Some(f.profile.path_string());
+    f.core
+        .save_prompt_section(profile.clone(), "Review".into(), "Read diffs.".into())
+        .unwrap();
+    let global_dir = Path::new(&f.config).parent().unwrap().to_owned();
+    fs::write(
+        global_dir.join("team.md"),
+        "Hi {{agent.name}}.\n\n{{custom.sections}}\n\nBe brief.\n",
+    )
+    .unwrap();
+    let mut global: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&f.config).unwrap()).unwrap();
+    global["agent"] = json!({"template-file": global_dir.join("team.md").to_string_lossy()});
+    fs::write(&f.config, global.to_string()).unwrap();
+    f.agent_with("Picks", None, None, &["Review"]);
+    f.create("Plain");
+    let before = [f.rendered("Picks"), f.rendered("Plain")];
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert_eq!([f.rendered("Picks"), f.rendered("Plain")], before);
+    let named = f.agent_config(Path::new(&f.config))["template"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let name = named
+        .strip_prefix("global/")
+        .unwrap_or_else(|| panic!("{named}"));
+    let global_templates = devora_core::agent_config::templates::folder(&global_dir);
+    assert!(
+        devora_core::agent_config::templates::find(&global_templates, name)
+            .unwrap()
+            .is_some(),
+        "{named}"
+    );
+}
+
+impl Fixture {
+    /// A second profile, "home", listed with the fixture's in the global config.
+    fn second_profile(&self) -> PathBuf {
+        let home = self.profile.root.path().join("home");
+        fs::create_dir_all(home.join("repos")).unwrap();
+        fs::create_dir_all(home.join("workspaces")).unwrap();
+        fs::write(home.join("config.json"), r#"{"name": "home"}"#).unwrap();
+        let mut global: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&self.config).unwrap()).unwrap();
+        global["profiles"] = json!([self.profile.path_string(), home.to_string_lossy()]);
+        fs::write(&self.config, global.to_string()).unwrap();
+        home
+    }
+
+    /// Creates an agent in `profile` with the template `template` (none: the profile's default).
+    fn create_using(
+        &self,
+        profile: &Path,
+        name: &str,
+        template: Option<crate::prompt_templates::PromptTemplateRef>,
+    ) {
+        let creation = self
+            .core
+            .create_agent_space(
+                profile.to_string_lossy().into_owned(),
+                AgentCreationForm {
+                    name: name.into(),
+                    role: None,
+                    repos: vec![],
+                    inputs: HashMap::new(),
+                    keep_coding_instructions: true,
+                    model: None,
+                    github_identity: None,
+                    intro_entry: None,
+                    sections: vec![],
+                    template,
+                },
+            )
+            .unwrap();
+        loop {
+            let batch = block_on(creation.events.next_batch(100)).unwrap();
+            assert!(!batch.is_empty());
+            assert!(
+                !batch
+                    .iter()
+                    .any(|e| matches!(e, CreationEvent::Failed { .. } | CreationEvent::Cancelled)),
+                "{batch:?}"
+            );
+            if batch
+                .iter()
+                .any(|e| matches!(e, CreationEvent::Done { .. }))
+            {
+                break;
+            }
+        }
+    }
+
+    fn template_file(&self, root: &Path, name: &str) -> String {
+        fs::read_to_string(root.join("templates").join(format!("{name}.template"))).unwrap()
+    }
+}
+
+fn template_ref(
+    scope: crate::prompt_templates::PromptTemplateScope,
+    name: &str,
+) -> crate::prompt_templates::PromptTemplateRef {
+    crate::prompt_templates::PromptTemplateRef {
+        scope,
+        name: name.into(),
+    }
+}
+
+/// A rename of a section or a template rewrites the lines of every template that name it, a global one's in every
+/// profile, and leaves each other line as it was, one the parser can't read included.
+#[test]
+fn a_rename_rewrites_the_templates_that_name_it_line_by_line_across_profiles() {
+    use crate::prompt_templates::PromptTemplateScope::*;
+    let f = Fixture::new(false);
+    f.list_profile();
+    let home = f.second_profile();
+    let work = Some(f.profile.path_string());
+    let global = f.profile.root.path().to_owned();
+    f.core
+        .save_prompt_section(work.clone(), "Review".into(), "Read diffs.\n".into())
+        .unwrap();
+    f.core
+        .save_prompt_section(None, "Team".into(), "We ship on Thursdays.\n".into())
+        .unwrap();
+    f.core
+        .save_prompt_template(
+            None,
+            "Base".into(),
+            Some(template_ref(BuiltIn, "Devora")),
+            vec![template_ref(Global, "Team")],
+        )
+        .unwrap();
+    let templates = f.profile.path.join("templates");
+    fs::create_dir_all(&templates).unwrap();
+    fs::write(
+        templates.join("Reviewing.template"),
+        "extends: global/Base\nReview\nnowhere/Thing\n",
+    )
+    .unwrap();
+    fs::create_dir_all(home.join("templates")).unwrap();
+    fs::write(
+        home.join("templates").join("Home.template"),
+        "global/Team\n",
+    )
+    .unwrap();
+
+    let unreached = block_on(f.core.rename_prompt_section(
+        work.clone(),
+        "Review".into(),
+        "Careful".into(),
+    ))
+    .unwrap();
+    assert!(unreached.is_empty(), "{unreached:?}");
+    assert_eq!(
+        f.template_file(&f.profile.path, "Reviewing"),
+        "extends: global/Base\nCareful\nnowhere/Thing\n"
+    );
+
+    block_on(
+        f.core
+            .rename_prompt_section(None, "Team".into(), "Crew".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        f.template_file(&global, "Base"),
+        "extends: built-in/Devora\nCrew\n"
+    );
+    assert_eq!(f.template_file(&home, "Home"), "global/Crew\n");
+
+    block_on(
+        f.core
+            .rename_prompt_template(None, "Base".into(), "Root".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        f.template_file(&f.profile.path, "Reviewing"),
+        "extends: global/Root\nCareful\nnowhere/Thing\n"
+    );
+    assert!(
+        !global.join("templates").join("Base.template").exists(),
+        "the old name is gone once all follow"
+    );
+}
+
+/// A creation that picks no template uses the profile's default (`agent.template`), which can't be removed while it's
+/// the default and whose rename the config follows.
+#[test]
+fn a_creation_without_a_template_uses_the_profiles_default_which_its_rename_and_removal_respect() {
+    use crate::prompt_templates::PromptTemplateScope::*;
+    let f = Fixture::new(false);
+    f.list_profile();
+    let work = Some(f.profile.path_string());
+    let config = f.profile.path.join("config.json");
+    f.core
+        .save_prompt_template(
+            work.clone(),
+            "Mine".into(),
+            Some(template_ref(BuiltIn, "Devora")),
+            vec![],
+        )
+        .unwrap();
+    f.set_agent_config(&config, json!({"template": "Mine"}));
+    f.create_using(&f.profile.path, "Golf", None);
+    assert_eq!(
+        f.core
+            .agent_template(f.profile.path_string(), "Golf".into())
+            .unwrap(),
+        Some(template_ref(Profile, "Mine"))
+    );
+    block_on(f.core.set_agent_template(
+        f.profile.path_string(),
+        "Golf".into(),
+        template_ref(BuiltIn, "Devora"),
+    ))
+    .unwrap();
+    let refused = f
+        .core
+        .remove_prompt_template(work.clone(), "Mine".into())
+        .unwrap_err();
+    assert!(format!("{refused:?}").contains("default"), "{refused:?}");
+
+    block_on(
+        f.core
+            .rename_prompt_template(work.clone(), "Mine".into(), "Ours".into()),
+    )
+    .unwrap();
+    assert_eq!(f.agent_config(&config), json!({"template": "Ours"}));
+    assert_eq!(
+        f.core
+            .default_prompt_template(f.profile.path_string())
+            .unwrap(),
+        Some(template_ref(Profile, "Ours"))
+    );
+
+    // While the profile's template file is still read, a new agent follows it, as the agents still on it do.
+    fs::write(f.profile.path.join("mine.md"), "Hello {{agent.name}}.\n").unwrap();
+    f.set_agent_config(&config, json!({"template-file": "mine.md"}));
+    assert_eq!(
+        f.core
+            .default_prompt_template(f.profile.path_string())
+            .unwrap(),
+        None
+    );
+    f.create_using(&f.profile.path, "Hotel", None);
+    assert!(!f.has_template("Hotel"));
+    assert_eq!(f.rendered("Hotel"), "Hello Hotel.\n");
+}
+
+/// Setting an agent's template refuses one that doesn't resolve, and a form whose sections aren't migrated yet.
+#[test]
+fn an_agents_template_must_resolve_and_its_form_be_migrated() {
+    use crate::prompt_templates::PromptTemplateScope::*;
+    let f = Fixture::new(false);
+    f.list_profile();
+    f.create_using(&f.profile.path, "Golf", None);
+    assert!(block_on(f.core.set_agent_template(
+        f.profile.path_string(),
+        "Golf".into(),
+        template_ref(Profile, "Gone")
+    ))
+    .is_err());
+    f.create_from_before("Hotel", json!({}));
+    assert!(block_on(f.core.set_agent_template(
+        f.profile.path_string(),
+        "Hotel".into(),
+        template_ref(BuiltIn, "Devora")
+    ))
+    .is_err());
+    assert!(!f.has_template("Hotel"));
+}
+
+/// A global template another profile's agent uses, or its template extends, can't be removed, and a rename reaches
+/// both.
+#[test]
+fn a_global_templates_refusals_and_rename_reach_every_profile() {
+    use crate::prompt_templates::PromptTemplateScope::*;
+    let f = Fixture::new(false);
+    f.list_profile();
+    let home = f.second_profile();
+    let home_path = home.to_string_lossy().into_owned();
+    f.core
+        .save_prompt_template(
+            None,
+            "Team".into(),
+            Some(template_ref(BuiltIn, "Devora")),
+            vec![],
+        )
+        .unwrap();
+    f.core
+        .save_prompt_template(
+            Some(home_path.clone()),
+            "Home".into(),
+            Some(template_ref(Global, "Team")),
+            vec![],
+        )
+        .unwrap();
+    let extended = format!(
+        "{:?}",
+        f.core
+            .remove_prompt_template(None, "Team".into())
+            .unwrap_err()
+    );
+    assert!(extended.contains("home/Home"), "{extended}");
+    f.create_using(&home, "India", Some(template_ref(Global, "Team")));
+    let used = format!(
+        "{:?}",
+        f.core
+            .remove_prompt_template(None, "Team".into())
+            .unwrap_err()
+    );
+    assert!(used.contains("home/India"), "{used}");
+
+    block_on(
+        f.core
+            .rename_prompt_template(None, "Team".into(), "Crew".into()),
+    )
+    .unwrap();
+    assert_eq!(f.template_file(&home, "Home"), "extends: global/Crew\n");
+    assert_eq!(
+        f.core.agent_template(home_path, "India".into()).unwrap(),
+        Some(template_ref(Global, "Crew"))
+    );
+}
+
+/// A template's change reaches the agents that use it or any template that extends it, through every extension and
+/// across profiles for a global one, and no other agent, whose instructions it would only render again for nothing.
+#[test]
+fn a_templates_change_reaches_its_users_through_every_extension_across_profiles() {
+    use crate::prompt_templates::PromptTemplateScope::*;
+    let f = Fixture::new(false);
+    f.list_profile();
+    let home = f.second_profile();
+    let (work, home_path) = (f.profile.path_string(), home.to_string_lossy().into_owned());
+    let save = |profile: Option<String>, name: &str, base| {
+        f.core
+            .save_prompt_template(profile, name.into(), Some(base), vec![])
+            .unwrap()
+    };
+    save(None, "Team", template_ref(BuiltIn, "Devora"));
+    save(None, "Mid", template_ref(Global, "Team"));
+    save(Some(work.clone()), "Mine", template_ref(Global, "Mid"));
+    save(Some(work.clone()), "More", template_ref(Profile, "Mine"));
+    save(
+        Some(home_path.clone()),
+        "Home",
+        template_ref(Global, "Team"),
+    );
+    save(
+        Some(home_path.clone()),
+        "Apart",
+        template_ref(BuiltIn, "Devora"),
+    );
+    f.create_using(
+        &f.profile.path,
+        "Alpha",
+        Some(template_ref(Profile, "More")),
+    );
+    f.create_using(&f.profile.path, "Bravo", None);
+    f.create_using(&home, "Charlie", Some(template_ref(Profile, "Home")));
+    f.create_using(&home, "Delta", Some(template_ref(Profile, "Apart")));
+    let reached = |profile: Option<&Path>, name: &str| {
+        let mut agents: Vec<String> = f
+            .core
+            .agents
+            .reached_by(
+                profile,
+                Path::new(&f.config),
+                &f.core.profiles().unwrap(),
+                name,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|(profile, agent)| {
+                format!("{}/{agent}", profile.file_name().unwrap().to_string_lossy())
+            })
+            .collect();
+        agents.sort();
+        agents
+    };
+    assert_eq!(reached(None, "Team"), ["home/Charlie", "work/Alpha"]);
+    assert_eq!(reached(None, "Mid"), ["work/Alpha"]);
+    assert_eq!(reached(Some(&f.profile.path), "Mine"), ["work/Alpha"]);
+    assert_eq!(reached(Some(&home), "Apart"), ["home/Delta"]);
+    assert_eq!(reached(Some(&home), "Home"), ["home/Charlie"]);
+}
+
+/// A global template file one profile links and another cuts (its agents' sections go in the middle): the global
+/// config names the linked template, which still reads the file, and only the profile that cut it is told.
+#[test]
+fn a_global_template_file_linked_by_one_profile_and_cut_by_another_is_told_where_it_was_cut() {
+    let f = Fixture::new(false);
+    f.list_profile();
+    let home = f.second_profile();
+    let global = f.profile.root.path();
+    fs::write(
+        global.join("team.md"),
+        "Hello {{agent.name}}.\n\n{{custom.sections}}\n\nBe brief.\n",
+    )
+    .unwrap();
+    f.set_agent_config(Path::new(&f.config), json!({"template-file": "team.md"}));
+    f.core
+        .save_prompt_section(
+            Some(f.profile.path_string()),
+            "Review".into(),
+            "Read diffs.".into(),
+        )
+        .unwrap();
+    f.agent_with("Picks", None, None, &["Review"]);
+    f.create_using(&home, "Plain", None);
+    block_on(f.core.migrate_prompt_templates()).unwrap();
+    assert!(f.has_template("Picks"));
+    let global_config: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&f.config).unwrap()).unwrap();
+    let named = global_config["agent"]["template"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("global/")
+        .unwrap()
+        .to_owned();
+    let listed = f.template_file(global, &named);
+    assert!(
+        !listed.contains("(start)"),
+        "the linked one, not the cut one: {listed}"
+    );
+    let told_in = |profile: &Path| -> Vec<String> {
+        f.core
+            .user_inbox_list(devora_core::user_inbox::List {
+                profile: Some(profile.to_string_lossy().into_owned()),
+                filter: devora_core::user_inbox::Filter::All,
+                before: None,
+                limit: 100,
+            })
+            .unwrap()
+            .into_iter()
+            .map(|conversation| conversation.subject)
+            .collect()
+    };
+    assert_eq!(
+        told_in(&f.profile.path).len(),
+        1,
+        "{:?}",
+        told_in(&f.profile.path)
+    );
+    assert_eq!(told_in(&home), Vec::<String>::new());
+}
+
+/// Saving a template renders again the running agents that reach it through an extension, a global template's in
+/// another profile's extension included.
+#[test]
+fn saving_a_template_renders_again_a_running_agent_that_uses_it_through_an_extension() {
+    use crate::prompt_templates::PromptTemplateScope::*;
+    let f = Fixture::new(true);
+    f.list_profile();
+    f.core
+        .save_prompt_section(None, "Team".into(), "We ship on Thursdays.\n".into())
+        .unwrap();
+    f.core
+        .save_prompt_template(
+            None,
+            "Base".into(),
+            Some(template_ref(BuiltIn, "Devora")),
+            vec![],
+        )
+        .unwrap();
+    f.core
+        .save_prompt_template(
+            Some(f.profile.path_string()),
+            "Ext".into(),
+            Some(template_ref(Global, "Base")),
+            vec![],
+        )
+        .unwrap();
+    f.create_using(
+        &f.profile.path,
+        "Pending",
+        Some(template_ref(Profile, "Ext")),
+    );
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Pending");
+    let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    assert!(!chat.instructions.pending);
+
+    f.core
+        .save_prompt_template(
+            None,
+            "Base".into(),
+            Some(template_ref(BuiltIn, "Devora")),
+            vec![template_ref(Global, "Team")],
+        )
+        .unwrap();
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && c.instructions.pending && notifications(c).len() == 1 && !c.turn_running
+    });
+    assert!(notifications(&chat)[0].contains(devora_agent_space::refresh::NOTICE_LINE));
+    block_on(f.core.shutdown_agents()).unwrap();
 }

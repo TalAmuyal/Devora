@@ -224,8 +224,8 @@ gen_app_icon() {
 # --- Bundled apps ---
 
 # `debi` is the Rust CLI from project-core: it runs `ccc` itself (also as the `ccc` symlink) and hands every other command to the Go CLI, bundled next to it as `debi-go`.
-# `prompt-sections` is compiled into the core from outside `project-core` (devora-config's build script).
-copy_built       "project-core/target/release/debi"           "$BUNDLED_APPS_DIR/debi"          "project-core prompt-sections"
+# `prompt-sections` and `prompt-templates` are compiled into the core from outside `project-core` (devora-config's build script).
+copy_built       "project-core/target/release/debi"           "$BUNDLED_APPS_DIR/debi"          "project-core prompt-sections prompt-templates"
 copy_built       "project-debi/debi"                          "$BUNDLED_APPS_DIR/debi-go"       "project-debi"
 link_in_bundle   "debi"                                       "$BUNDLED_APPS_DIR/ccc"
 copy_nvim                                                     "$BUNDLED_APPS_DIR/nvim"

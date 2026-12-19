@@ -380,12 +380,19 @@ extension ConfigSettingsModel {
 			reloadScope: { [weak self] in await self?.reload() },
 			readPreview: profilePath.map { profile in
 				{
-					await store.agentCreationPreview(
+					let template = await store.defaultPromptTemplate(profilePath: profile)
+					return await store.agentCreationPreview(
 						AgentCreationForm(
 							name: "", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil,
-							introEntry: nil, sections: []),
+							introEntry: nil, sections: [], template: template),
 						profilePath: profile)
 				}
+			},
+			listTemplates: {
+				var names = (store.builtinPromptTemplates() ?? []).map { "built-in/\($0)" }
+				names += (await store.promptTemplates(profilePath: nil) ?? []).map { "global/\($0.name)" }
+				if let profilePath { names += (await store.promptTemplates(profilePath: profilePath) ?? []).map { "profile/\($0.name)" } }
+				return names
 			})
 	}
 }

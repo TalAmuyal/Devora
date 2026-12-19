@@ -64,6 +64,7 @@
         "project-status-line/",
         "project-team-work/",
         "prompt-sections/",
+        "prompt-templates/",
         "scripts/",
         "themes/",
         "web-renderer/"
@@ -94,6 +95,7 @@
         "project-status-line/",
         "project-team-work/",
         "prompt-sections/",
+        "prompt-templates/",
         "scripts/",
         "themes/",
         "web-renderer/"

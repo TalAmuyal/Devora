@@ -14,6 +14,7 @@
 use crate::db::Db;
 use crate::CreationForm;
 use devora_config::agent::sections as inventory;
+use devora_config::agent::templates;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,45 @@ pub struct Sections {
     pub intro: Option<Link>,
     #[serde(default)]
     pub list: Vec<Link>,
+    /// The template the agent's instructions are made of (Template v2): when there is one, it alone says what the
+    /// sections are, and `intro` and `list` are empty; none for a form from before templates, not migrated yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateLink>,
+}
+
+/// The template an agent uses, by scope and name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateLink {
+    pub scope: TemplateScope,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TemplateScope {
+    BuiltIn,
+    Global,
+    Profile,
+}
+
+impl TemplateLink {
+    /// The built-in template a profile uses when it has none of its own.
+    pub fn default_builtin() -> Self {
+        TemplateLink {
+            scope: TemplateScope::BuiltIn,
+            name: templates::DEFAULT.into(),
+        }
+    }
+
+    /// The template as `devora_config::agent::templates` names one.
+    pub fn to_ref(&self) -> templates::Ref {
+        let scope = match self.scope {
+            TemplateScope::BuiltIn => templates::Scope::BuiltIn,
+            TemplateScope::Global => templates::Scope::Global,
+            TemplateScope::Profile => templates::Scope::Profile,
+        };
+        templates::Ref::new(scope, &self.name)
+    }
 }
 
 impl Sections {
@@ -37,6 +77,7 @@ impl Sections {
             version: VERSION,
             intro: None,
             list: vec![],
+            template: None,
         }
     }
 
@@ -105,6 +146,9 @@ pub(crate) struct Rendered {
     pub problems: Vec<Problem>,
     /// The entries read this time, by scope and name's key, for the space to keep (`keep`).
     pub read: Vec<(Scope, String, String)>,
+    /// Whether `texts` are a template's sections, the whole of the instructions, rather than the intro and sections
+    /// that fill a template's text.
+    pub composed: bool,
 }
 
 /// A text that goes between the template's other text: an agent's intro or one of its sections.
@@ -176,6 +220,28 @@ pub fn keep_as_entry(folder: &Path, name: &str, content: &str) -> Result<String,
     unreachable!("an unbounded search ends with a free name")
 }
 
+/// `form` as a `Change::UseTemplate` makes it: its template set, its own links gone, and its own intro set when the
+/// change gives one; `None` for any other change.
+pub fn with_template(form: &CreationForm, change: &Change) -> Option<CreationForm> {
+    let Change::UseTemplate {
+        template, intro, ..
+    } = change
+    else {
+        return None;
+    };
+    let mut form = form.clone();
+    if let Some(intro) = intro {
+        form.inputs.insert("intro".into(), intro.clone());
+    }
+    form.sections = Sections {
+        version: VERSION,
+        intro: None,
+        list: vec![],
+        template: Some(template.clone()),
+    };
+    Some(form)
+}
+
 /// The text an entry last rendered to, with when it was read, as the space keeps it.
 pub(crate) fn kept(db: &Db, scope: Scope, key: &str) -> Result<Option<(String, u64)>, String> {
     db.section_text(scope.column(), key)
@@ -210,6 +276,45 @@ pub(crate) fn render(
             }
         }
     };
+    if let Some(template) = &sections.template {
+        let scopes = templates::Scopes {
+            global: global_config.parent().unwrap_or(Path::new(".")),
+            profile: Some(profile),
+        };
+        let resolved = templates::resolve(scopes, &template.to_ref())?;
+        for section in resolved.sections {
+            let text = match section.scope {
+                templates::Scope::BuiltIn => inventory::builtin(&section.name)
+                    .ok_or_else(|| {
+                        format!("There's no built-in section named \"{}\".", section.name)
+                    })?
+                    .to_owned(),
+                templates::Scope::Global => read(
+                    &Link {
+                        scope: Scope::Global,
+                        name: section.name.clone(),
+                    },
+                    &mut rendered,
+                )?,
+                templates::Scope::Profile => read(
+                    &Link {
+                        scope: Scope::Profile,
+                        name: section.name.clone(),
+                    },
+                    &mut rendered,
+                )?,
+            };
+            if !text.trim().is_empty() {
+                rendered.texts.push(Text {
+                    name: format!("the section {:?}", section.name),
+                    is_intro: false,
+                    text: text.trim_end().to_owned(),
+                });
+            }
+        }
+        rendered.composed = true;
+        return Ok(rendered);
+    }
     if let Some(intro) = &sections.intro {
         let text = read(intro, &mut rendered)?;
         rendered.texts.push(Text {
@@ -242,16 +347,42 @@ pub fn migrated(name: &str, form: &CreationForm) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the agent `name` may use `template`: its form is migrated ([`migrated`]) and the template resolves, through
+/// its bases, in `profile` (`templates::resolve`), so an agent is never set to a template that isn't there.
+pub(crate) fn may_use(
+    name: &str,
+    form: &CreationForm,
+    template: &TemplateLink,
+    profile: &Path,
+    global_config: &Path,
+) -> Result<(), String> {
+    migrated(name, form)?;
+    templates::resolve(
+        templates::Scopes {
+            global: global_config.parent().unwrap_or(Path::new(".")),
+            profile: Some(profile),
+        },
+        &template.to_ref(),
+    )
+    .map(|_| ())
+}
+
 /// `form` with the role (none: the profile's), own intro (none: no intro of its own) and links the user set; the other
-/// values the agent keeps as its own stay. Refused until the form is migrated ([`migrated`]).
+/// values the agent keeps as its own stay. Refused until the form is migrated ([`migrated`]), and for a template it
+/// can't use ([`may_use`]).
 pub(crate) fn set(
     name: &str,
     form: &CreationForm,
     role: &Option<String>,
     intro: &Option<String>,
     links: &Sections,
+    profile: &Path,
+    global_config: &Path,
 ) -> Result<CreationForm, String> {
     migrated(name, form)?;
+    if let Some(template) = &links.template {
+        may_use(name, form, template, profile, global_config)?;
+    }
     let mut form = form.clone();
     form.role = role.clone();
     match intro {
@@ -280,12 +411,30 @@ pub enum Change {
         role: Option<String>,
         intro: Option<String>,
         sections: Sections,
+        global_config: PathBuf,
     },
     /// The migration to the inventory: the entries the profile's config intro and custom sections became, which a
     /// form from before followed. A form at `VERSION` is left as it is.
     Migrate {
         intro: Option<Link>,
         sections: Option<Link>,
+        global_config: PathBuf,
+    },
+    /// Template v2's migration: the agent uses `template`, which lists what its intro entry and sections were, and
+    /// links nothing itself; `intro`, when given, becomes its own intro (an intro entry a template couldn't place). A
+    /// form that already has a template is left as it is.
+    UseTemplate {
+        template: TemplateLink,
+        intro: Option<String>,
+        global_config: PathBuf,
+    },
+    /// Template v2's migration told the user `notice` of the agent, which it keeps so as not to tell it again
+    /// (`Space::template_notice`).
+    Told { notice: String },
+    /// The user chose the agent's template, or the template it used was renamed. Refused for a template that doesn't
+    /// resolve, and for a form from before the inventory, which its own migration moves first.
+    SetTemplate {
+        template: TemplateLink,
         global_config: PathBuf,
     },
 }

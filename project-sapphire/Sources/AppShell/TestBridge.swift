@@ -1423,14 +1423,16 @@ final class TestBridge {
 				] as [String: Any]
 			},
 			"repos": dialog.picker.visible.map { ["name": $0.name, "selected": dialog.picker.selected.contains($0.path)] },
-			"sections": dialog.sections.map(Self.sectionPickerState) ?? NSNull(),
+			"template": dialog.template.map { ["scope": "\($0.scope)", "name": $0.name] as [String: Any] } ?? NSNull(),
+			"templates": dialog.templates.map { ["scope": "\($0.scope)", "name": $0.name] },
+			"templateSections": dialog.templateSections.map(\.name),
 			"progress": dialog.run.map { run in
 				["steps": run.steps, "outcome": run.outcome.map { "\($0)" } ?? NSNull()] as [String: Any]
 			} ?? NSNull(),
 		] as [String: Any]
 	}
 
-	/// Fills in and clicks what the New Agent dialog draws: `setName`, `setModel` and `setField` (with `key`) type a `value`, `setEffort` slides to a `value` (null for Claude Code's default), `toggleRepo` (with `name`), `save` (with `key`), `create` and `cancel`.
+	/// Fills in and clicks what the New Agent dialog draws: `setName`, `setModel` and `setField` (with `key`) type a `value`, `setEffort` slides to a `value` (null for Claude Code's default), `toggleRepo` (with `name`), `setTemplate` (with `scope` and `name`), `save` (with `key`), `create` and `cancel`.
 	private func newAgentAction(_ body: [String: Any]) throws {
 		guard let dialog = surfaces.newAgent else { throw BridgeError(status: 409, "the New Agent dialog isn't open") }
 		switch body["action"] as? String {
@@ -1456,50 +1458,11 @@ final class TestBridge {
 		case "create":
 			guard dialog.canCreate else { throw BridgeError(status: 409, "Create is disabled") }
 			dialog.create()
-		case "intro", "ownIntro", "addSection", "moveSection", "removeSection":
-			guard let picker = dialog.sections else { throw BridgeError(status: 409, "the dialog has no section picker") }
-			try sectionPickerAction(body, picker: picker)
+		case "setTemplate":
+			guard let template = dialog.templates.first(where: { "\($0.scope)" == body["scope"] as? String && $0.name == body["name"] as? String })
+			else { throw BridgeError(status: 404, "no such template") }
+			dialog.template = template
 		default: throw BridgeError(status: 400, "unknown new agent action \(String(describing: body["action"]))")
-		}
-	}
-
-	/// What the picker shows: the intro, and the sections in order, by scope and name.
-	private static func sectionPickerState(_ picker: SectionPickerModel) -> Any {
-		let intro: Any = switch picker.intro {
-		case .none: NSNull()
-		case .entry(let link): ["scope": "\(link.scope)", "name": link.name]
-		case .own(let text): ["own": text]
-		}
-		return [
-			"intro": intro,
-			"sections": picker.sections.map { ["scope": "\($0.scope)", "name": $0.name] },
-			"loaded": picker.global != nil && picker.profile != nil,
-		] as [String: Any]
-	}
-
-	/// Acts on a section picker as its menus and its rows' actions (Move Up, Move Down, Remove) do.
-	private func sectionPickerAction(_ body: [String: Any], picker: SectionPickerModel) throws {
-		let scope: PromptSectionScope = body["scope"] as? String == "global" ? .global : .profile
-		let named = { () throws -> PromptSectionLink in
-			guard let name = body["name"] as? String else { throw BridgeError(status: 400, "missing name") }
-			guard let entry = picker.entry(PromptSectionLink(scope: scope, name: name)) else {
-				throw BridgeError(status: 404, "no \(scope) section \(name) in the picker's menus")
-			}
-			return PromptSectionLink(scope: scope, name: entry.name)
-		}
-		let index = { () throws -> Int in
-			guard let name = body["name"] as? String, let index = picker.sections.firstIndex(where: { $0.name == name }) else {
-				throw BridgeError(status: 404, "no picked section \(String(describing: body["name"]))")
-			}
-			return index
-		}
-		switch body["action"] as? String {
-		case "intro": picker.intro = body["name"] == nil ? .none : .entry(try named())
-		case "ownIntro": picker.intro = .own(body["value"] as? String ?? "")
-		case "addSection": picker.add(try named())
-		case "moveSection": picker.move(at: try index(), by: body["by"] as? Int ?? 0)
-		case "removeSection": picker.remove(at: try index())
-		default: throw BridgeError(status: 400, "unknown picker action")
 		}
 	}
 

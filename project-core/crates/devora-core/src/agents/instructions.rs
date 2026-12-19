@@ -14,14 +14,33 @@ impl Agents {
     /// instructions again; a paused one does at its next launch.
     pub fn instructions_changed(&self, profile: Option<&Path>) {
         let profile = profile.and_then(|profile| std::fs::canonicalize(profile).ok());
+        self.refresh_where(|key_profile, _| {
+            profile
+                .as_ref()
+                .is_none_or(|profile| key_profile == profile)
+        });
+    }
+
+    /// As `instructions_changed`, for the named agents alone, each by its profile and name.
+    pub(super) fn instructions_changed_of(&self, agents: &[(PathBuf, String)]) {
+        let agents: Vec<(PathBuf, String)> = agents
+            .iter()
+            .filter_map(|(profile, name)| {
+                Some((std::fs::canonicalize(profile).ok()?, name.clone()))
+            })
+            .collect();
+        self.refresh_where(|profile, name| {
+            agents
+                .iter()
+                .any(|(agent_profile, agent)| agent_profile == profile && agent == name)
+        });
+    }
+
+    fn refresh_where(&self, picked: impl Fn(&Path, &str) -> bool) {
         let handles: Vec<_> = lock(&self.inner)
             .owners
             .iter()
-            .filter(|(key, _)| {
-                profile
-                    .as_ref()
-                    .is_none_or(|profile| &key.profile == profile)
-            })
+            .filter(|(key, _)| picked(&key.profile, &key.name))
             .filter_map(|(key, owner)| {
                 owner
                     .handle

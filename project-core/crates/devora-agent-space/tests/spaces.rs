@@ -1213,7 +1213,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 14);
+    assert_eq!(version(), 15);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
     assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
@@ -1251,7 +1251,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 14);
+    assert_eq!(version(), 15);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert!(
         reopened.instructions().starts_with("Hi,\n\nYou are Legacy"),
@@ -2175,7 +2175,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -2188,7 +2188,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        14
+        15
     );
 }
 
@@ -6858,4 +6858,145 @@ async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanw
             "the held prompt never reached the CLI (stop: {stop})"
         );
     }
+}
+
+// Template v2: an agent's instructions made of its template's sections are the very text the first version rendered,
+// for each shape of agent the migration moves: no intro and no sections, its own intro (whose placeholders take its
+// values), and sections it picked, which a template extending the built-in one lists after it.
+#[test]
+fn a_templates_sections_render_the_text_the_built_in_template_and_the_agents_picks_did() {
+    use devora_agent_space::sections::{TemplateLink, TemplateScope};
+    use devora_config::agent::templates;
+    let fixture = Fixture::new();
+    // Knowledge bases, whose multi-line values now sit inside a section ("Memory").
+    use devora_agent_space::bases::{Base, Location};
+    let notes = fixture.repo("notes");
+    let handbook = fixture.root.path().join("handbook");
+    std::fs::create_dir(&handbook).unwrap();
+    for (location, purpose, contribute) in [
+        (Location::Repo("notes".into()), "Shared rules", "Open a PR."),
+        (
+            Location::Folder(std::fs::canonicalize(&handbook).unwrap()),
+            "The handbook.",
+            "Read only",
+        ),
+    ] {
+        let base = Base {
+            location,
+            purpose: purpose.into(),
+            contribute: contribute.into(),
+        };
+        devora_agent_space::bases::write(&fixture.profile, None, Some(&base)).unwrap();
+    }
+    let profile = inventory::folder(&fixture.profile);
+    inventory::save(
+        &profile,
+        "Review",
+        "## Review\n\nRead {{agent.name}}'s diffs whole.\n",
+    )
+    .unwrap();
+    inventory::save(&profile, "Quoted", "## Quoted\n\n${{ secrets.TOKEN }}\n").unwrap();
+    templates::save(
+        &templates::folder(&fixture.profile),
+        "Picks",
+        "extends: built-in/Devora\nReview\nQuoted\n",
+    )
+    .unwrap();
+    let shapes: [(&str, Option<&str>, Vec<&str>); 3] = [
+        ("Echo", None, vec![]),
+        (
+            "Delta",
+            Some("You work with {{agent.name}} on billing."),
+            vec![],
+        ),
+        (
+            "Golf",
+            Some("Mind the {{ braces }}."),
+            vec!["Review", "Quoted"],
+        ),
+    ];
+    for (name, intro, picks) in shapes {
+        let mut before = CreationForm {
+            repos: vec![notes.to_string_lossy().into_owned()],
+            ..fixture.form(name)
+        };
+        if let Some(intro) = intro {
+            before.inputs.insert("intro".into(), intro.into());
+        }
+        before.sections = Sections {
+            list: picks
+                .iter()
+                .map(|pick| link(SectionScope::Profile, pick))
+                .collect(),
+            ..Sections::new()
+        };
+        let mut after = before.clone();
+        after.sections = Sections {
+            template: Some(if picks.is_empty() {
+                TemplateLink::default_builtin()
+            } else {
+                TemplateLink {
+                    scope: TemplateScope::Profile,
+                    name: "Picks".into(),
+                }
+            }),
+            ..Sections::new()
+        };
+        let then = devora_agent_space::preview(&fixture.profile, &fixture.global, &before).unwrap();
+        let now = devora_agent_space::preview(&fixture.profile, &fixture.global, &after).unwrap();
+        assert_eq!(now, then, "{name}");
+        assert!(now.contains("## Knowledge bases"), "{now}");
+    }
+}
+
+// Template v2: the creation form's fields are the placeholders of the chosen template's sections, braces that aren't
+// one aside, and the profile's template file isn't read for a form with a template, so a broken one doesn't stop it.
+#[test]
+fn a_templates_fields_come_from_its_sections_and_the_template_file_is_not_read() {
+    use devora_agent_space::sections::{TemplateLink, TemplateScope};
+    use devora_config::agent::templates;
+    let fixture = Fixture::new();
+    inventory::save(
+        &inventory::folder(&fixture.profile),
+        "Ticket",
+        "## Ticket\n\nWork on {{ticket.id}}; ${{ secrets.TOKEN }} stays.\n",
+    )
+    .unwrap();
+    templates::save(
+        &templates::folder(&fixture.profile),
+        "Tickets",
+        "extends: built-in/Devora\nTicket\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"prepare-command":"true","agent":{"template-file":"missing.md"}}).to_string(),
+    )
+    .unwrap();
+    let mut form = fixture.form("Echo");
+    form.sections = Sections {
+        template: Some(TemplateLink {
+            scope: TemplateScope::Profile,
+            name: "Tickets".into(),
+        }),
+        ..Sections::new()
+    };
+    let keys: Vec<String> = devora_agent_space::fields(&fixture.profile, &fixture.global, &form)
+        .unwrap()
+        .into_iter()
+        .map(|field| field.key)
+        .collect();
+    for key in ["ticket.id", "agent.name", "agent.role", "intro"] {
+        assert!(keys.iter().any(|found| found == key), "{key} in {keys:?}");
+    }
+    assert!(
+        !keys.iter().any(|found| found.contains("secrets")),
+        "{keys:?}"
+    );
+    form.inputs.insert("ticket.id".into(), "BILL-7".into());
+    let text = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap();
+    assert!(
+        text.contains("Work on BILL-7; ${{ secrets.TOKEN }} stays."),
+        "{text}"
+    );
 }

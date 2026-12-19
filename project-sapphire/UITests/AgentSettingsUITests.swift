@@ -2,14 +2,15 @@ import XCTest
 
 final class AgentSettingsUITests: XCTestCase {
 	@MainActor
-	func testMultilineSaveAndTemplateFilePicker() throws {
+	func testMultilineSaveAndDefaultTemplatePicker() throws {
 		continueAfterFailure = false
 		let scratch = FileManager.default.temporaryDirectory.appending(path: "sapphire-agent-settings-\(UUID().uuidString)")
 		try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
 		let config = try writeConfigWithAProfile(in: scratch)
 		let profileConfig = scratch.appending(path: "Work/config.json")
-		// Made by scripts/test-ui.sh in a small directory, so the picker's tree stays small: in the runner's container, Go to Folder would list all of ~/Library on the way.
-		let template = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["SAPPHIRE_AGENT_TEMPLATE"]))
+		let templates = scratch.appending(path: "Work/templates")
+		try FileManager.default.createDirectory(at: templates, withIntermediateDirectories: true)
+		try "extends: built-in/Devora\n".write(to: templates.appending(path: "Mine.template"), atomically: true, encoding: .utf8)
 		let app = XCUIApplication.underTest()
 		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
@@ -49,52 +50,25 @@ final class AgentSettingsUITests: XCTestCase {
 			(try? self.agentConfig(profileConfig)["role"] as? String) == expected
 		}
 
-		let templateMode = app.descendants(matching: .any)["agent-mode-template-file"].firstMatch
+		// The default template: a pick from the profile's templates, saved as it's picked.
+		let templateMode = app.descendants(matching: .any)["agent-mode-template"].firstMatch
 		app.scrollSettingsDetail(to: templateMode)
 		templateMode.radioButtons["Set"].click()
-		let pathInput = app.textFields["agent-input-template-file"]
-		XCTAssertTrue(pathInput.waitToExist(timeout: 5), "Set shows the template path field")
-		app.buttons["agent-template-browse"].click()
-		let picker = app.sheets.firstMatch
-		XCTAssertTrue(picker.waitToExist(timeout: 5), "Browse opens the file picker")
-		picker.buttons["Cancel"].click()
-		XCTAssertTrue(picker.waitToDisappear(timeout: 5), "Cancel closes the file picker")
-		XCTAssertEqual(pathInput.value as? String, "", "Cancel preserves the path draft")
-		app.buttons["agent-template-browse"].click()
-		XCTAssertTrue(picker.waitToExist(timeout: 5), "Browse opens the file picker again")
-		app.typeKey("g", modifierFlags: [.command, .shift])
-		app.typeText(template.path)
-		app.typeKey(.return, modifierFlags: [])
-		picker.waitForSnapshot(timeout: 10, "Go to Folder must select the template and enable Choose Template", describe: { panel in
-			let selected = panel.descendants.filter { $0.elementType == .textField && $0.isSelected }.compactMap { $0.value as? String }
-			return "selected \(selected), Choose Template \(panel.chooseTemplate?.isEnabled == true ? "enabled" : "disabled or missing")"
-		}) { panel in
-			panel.descendants.contains { $0.elementType == .textField && $0.isSelected && $0.value as? String == template.lastPathComponent }
-				&& panel.chooseTemplate?.isEnabled == true
+		let picker = app.popUpButtons["agent-input-template"].firstMatch
+		XCTAssertTrue(picker.waitToExist(timeout: 5), "Set reveals the template picker")
+		app.scrollSettingsDetail(to: picker)
+		picker.click()
+		let mine = app.menuItems["profile/Mine"].firstMatch
+		XCTAssertTrue(mine.waitToExist(timeout: 5), "The picker lists the profile's templates")
+		mine.click()
+		waitUntil("Picking writes the default template", timeout: 10) {
+			(try? self.agentConfig(profileConfig)["template"] as? String) == "profile/Mine"
 		}
-		picker.buttons["Choose Template"].click()
-		XCTAssertTrue(picker.waitToDisappear(timeout: 5), "Choosing the ready file closes the picker")
-		waitUntil("The chosen path becomes an unsaved draft", timeout: 5) {
-			app.textFields["agent-input-template-file"].value as? String == template.path
-		}
-		XCTAssertNil(try agentConfig(profileConfig)["template-file"])
-		let saveTemplate = app.buttons["agent-save-template-file"]
-		app.scrollSettingsDetail(to: saveTemplate)
-		saveTemplate.click()
-		waitUntil("Save writes the chosen template path", timeout: 10) {
-			(try? self.agentConfig(profileConfig)["template-file"] as? String) == template.path
-		}
+		XCTAssertFalse(app.descendants(matching: .any)["agent-mode-template-file"].firstMatch.exists, "A template file shows only while one is set")
 	}
 
 	private func agentConfig(_ file: URL) throws -> [String: Any] {
 		let root = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
 		return root?["agent"] as? [String: Any] ?? [:]
-	}
-}
-
-private extension XCUIElementSnapshot {
-	/// The open panel's confirmation button, titled by the panel's prompt.
-	var chooseTemplate: XCUIElementSnapshot? {
-		descendants.first { $0.elementType == .button && $0.title == "Choose Template" }
 	}
 }
