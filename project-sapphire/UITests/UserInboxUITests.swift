@@ -172,7 +172,7 @@ final class UserInboxUITests: XCTestCase {
 		keep.click()
 		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "Keeping the draft closes the new message")
 		newMessage.click()
-		XCTAssertTrue(to.waitToExist(timeout: 10))
+		XCTAssertTrue(to.waitToExist(timeout: 10), "New Message… opens the new message again")
 		waitUntil("New Message… must bring the draft back", timeout: 10) {
 			to.value as? String == "Echo" && subject.value as? String == "Notes"
 		}

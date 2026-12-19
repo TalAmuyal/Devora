@@ -28,7 +28,7 @@ final class NewAgentDialogUITests: XCTestCase {
 		let note = app.staticTexts["new-agent-model-note"]
 		// The list's scroll view: its outline reports the rows' full height, not what shows.
 		let list = form.scrollViews.containing(.checkBox, identifier: "new-agent-repo-repo01").firstMatch
-		XCTAssertTrue(name.waitToExist(timeout: 10) && model.exists && note.exists && list.exists)
+		XCTAssertTrue(name.waitToExist(timeout: 10) && model.exists && note.exists && list.exists, "the dialog shows its name, model and note fields and the repo list")
 		XCTAssertFalse(
 			form.frame.contains(model.frame), "The window must be short enough that the form scrolls: Model \(model.frame), the form \(form.frame)")
 

@@ -50,8 +50,8 @@ final class ProfileUITests: XCTestCase {
 
 		app.typeKey(.return, modifierFlags: [])
 		XCTAssertTrue(welcome.waitToDisappear(timeout: 10), "Enter registers the profile")
-		XCTAssertTrue(FileManager.default.fileExists(atPath: "\(root)/workspaces"))
-		XCTAssertTrue(element("hub-profile-dropdown").waitToExist(timeout: 5))
+		XCTAssertTrue(FileManager.default.fileExists(atPath: "\(root)/workspaces"), "the profile's workspaces directory is created")
+		XCTAssertTrue(element("hub-profile-dropdown").waitToExist(timeout: 5), "the hub opens on the new profile")
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(app.hubHeader.waitToDisappear(timeout: 5), "with a profile, the hub closes")
 	}
@@ -71,7 +71,7 @@ final class ProfileUITests: XCTestCase {
 		app.typeText(legacy.path + "\n")
 		panel.buttons["Choose"].click()
 
-		XCTAssertTrue(panel.waitToDisappear(timeout: 5))
+		XCTAssertTrue(panel.waitToDisappear(timeout: 5), "Choose closes the folder panel")
 		XCTAssertEqual(element("profile-form-path").value as? String, legacy.path)
 		waitForStatus("◆ Existing profile \"Legacy\" found — it will be registered as-is")
 		XCTAssertEqual(element("profile-form-name").value as? String, "Legacy", "an existing profile's name replaces the one typed")

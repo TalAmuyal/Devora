@@ -19,19 +19,19 @@ final class GlobalPauseUITests: XCTestCase {
 		}
 		app.openFirstShell()
 		let toggle = app.buttons["global-pause-toggle"]
-		XCTAssertTrue(toggle.waitToExist(timeout: 10))
+		XCTAssertTrue(toggle.waitToExist(timeout: 10), "The toolbar shows the global pause toggle")
 		toggle.click()
 		// The pause status is a button, which opens who the hold still waits for.
 		let paused = app.buttons["global-pause-indicator"]
-		XCTAssertTrue(paused.waitToExist(timeout: 5))
+		XCTAssertTrue(paused.waitToExist(timeout: 5), "Pausing shows the pause status")
 		XCTAssertEqual(paused.label, "Paused", "No agent is running, so the hold is complete at once")
 		app.terminate()
 		app.launch()
 		XCTAssertTrue(paused.waitToExist(timeout: 10), "The toolbar restores the persisted hold")
 		XCTAssertTrue(toggle.label.contains("Resume Devora"), "The restored toolbar offers to resume")
 		toggle.click()
-		XCTAssertTrue(paused.waitToDisappear(timeout: 5))
-		XCTAssertTrue(toggle.label.contains("Pause Devora"))
+		XCTAssertTrue(paused.waitToDisappear(timeout: 5), "Resuming removes the pause status")
+		XCTAssertTrue(toggle.label.contains("Pause Devora"), "The resumed toolbar offers to pause again")
 		let capture = XCTAttachment(screenshot: app.screenshot())
 		capture.name = "Global Pause toolbar after resuming"
 		capture.lifetime = .keepAlways

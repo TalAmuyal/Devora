@@ -14,13 +14,13 @@ final class UserGuideUITests: XCTestCase {
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		app.launch()
 		defer { app.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 		app.typeText("n")
 		let dialog = app.descendants(matching: .any)["new-task-dialog"].firstMatch
-		XCTAssertTrue(dialog.waitToExist(timeout: 5))
+		XCTAssertTrue(dialog.waitToExist(timeout: 5), "n opens the New Task dialog")
 		app.typeKey(.F1, modifierFlags: [])
 		let guide = app.descendants(matching: .any)["user-guide"].firstMatch
-		XCTAssertTrue(guide.waitToExist(timeout: 5))
+		XCTAssertTrue(guide.waitToExist(timeout: 5), "F1 opens the User Guide over the dialog")
 		let rendered = app.webViews.firstMatch.waitForText("Work in Devora", timeout: 15, "the actual Markdown content renders")
 		if !rendered {
 			let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -28,7 +28,7 @@ final class UserGuideUITests: XCTestCase {
 			add(capture)
 		}
 		app.typeKey(.escape, modifierFlags: [])
-		XCTAssertTrue(guide.waitToDisappear(timeout: 5))
-		XCTAssertTrue(dialog.exists)
+		XCTAssertTrue(guide.waitToDisappear(timeout: 5), "Escape closes the User Guide")
+		XCTAssertTrue(dialog.exists, "closing the User Guide leaves the dialog open")
 	}
 }

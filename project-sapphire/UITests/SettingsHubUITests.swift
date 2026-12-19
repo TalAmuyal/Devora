@@ -25,7 +25,7 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 
 		app.openSettingsFromHubMenu()
 		let settings = element("settings-hub")
@@ -66,7 +66,7 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 
 		app.openSettingsFromHubMenu()
 		app.openSettingsSection("Agent Prompt")
@@ -95,7 +95,7 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 		app.openSettingsFromHubMenu()
 		let segments = element("claude-segments-opus-model")
 		XCTAssertTrue(segments.waitToExist(timeout: 5), app.debugDescription)
@@ -103,7 +103,7 @@ final class SettingsHubUITests: XCTestCase {
 		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Custom"].click()
 		let input = element("claude-input-opus-model")
-		XCTAssertTrue(input.waitToExist(timeout: 5))
+		XCTAssertTrue(input.waitToExist(timeout: 5), "Custom shows the model input")
 		waitUntil("Custom gives the model input the focus", timeout: 5) { input.matches("hasKeyboardFocus == true") }
 		app.typeKey("a", modifierFlags: .command)
 		app.typeText("custom-jdk-model")
@@ -136,7 +136,7 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 		app.openSettingsFromHubMenu()
 		let segments = element("claude-segments-opus-model")
 		XCTAssertTrue(segments.waitToExist(timeout: 5) && element("claude-segments-effort").exists, "the active profile's Claude card loads")
@@ -186,7 +186,7 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 		// The palette opens only with no window surface up: the launch's Workspace Hub closes first.
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(app.hubHeader.waitToDisappear(timeout: 5), "Escape closes the launch's Workspace Hub")
@@ -218,7 +218,7 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 		app.openSettingsFromHubMenu()
 		XCTAssertTrue(element("claude-segments-effort").waitToExist(timeout: 5), "the active profile's Claude card loads")
 		let window = app.windows.firstMatch
@@ -287,7 +287,7 @@ final class SettingsHubUITests: XCTestCase {
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
-		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10))
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 
 		app.openSettingsFromHubMenu()
 		let settings = element("settings-hub")
