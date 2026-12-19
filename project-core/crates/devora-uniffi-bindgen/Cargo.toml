@@ -1,0 +1,21 @@
+[package]
+name = "devora-uniffi-bindgen"
+description = "UniFFI's bindings generator, which build-core.sh runs in library mode on devora-ffi's built library: a crate of its own, so building it doesn't compile the core a second time."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Not under src/bin/: the repo's .gitignore ignores every bin/ directory.
+# Behind a feature, which build-core.sh turns on: as a plain workspace member, UniFFI's CLI would join every `cargo test`
+# and `cargo clippy` in the workspace, and the features it brings to shared dependencies rebuilt most of the core there.
+[[bin]]
+name = "uniffi-bindgen"
+path = "main.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+# The workspace's pin, which devora-ffi takes too: the generator must match the runtime it generates for.
+uniffi.workspace = true
