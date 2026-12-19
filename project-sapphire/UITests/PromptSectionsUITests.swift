@@ -98,7 +98,7 @@ final class PromptSectionsUITests: XCTestCase {
 		XCTAssertFalse(element("prompt-sections-remove").isEnabled, "and nothing to remove it with")
 	}
 
-	/// Opens Settings from the hub's menu, on the active profile's row, and its Agent Prompt section.
+	/// Opens Settings from the hub's Settings button, on the active profile's row, and its Agent Prompt section.
 	@MainActor
 	private func openAgentPrompt() {
 		app.openSettingsFromHub()

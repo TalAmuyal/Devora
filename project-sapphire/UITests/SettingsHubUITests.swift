@@ -29,7 +29,7 @@ final class SettingsHubUITests: XCTestCase {
 
 		app.openSettingsFromHub()
 		let settings = element("settings-hub")
-		XCTAssertTrue(settings.waitToExist(timeout: 5), "the menu's Settings opens the Settings Hub")
+		XCTAssertTrue(settings.waitToExist(timeout: 5), "the hub's Settings button opens the Settings Hub")
 		let segments = element("config-segments-terminal.default-app")
 		XCTAssertTrue(segments.waitToExist(timeout: 5), "the active profile's cards load")
 		app.scrollSettingsDetail(to: segments)
@@ -291,7 +291,7 @@ final class SettingsHubUITests: XCTestCase {
 
 		app.openSettingsFromHub()
 		let settings = element("settings-hub")
-		XCTAssertTrue(settings.waitToExist(timeout: 5), "the menu's Settings opens the Settings Hub")
+		XCTAssertTrue(settings.waitToExist(timeout: 5), "the hub's Settings button opens the Settings Hub")
 		let add = element("model-entry-add")
 		XCTAssertTrue(add.waitToExist(timeout: 5), "the active profile's Models card loads")
 		app.scrollSettingsDetail(to: add)
