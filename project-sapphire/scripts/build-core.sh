@@ -16,7 +16,7 @@ LIB_DIR="$CORE_DIR/target/$TARGET/release"
 GEN_DIR="$BUILD_DIR/generated"
 rm -rf "$GEN_DIR"
 # Library mode runs `cargo metadata` in the working directory, so it must run inside the crate.
-(cd "$CORE_DIR/crates/devora-ffi" && cargo run --quiet -p devora-uniffi-bindgen -- \
+(cd "$CORE_DIR/crates/devora-ffi" && cargo run --quiet -p devora-uniffi-bindgen --features cli -- \
 	generate --library "$LIB_DIR/lib$LIB.dylib" --language swift --out-dir "$GEN_DIR")
 
 HEADERS_DIR="$BUILD_DIR/headers"
