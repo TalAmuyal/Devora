@@ -401,18 +401,6 @@ impl DevoraCore {
         Ok(workspace::delete_workspace(&workspace_path)?)
     }
 
-    /// Writes `report_json` to `<profile>/diagnostics/hub-profile-<timestamp>.json` and returns the file's path.
-    pub fn save_profiling_report(
-        &self,
-        profile_path: String,
-        report_json: String,
-    ) -> Result<String, CoreError> {
-        Ok(workspace::save_profiling_report(
-            &profile_path,
-            &report_json,
-        )?)
-    }
-
     /// Locate the User Guide in the app resources or the development checkout.
     pub fn user_guide_path(&self, resource_dir: Option<String>) -> Result<String, CoreError> {
         Ok(

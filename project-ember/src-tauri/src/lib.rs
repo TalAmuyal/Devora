@@ -136,7 +136,6 @@ pub fn run() {
             commands::prepare_repurpose_task,
             commands::repurpose_task,
             commands::delete_workspace,
-            commands::save_profiling_report,
             commands::log_error,
             commands::read_text_file,
             commands::get_user_guide_path,

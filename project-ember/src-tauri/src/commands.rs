@@ -406,11 +406,6 @@ pub fn delete_workspace(workspace_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn save_profiling_report(profile_path: String, report_json: String) -> Result<String, String> {
-    workspace::save_profiling_report(&profile_path, &report_json)
-}
-
-#[tauri::command]
 pub fn log_error(state: State<'_, Arc<Log>>, level: String, message: String) -> Result<(), String> {
     state.write(level.parse::<Level>()?, &message);
     Ok(())

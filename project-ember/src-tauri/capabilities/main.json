@@ -33,7 +33,6 @@
     "allow-add-repo-to-workspace",
     "allow-clone-repo-into-profile",
     "allow-run-health-check",
-    "allow-save-profiling-report",
     "allow-log-error",
     "allow-read-text-file",
     "allow-get-user-guide-path",

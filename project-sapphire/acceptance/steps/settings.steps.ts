@@ -4,7 +4,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { SettingState, SettingsState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
-import { clickMenuItem } from './workspace-hub.steps';
 
 // The phrases are Ember's (`project-ember/tests/steps/profile-management.steps.ts`, `claude-config.steps.ts`), with Sapphire's own for the settings cards; a click is the bridge's `settings` or `dialog` route, which runs what the control runs.
 
@@ -87,8 +86,9 @@ Then('a workspace session should be open', async function (this: SapphireWorld) 
   await this.bridge.waitFor('a workspace session', () => this.bridge.state(), (s) => s.tabs.some((tab) => tab.kind === 'workspace'));
 });
 
-When('the user opens Settings from the Workspace Hub menu', async function (this: SapphireWorld) {
-  await clickMenuItem(this, 'main', 'Settings');
+When('the user opens Settings from the Workspace Hub', async function (this: SapphireWorld) {
+  await this.bridge.hub({ action: 'settings' });
+  await waitForSettings(this, 'the Settings Hub to open', () => true);
 });
 
 Then('the profile dropdown should list profile {string}', async function (this: SapphireWorld, name: string) {

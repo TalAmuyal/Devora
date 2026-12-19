@@ -106,25 +106,16 @@ final class WorkspaceOperationsUITests: XCTestCase {
 		profiles.buttons["Home"].click()
 		XCTAssertTrue(profiles.waitToDisappear(timeout: 5), "picking a profile closes the dropdown")
 		XCTAssertTrue(app.staticTexts["Fix the porch"].waitToExist(timeout: 10), "the hub lists the picked profile's task")
-
-		element("hub-menu").click()
-		let menu = element("hub-dropdown-main")
-		XCTAssertTrue(menu.waitToExist(timeout: 5), "the hub's menu opens")
-		XCTAssertTrue(menu.buttons["Settings"].isEnabled, "Settings opens the Settings Hub")
-		menu.buttons["Save loading latencies"].click()
-		XCTAssertTrue(element("hub-toast").waitToExist(timeout: 5), "saving the latencies shows a toast")
-		let diagnostics = try FileManager.default.contentsOfDirectory(atPath: home.appending(path: "diagnostics").path)
-		XCTAssertEqual(diagnostics.filter { $0.hasPrefix("hub-profile-") }.count, 1)
 	}
 
-	/// The hub's menu closes on a click outside it, on the clear layer behind it, which takes the click as a button.
+	/// The hub's dropdown closes on a click outside it, on the clear layer behind it, which takes the click as a button.
 	@MainActor
-	func testAClickOutsideTheHubMenuClosesIt() throws {
+	func testAClickOutsideTheHubsDropdownClosesIt() throws {
 		try launch(profiles: [try makeProfile("Work", title: "Fix alpha")])
 		XCTAssertTrue(app.staticTexts["Fix alpha"].waitToExist(timeout: 10), "the hub lists the task at launch")
-		element("hub-menu").click()
-		let menu = element("hub-dropdown-main")
-		XCTAssertTrue(menu.waitToExist(timeout: 5), "the hub's menu opens")
+		element("hub-profile-dropdown").click()
+		let menu = element("hub-dropdown-profiles")
+		XCTAssertTrue(menu.waitToExist(timeout: 5), "the profile dropdown opens")
 
 		app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).click()
 		XCTAssertTrue(menu.waitToDisappear(timeout: 5), "a click outside the menu closes it")

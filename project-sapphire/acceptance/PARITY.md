@@ -18,7 +18,7 @@ Status:
 | profile-management: Hub profile dropdown items are clickable at their on-screen position | Covered | `UITests/WorkspaceOperationsUITests.swift` clicks the dropdown's rows with the real mouse. |
 | profile-management: Hub filter text survives a round-trip through Settings | Covered | `features/workspace-hub-filter.feature` leaves the filter field with Escape before opening Settings from the hub menu, since Sapphire's key steps keep the field's focus where Ember's leave it. |
 | theme-loading: Theme CSS properties are applied on startup | Covered | Sapphire's native views use the system's colors; the bundled theme reaches the web content, whose themed Mermaid fill `features/preview.feature` checks. |
-| workspace-hub: Header profile dropdown and burger menu are vertically aligned | Not applicable | It measures DOM boxes. The XCUITests attach screenshots of the hub instead. |
+| workspace-hub: Header profile dropdown and Settings button are vertically aligned | Not applicable | It measures DOM boxes. The XCUITests attach screenshots of the hub instead. |
 
 ## Shared scenarios tagged `@ember-only` (`../../acceptance/features/`)
 

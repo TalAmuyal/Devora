@@ -15,7 +15,6 @@ import {
   fillProfileForm,
   submitProfileForm,
 } from '../support/settings-hub-helper';
-import { clickBurgerMenuItem } from '../support/ws-hub-helper';
 import { assertDropdownItemsHitTestable } from '../support/dropdown-helper';
 
 // ---------------------------------------------------------------------------
@@ -297,12 +296,12 @@ When(
 );
 
 // ---------------------------------------------------------------------------
-// Hub burger menu
+// Hub Settings button
 // ---------------------------------------------------------------------------
 
-When('the user opens Settings from the Workspace Hub menu', async function (this: EmberWorld) {
-  // clickBurgerMenuItem throws if "Settings" is absent, so this also asserts the item is offered.
-  await clickBurgerMenuItem(this.driver, 'Settings');
+When('the user opens Settings from the Workspace Hub', async function (this: EmberWorld) {
+  // need() throws if the button is absent, so this also asserts the hub offers it.
+  await this.driver.eval(`need(document.querySelector('.ws-settings-button'), 'the Settings button').click();`);
 });
 
 // ---------------------------------------------------------------------------

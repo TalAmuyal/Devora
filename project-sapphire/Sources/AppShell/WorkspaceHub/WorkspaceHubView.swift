@@ -83,13 +83,16 @@ private struct HubHeader: View {
 				}
 				.help("Profile")
 				.accessibilityIdentifier("hub-profile-dropdown")
+				// Shown with the profiles only, so the first-run welcome can't skip creating one.
+				Button { model.openSettings(.list) } label: {
+					Image(systemName: "gearshape").frame(minHeight: headerButtonHeight)
+				}
+				.buttonStyle(.bordered)
+				.fixedSize()
+				.help("Settings")
+				.accessibilityLabel("Settings")
+				.accessibilityIdentifier("hub-settings")
 			}
-			MenuTrigger(menu: .main, model: model) {
-				Image(systemName: "line.3.horizontal")
-			}
-			.help("Menu")
-			.accessibilityLabel("Menu")
-			.accessibilityIdentifier("hub-menu")
 		}
 		.padding(.horizontal, 16)
 		.padding(.vertical, 10)
@@ -98,7 +101,10 @@ private struct HubHeader: View {
 	}
 }
 
-/// A header button that toggles its dropdown, and reports where it is drawn so the panel opens under it; both triggers have the same height.
+/// The header's buttons share one height, so they line up.
+private let headerButtonHeight: CGFloat = 18
+
+/// A header button that toggles its dropdown, and reports where it is drawn so the panel opens under it.
 private struct MenuTrigger<Label: View>: View {
 	let menu: HubMenu
 	let model: WorkspaceHubModel
@@ -106,7 +112,7 @@ private struct MenuTrigger<Label: View>: View {
 
 	var body: some View {
 		Button { model.toggleMenu(menu) } label: {
-			label.frame(minHeight: 18)
+			label.frame(minHeight: headerButtonHeight)
 		}
 		.buttonStyle(.bordered)
 		.fixedSize()

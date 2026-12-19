@@ -36,16 +36,6 @@ pub struct RepoStatus {
     pub is_detached: bool,
     pub modified: usize,
     pub untracked: usize,
-    pub timing: Option<RepoStatusTiming>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoStatusTiming {
-    pub total_ms: f64,
-    pub git_status_ms: f64,
-    pub git_rev_parse_ms: Option<f64>,
-    pub spawn_overhead_ms: f64,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -234,9 +224,6 @@ pub struct WorkspaceStatusInput {
 #[serde(rename_all = "camelCase")]
 pub struct BatchWorkspaceStatusResult {
     pub workspace_statuses: Vec<SingleWorkspaceStatus>,
-    pub handler_total_ms: f64,
-    pub thread_spawn_ms: f64,
-    pub thread_join_ms: f64,
 }
 
 #[derive(Serialize)]
@@ -254,13 +241,9 @@ pub fn get_all_workspace_statuses(
     warnings: &mut Vec<String>,
 ) -> Result<BatchWorkspaceStatusResult, String> {
     use std::sync::{Arc, Condvar, Mutex};
-    use std::time::Instant;
-
-    let handler_start = Instant::now();
 
     let semaphore = Arc::new((Mutex::new(MAX_CONCURRENT_GIT), Condvar::new()));
 
-    let spawn_start = Instant::now();
     let handles: Vec<_> = workspaces
         .iter()
         .flat_map(|ws| {
@@ -289,9 +272,7 @@ pub fn get_all_workspace_statuses(
             })
         })
         .collect();
-    let thread_spawn_ms = spawn_start.elapsed().as_secs_f64() * 1000.0;
 
-    let join_start = Instant::now();
     let mut results_by_ws: std::collections::HashMap<String, Result<Vec<RepoStatus>, String>> =
         std::collections::HashMap::new();
     for handle in handles {
@@ -316,7 +297,6 @@ pub fn get_all_workspace_statuses(
             }
         }
     }
-    let thread_join_ms = join_start.elapsed().as_secs_f64() * 1000.0;
 
     let mut workspace_statuses: Vec<SingleWorkspaceStatus> = Vec::new();
     for ws in &workspaces {
@@ -346,39 +326,25 @@ pub fn get_all_workspace_statuses(
         }
     }
 
-    Ok(BatchWorkspaceStatusResult {
-        workspace_statuses,
-        handler_total_ms: handler_start.elapsed().as_secs_f64() * 1000.0,
-        thread_spawn_ms,
-        thread_join_ms,
-    })
+    Ok(BatchWorkspaceStatusResult { workspace_statuses })
 }
 
 fn get_single_repo_status(name: &str, repo_path: &Path) -> Result<RepoStatus, String> {
-    use std::time::Instant;
-
-    let total_start = Instant::now();
-
-    let spawn_start = Instant::now();
     let status_output = Command::new("git")
         .args(["--no-optional-locks", "status", "--branch", "--porcelain"])
         .current_dir(repo_path)
         .output()
         .map_err(|e| format!("failed to run git status in {name}: {e}"))?;
-    let git_status_ms = spawn_start.elapsed().as_secs_f64() * 1000.0;
 
     let status_text = String::from_utf8_lossy(&status_output.stdout);
     let parsed = parse_git_status_branch_porcelain(&status_text);
 
-    let mut git_rev_parse_ms = None;
     let branch = if parsed.is_detached {
-        let rev_start = Instant::now();
         let hash_output = Command::new("git")
             .args(["--no-optional-locks", "rev-parse", "--short", "HEAD"])
             .current_dir(repo_path)
             .output()
             .map_err(|e| format!("failed to get commit hash in {name}: {e}"))?;
-        git_rev_parse_ms = Some(rev_start.elapsed().as_secs_f64() * 1000.0);
         String::from_utf8_lossy(&hash_output.stdout)
             .trim()
             .to_string()
@@ -386,21 +352,12 @@ fn get_single_repo_status(name: &str, repo_path: &Path) -> Result<RepoStatus, St
         parsed.branch
     };
 
-    let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
-    let spawn_overhead_ms = total_ms - git_status_ms - git_rev_parse_ms.unwrap_or(0.0);
-
     Ok(RepoStatus {
         name: name.to_string(),
         branch,
         is_detached: parsed.is_detached,
         modified: parsed.modified,
         untracked: parsed.untracked,
-        timing: Some(RepoStatusTiming {
-            total_ms,
-            git_status_ms,
-            git_rev_parse_ms,
-            spawn_overhead_ms,
-        }),
     })
 }
 
@@ -669,21 +626,6 @@ pub fn remove_worktrees(ws_dir: &Path, repo_names: Vec<String>) -> Result<(), St
     Ok(())
 }
 
-pub fn save_profiling_report(profile_path: &str, report_json: &str) -> Result<String, String> {
-    let diagnostics_dir = Path::new(profile_path).join("diagnostics");
-    fs::create_dir_all(&diagnostics_dir)
-        .map_err(|e| format!("failed to create diagnostics dir: {e}"))?;
-
-    let timestamp = date_format("%Y%m%d-%H%M%S");
-    let filename = format!("hub-profile-{timestamp}.json");
-    let file_path = diagnostics_dir.join(&filename);
-
-    fs::write(&file_path, report_json)
-        .map_err(|e| format!("failed to write profiling report: {e}"))?;
-
-    Ok(file_path.to_string_lossy().into_owned())
-}
-
 fn date_format(fmt: &str) -> String {
     let output = Command::new("date")
         .args([&format!("+{fmt}")])
@@ -916,32 +858,6 @@ mod tests {
         assert_eq!(repos[0].source, "registered");
         assert_eq!(repos[1].name, "repo-y");
         assert_eq!(repos[1].source, "auto-discovered");
-    }
-
-    #[test]
-    fn test_save_profiling_report_creates_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let profile_path = tmp.path().to_string_lossy().to_string();
-        let report = r#"{"timestamp":"2026-01-01T00:00:00Z","phases":{}}"#;
-
-        let result = save_profiling_report(&profile_path, report).unwrap();
-
-        assert!(result.contains("diagnostics/hub-profile-"));
-        assert!(result.ends_with(".json"));
-
-        let written = fs::read_to_string(&result).unwrap();
-        assert_eq!(written, report);
-    }
-
-    #[test]
-    fn test_save_profiling_report_creates_diagnostics_dir() {
-        let tmp = tempfile::tempdir().unwrap();
-        let profile_path = tmp.path().to_string_lossy().to_string();
-        let report = "{}";
-
-        save_profiling_report(&profile_path, report).unwrap();
-
-        assert!(tmp.path().join("diagnostics").exists());
     }
 
     #[test]
