@@ -4,7 +4,7 @@ Feature: Agent settings at global and profile scopes
   Background:
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should be visible
     And the user opens the "Agent Prompt" settings section
 
@@ -40,7 +40,7 @@ Feature: Agent settings at global and profile scopes
     When the user switches "agent.role" to "Default"
     Then the profile "Work" config should not have "agent.role"
     When Sapphire is quit and relaunched
-    And the user opens Settings from the Workspace Hub menu
+    And the user opens Settings from the Workspace Hub
     And the user opens the "User Defaults" settings detail
     Then the global Agent setting "role" should contain exactly:
       """

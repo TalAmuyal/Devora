@@ -139,19 +139,11 @@ final class WorkspaceHubModel {
 		list(selecting: path, fresh: true, startingOver: false)
 	}
 
-	/// Writes the latest load's latencies to the profile's `diagnostics/`, and says where in a toast.
-	func saveLoadingLatencies() {
-		Task {
-			guard let path = await store.saveLoadingLatencies() else { return }
-			flash("Loading latencies saved: \(path)")
-		}
-	}
-
 	/// The rows of a header dropdown; all current menu actions are available.
 	func menuItems(_ menu: HubMenu) -> [DropdownItem] {
 		switch menu {
 		case .profiles:
-			return store.profiles.map { profile in
+			store.profiles.map { profile in
 				.option(
 					profile.name, detail: profile.repoCount == 1 ? "1 repo" : "\(profile.repoCount) repos",
 					checked: profile.path == store.selectedProfilePath
@@ -160,15 +152,6 @@ final class WorkspaceHubModel {
 				.separator,
 				.action("New Profile…", systemImage: "plus") { [weak self] in self?.openSettings(.newProfile) },
 			]
-		case .main:
-			var items: [DropdownItem] = []
-			if !store.profiles.isEmpty {
-				items.append(.action("Settings", systemImage: "gearshape") { [weak self] in self?.openSettings(.list) })
-			}
-			if store.loadingLatencies != nil {
-				items += [.separator, .action("Save loading latencies", systemImage: "square.and.arrow.down") { [weak self] in self?.saveLoadingLatencies() }]
-			}
-			return items
 		}
 	}
 
@@ -242,17 +225,6 @@ final class WorkspaceHubModel {
 			onRegistered: { [weak self] path in self?.profileRegistered(path) })
 	}
 
-	/// Shows a toast for a few seconds, replacing the one up.
-	private func flash(_ text: String) {
-		toastTask?.cancel()
-		toast = text
-		toastTask = Task { [weak self] in
-			try? await Task.sleep(for: Self.refreshedDuration)
-			guard !Task.isCancelled else { return }
-			self?.toast = nil
-		}
-	}
-
 	/// Lists the shown kind, selecting `profile` first when it is given, and tells whether every call succeeded.
 	/// `startingOver` shows the loading placeholder meanwhile; a listing that finds another profile starts the cursors over, and the other kind lists again when it is shown.
 	@discardableResult
@@ -279,10 +251,9 @@ final class WorkspaceHubModel {
 	}
 }
 
-/// The Workspace Hub's header dropdowns: the profiles, and the burger (☰) menu.
+/// The Workspace Hub's header dropdowns: the profiles.
 enum HubMenu: String {
 	case profiles
-	case main
 }
 
 extension Layers.KeyPress {

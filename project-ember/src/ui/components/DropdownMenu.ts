@@ -29,14 +29,8 @@ export type DropdownItem =
     };
 
 export interface DropdownMenuOptions {
-  /** Text shown in the trigger. Omit when using `triggerContent` for an icon-only trigger. */
-  triggerLabel?: string;
-  /** Custom trigger content (e.g. a burger glyph) rendered in place of the text label. */
-  triggerContent?: HTMLElement;
-  /** Hide the ▾ chevron — e.g. for an icon-only trigger. */
-  hideChevron?: boolean;
-  /** Accessible name for an icon-only trigger; sets both `title` and `aria-label`. */
-  triggerTitle?: string;
+  /** Text shown in the trigger. */
+  triggerLabel: string;
   items: DropdownItem[];
 }
 
@@ -59,27 +53,16 @@ export function createDropdownMenu(options: DropdownMenuOptions): DropdownMenuHa
 
   const trigger = document.createElement('button');
   trigger.className = 'dropdown-trigger';
-  if (options.triggerTitle) {
-    trigger.title = options.triggerTitle;
-    trigger.setAttribute('aria-label', options.triggerTitle);
-  }
 
-  let triggerLabel: HTMLElement | null = null;
-  if (options.triggerContent) {
-    trigger.appendChild(options.triggerContent);
-  } else {
-    triggerLabel = document.createElement('span');
-    triggerLabel.className = 'dropdown-trigger-label';
-    triggerLabel.textContent = options.triggerLabel ?? '';
-    trigger.appendChild(triggerLabel);
-  }
+  const triggerLabel = document.createElement('span');
+  triggerLabel.className = 'dropdown-trigger-label';
+  triggerLabel.textContent = options.triggerLabel;
+  trigger.appendChild(triggerLabel);
 
-  if (!options.hideChevron) {
-    const chevron = document.createElement('span');
-    chevron.className = 'dropdown-trigger-chevron';
-    chevron.textContent = '▾';
-    trigger.appendChild(chevron);
-  }
+  const chevron = document.createElement('span');
+  chevron.className = 'dropdown-trigger-chevron';
+  chevron.textContent = '▾';
+  trigger.appendChild(chevron);
 
   container.appendChild(trigger);
 
@@ -215,9 +198,7 @@ export function createDropdownMenu(options: DropdownMenuOptions): DropdownMenuHa
       }
     },
     setTriggerLabel(label: string) {
-      if (triggerLabel) {
-        triggerLabel.textContent = label;
-      }
+      triggerLabel.textContent = label;
     },
   };
 }

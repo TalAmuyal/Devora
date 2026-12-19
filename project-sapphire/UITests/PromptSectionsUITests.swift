@@ -101,7 +101,7 @@ final class PromptSectionsUITests: XCTestCase {
 	/// Opens Settings from the hub's menu, on the active profile's row, and its Agent Prompt section.
 	@MainActor
 	private func openAgentPrompt() {
-		app.openSettingsFromHubMenu()
+		app.openSettingsFromHub()
 		app.openSettingsSection("Agent Prompt")
 		XCTAssertTrue(element("settings-agent-prompt-editor").waitToExist(timeout: 5), "Agent Prompt shows the sections editor")
 	}

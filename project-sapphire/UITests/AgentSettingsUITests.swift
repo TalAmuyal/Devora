@@ -20,7 +20,7 @@ final class AgentSettingsUITests: XCTestCase {
 			try? FileManager.default.removeItem(at: scratch)
 		}
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The initial hub must load")
-		app.openSettingsFromHubMenu()
+		app.openSettingsFromHub()
 		app.openSettingsSection("Agent Prompt")
 		let roleMode = app.descendants(matching: .any)["agent-mode-role"].firstMatch
 		XCTAssertTrue(roleMode.waitToExist(timeout: 10), "The profile Agent card must load")

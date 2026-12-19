@@ -92,7 +92,7 @@ Feature: Claude launch configuration
   Scenario: A model tier suggests every model Claude Code offers by its version, newest major first, then by tier
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should be visible
     When the user opens the "User Defaults" settings detail
     And the user switches Claude "opus-model" to "Custom"
@@ -113,7 +113,7 @@ Feature: Claude launch configuration
   Scenario: Setting the effort level from the Settings Hub
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should be visible
     When the user opens the "User Defaults" settings detail
     And the user sets the effort level to "low"
@@ -122,7 +122,7 @@ Feature: Claude launch configuration
   Scenario: Turning off the default model from the Settings Hub
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should be visible
     When the user opens the "User Defaults" settings detail
     And the user turns the default model off
@@ -131,7 +131,7 @@ Feature: Claude launch configuration
   Scenario: Setting the permission mode from the Settings Hub
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should be visible
     When the user opens the "User Defaults" settings detail
     And the user sets the permission mode to "acceptEdits"

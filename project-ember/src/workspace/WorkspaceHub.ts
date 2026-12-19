@@ -24,20 +24,12 @@ const REFRESH_TOAST_MIN_MS = 1000;
 const REFRESHED_TOAST_MS = 3000;
 
 // Types matching the Rust command return values
-interface RepoStatusTiming {
-  totalMs: number;
-  gitStatusMs: number;
-  gitRevParseMs: number | null;
-  spawnOverheadMs: number;
-}
-
 interface RepoStatus {
   name: string;
   branch: string;
   isDetached: boolean;
   modified: number;
   untracked: number;
-  timing: RepoStatusTiming | null;
 }
 
 interface WorkspaceStatusInput {
@@ -51,50 +43,6 @@ interface BatchWorkspaceStatusResult {
     statuses: RepoStatus[];
     error: string | null;
   }>;
-  handlerTotalMs: number;
-  threadSpawnMs: number;
-  threadJoinMs: number;
-}
-
-interface HubProfilingReport {
-  timestamp: string;
-  profileName: string;
-  profilePath: string;
-  workspaceCount: number;
-  phases: {
-    listProfiles: { startMs: number; durationMs: number };
-    listWorkspaces: { startMs: number; durationMs: number };
-    render: { startMs: number; durationMs: number };
-    totalLoad: { startMs: number; durationMs: number };
-  };
-  workspaceStatuses: Array<{
-    wsId: string;
-    repoCount: number;
-    startMs: number;
-    durationMs: number;
-    error?: string;
-    handlerTotalMs?: number;
-    threadSpawnMs?: number;
-    threadJoinMs?: number;
-    ipcOverheadMs?: number;
-    repoTimings?: Array<{
-      name: string;
-      totalMs: number;
-      gitStatusMs: number;
-      gitRevParseMs: number | null;
-      spawnOverheadMs: number;
-    }>;
-  }>;
-  batchTiming?: {
-    startMs: number;
-    durationMs: number;
-    handlerTotalMs: number;
-    threadSpawnMs: number;
-    threadJoinMs: number;
-    ipcOverheadMs: number;
-    workspaceCount: number;
-    totalRepoCount: number;
-  };
 }
 
 type CategoryFilter = 'active' | 'inactive' | 'all';
@@ -138,14 +86,10 @@ export class WorkspaceHub {
   private profilesLoaded = false;
   private workspacesLoaded = false;
 
-  private profilingData: HubProfilingReport | null = null;
-  private profilingT0: number = 0;
-
   private searchHandle: SearchInputHandle | null = null;
   private masterListEl: HTMLElement | null = null;
   // Kept so an open header dropdown can be dismissed before render() rebuilds the header.
   private profileDropdown: DropdownMenuHandle | null = null;
-  private burgerMenu: DropdownMenuHandle | null = null;
 
   constructor(
     onOpenWorkspace: (ws: WorkspaceInfo) => void,
@@ -202,23 +146,12 @@ export class WorkspaceHub {
   }
 
   async load(): Promise<void> {
-    this.profilingT0 = performance.now();
-
     this.profilesLoaded = false;
     this.workspacesLoaded = false;
 
-    const renderStart = performance.now();
     this.render();
-    const renderDuration = performance.now() - renderStart;
-
-    let listProfilesDuration: number;
-    let listProfilesStart: number;
-    let listWorkspacesDuration: number;
-    let listWorkspacesStart: number;
 
     if (this.activeProfilePath) {
-      listProfilesStart = performance.now();
-      listWorkspacesStart = listProfilesStart;
       try {
         const [profiles] = await Promise.all([
           invoke<ProfileInfo[]>('list_profiles'),
@@ -239,12 +172,9 @@ export class WorkspaceHub {
       } catch (_) {
         // invoke already surfaced the error; keep the previous zeroProfiles verdict — a transient listing failure must not lock the hub.
       }
-      listProfilesDuration = performance.now() - listProfilesStart;
-      listWorkspacesDuration = listProfilesDuration;
       this.profilesLoaded = true;
       this.updateHeader();
     } else {
-      listProfilesStart = performance.now();
       try {
         this.profiles = await invoke<ProfileInfo[]>('list_profiles');
         this.profilesLoaded = true;
@@ -257,45 +187,13 @@ export class WorkspaceHub {
         // invoke already surfaced the error
         this.profilesLoaded = true;
       }
-      listProfilesDuration = performance.now() - listProfilesStart;
 
-      listWorkspacesStart = performance.now();
       if (this.activeProfilePath) {
         await this.loadWorkspaces();
       }
-      listWorkspacesDuration = performance.now() - listWorkspacesStart;
     }
 
     this.workspacesLoaded = true;
-
-    const totalLoadDuration = performance.now() - this.profilingT0;
-
-    const activeProfile = this.profiles.find((p) => p.path === this.activeProfilePath);
-    this.profilingData = {
-      timestamp: new Date().toISOString(),
-      profileName: activeProfile?.name ?? '',
-      profilePath: this.activeProfilePath ?? '',
-      workspaceCount: this.workspaces.length,
-      phases: {
-        listProfiles: {
-          startMs: listProfilesStart - this.profilingT0,
-          durationMs: listProfilesDuration,
-        },
-        listWorkspaces: {
-          startMs: listWorkspacesStart - this.profilingT0,
-          durationMs: listWorkspacesDuration,
-        },
-        render: {
-          startMs: renderStart - this.profilingT0,
-          durationMs: renderDuration,
-        },
-        totalLoad: {
-          startMs: 0,
-          durationMs: totalLoadDuration,
-        },
-      },
-      workspaceStatuses: [],
-    };
 
     this.render();
     this.preloadAllStatuses();
@@ -418,13 +316,8 @@ export class WorkspaceHub {
 
     if (inputs.length === 0) return;
 
-    const batchStartMs = performance.now() - this.profilingT0;
-    const batchStartAbs = performance.now();
-
     invoke<BatchWorkspaceStatusResult>('get_all_workspace_statuses', { workspaces: inputs })
       .then((result) => {
-        const batchDurationMs = performance.now() - batchStartAbs;
-
         for (const wsResult of result.workspaceStatuses) {
           const ws = this.workspaces.find((w) => w.path === wsResult.workspacePath);
           if (!ws) continue;
@@ -437,35 +330,6 @@ export class WorkspaceHub {
             this.statusErrors.delete(ws.id);
             this.updateCardStatus(ws.id, wsResult.statuses);
           }
-
-          this.profilingData?.workspaceStatuses.push({
-            wsId: ws.id,
-            repoCount: ws.repos.length,
-            startMs: batchStartMs,
-            durationMs: batchDurationMs,
-            repoTimings: wsResult.statuses
-              .filter((s) => s.timing)
-              .map((s) => ({
-                name: s.name,
-                totalMs: s.timing!.totalMs,
-                gitStatusMs: s.timing!.gitStatusMs,
-                gitRevParseMs: s.timing!.gitRevParseMs,
-                spawnOverheadMs: s.timing!.spawnOverheadMs,
-              })),
-          });
-        }
-
-        if (this.profilingData) {
-          this.profilingData.batchTiming = {
-            startMs: batchStartMs,
-            durationMs: batchDurationMs,
-            handlerTotalMs: result.handlerTotalMs,
-            threadSpawnMs: result.threadSpawnMs,
-            threadJoinMs: result.threadJoinMs,
-            ipcOverheadMs: batchDurationMs - result.handlerTotalMs,
-            workspaceCount: inputs.length,
-            totalRepoCount: inputs.reduce((sum, i) => sum + i.repoNames.length, 0),
-          };
         }
       })
       .catch((err) => {
@@ -536,7 +400,6 @@ export class WorkspaceHub {
     this.statusErrors.clear();
     this.workspaces = [];
     this.profiles = [];
-    this.profilingData = null;
   }
 
   /**
@@ -707,7 +570,6 @@ export class WorkspaceHub {
   /** Close any open header dropdown so its popup layer is removed, not just detached, before the header is rebuilt or a page opens over it. */
   private closeHeaderMenus(): void {
     this.profileDropdown?.close();
-    this.burgerMenu?.close();
   }
 
   private render(): void {
@@ -887,11 +749,7 @@ export class WorkspaceHub {
   private updateHeader(): void {
     const actions = this.containerEl.querySelector('.ws-header-actions');
     if (!actions) return;
-    actions.querySelector('.ws-profile-dropdown')?.remove();
-    if (this.profilesLoaded && this.profiles.length > 0) {
-      // Keep the profile dropdown ahead of the burger menu (insertBefore null appends).
-      actions.insertBefore(this.buildProfileDropdown(), actions.querySelector('.ws-burger-menu'));
-    }
+    actions.replaceChildren(...this.buildHeaderActions());
   }
 
 
@@ -1237,58 +1095,29 @@ export class WorkspaceHub {
 
     const actions = document.createElement('div');
     actions.className = 'ws-header-actions';
-    if (this.profilesLoaded && this.profiles.length > 0) {
-      actions.appendChild(this.buildProfileDropdown());
-    }
-    actions.appendChild(this.buildBurgerMenu());
+    actions.append(...this.buildHeaderActions());
     header.appendChild(actions);
 
     return header;
   }
 
-  /** Burger (☰) menu of secondary header actions, placed to the right of the profile dropdown. */
-  private buildBurgerMenu(): HTMLElement {
-    const items: DropdownItem[] = [];
-    // Settings opens the Settings Hub. Hidden on the zero-profile first-run welcome so it can't bypass the funnel that forces creating the first profile (mirrors the profile dropdown's visibility).
-    if (this.profilesLoaded && this.profiles.length > 0) {
-      items.push({
-        kind: 'action',
-        label: 'Settings',
-        icon: '⚙',
-        onSelect: () => this.onOpenSettingsHub('list'),
-      });
-    }
-    // Saving the loading-latencies report needs both the profiling data the last load collected and a profile to write it under (absent on the first-run, zero-profile welcome screen).
-    if (this.profilingData && this.activeProfilePath) {
-      items.push(
-        { kind: 'separator' },
-        {
-          kind: 'action',
-          label: 'Save loading latencies',
-          icon: '⤓',
-          onSelect: () => void this.saveProfilingReport(),
-        },
-      );
-    }
-    const handle = createDropdownMenu({
-      triggerContent: this.renderBurgerGlyph(),
-      hideChevron: true,
-      triggerTitle: 'Menu',
-      items,
-    });
-    handle.element.classList.add('ws-burger-menu');
-    this.burgerMenu = handle;
-    return handle.element;
+  /**
+   * The profile dropdown and the Settings button, once there is a profile: hidden on the zero-profile first-run welcome so
+   * Settings can't bypass the funnel that forces creating the first profile.
+   */
+  private buildHeaderActions(): HTMLElement[] {
+    if (!this.profilesLoaded || this.profiles.length === 0) return [];
+    return [this.buildProfileDropdown(), this.buildSettingsButton()];
   }
 
-  /** Three stacked lines forming the burger (☰) glyph. */
-  private renderBurgerGlyph(): HTMLElement {
-    const glyph = document.createElement('span');
-    glyph.className = 'ws-burger-glyph';
-    for (let i = 0; i < 3; i++) {
-      glyph.appendChild(document.createElement('span'));
-    }
-    return glyph;
+  private buildSettingsButton(): HTMLElement {
+    const button = document.createElement('button');
+    button.className = 'dropdown-trigger ws-settings-button';
+    button.title = 'Settings';
+    button.setAttribute('aria-label', 'Settings');
+    button.textContent = '⚙';
+    button.addEventListener('click', () => this.onOpenSettingsHub('list'));
+    return button;
   }
 
   private buildProfileDropdown(): HTMLElement {
@@ -1325,34 +1154,8 @@ export class WorkspaceHub {
     this.activeProfilePath = path;
     this.statusCache.clear();
     this.statusErrors.clear();
-    this.profilingT0 = performance.now();
-
-    const listWorkspacesStart = performance.now();
     await this.loadWorkspaces();
-    const listWorkspacesDuration = performance.now() - listWorkspacesStart;
-
     this.workspacesLoaded = true;
-
-    const activeProfile = this.profiles.find((p) => p.path === this.activeProfilePath);
-    this.profilingData = {
-      timestamp: new Date().toISOString(),
-      profileName: activeProfile?.name ?? '',
-      profilePath: this.activeProfilePath ?? '',
-      workspaceCount: this.workspaces.length,
-      phases: {
-        listProfiles: { startMs: 0, durationMs: 0 },
-        listWorkspaces: {
-          startMs: listWorkspacesStart - this.profilingT0,
-          durationMs: listWorkspacesDuration,
-        },
-        render: { startMs: 0, durationMs: 0 },
-        totalLoad: {
-          startMs: 0,
-          durationMs: performance.now() - this.profilingT0,
-        },
-      },
-      workspaceStatuses: [],
-    };
 
     this.render();
     this.preloadAllStatuses();
@@ -1447,21 +1250,6 @@ export class WorkspaceHub {
     btn.textContent = '+ New Task';
     btn.addEventListener('click', () => void this.openNewTaskDialog());
     return btn;
-  }
-
-  /** Write the last load's profiling report to disk and confirm with a toast (the burger-menu "Save loading latencies" action). */
-  private async saveProfilingReport(): Promise<void> {
-    if (!this.profilingData || !this.activeProfilePath) return;
-    try {
-      const savedPath = await invoke<string>('save_profiling_report', {
-        profilePath: this.activeProfilePath,
-        reportJson: JSON.stringify(this.profilingData, null, 2),
-      });
-      const toast = createToast(`Loading latencies saved: ${savedPath}`);
-      setTimeout(() => void toast.dismiss(), REFRESHED_TOAST_MS);
-    } catch (_) {
-      // invoke already surfaced the error
-    }
   }
 
 }

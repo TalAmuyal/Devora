@@ -32,7 +32,6 @@ fn main() {
             "prepare_repurpose_task",
             "repurpose_task",
             "delete_workspace",
-            "save_profiling_report",
             "log_error",
             "read_text_file",
             "get_user_guide_path",

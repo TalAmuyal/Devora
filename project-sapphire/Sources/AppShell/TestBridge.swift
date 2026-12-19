@@ -499,7 +499,7 @@ final class TestBridge {
 		return consumed
 	}
 
-	/// Clicks what the open hub draws, as its buttons do: an action on the focused workspace, a dropdown's trigger, or a row of the open dropdown (by its label; a disabled one is a 409).
+	/// Clicks what the open hub draws, as its buttons do: an action on the focused workspace, the Settings button, a dropdown's trigger, or a row of the open dropdown (by its label; a disabled one is a 409).
 	private func hubAction(_ body: [String: Any]) throws {
 		guard let hub = surfaces.hub else { throw BridgeError(status: 409, "the Workspace Hub isn't open") }
 		switch body["action"] as? String {
@@ -515,6 +515,9 @@ final class TestBridge {
 		case "duplicate", "addRepo":
 			guard let workspace = hub.workspaces.focused, workspace.active else { throw BridgeError(status: 409, "no active workspace is focused") }
 			if body["action"] as? String == "duplicate" { hub.workspaces.newTask(workspace) } else { hub.workspaces.addRepo(workspace) }
+		case "settings":
+			guard !hub.store.profiles.isEmpty else { throw BridgeError(status: 409, "the hub has no Settings button without a profile") }
+			hub.openSettings(.list)
 		case "toggleMenu":
 			guard let menu = (body["menu"] as? String).flatMap(HubMenu.init) else { throw BridgeError(status: 400, "unknown menu") }
 			hub.toggleMenu(menu)

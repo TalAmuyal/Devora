@@ -1,7 +1,5 @@
 import assert from 'node:assert';
 import { Given, When, Then } from '@cucumber/cucumber';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import type { AppState, HubMenu, HubState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 
@@ -156,7 +154,7 @@ async function openMenu(world: SapphireWorld, menu: HubMenu): Promise<void> {
   await waitForHub(world, `the ${menu} dropdown to open`, (hub) => hub.menu?.kind === menu);
 }
 
-/** Opens a header dropdown and clicks one of its rows, as Ember's `clickBurgerMenuItem` and `switchProfile` do. */
+/** Opens a header dropdown and clicks one of its rows, as Ember's `switchProfile` does. */
 export async function clickMenuItem(world: SapphireWorld, menu: HubMenu, label: string): Promise<void> {
   await openMenu(world, menu);
   await world.bridge.hub({ action: 'menuItem', label });
@@ -186,18 +184,3 @@ When('the user switches to profile {string}', async function (this: SapphireWorl
   await this.bridge.waitFor(`profile ${name} to be selected`, () => this.bridge.state(), (s) => s.selectedProfile === path && !!s.hub && !s.hub.loading);
 });
 
-When('the user clicks the save loading latencies button', async function (this: SapphireWorld) {
-  await clickMenuItem(this, 'main', 'Save loading latencies');
-  // The toast comes once the report is on disk.
-  await waitForHub(this, 'the saved toast', (hub) => hub.toast?.includes('Loading latencies saved') ?? false);
-});
-
-Then('a profiling report file should exist in the diagnostics directory', function (this: SapphireWorld) {
-  const diagnostics = path.join(this.fixtureRoot!, 'Work', 'diagnostics');
-  const files = fs.readdirSync(diagnostics).filter((name) => name.startsWith('hub-profile-') && name.endsWith('.json'));
-  assert.strictEqual(files.length, 1, `files in ${diagnostics}: ${files.join(', ')}`);
-  const report = JSON.parse(fs.readFileSync(path.join(diagnostics, files[0]), 'utf-8'));
-  assert.ok(report.timestamp, 'the report has a timestamp');
-  assert.ok(report.phases?.totalLoad, 'the report has the totalLoad phase');
-  assert.strictEqual(typeof report.workspaceCount, 'number');
-});

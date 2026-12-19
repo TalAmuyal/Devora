@@ -50,7 +50,7 @@ A session opened on a workspace uses that profile's settings (Claude models and 
 
 You can have multiple profiles.
 To select a profile (or manage them) go to the **Settings Hub**.
-That can be done from the Workspace Hub's burger (☰) menu, with its "Settings" item in the top-right corner.
+That can be done from the Workspace Hub's "Settings" item in the top-right corner.
 In addition, you can open it through the Command Palette (rapid shift-shift) by selecting the "Settings / Manage Profiles" command.
 
 **Note**: Deleting a profile (also via the Settings Hub) only removes it from Devora's registry. The profile directory and all its contents remain on disk.
@@ -363,7 +363,7 @@ The next periodic interval starts when the round completes.
 
 ## Settings
 
-Devora's behavior is configured from the **[Settings Hub](#profiles)** (the Workspace Hub's burger menu, or the Command Palette).
+Devora's behavior is configured from the **[Settings Hub](#profiles)** (the Workspace Hub, or the Command Palette).
 Each setting is edited at the **User Defaults** (global) scope and per-profile: a profile setting overrides the User Default, and leaving a setting on **Default** inherits it (profile → User Defaults → Devora's built-in).
 Pick the scope in the left bar, and under it the section: **General** (shown when the Hub opens), or **Agent Prompt**, which has the [prompt sections](#prompt-sections) and the Agent card.
 

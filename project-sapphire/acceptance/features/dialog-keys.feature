@@ -6,7 +6,7 @@ Feature: Dialog keys
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user opens the "Personal" settings detail
     And the user clicks the profile's "Delete" button

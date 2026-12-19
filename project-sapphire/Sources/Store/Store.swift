@@ -75,8 +75,6 @@ public final class Store {
 	public private(set) var app = AppState.empty
 	public private(set) var startupProblem: StartupProblem?
 	public private(set) var errorBanners = ErrorBanners()
-	/// The latest listing's latencies, with each status's as it arrives; nil without a selected profile.
-	public private(set) var loadingLatencies: LoadingLatencies?
 	/// The progress of the workspace creations started in this run, by the tab each runs in, until the tab closes or has its workspace.
 	public var creations: [UInt64: CreationProgress] { creationRuns.mapValues(\.progress) }
 	/// The workspace creations, by tab; one whose tab closed before `create_workspace` returned its id holds the cancel the close asked for until it has.
@@ -146,8 +144,6 @@ public final class Store {
 	/// Bumped whenever the statuses are dropped, so that the loads started before can't store theirs.
 	@ObservationIgnored private var statusGeneration = 0
 	@ObservationIgnored private var statusesLoading: Set<String> = []
-	/// When the listing `loadingLatencies` describes started; its times count from here.
-	@ObservationIgnored private var latencyOrigin = ContinuousClock.now
 	/// Every error shown since the last `scrapeErrors()`, for the acceptance tests, as Ember records them.
 	@ObservationIgnored private var recordedErrors: [String] = []
 
@@ -544,17 +540,6 @@ public final class Store {
 		return (try? await call("clear_asana_token") { try core.clearAsanaToken() }) != nil
 	}
 
-	/// Writes the latest load's latencies to `<profile>/diagnostics/hub-profile-<timestamp>.json` and returns the file's path; nil when there is nothing to write or the write failed.
-	public func saveLoadingLatencies() async -> String? {
-		guard let core, let latencies = loadingLatencies else { return nil }
-		let encoder = JSONEncoder()
-		encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-		guard let data = try? encoder.encode(latencies) else { return nil }
-		let json = String(decoding: data, as: UTF8.self)
-		let profile = latencies.profilePath
-		return try? await call("save_profiling_report") { try core.saveProfilingReport(profilePath: profile, reportJson: json) }
-	}
-
 	/// THE way to surface an error, as Ember's `showError`: recorded for the tests, written to the log, and shown on a banner.
 	public func showError(_ message: String) {
 		try? log.write(level: .error, message: message)
@@ -749,14 +734,12 @@ public final class Store {
 	@discardableResult
 	public func load(selecting preferred: String? = nil) async -> Bool {
 		guard let core else { return false }
-		let started = ContinuousClock.now
 		guard let profiles = try? await call("list_profiles", { try core.listProfiles() }) else { return false }
-		let listProfiles = LoadingLatencies.Phase(from: started, to: .now, origin: started)
 		self.profiles = profiles
 		profilesListed = true
 		let active = try? await call("snapshot", { try core.snapshot().activeProfile })
 		let selected = profiles.first { $0.path == preferred } ?? profiles.first { $0.path == active } ?? profiles.first
-		return await select(selected?.path, core: core, started: started, listProfiles: listProfiles)
+		return await select(selected?.path, core: core)
 	}
 
 	/// The profiles and the selected one, as `load` makes them, without listing the workspaces: what the Workspace Hub's agents need.
@@ -772,34 +755,17 @@ public final class Store {
 	}
 
 	@discardableResult
-	private func select(
-		_ path: String?, core: DevoraCore, started: ContinuousClock.Instant = .now,
-		listProfiles: LoadingLatencies.Phase = .zero
-	) async -> Bool {
+	private func select(_ path: String?, core: DevoraCore) async -> Bool {
 		await untilInitialState()
 		setActiveProfile(path)
 		let generation = selectionGeneration
 		guard let path else {
 			workspaces = []
-			loadingLatencies = nil
 			return true
 		}
-		let listStarted = ContinuousClock.now
 		let list = try? await call("list_workspaces") { try core.listWorkspaces(profilePath: path) }
 		guard generation == selectionGeneration else { return false }
 		workspaces = list ?? []
-		let listed = ContinuousClock.now
-		latencyOrigin = started
-		loadingLatencies = LoadingLatencies(
-			timestamp: Date.now.ISO8601Format(),
-			profileName: profiles.first { $0.path == path }?.name ?? "",
-			profilePath: path,
-			workspaceCount: workspaces.count,
-			phases: .init(
-				listProfiles: listProfiles,
-				listWorkspaces: .init(from: listStarted, to: listed, origin: started),
-				totalLoad: .init(from: started, to: listed, origin: started)),
-			workspaceStatuses: [])
 		return list != nil
 	}
 
@@ -845,9 +811,7 @@ public final class Store {
 				var next = requests.makeIterator()
 				func start(_ request: StatusRequest) {
 					group.addTask {
-						let started = ContinuousClock.now
-						let result = Result { try core.workspaceStatus(workspacePath: request.path, repoNames: request.repos) }
-						return StatusLoad(request: request, result: result, started: started, finished: .now)
+						StatusLoad(request: request, result: Result { try core.workspaceStatus(workspacePath: request.path, repoNames: request.repos) })
 					}
 				}
 				for _ in 0..<Self.concurrentStatusLoads {
@@ -862,7 +826,7 @@ public final class Store {
 		}
 	}
 
-	/// Keeps a workspace's status, and its latency; returns false once its load was superseded, so that it starts no more.
+	/// Keeps a workspace's status; returns false once its load was superseded, so that it starts no more.
 	private func statusArrived(_ load: StatusLoad, generation: Int) -> Bool {
 		guard generation == statusGeneration else { return false }
 		let path = load.request.path
@@ -876,11 +840,6 @@ public final class Store {
 			status = WorkspaceStatus(repos: [], error: Self.describe(error))
 		}
 		workspaceStatuses[path] = status
-		if let id = workspaces.first(where: { $0.path == path })?.id {
-			let phase = LoadingLatencies.Phase(from: load.started, to: load.finished, origin: latencyOrigin)
-			loadingLatencies?.workspaceStatuses.append(.init(
-				wsId: id, repoCount: load.request.repos.count, startMs: phase.startMs, durationMs: phase.durationMs, error: status.error))
-		}
 		return true
 	}
 
@@ -957,8 +916,6 @@ private struct StatusRequest: Sendable {
 private struct StatusLoad: Sendable {
 	let request: StatusRequest
 	let result: Result<WorkspaceStatus, any Error>
-	let started: ContinuousClock.Instant
-	let finished: ContinuousClock.Instant
 }
 
 /// Events buffered off the main actor until the next fold.
