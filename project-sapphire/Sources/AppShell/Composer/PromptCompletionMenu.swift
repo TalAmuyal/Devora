@@ -124,9 +124,11 @@ extension PromptCompletion {
 		if wasOpen { onChange?() }
 	}
 
-	func highlight(_ index: Int) {
-		guard rows.indices.contains(index) else { return }
-		highlighted = index
+	/// The caret moved without the text changing, into the word `now` (none outside one): the menu closes, and an
+	/// answer still to come is dropped, once that isn't the word asked for.
+	func caretMoved(into now: PromptCompletionContext?) {
+		guard let word = asked?.context else { return }
+		if now?.kind != word.kind || now?.start != word.start { close() }
 	}
 
 	/// What a key does while the menu is open; none leaves it to the editor, as every key while it's closed.
@@ -237,7 +239,7 @@ struct PromptCompletionMenuView: View {
 	private static func path(_ path: String, folder: Color) -> Text {
 		let name = path.hasSuffix("/") ? String(path.dropLast()) : path
 		let folderPart = name.lastIndex(of: "/").map { String(path[...$0]) } ?? ""
-		return Text(folderPart).foregroundColor(folder) + Text(String(path.dropFirst(folderPart.count)))
+		return Text("\(Text(folderPart).foregroundColor(folder))\(String(path.dropFirst(folderPart.count)))")
 	}
 }
 

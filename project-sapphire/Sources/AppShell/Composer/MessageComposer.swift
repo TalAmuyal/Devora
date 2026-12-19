@@ -119,7 +119,7 @@ struct PlainComposer: NSViewRepresentable {
 	func updateNSView(_ scroll: NSScrollView, context: Context) {
 		context.coordinator.parent = self
 		guard let editor = scroll.documentView as? ComposerTextView else { return }
-		if editor.string != text, !editor.hasMarkedText() { editor.string = text }
+		if editor.string != text, !editor.hasMarkedText() { editor.replacePrompt(with: text) }
 		editor.enterSends = enterSends
 		editor.onSend = onSend
 		// Only a change of agent replaces the source, which closes the menu: this runs on every update.
@@ -258,9 +258,15 @@ final class ComposerTextView: NSTextView, ComposerEditor {
 
 	/// The caret moved without the text changing: the menu closes once the caret leaves its word.
 	func caretMoved() {
-		guard let shown = completionMenu.context else { return }
 		let now = selectedRange().length == 0 ? PromptCompletionContext(text: string, caret: selectedRange().location) : nil
-		if now?.kind != shown.kind || now?.start != shown.start { completionMenu.close() }
+		completionMenu.caretMoved(into: now)
+	}
+
+	/// The prompt was replaced from outside (sent by its button, a draft restored), which tells no delegate: the menu's
+	/// word is gone with it.
+	func replacePrompt(with text: String) {
+		string = text
+		completionMenu.close()
 	}
 
 	/// Writes row `index` in place of the word it completes.
@@ -285,7 +291,20 @@ final class ComposerTextView: NSTextView, ComposerEditor {
 
 	override func viewWillMove(toWindow newWindow: NSWindow?) {
 		if newWindow == nil { completionMenu.close() }
+		NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
+		NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
 		super.viewWillMove(toWindow: newWindow)
+	}
+
+	/// The menu follows its word when the prompt scrolls or the window resizes; a child window only follows a move.
+	override func viewDidMoveToWindow() {
+		super.viewDidMoveToWindow()
+		guard let window else { return }
+		let center = NotificationCenter.default
+		center.addObserver(self, selector: #selector(placeCompletions), name: NSWindow.didResizeNotification, object: window)
+		if let clip = enclosingScrollView?.contentView {
+			center.addObserver(self, selector: #selector(placeCompletions), name: NSView.boundsDidChangeNotification, object: clip)
+		}
 	}
 
 	override init(frame: NSRect, textContainer: NSTextContainer?) {
@@ -302,6 +321,11 @@ final class ComposerTextView: NSTextView, ComposerEditor {
 
 	/// Shows the menu at its word's trigger, or hides it.
 	private func showCompletions() {
+		placeCompletions()
+		if completionMenu.isOpen { announceHighlighted() }
+	}
+
+	@objc private func placeCompletions() {
 		guard completionMenu.isOpen, let context = completionMenu.context, let window else {
 			completionPanel?.hide()
 			return
@@ -310,7 +334,6 @@ final class ComposerTextView: NSTextView, ComposerEditor {
 		completionPanel = panel
 		let trigger = NSRange(location: max(context.start - 1, 0), length: 0)
 		panel.show(over: window, at: firstRect(forCharacterRange: trigger, actualRange: nil), rows: completionMenu.rows)
-		announceHighlighted()
 	}
 
 	/// VoiceOver reads the highlighted row as it changes, as it would a menu's; the keys stay in the prompt.

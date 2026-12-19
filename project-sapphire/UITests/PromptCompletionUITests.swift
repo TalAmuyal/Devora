@@ -17,7 +17,7 @@ final class PromptCompletionUITests: XCTestCase {
 		try "Plan a review".write(to: commands.appending(path: "review-plan.md"), atomically: true, encoding: .utf8)
 	}
 
-	private func row(_ word: String, in app: XCUIApplication) -> XCUIElement {
+	@MainActor private func row(_ word: String, in app: XCUIApplication) -> XCUIElement {
 		app.descendants(matching: .any)["prompt-completion-\(word)"].firstMatch
 	}
 
@@ -45,7 +45,7 @@ final class PromptCompletionUITests: XCTestCase {
 		XCTAssertTrue(editor.matches("hasKeyboardFocus == true"), "The keys stay in the prompt")
 
 		editor.typeText(" @notes")
-		XCTAssertTrue(path.waitToExist(timeout: 15))
+		XCTAssertTrue(path.waitToExist(timeout: 15), "`@` must offer the files again")
 		editor.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(path.waitToDisappear(timeout: 10), "Escape must close the menu")
 		XCTAssertEqual(editor.value as? String, "/review-plan @notes-for-test.md @notes", "and leave the prompt as typed")
@@ -66,10 +66,10 @@ final class PromptCompletionUITests: XCTestCase {
 		waitUntil("The inbox button must count the question", timeout: 15) { button.exists && button.label == "Inbox, 1 unread" }
 		button.click()
 		let thread = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
-		XCTAssertTrue(thread.waitToExist(timeout: 10))
+		XCTAssertTrue(thread.waitToExist(timeout: 10), "The inbox must list the question's conversation")
 		thread.click()
 		let reply = app.textViews["user-inbox-reply"].firstMatch
-		XCTAssertTrue(reply.waitToExist(timeout: 10))
+		XCTAssertTrue(reply.waitToExist(timeout: 10), "The conversation must offer a reply")
 		reply.click()
 
 		reply.typeText("See @notes")
@@ -93,18 +93,18 @@ final class PromptCompletionUITests: XCTestCase {
 		try seedTheSpace(scratch)
 		app.buttons["user-inbox-button"].firstMatch.click()
 		let newMessage = app.buttons["user-inbox-new-message"].firstMatch
-		XCTAssertTrue(newMessage.waitToExist(timeout: 10))
+		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "The inbox must offer a new message")
 		newMessage.click()
 		let to = app.textFields["user-inbox-new-message-to"].firstMatch
-		XCTAssertTrue(to.waitToExist(timeout: 10))
+		XCTAssertTrue(to.waitToExist(timeout: 10), "The new message must have To")
 		waitUntil("The new message must start in To", timeout: 10) { to.matches("hasKeyboardFocus == true") }
 		app.typeText("Ec")
 		// The suggestion chosen, as `UserInboxUITests` does: no click into the pane while the suggestions window is up.
 		let echo = app.buttons["Echo, Work"].firstMatch
-		XCTAssertTrue(echo.waitToExist(timeout: 10))
+		XCTAssertTrue(echo.waitToExist(timeout: 10), "To must suggest the agent")
 		echo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
 		waitUntil("Choosing the suggestion must complete To", timeout: 10) { to.value as? String == "Echo" }
-		XCTAssertTrue(echo.waitToDisappear(timeout: 10))
+		XCTAssertTrue(echo.waitToDisappear(timeout: 10), "The suggestions must close once one is chosen")
 		let body = app.textViews["user-inbox-new-message-body"].firstMatch
 		body.click()
 

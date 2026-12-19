@@ -89,6 +89,24 @@ struct PromptCompletionMenuTests {
 		#expect(menu.rows == [Self.rows[0]], "the answer for \"/r\" was dropped")
 	}
 
+	@Test func anAnswerStillToComeIsDroppedOnceTheCaretLeavesItsWord() async throws {
+		let held = HeldSource()
+		let menu = PromptCompletionMenuModel()
+		var shown: [[PromptCompletion]] = []
+		menu.onChange = { shown.append(menu.rows) }
+		menu.source = held.source
+		menu.textChanged("See @no", caret: 7, composing: false)
+		try await eventually { held.asked.count == 1 }
+		menu.caretMoved(into: nil)
+		held.asked[0].1.resume(returning: Self.rows)
+		// Whatever the dropped answer would do has happened once a later request's answer is shown.
+		menu.textChanged("/r", caret: 2, composing: false)
+		try await eventually { held.asked.count == 2 }
+		held.asked[1].1.resume(returning: [Self.rows[0]])
+		try await eventually { menu.isOpen }
+		#expect(shown == [[Self.rows[0]]], "the answer for \"@no\" never opened the menu")
+	}
+
 	@Test func noRowsMeansNoMenuAndReturnIsTheEditors() async throws {
 		let menu = PromptCompletionMenuModel()
 		menu.source = { _ in [] }
@@ -209,5 +227,15 @@ struct PromptCompletionMenuTests {
 		editor.setSelectedRange(NSRange(location: 0, length: 0))
 		editor.caretMoved()
 		#expect(!editor.completionMenu.isOpen)
+	}
+
+	@Test func aPromptReplacedFromOutsideClosesTheMenu() async throws {
+		let editor = editor { _ in Self.rows }
+		type("/re", into: editor)
+		try await eventually { editor.completionMenu.isOpen }
+		editor.replacePrompt(with: "")
+		#expect(!editor.completionMenu.isOpen)
+		#expect(!editor.handle(key(KeyCode.returnKey)), "Return writes no row into the emptied prompt")
+		#expect(editor.string.isEmpty)
 	}
 }
