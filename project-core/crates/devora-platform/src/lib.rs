@@ -11,3 +11,5 @@ pub mod processes;
 pub mod child;
 
 pub mod lock;
+
+pub mod watch;

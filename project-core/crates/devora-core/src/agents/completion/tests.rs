@@ -258,6 +258,57 @@ async fn a_spaces_paths_are_its_worktrees_as_git_lists_them_and_its_other_files(
     );
 }
 
+/// Quick Open's listing with what's ignored: what git ignores and hidden entries are in it, `.git` never, and it is
+/// cached apart from the `@` completion's, which still leaves them out.
+#[tokio::test]
+async fn a_listing_with_what_is_ignored_has_it_and_hidden_entries_but_never_git_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = dir.path();
+    let repo = space.join("Repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join(".gitignore"), "build/\n.env\n").unwrap();
+    std::fs::write(repo.join("main.rs"), "").unwrap();
+    git(&repo, &["add", "."]);
+    std::fs::create_dir_all(repo.join("build")).unwrap();
+    std::fs::write(repo.join("build/out.bin"), "").unwrap();
+    std::fs::write(repo.join(".env"), "").unwrap();
+    std::fs::create_dir_all(space.join(".hidden")).unwrap();
+    std::fs::write(space.join(".hidden/secret"), "").unwrap();
+    std::fs::create_dir_all(space.join("notes")).unwrap();
+    std::fs::write(space.join("notes/.draft"), "").unwrap();
+
+    let completions = Arc::new(Completions::new(log(&std::env::temp_dir())));
+    let with_ignored = completions.listed(space, true).await.unwrap();
+    for path in [
+        "Repo/build/out.bin",
+        "Repo/.env",
+        ".hidden/secret",
+        "notes/.draft",
+    ] {
+        assert!(
+            with_ignored.contains(&path.to_owned()),
+            "{path} in {with_ignored:?}"
+        );
+    }
+    assert!(
+        !with_ignored.iter().any(|path| path.contains(".git/")),
+        "nothing of a .git: {with_ignored:?}"
+    );
+    let without = completions.listed(space, false).await.unwrap();
+    for path in [
+        "Repo/build/out.bin",
+        "Repo/.env",
+        ".hidden/secret",
+        "notes/.draft",
+    ] {
+        assert!(
+            !without.contains(&path.to_owned()),
+            "{path} left out of {without:?}"
+        );
+    }
+}
+
 /// A worktree of tens of thousands of files: its first answer, which lists it, comes within the listing's bound, and
 /// the keys typed while it runs, and after, share that one listing.
 #[tokio::test]

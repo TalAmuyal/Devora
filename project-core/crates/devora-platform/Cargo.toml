@@ -9,6 +9,7 @@ publish.workspace = true
 base64.workspace = true
 fs2.workspace = true
 libc.workspace = true
+notify.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

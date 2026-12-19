@@ -47,6 +47,7 @@ mod app_state;
 mod asana_credentials;
 mod claude_settings;
 mod creation;
+mod files;
 mod format;
 mod health;
 mod inbox;
