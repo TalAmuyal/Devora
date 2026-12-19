@@ -11,14 +11,15 @@ struct AgentContextTests {
 	@Test func aKnownContextShowsItsShareAndTheFullNumbers() {
 		let context = ChatContext(usedTokens: 150534, windowTokens: 1_000_000, thresholdPercent: 80, defaultThresholdPercent: 80, ownThresholdPercent: nil, compaction: .idle)
 		let widget = AgentContextWidget(context: context, locale: english)
-		#expect(widget.text == "Context 15.1%")
+		#expect(widget.text == "15.1%")
 		#expect(widget.tooltip == "150,534 / 1,000,000 tokens · compaction at 80%")
+		#expect(widget.accessibilityValue == "15.1%, 150,534 / 1,000,000 tokens · compaction at 80%")
 	}
 
 	@Test func theLocaleFormatsTheShareAndTheCountsAlike() {
 		let context = ChatContext(usedTokens: 150534, windowTokens: 1_000_000, thresholdPercent: 80, defaultThresholdPercent: 80, ownThresholdPercent: nil, compaction: .idle)
 		let widget = AgentContextWidget(context: context, locale: Locale(identifier: "de_DE"))
-		#expect(widget.text == "Context 15,1%")
+		#expect(widget.text == "15,1%")
 		#expect(widget.tooltip == "150.534 / 1.000.000 tokens · compaction at 80%")
 	}
 
@@ -34,15 +35,16 @@ struct AgentContextTests {
 		let widget = AgentContextWidget(context: context, locale: english)
 		#expect(widget.fraction == 1)
 		#expect(widget.ringFraction == 1)
-		#expect(widget.text == "Context 100.0%")
+		#expect(widget.text == "100.0%")
 	}
 
 	@Test func unknownUsageSaysItIsWaiting() {
 		let widget = AgentContextWidget(context: nil, locale: english)
 		#expect(widget.fraction == nil)
 		#expect(widget.ringFraction == 0)
-		#expect(widget.text == "Context unknown")
+		#expect(widget.text == "TBD")
 		#expect(widget.tooltip == "Waiting for context usage")
+		#expect(widget.accessibilityValue == "unknown, Waiting for context usage", "VoiceOver says what the screen's TBD means")
 	}
 
 	@Test func anUnknownWindowKeepsTheReportedUsage() {
@@ -50,7 +52,7 @@ struct AgentContextTests {
 		let widget = AgentContextWidget(context: context, locale: english)
 		#expect(widget.fraction == nil)
 		#expect(widget.ringFraction == 0)
-		#expect(widget.text == "Context unknown")
+		#expect(widget.text == "TBD")
 		#expect(widget.tooltip == "150,534 tokens · window size not known yet")
 	}
 

@@ -116,12 +116,13 @@ struct AgentModelTests {
 		#expect(adapted(core, name: { suggestions.name(of: $0) }).0 == "Model changed: Opus 5.5 → Sonnet 4.5")
 	}
 
-	@Test func theWidgetFitsANamedModelBeforeTheProfilesNamesArrive() {
+	@Test func aNameShowsWholeAndAnIDIsCutToTheWidestName() {
 		let named = AgentModelPresentation(model: model("claude-sonnet-5-5", label: "Sonnet 5.5"), paused: false)
-		#expect(AgentModelWidget.reserved(names: [], presentation: named) == ["Pending", "Sonnet 5.5"])
+		#expect(AgentModelWidget.cutTo(names: ["Opus 5.5"], presentation: named).isEmpty)
+		#expect(AgentModelWidget.cutTo(names: ["Opus 5.5"], presentation: AgentModelPresentation(model: nil, paused: false)).isEmpty, "Pending")
 		let unnamed = AgentModelPresentation(
 			model: model("claude-sonnet-4-5-20250929", label: "claude-sonnet-4-5-20250929"), paused: false)
-		#expect(AgentModelWidget.reserved(names: ["Opus 5.5"], presentation: unnamed) == ["Opus 5.5", "Pending"], "an ID may be cut")
+		#expect(AgentModelWidget.cutTo(names: ["Opus 5.5"], presentation: unnamed) == ["Opus 5.5", "Pending"])
 	}
 
 	func picked(awaiting: Bool, notTaken: String? = nil) -> ChatModel {

@@ -175,7 +175,7 @@ private struct PlanButton: View {
 	var body: some View {
 		Button { shown.toggle() } label: {
 			HStack(spacing: 6) {
-				Image(systemName: "gauge.with.dots.needle.33percent").foregroundStyle(.secondary)
+				Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
 				if !compact.contains(.plan) {
 					Text(presentation.text).monospacedDigit()
 						.foregroundStyle(presentation.tint.color ?? .primary)

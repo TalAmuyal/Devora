@@ -80,12 +80,10 @@ struct AgentEffortPresentation: Equatable {
 	}
 }
 
-/// The Effort widget in an agent's widget bar: a gauge and the level, at a fixed width that fits every level Claude Code
-/// has, opening a native menu of "Claude Code default" and the levels the agent's model takes, the stored one checked.
+/// The Effort widget in an agent's widget bar: a gauge and the level, as wide as the level, opening a native menu of "Claude Code default" and the levels the agent's model takes, the stored one checked.
 /// In a bar too narrow for it, the gauge alone (`CompactWidgets`).
 struct AgentEffortWidget: View {
 	@Environment(\.compactWidgets) private var compact
-	static let reserved = [AgentEffortPresentation.defaultLabel, AgentEffortPresentation.noEffort, "low", "medium", "high", "xhigh", "max"]
 
 	let presentation: AgentEffortPresentation
 	let onPick: (String?) -> Void
@@ -112,13 +110,10 @@ struct AgentEffortWidget: View {
 				Image(systemName: "gauge.with.dots.needle.67percent")
 					.foregroundStyle(presentation.marked ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
 				if !compact.contains(.effort) {
-					ZStack(alignment: .leading) {
-						ForEach(Self.reserved, id: \.self) { Text($0).hidden() }
-						Text(presentation.label)
-							.foregroundStyle(
-								presentation.marked
-									? AnyShapeStyle(.orange) : AnyShapeStyle(presentation.grayed ? .secondary : .primary))
-					}
+					Text(presentation.label)
+						.foregroundStyle(
+							presentation.marked
+								? AnyShapeStyle(.orange) : AnyShapeStyle(presentation.grayed ? .secondary : .primary))
 				}
 				Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
 			}

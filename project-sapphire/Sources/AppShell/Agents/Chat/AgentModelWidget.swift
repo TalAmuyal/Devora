@@ -90,22 +90,27 @@ struct AgentModelPresentation: Equatable {
 	}
 }
 
-/// The model widget in an agent's widget bar: a glyph and the model's label, in a fixed width that fits the glyph and the
-/// widest of `names` (the models Claude Code offers the agent's profile), "Pending" and a named label, so it never moves the widgets
-/// beside it; a longer label (an unnamed model's ID) is cut at its tail, with the full ID in the tooltip. In a bar too narrow
-/// for it, the glyph alone (`CompactWidgets`).
+/// The model widget in an agent's widget bar: a glyph and the model's label, as wide as the label, except an unnamed model's
+/// ID, which can be long: it is cut at its tail to the widest of `names` (the models Claude Code offers the agent's profile)
+/// and "Pending", with the full ID in the tooltip. In a bar too narrow for it, the glyph alone (`CompactWidgets`).
 struct AgentModelWidget: View {
 	let presentation: AgentModelPresentation
 	let names: [String]
 	@Environment(\.compactWidgets) private var compact
 
-	/// The labels the width fits: the profile's model names, "Pending", and the label itself when it's a name, so a named
-	/// model is never cut, even before the names arrive or when Claude Code couldn't be asked.
-	static func reserved(names: [String], presentation: AgentModelPresentation) -> [String] {
-		var reserved = names + [AgentModelPresentation.pending] + (presentation.named ? [presentation.label] : [])
+	/// The labels an unnamed model's ID is cut to the widest of: the profile's model names and "Pending"; none for a name or
+	/// "Pending", which show whole, even before the names arrive or when Claude Code couldn't be asked.
+	static func cutTo(names: [String], presentation: AgentModelPresentation) -> [String] {
+		guard !presentation.named, presentation.label != AgentModelPresentation.pending else { return [] }
+		var widths = names + [AgentModelPresentation.pending]
 		var seen = Set<String>()
-		reserved.removeAll { !seen.insert($0).inserted }
-		return reserved
+		widths.removeAll { !seen.insert($0).inserted }
+		return widths
+	}
+
+	private var label: some View {
+		Text(presentation.label).lineLimit(1).truncationMode(.tail)
+			.foregroundStyle(presentation.changed ? AnyShapeStyle(.orange) : AnyShapeStyle(presentation.grayed ? .secondary : .primary))
 	}
 
 	var body: some View {
@@ -114,18 +119,22 @@ struct AgentModelWidget: View {
 				.foregroundStyle(presentation.mismatch ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
 				.help(presentation.glyphTooltip ?? presentation.tooltip)
 			if !compact.contains(.model) {
-				ZStack(alignment: .leading) {
-					ForEach(Self.reserved(names: names, presentation: presentation), id: \.self) { Text($0).hidden() }
-				}
-				.overlay(alignment: .leading) {
-					Text(presentation.label).lineLimit(1).truncationMode(.tail)
-						.foregroundStyle(presentation.changed ? AnyShapeStyle(.orange) : AnyShapeStyle(presentation.grayed ? .secondary : .primary))
+				let cutTo = Self.cutTo(names: names, presentation: presentation)
+				if cutTo.isEmpty {
+					label
+				} else {
+					ZStack(alignment: .leading) {
+						ForEach(cutTo, id: \.self) { Text($0).hidden() }
+					}
+					.overlay(alignment: .leading) { label }
 				}
 			}
 		}
 		.font(.callout)
 		.foregroundStyle(presentation.grayed ? .secondary : .primary)
 		.fixedSize()
+		// Its button is plain, which takes clicks only where the label draws: the gap after the glyph would ignore them.
+		.contentShape(.rect)
 		.help(presentation.tooltip)
 		.accessibilityElement(children: .combine)
 		.accessibilityLabel("Agent model")
