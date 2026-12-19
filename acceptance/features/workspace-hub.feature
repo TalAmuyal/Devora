@@ -179,12 +179,6 @@ Feature: Workspace Hub
     When the user presses "q"
     Then the Workspace Hub should not be visible
 
-  Scenario: Save loading latencies writes a diagnostics file
-    Given a profile "Work" with 2 active workspaces
-    And the Workspace Hub is open
-    When the user clicks the save loading latencies button
-    Then a profiling report file should exist in the diagnostics directory
-
   Scenario: Filter the New Task form repo list
     Given a profile "Work" with repos "repo-alpha, repo-beta, repo-gamma"
     And the Workspace Hub is open

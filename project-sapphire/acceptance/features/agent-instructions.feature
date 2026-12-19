@@ -12,7 +12,7 @@ Feature: An agent's instructions follow its profile
     And the user sends the agent prompt "Review PR 610, please."
     Then the agent chat shows no instructions change
     Given the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     And the user opens the "Work" settings detail
     And the user opens the "Agent Prompt" settings section
     And the user sets "agent.role" to "Reviews pull requests"

@@ -274,14 +274,14 @@ export interface HubState {
   cheatsheet: { offset: number; contentHeight: number; viewportHeight: number } | null;
   /** The profile dropdown's trigger label: the selected profile's name. */
   profileLabel: string | null;
-  /** The open header dropdown (the profiles, or the burger menu), with its rows, separators left out. */
+  /** The open header dropdown (the profiles), with its rows, separators left out. */
   menu: {
     kind: HubMenu;
     items: { kind: 'option' | 'action'; label: string; detail: string | null; checked: boolean; enabled: boolean }[];
   } | null;
 }
 
-export type HubMenu = 'profiles' | 'main';
+export type HubMenu = 'profiles';
 
 /** The open confirmation dialog; `focused` is the button Space would press. */
 export interface DialogState {
@@ -294,13 +294,14 @@ export interface DialogState {
   focused: 'confirm' | 'cancel';
 }
 
-/** A click on what the open hub draws: an action on its focused workspace, a dropdown's trigger, or a row of the open dropdown. */
+/** A click on what the open hub draws: an action on its focused workspace, the Settings button, a dropdown's trigger, or a row of the open dropdown. */
 export type HubAction =
   | { action: 'removeTask' }
   | { action: 'delete' }
   | { action: 'newTask' }
   | { action: 'duplicate' }
   | { action: 'addRepo' }
+  | { action: 'settings' }
   | { action: 'toggleMenu'; menu: HubMenu }
   | { action: 'menuItem'; label: string };
 

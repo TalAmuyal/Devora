@@ -27,9 +27,9 @@ final class SettingsHubUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 
-		app.openSettingsFromHubMenu()
+		app.openSettingsFromHub()
 		let settings = element("settings-hub")
-		XCTAssertTrue(settings.waitToExist(timeout: 5), "the menu's Settings opens the Settings Hub")
+		XCTAssertTrue(settings.waitToExist(timeout: 5), "the hub's Settings button opens the Settings Hub")
 		let segments = element("config-segments-terminal.default-app")
 		XCTAssertTrue(segments.waitToExist(timeout: 5), "the active profile's cards load")
 		app.scrollSettingsDetail(to: segments)
@@ -68,7 +68,7 @@ final class SettingsHubUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 
-		app.openSettingsFromHubMenu()
+		app.openSettingsFromHub()
 		app.openSettingsSection("Agent Prompt")
 		let segments = element("config-segments-agent.prompt-editor-spell-file")
 		XCTAssertTrue(segments.waitToExist(timeout: 5), "the Agent card has the Spell file row")
@@ -96,7 +96,7 @@ final class SettingsHubUITests: XCTestCase {
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
-		app.openSettingsFromHubMenu()
+		app.openSettingsFromHub()
 		let segments = element("claude-segments-opus-model")
 		XCTAssertTrue(segments.waitToExist(timeout: 5), app.debugDescription)
 		// The Claude card is below the Knowledge Bases card: brought into view first.
@@ -137,7 +137,7 @@ final class SettingsHubUITests: XCTestCase {
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
-		app.openSettingsFromHubMenu()
+		app.openSettingsFromHub()
 		let segments = element("claude-segments-opus-model")
 		XCTAssertTrue(segments.waitToExist(timeout: 5) && element("claude-segments-effort").exists, "the active profile's Claude card loads")
 		let detail = element("settings-detail-scroll")
@@ -219,7 +219,7 @@ final class SettingsHubUITests: XCTestCase {
 		app.launch()
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
-		app.openSettingsFromHubMenu()
+		app.openSettingsFromHub()
 		XCTAssertTrue(element("claude-segments-effort").waitToExist(timeout: 5), "the active profile's Claude card loads")
 		let window = app.windows.firstMatch
 		let detail = element("settings-detail-scroll")
@@ -289,9 +289,9 @@ final class SettingsHubUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 
-		app.openSettingsFromHubMenu()
+		app.openSettingsFromHub()
 		let settings = element("settings-hub")
-		XCTAssertTrue(settings.waitToExist(timeout: 5), "the menu's Settings opens the Settings Hub")
+		XCTAssertTrue(settings.waitToExist(timeout: 5), "the hub's Settings button opens the Settings Hub")
 		let add = element("model-entry-add")
 		XCTAssertTrue(add.waitToExist(timeout: 5), "the active profile's Models card loads")
 		app.scrollSettingsDetail(to: add)

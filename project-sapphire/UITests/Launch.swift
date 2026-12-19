@@ -89,12 +89,11 @@ extension XCUIApplication {
 		descendants(matching: .any)["hub-header"].firstMatch
 	}
 
-	/// From the open Workspace Hub, opens the Settings Hub with real clicks on its burger menu's "Settings", the hub's way in, as it has no key for it.
+	/// From the open Workspace Hub, opens the Settings Hub with a real click on its Settings button, the hub's way in, as it has no key for it.
 	@MainActor
-	func openSettingsFromHubMenu(file: StaticString = #filePath, line: UInt = #line) {
-		descendants(matching: .any)["hub-menu"].firstMatch.click()
-		let settings = descendants(matching: .any)["hub-dropdown-main"].firstMatch.buttons["Settings"].firstMatch
-		XCTAssertTrue(settings.waitToExist(timeout: 5), "the hub's menu offers Settings", file: file, line: line)
+	func openSettingsFromHub(file: StaticString = #filePath, line: UInt = #line) {
+		let settings = descendants(matching: .any)["hub-settings"].firstMatch
+		XCTAssertTrue(settings.waitToExist(timeout: 5), "the hub offers Settings", file: file, line: line)
 		settings.click()
 	}
 

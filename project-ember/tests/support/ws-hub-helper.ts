@@ -130,26 +130,6 @@ export async function switchProfile(
   );
 }
 
-export async function clickBurgerMenuItem(
-  driver: AppDriver,
-  label: string,
-): Promise<void> {
-  // Open the burger (☰) menu and click the matching action item, as a user would.
-  // The selector is scoped to .ws-burger-menu because the header has a second .dropdown-trigger (the profile dropdown).
-  await driver.eval(`
-    need(document.querySelector('.ws-burger-menu .dropdown-trigger'), 'the burger menu').click();
-  `);
-  await driver.eval(`
-    const rows = Array.from(
-      document.querySelectorAll('.ws-burger-menu .dropdown-item-action'),
-    );
-    const row = rows.find(
-      r => r.querySelector('.dropdown-item-label')?.textContent === ${JSON.stringify(label)}
-    );
-    need(row, 'burger menu item ' + ${JSON.stringify(label)}).click();
-  `);
-}
-
 export async function waitForDetailRepoTable(
   driver: AppDriver,
   timeoutMs = 10_000,

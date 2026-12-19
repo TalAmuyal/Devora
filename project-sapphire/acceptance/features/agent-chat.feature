@@ -84,7 +84,7 @@ Feature: Agent chat panel
 
   Scenario: The profile's Enter-sends setting applies when returning to the editor
     Given the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should be visible
     When the user opens the "Work" settings detail
     And the user opens the "Agent Prompt" settings section

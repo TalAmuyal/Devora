@@ -1,10 +1,10 @@
 Feature: Settings Hub profiles
-  The Settings Hub is a page over the Workspace Hub (the burger menu's "Settings", or the Command Palette) for listing the profiles, switching the active one, creating or registering one (the inline form behind the pinned "New Profile…" row, opened by clicking it), and deleting one from the registry.
+  The Settings Hub is a page over the Workspace Hub (its Settings button, or the Command Palette) for listing the profiles, switching the active one, creating or registering one (the inline form behind the pinned "New Profile…" row, opened by clicking it), and deleting one from the registry.
 
-  Scenario: Opening the Settings Hub from the Workspace Hub menu and returning with q
+  Scenario: Opening the Settings Hub from the Workspace Hub and returning with q
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should be visible
     And the Settings Hub should list 1 profile and a New Profile row
     When the user presses "q"
@@ -27,7 +27,7 @@ Feature: Settings Hub profiles
   Scenario: Creating a new profile from the Settings Hub
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 1 profile and a New Profile row
     When the user opens the New Profile form
     And the user enters profile name "Personal" and path "personal" under the fixture root
@@ -41,7 +41,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspaces
     And an unregistered initialized profile directory "Legacy"
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 1 profile and a New Profile row
     When the user opens the New Profile form
     And the user enters path "Legacy" under the fixture root in the profile form
@@ -56,7 +56,7 @@ Feature: Settings Hub profiles
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
     Then the Workspace Hub should show 2 workspace items
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user opens the "Personal" settings detail
     And the user clicks the profile's "Set Active" button
@@ -68,7 +68,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user opens the "Personal" settings detail
     And the user clicks the profile's "Delete" button
@@ -84,7 +84,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user opens the "Personal" settings detail
     And the user clicks the profile's "Delete" button
@@ -99,7 +99,7 @@ Feature: Settings Hub profiles
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 2 profiles and a New Profile row
     When the user opens the "Personal" settings detail
     And the user clicks the profile's "Delete" button
@@ -114,7 +114,7 @@ Feature: Settings Hub profiles
     When the user presses "Enter"
     Then a workspace session should be open
     When the Workspace Hub is open
-    And the user opens Settings from the Workspace Hub menu
+    And the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 1 profile and a New Profile row
     When the user opens the "Work" settings detail
     And the user clicks the profile's "Delete" button
@@ -127,7 +127,7 @@ Feature: Settings Hub profiles
   Scenario: Deleting the last profile returns to the first-run welcome
     Given a profile "Work" with 0 active workspaces
     And the Workspace Hub is open
-    When the user opens Settings from the Workspace Hub menu
+    When the user opens Settings from the Workspace Hub
     Then the Settings Hub should list 1 profile and a New Profile row
     When the user opens the "Work" settings detail
     And the user clicks the profile's "Delete" button

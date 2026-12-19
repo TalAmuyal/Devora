@@ -250,44 +250,13 @@ body {
   flex-shrink: 0;
 }
 
-/* Right-side header actions (profile dropdown + burger menu) */
+/* Right-side header actions (profile dropdown + Settings button) */
 
 .ws-header-actions {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
-}
-
-/* Burger (☰) menu placement (the dropdown itself is styled in components.css) */
-
-.ws-burger-menu {
-  flex-shrink: 0;
-  /*
-   * Lay the trigger out as a centered flex item, overriding .dropdown-menu's inline-block.
-   * The trigger has no text, so as a baseline-aligned inline box it would drop to the line's baseline and sit lower than the (text-bearing) profile dropdown trigger. */
-  display: inline-flex;
-  align-items: center;
-}
-
-/* Three stacked lines forming the burger glyph in the menu's trigger */
-
-.ws-burger-glyph {
-  display: inline-flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  width: 14px;
-  /* Match one line of the trigger's text so the burger button is the same height as the (text-driven) profile dropdown trigger and the two line up vertically. */
-  height: 1lh;
-}
-
-.ws-burger-glyph span {
-  display: block;
-  height: 1.5px;
-  width: 100%;
-  background: currentColor;
-  border-radius: 1px;
 }
 
 /* New workspace button */
