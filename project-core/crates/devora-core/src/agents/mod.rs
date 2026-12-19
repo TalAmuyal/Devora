@@ -894,25 +894,29 @@ impl Agents {
         query: String,
         ignored: bool,
         home: PathBuf,
-    ) -> Result<Vec<quick_open::Hit>, String> {
+    ) -> Result<quick_open::Answer, String> {
         let space = space.map(|space| space.directory()).transpose()?;
         let completions = lock(&self.inner).completions.clone();
         self.runtime
             .spawn(async move {
                 if quick_open::is_path(&query) {
-                    return tokio::task::spawn_blocking(move || {
-                        quick_open::by_path(&query, &home, ignored)
+                    return tokio::task::spawn_blocking(move || quick_open::Answer {
+                        hits: quick_open::by_path(&query, &home, ignored),
+                        cut: false,
                     })
                     .await
                     .map_err(|e| e.to_string());
                 }
                 let Some(space) = space else {
-                    return Ok(Vec::new());
+                    return Ok(quick_open::Answer::default());
                 };
-                let paths = completions.listed(&space, ignored).await?;
-                tokio::task::spawn_blocking(move || quick_open::fuzzy(&space, &paths, &query))
-                    .await
-                    .map_err(|e| e.to_string())
+                let listing = completions.listed(&space, ignored).await?;
+                tokio::task::spawn_blocking(move || quick_open::Answer {
+                    hits: quick_open::fuzzy(&space, &listing.paths, &query),
+                    cut: listing.cut,
+                })
+                .await
+                .map_err(|e| e.to_string())
             })
             .await
             .map_err(|e| e.to_string())?

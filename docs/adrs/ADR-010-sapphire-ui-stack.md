@@ -85,7 +85,7 @@ All of it sits over the shared core (ADR-007) and its state model (ADR-008).
 		They look and behave as the platform's do, and they handle their own keys (Escape, Tab, Return).
 	- Sapphire's own layers, which borrow ADR-003's routing model, are for what has no native form: full-window pages (the hubs, the User Guide, the Command Palette) and surfaces over a single tab (task-creation progress).
 	- The key router stays: app-wide shortcuts still have to be handled before libghostty sees a key.
-	- Besides the main window, which renders the core's one window state, Sapphire opens only Little Dev windows: small ordinary windows (not panels, which hide when the app deactivates), each showing one thing, kept in no state across launches.
+	- Besides the main window, which renders the core's one window state, Sapphire opens only Little Dev windows: each shows one thing beside it, outside the core's window state, and none is kept across launches.
 	- Surfaces that are still built as layers move to native controls over time.
 
 ## Alternatives considered

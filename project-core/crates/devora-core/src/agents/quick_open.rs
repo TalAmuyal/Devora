@@ -22,6 +22,14 @@ pub struct Hit {
     pub matched: Vec<u32>,
 }
 
+/// What a query found, and whether the space's listing was cut at its cap (`completion::MOST_PATHS`), so that some of
+/// its files can't be found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    pub hits: Vec<Hit>,
+    pub cut: bool,
+}
+
 /// The space a fuzzy query searches: the tab's workspace, or its agent space.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Space {

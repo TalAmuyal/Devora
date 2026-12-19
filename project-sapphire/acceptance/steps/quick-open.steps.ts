@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
 import { SapphireWorld } from '../support/world';
 import { closeWindowSurfaces } from './workspace-hub.steps';
+import { TEST_REPO_NAME } from './workspace.steps';
 
 /** The scenario's folder, made in the Background. */
 const folders = new WeakMap<SapphireWorld, string>();
@@ -33,6 +34,28 @@ When('the user runs {string} from the Command Palette', async function (this: Sa
 
 When('the user types the folder\'s path in Quick Open', async function (this: SapphireWorld) {
   await this.bridge.quickOpenQuery(`${folder(this)}/`);
+});
+
+/** A workspace's worktree of the profile's test repo (`workspace.steps.ts`), as `<profile>/workspaces/<id>/<repo>`. */
+function worktree(world: SapphireWorld, workspace: string): string {
+  if (!world.profilePath) throw new Error('no profile was made');
+  return path.join(world.profilePath, 'workspaces', workspace, TEST_REPO_NAME);
+}
+
+Given('a file {string} in the worktree of workspace {string}', function (this: SapphireWorld, file: string, workspace: string) {
+  const at = path.join(worktree(this, workspace), file);
+  fs.mkdirSync(path.dirname(at), { recursive: true });
+  fs.writeFileSync(at, 'fn probe() {}\n');
+});
+
+When('the user types {string} in Quick Open', async function (this: SapphireWorld, query: string) {
+  await this.bridge.quickOpenQuery(query);
+});
+
+Then('a Little Dev window should show the worktree\'s {string} of workspace {string}', async function (this: SapphireWorld, file: string, workspace: string) {
+  const shown = path.join(fs.realpathSync(worktree(this, workspace)), file);
+  await this.bridge.waitFor(`a Little Dev window on ${file}`, () => this.bridge.state(),
+    (s) => s.littleDev.some((open) => fs.realpathSync(open) === shown));
 });
 
 When('the user presses Command+I in Quick Open', async function (this: SapphireWorld) {

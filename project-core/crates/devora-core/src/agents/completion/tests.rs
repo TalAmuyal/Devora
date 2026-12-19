@@ -287,12 +287,12 @@ async fn a_listing_with_what_is_ignored_has_it_and_hidden_entries_but_never_git_
         "notes/.draft",
     ] {
         assert!(
-            with_ignored.contains(&path.to_owned()),
+            with_ignored.paths.contains(&path.to_owned()),
             "{path} in {with_ignored:?}"
         );
     }
     assert!(
-        !with_ignored.iter().any(|path| path.contains(".git/")),
+        !with_ignored.paths.iter().any(|path| path.contains(".git/")),
         "nothing of a .git: {with_ignored:?}"
     );
     let without = completions.listed(space, false).await.unwrap();
@@ -303,10 +303,50 @@ async fn a_listing_with_what_is_ignored_has_it_and_hidden_entries_but_never_git_
         "notes/.draft",
     ] {
         assert!(
-            !without.contains(&path.to_owned()),
+            !without.paths.contains(&path.to_owned()),
             "{path} left out of {without:?}"
         );
     }
+}
+
+/// With what's ignored, a big ignored folder in one worktree can't push out another worktree's tracked files: the
+/// listing without what's ignored comes first, the ignored entries fill the rest up to the cap, and the listing says it
+/// was cut.
+#[tokio::test]
+async fn ignored_files_fill_the_cap_only_after_what_the_listing_without_them_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = dir.path();
+    for repo in ["A", "B"] {
+        let repo = space.join(repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+        std::fs::write(repo.join("main.rs"), "").unwrap();
+        git(&repo, &["add", "."]);
+    }
+    std::fs::create_dir_all(space.join("A/target")).unwrap();
+    for n in 0..50 {
+        std::fs::write(space.join(format!("A/target/{n}.o")), "").unwrap();
+    }
+    let mut completions = Completions::new(log(&std::env::temp_dir()));
+    completions.most_paths = 20;
+    let completions = Arc::new(completions);
+
+    let without = completions.listed(space, false).await.unwrap();
+    assert!(!without.cut, "{without:?}");
+    let with_ignored = completions.listed(space, true).await.unwrap();
+    assert!(with_ignored.cut, "50 ignored files can't all fit in 20");
+    assert_eq!(with_ignored.paths.len(), 20);
+    for path in &without.paths {
+        assert!(
+            with_ignored.paths.contains(path),
+            "{path} is kept: {with_ignored:?}"
+        );
+    }
+    assert!(with_ignored
+        .paths
+        .iter()
+        .any(|path| path.starts_with("A/target/")));
 }
 
 /// A worktree of tens of thousands of files: its first answer, which lists it, comes within the listing's bound, and

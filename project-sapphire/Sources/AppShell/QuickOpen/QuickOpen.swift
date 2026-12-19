@@ -16,18 +16,20 @@ final class QuickOpenModel {
 	/// Whether what git ignores, and hidden entries, are listed too (⌘I).
 	private(set) var showIgnored = false
 	private(set) var hits: [QuickOpenHit] = []
+	/// The space has more files than Quick Open lists, so some can't be found.
+	private(set) var cut = false
 	/// Whether the hits are for the query as it is now.
 	private(set) var answered = false
 	var fieldFocused = false
 	private(set) var cursor = ListCursor()
 	/// The number of the latest query asked; an answer to an older one is dropped.
 	@ObservationIgnored private var asked = 0
-	@ObservationIgnored let find: (QuickOpenSpace?, String, Bool) async -> [QuickOpenHit]?
+	@ObservationIgnored let find: (QuickOpenSpace?, String, Bool) async -> QuickOpenAnswer?
 	@ObservationIgnored var open: (String) -> Void = { _ in }
 	@ObservationIgnored var close: () -> Void = {}
 	@ObservationIgnored var isEditingText: () -> Bool = { true }
 
-	init(space: QuickOpenSpace?, find: @escaping (QuickOpenSpace?, String, Bool) async -> [QuickOpenHit]?) {
+	init(space: QuickOpenSpace?, find: @escaping (QuickOpenSpace?, String, Bool) async -> QuickOpenAnswer?) {
 		self.space = space
 		self.find = find
 	}
@@ -91,7 +93,8 @@ final class QuickOpenModel {
 			guard let self else { return }
 			let found = await find(space, query, ignored)
 			guard number == asked else { return }
-			hits = found ?? []
+			hits = found?.hits ?? []
+			cut = found?.cut ?? false
 			answered = true
 			cursor.select(0)
 		}
@@ -166,6 +169,11 @@ struct QuickOpenView: View {
 					if let note = model.emptyNote {
 						Text(note).foregroundStyle(.secondary).padding(16).accessibilityIdentifier("quick-open-note")
 					}
+					if model.cut {
+						Text("This space has more than 200,000 files: Quick Open lists only that many, so some can't be found.")
+							.font(.caption).foregroundStyle(.secondary).padding(12)
+							.accessibilityIdentifier("quick-open-cut")
+					}
 				}
 			}
 			.frame(maxHeight: 420)
@@ -197,7 +205,7 @@ struct QuickOpenView: View {
 		}
 		.font(.caption).foregroundStyle(.secondary)
 		.padding(.horizontal, 16).padding(.vertical, 8)
-		.accessibilityElement(children: .combine)
+		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("quick-open-legend")
 	}
 

@@ -35,9 +35,10 @@ final class LittleDevUITests: XCTestCase {
 		XCTAssertTrue(app.hubHeader.waitToDisappear(timeout: 5), "Escape closes the launch's Workspace Hub")
 	}
 
-	/// Opens Quick Open from the palette, types the file's path (`~/<name>`) and opens it with Return.
+	/// Opens Quick Open from the palette, types the file's path (`~/<name>`) and opens it with Return; with
+	/// `toggling`, presses ⌘I there first, with the focus in the query field, and back.
 	@MainActor
-	private func quickOpen(_ file: URL) {
+	private func quickOpen(_ file: URL, toggling: Bool = false) {
 		let query = app.descendants(matching: .any)["quick-open-query"].firstMatch
 		if !query.exists {
 			shiftShift(
@@ -51,6 +52,16 @@ final class LittleDevUITests: XCTestCase {
 		app.typeText(typed)
 		let hit = app.descendants(matching: .any)["quick-open-hit-\(typed)"].firstMatch
 		XCTAssertTrue(hit.waitToExist(timeout: 10), "The path's file is found")
+		if toggling {
+			let show = app.staticTexts["Show hidden"].firstMatch
+			let hide = app.staticTexts["Hide hidden"].firstMatch
+			XCTAssertTrue(show.waitToExist(timeout: 5), "The legend offers to show a path's hidden files")
+			app.typeKey("i", modifierFlags: .command)
+			XCTAssertTrue(hide.waitToExist(timeout: 10), "⌘I from the query field shows them, and the legend says so")
+			app.typeKey("i", modifierFlags: .command)
+			XCTAssertTrue(show.waitToExist(timeout: 10), "⌘I again hides them")
+			XCTAssertTrue(hit.waitToExist(timeout: 10), "The file is still found")
+		}
 		app.typeKey(.return, modifierFlags: [])
 	}
 
@@ -61,7 +72,7 @@ final class LittleDevUITests: XCTestCase {
 		try launch()
 		let file = scratch.appending(path: "notes.md")
 		try "# First version\n\n</script><img src=x onerror=alert(1)>\n".write(to: file, atomically: true, encoding: .utf8)
-		quickOpen(file)
+		quickOpen(file, toggling: true)
 
 		XCTAssertTrue(littleDevWindows.firstMatch.waitToExist(timeout: 10), "Return opens the file in a Little Dev window")
 		let window = littleDevWindows.firstMatch

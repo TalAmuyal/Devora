@@ -353,8 +353,8 @@ final class TestBridge {
 				try pauseProgressAction(request.json())
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/window/close"):
-				// As the close button does; the window may close, and the app quit, before this answers.
-				guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else {
+				// As the main window's close button does; the window may close, and the app quit, before this answers.
+				guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && !($0 is LittleDevWindow) }) else {
 					throw BridgeError(status: 409, "no window")
 				}
 				window.performClose(nil)

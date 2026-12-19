@@ -17,7 +17,7 @@ extension Store {
 	}
 
 	/// What `query` finds (`DevoraCore.quickOpen`); nil when the call failed, which has its banner.
-	public func quickOpen(space: QuickOpenSpace?, query: String, showIgnored: Bool) async -> [QuickOpenHit]? {
+	public func quickOpen(space: QuickOpenSpace?, query: String, showIgnored: Bool) async -> QuickOpenAnswer? {
 		guard let core else { return nil }
 		do {
 			return try await core.quickOpen(space: space, query: query, showIgnored: showIgnored)

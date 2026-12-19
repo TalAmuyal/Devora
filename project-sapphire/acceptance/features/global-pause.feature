@@ -107,6 +107,23 @@ Feature: Global Pause
     When the user allows the agent permission with Command+Y
     Then the toolbar shows "Paused"
 
+  Scenario: A quit cancelled after closing the window leaves the Little Dev windows open
+    Given a folder holding "notes.md" and the hidden ".draft"
+    When the user sends the agent prompt "permission"
+    Then the agent chat shows a permission card
+    When the user runs "Open File…" from the Command Palette
+    And the user types the folder's path in Quick Open
+    Then Quick Open should list "notes.md" and not ".draft"
+    When the user presses "Enter"
+    Then a Little Dev window should show "notes.md"
+    When the user closes the window
+    Then Sapphire waits to quit for "Echo", which is "waiting for an answer"
+    When the user cancels the quit
+    Then Sapphire is still running with no quit pending
+    And a Little Dev window should show "notes.md"
+    When the user allows the agent permission with Command+Y
+    Then the toolbar shows "Paused"
+
   Scenario: Closing the window waits too, and Interrupt and quit cuts the turn short
     When the user sends the agent prompt "stream"
     Then the agent "Echo" is running a turn

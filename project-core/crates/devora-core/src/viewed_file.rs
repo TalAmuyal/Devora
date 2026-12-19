@@ -3,6 +3,7 @@
 
 use devora_platform::watch::{FileChange, FileWatch};
 use devora_state::{feed, Subscription};
+use std::io::Read as _;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -23,9 +24,14 @@ pub enum Read {
     Unreadable(String),
 }
 
+/// Only a regular file is read (a path query can name `/dev/zero`, whose size is 0 and whose read never ends, or a FIFO,
+/// whose opening blocks), and never past [`MOST_BYTES`], should it grow after its size was looked at.
 pub fn read(path: &Path) -> Read {
     let size = match std::fs::metadata(path) {
         Ok(meta) if meta.is_dir() => return Read::Unreadable("it's a folder".to_owned()),
+        Ok(meta) if !meta.is_file() => {
+            return Read::Unreadable("it isn't a regular file".to_owned())
+        }
         Ok(meta) => meta.len(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Read::Gone,
         Err(error) => return Read::Unreadable(error.to_string()),
@@ -33,8 +39,12 @@ pub fn read(path: &Path) -> Read {
     if size > MOST_BYTES {
         return Read::TooLarge(size);
     }
-    match std::fs::read(path) {
-        Ok(bytes) => String::from_utf8(bytes).map_or(Read::NotText, Read::Text),
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path)
+        .and_then(|file| file.take(MOST_BYTES + 1).read_to_end(&mut bytes));
+    match read {
+        Ok(_) if bytes.len() as u64 > MOST_BYTES => Read::TooLarge(bytes.len() as u64),
+        Ok(_) => String::from_utf8(bytes).map_or(Read::NotText, Read::Text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Read::Gone,
         Err(error) => Read::Unreadable(error.to_string()),
     }
@@ -92,6 +102,22 @@ mod tests {
         assert_eq!(read(&large), Read::TooLarge(MOST_BYTES + 1));
         assert_eq!(read(&dir.path().join("none")), Read::Gone);
         assert!(matches!(read(dir.path()), Read::Unreadable(_)));
+    }
+
+    /// A device or a FIFO, which a path query can name, is refused without opening it: `/dev/zero` would be read until
+    /// memory ran out, and a FIFO's opening would block until a writer came.
+    #[test]
+    fn what_isnt_a_regular_file_is_refused_unread() {
+        let refused = Read::Unreadable("it isn't a regular file".to_owned());
+        assert_eq!(read(Path::new("/dev/zero")), refused);
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(read(&fifo), refused);
     }
 
     #[tokio::test]

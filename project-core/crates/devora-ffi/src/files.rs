@@ -27,6 +27,14 @@ pub struct QuickOpenHit {
     pub matched: Vec<u32>,
 }
 
+/// What a Quick Open query found.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QuickOpenAnswer {
+    pub hits: Vec<QuickOpenHit>,
+    /// The space has more files than Quick Open lists (200 000), so some can't be found.
+    pub cut: bool,
+}
+
 /// What a shown file holds, or why it shows no text.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ViewedFile {
@@ -83,7 +91,7 @@ impl DevoraCore {
         space: Option<QuickOpenSpace>,
         query: String,
         show_ignored: bool,
-    ) -> Result<Vec<QuickOpenHit>, CoreError> {
+    ) -> Result<QuickOpenAnswer, CoreError> {
         let space = space.map(|space| match space {
             QuickOpenSpace::Workspace { path } => quick_open::Space::Workspace(PathBuf::from(path)),
             QuickOpenSpace::AgentSpace { profile_path, name } => quick_open::Space::Agent {
@@ -94,11 +102,12 @@ impl DevoraCore {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
-        let hits = self
+        let answer = self
             .agents
             .quick_open(space, query, show_ignored, home)
             .await?;
-        Ok(hits
+        let hits = answer
+            .hits
             .into_iter()
             .map(|hit| QuickOpenHit {
                 shown: hit.shown,
@@ -106,7 +115,11 @@ impl DevoraCore {
                 directory: hit.directory,
                 matched: hit.matched,
             })
-            .collect())
+            .collect();
+        Ok(QuickOpenAnswer {
+            hits,
+            cut: answer.cut,
+        })
     }
 
     /// The file at `path` as a Little Dev window shows it: its text when it's UTF-8 and at most 10 MB.
@@ -151,7 +164,9 @@ mod tests {
             path: workspace.path().to_string_lossy().into_owned(),
         };
 
-        let hits = block_on(core.quick_open(Some(space), "main".into(), false)).unwrap();
+        let hits = block_on(core.quick_open(Some(space), "main".into(), false))
+            .unwrap()
+            .hits;
         assert_eq!(hits[0].shown, "Repo/src/main.rs");
         assert_eq!(
             hits[0].path,
@@ -159,12 +174,13 @@ mod tests {
         );
 
         let query = format!("{}/s", repo.display());
-        let hits = block_on(core.quick_open(None, query, false)).unwrap();
+        let hits = block_on(core.quick_open(None, query, false)).unwrap().hits;
         assert_eq!(hits.len(), 1);
         assert!(hits[0].directory && hits[0].shown.ends_with("Repo/src/"));
 
         assert!(block_on(core.quick_open(None, "main".into(), false))
             .unwrap()
+            .hits
             .is_empty());
     }
 
@@ -183,13 +199,22 @@ mod tests {
         );
         let changes = core.watch_viewed_file(path.clone()).unwrap();
         std::fs::remove_file(&file).unwrap();
-        // No deadline of its own: on a busy machine the report comes late, not never.
-        loop {
-            let batch = block_on(changes.next_batch(10)).unwrap();
-            if batch.contains(&ViewedFileChange::Gone) {
-                break;
+        // Pulled on a thread, so the test waits a minute for the deletion, as for any expected event
+        // (project-core/CLAUDE.md), and fails with a message rather than hanging.
+        let (gone, deleted) = std::sync::mpsc::channel();
+        let pulling = changes.clone();
+        std::thread::spawn(move || loop {
+            let batch = block_on(pulling.next_batch(10)).unwrap();
+            if batch.is_empty() || batch.contains(&ViewedFileChange::Gone) {
+                let _ = gone.send(!batch.is_empty());
+                return;
             }
-        }
+        });
+        assert_eq!(
+            deleted.recv_timeout(std::time::Duration::from_secs(60)),
+            Ok(true),
+            "the deletion is reported within a minute"
+        );
         assert_eq!(core.read_viewed_file(path).unwrap(), ViewedFile::Gone);
         changes.close().unwrap();
         assert!(block_on(changes.next_batch(10)).unwrap().is_empty());
