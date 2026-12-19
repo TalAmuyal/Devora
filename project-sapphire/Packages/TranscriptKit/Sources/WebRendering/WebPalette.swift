@@ -29,6 +29,15 @@ public enum WebPalette {
 				"--color-surface0": css(.controlBackgroundColor),
 				"--color-surface1": css(.quaternarySystemFill),
 				"--color-surface2": css(.tertiarySystemFill),
+				// A Little Dev window's code, in Xcode's sense of the system colors.
+				"--syntax-comment": css(.secondaryLabelColor),
+				"--syntax-keyword": css(.systemPink),
+				"--syntax-string": css(.systemRed),
+				"--syntax-number": css(.systemPurple),
+				"--syntax-type": css(.systemTeal),
+				"--syntax-function": css(.systemBlue),
+				"--syntax-attribute": css(.systemOrange),
+				"--syntax-meta": css(.systemBrown),
 			]
 		}
 		return variables

@@ -73,7 +73,7 @@ public struct RootView: View {
 					TabBar(store: store)
 				}
 				.overlay { LayerHost(stack: surfaces.windowStack) }
-				.background(KeyRouterInstaller(router: surfaces.router, shortcuts: surfaces.shortcuts))
+				.background(KeyRouterInstaller(router: surfaces.router, shortcuts: surfaces.shortcuts, littleDev: surfaces.littleDev))
 				.background(WindowCloseQuits())
 			}
 		}

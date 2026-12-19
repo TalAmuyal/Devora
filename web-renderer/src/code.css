@@ -1,0 +1,24 @@
+/* A Little Dev window's code view: the file's text in the system's colors (WebPalette's --syntax-* variables). */
+.web-content-body:has(> pre.code-view) { overflow: auto; }
+pre.code-view {
+  margin: 0; padding: var(--space-md) var(--space-lg); min-height: 100%; box-sizing: border-box;
+  font: var(--font-size-sm)/1.45 var(--font-mono); color: var(--color-text); background: var(--color-bg);
+  white-space: pre; tab-size: 4;
+}
+pre.code-view code { font: inherit; background: none; padding: 0; }
+.hljs-comment, .hljs-quote { color: var(--syntax-comment); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in { color: var(--syntax-keyword); }
+.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-addition { color: var(--syntax-string); }
+.hljs-number, .hljs-symbol, .hljs-bullet { color: var(--syntax-number); }
+.hljs-type, .hljs-class .hljs-title, .hljs-title.class_, .hljs-tag, .hljs-name { color: var(--syntax-type); }
+.hljs-title, .hljs-title.function_, .hljs-section { color: var(--syntax-function); }
+.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-property { color: var(--syntax-attribute); }
+.hljs-meta, .hljs-selector-id, .hljs-selector-class, .hljs-deletion { color: var(--syntax-meta); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong, .hljs-section { font-weight: 600; }
+.csv-col-0 { color: var(--syntax-function); }
+.csv-col-1 { color: var(--syntax-string); }
+.csv-col-2 { color: var(--syntax-type); }
+.csv-col-3 { color: var(--syntax-number); }
+.csv-col-4 { color: var(--syntax-attribute); }
+.csv-col-5 { color: var(--syntax-keyword); }
