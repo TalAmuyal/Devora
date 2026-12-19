@@ -53,6 +53,14 @@ final class QuickOpenModel {
 
 	var selected: QuickOpenHit? { cursor.position(in: hits.count).map { hits[$0] } }
 
+	/// What ⌘I does now, for the legend: in a space, it shows what git ignores (and hidden files); for a path, a
+	/// folder's hidden entries (no git there); nil when nothing is searched (no space, and no path typed yet).
+	var ignoredToggle: String? {
+		if isPathQuery { return showIgnored ? "Hide hidden" : "Show hidden" }
+		guard space != nil else { return nil }
+		return showIgnored ? "Hide ignored" : "Show ignored"
+	}
+
 	func start() { search() }
 
 	func toggleIgnored() {
@@ -183,7 +191,7 @@ struct QuickOpenView: View {
 		HStack(spacing: 16) {
 			key("↑↓ or ⌃P ⌃N", "Move")
 			key("↩", "Open")
-			key("⌘I", model.showIgnored ? "Hide ignored" : "Show ignored")
+			key("⌘I", model.ignoredToggle ?? "Show ignored").opacity(model.ignoredToggle == nil ? 0.4 : 1)
 			key("Esc", "Close")
 			Spacer()
 		}

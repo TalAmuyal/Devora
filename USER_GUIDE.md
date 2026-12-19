@@ -99,7 +99,7 @@ The filter matches an agent's name and its role, and switching between the agent
 	The files are those git lists in each worktree (what git ignores is left out), and the space's other files.
 - What starts with `/` or `~` is a path: Quick Open lists the folder it names, by the name you're typing, and `enter` on a folder goes into it.
 	Without a workspace or an agent space in focus, only a path finds anything.
-- `cmd + i` shows what git ignores, and hidden files, too (`node_modules`, `.env`); `cmd + i` again hides them.
+- `cmd + i` shows what git ignores, and hidden files, too (`node_modules`, `.env`); `cmd + i` again hides them. For a path, it shows the folder's hidden files.
 
 `enter` opens the selected file in a **Little Dev** window: a small window of its own, beside Devora's, showing the file highlighted (Markdown, Python, JavaScript, TypeScript, CSS, HTML, Rust, SQL, CSV, JSON, Swift and more).
 - It follows the file: an edit saved in any editor shows at once, where you were reading, and it says so if the file is deleted.
@@ -495,7 +495,7 @@ The current version is displayed in the window title.
 
 - `up / down` or `ctrl + p / n`: Move the selection
 - `<enter>`: Open the selected file in Little Dev, or go into the selected folder
-- `cmd + i`: Show or hide what git ignores, and hidden files
+- `cmd + i`: Show or hide what git ignores, and hidden files (for a path, hidden files)
 - `esc`: Close Quick Open (and, in a Little Dev window, close it, as `cmd + w` does)
 
 ### Workspace Hub
