@@ -8,8 +8,9 @@ import WebKit
 @MainActor
 @Observable
 final class FileViewerModel {
-	/// The largest text highlighted: a larger one shows as plain text, since highlight.js takes about a second for each
-	/// MB of minified JSON in the page (measured on the PR that added it), which would leave the window blank meanwhile.
+	/// The largest text highlighted: a larger one shows as plain text, so that a window is never blank for long. In
+	/// JavaScriptCore, highlight.js took 76 ms for 512 KB of Rust and 183 ms for 512 KB of JSON on one line (the worst
+	/// case), and 611 ms for 1.6 MB of that JSON.
 	static let mostHighlighted = 512 * 1024
 
 	enum Shown: Equatable {

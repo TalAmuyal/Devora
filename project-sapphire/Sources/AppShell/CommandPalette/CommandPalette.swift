@@ -18,8 +18,8 @@ struct PaletteCommand: Identifiable {
 	static func commands(profiles: [Profile], active: String?, globalPaused: Bool = false) -> [Self] {
 		[
 			Self(id: "workspace-hub", title: "Workspace Hub", description: "List, filter and open agents and workspaces", icon: "▦", action: .workspaceHub, shortcut: .workspaceHub),
-			Self(id: "open-file", title: "Open File…", description: "Quick Open: find a file in this workspace or agent space, or type a path, and show it in Little Dev", icon: "⌕", action: .openFile),
 			Self(id: "new-shell", title: "New Shell", description: "Open a fresh shell tab", icon: "❯", action: .newShell, shortcut: .newShell),
+			Self(id: "open-file", title: "Open File…", description: "Quick Open: find a file in this workspace or agent space, or type a path, and show it in Little Dev", icon: "⌕", action: .openFile),
 			Self(id: "repurpose-session", title: "Repurpose Current Session", description: "Replace the finished task with a new one in the same workspace", icon: "↻", action: .repurpose),
 			Self(id: "add-repo", title: "Add Repo to Workspace", description: "Add a repo (git worktree) to the current workspace", icon: "⊕", action: .addRepo),
 			Self(id: "clone-repo", title: "Clone Repo into Profile", description: "Clone a git repo into the active profile's repos/ directory", icon: "⤓", action: .cloneRepo),

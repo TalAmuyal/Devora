@@ -9,6 +9,9 @@ import SwiftUI
 /// the user works in another app. So it's in the Window menu and Mission Control as one of Devora's windows. It isn't
 /// part of the core's window state (the main window's): nothing of it is kept across launches.
 ///
+/// Closing the main window quits (`WindowCloseQuits`), with every Little Dev window, and a quit the user cancels
+/// leaves them all open, as it leaves the main window.
+///
 /// None of the main window's keys act in one: its key router and its shortcuts take only the main window's events
 /// (`LayerRouter.install`, `AppShortcuts.install`), so ⌘W and Esc there never reach a tab.
 @MainActor
@@ -16,8 +19,6 @@ final class LittleDev: NSObject, NSWindowDelegate {
 	/// The open windows, by the file they show; opening a shown file again brings its window forward.
 	private(set) var windows: [String: LittleDevWindow] = [:]
 	private let store: Store
-	private weak var mainWindow: NSWindow?
-	private var mainWindowClosing: NSObjectProtocol?
 
 	init(store: Store) {
 		self.store = store
@@ -34,9 +35,9 @@ final class LittleDev: NSObject, NSWindowDelegate {
 		window.title = model.name
 		window.subtitle = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
 		window.representedURL = URL(fileURLWithPath: path)
-		window.setAccessibilityIdentifier("little-dev-window")
+		window.identifier = NSUserInterfaceItemIdentifier("little-dev-window")
 		window.delegate = self
-		if let key = NSApp.keyWindow ?? mainWindow {
+		if let key = NSApp.keyWindow {
 			_ = window.cascadeTopLeft(from: NSPoint(x: key.frame.minX + 24, y: key.frame.maxY - 24))
 		} else {
 			window.center()
@@ -46,21 +47,9 @@ final class LittleDev: NSObject, NSWindowDelegate {
 		window.makeKeyAndOrderFront(nil)
 	}
 
-	/// Closing the main window quits, as it does with no Little Dev window open (`AppDelegate`): a quit the user then
-	/// cancels (agents still working, or a sheet's question) leaves every Little Dev window open, and one that goes on
-	/// closes them all. AppKit would quit by itself only once the last window closed.
-	func follow(mainWindow window: NSWindow) {
-		guard window !== mainWindow else { return }
-		mainWindow = window
-		if let mainWindowClosing { NotificationCenter.default.removeObserver(mainWindowClosing) }
-		mainWindowClosing = NotificationCenter.default.addObserver(
-			forName: NSWindow.willCloseNotification, object: window, queue: .main
-		) { [weak self] _ in
-			MainActor.assumeIsolated {
-				guard let self, !self.windows.isEmpty else { return }
-				DispatchQueue.main.async { NSApp.terminate(nil) }
-			}
-		}
+	/// Closes every Little Dev window (the test bridge's teardown).
+	func closeAll() {
+		for window in windows.values { window.close() }
 	}
 
 	func windowWillClose(_ notification: Notification) {

@@ -711,10 +711,9 @@ private struct TerminalTab: View {
 struct KeyRouterInstaller: NSViewRepresentable {
 	let router: LayerRouter
 	let shortcuts: AppShortcuts
-	var littleDev: LittleDev?
 
 	func makeNSView(context: Context) -> InstallerView {
-		InstallerView(router: router, shortcuts: shortcuts, littleDev: littleDev)
+		InstallerView(router: router, shortcuts: shortcuts)
 	}
 
 	func updateNSView(_ view: InstallerView, context: Context) {}
@@ -722,12 +721,10 @@ struct KeyRouterInstaller: NSViewRepresentable {
 	final class InstallerView: NSView {
 		private let router: LayerRouter
 		private let shortcuts: AppShortcuts
-		private let littleDev: LittleDev?
 
-		init(router: LayerRouter, shortcuts: AppShortcuts, littleDev: LittleDev?) {
+		init(router: LayerRouter, shortcuts: AppShortcuts) {
 			self.router = router
 			self.shortcuts = shortcuts
-			self.littleDev = littleDev
 			super.init(frame: .zero)
 		}
 
@@ -739,7 +736,6 @@ struct KeyRouterInstaller: NSViewRepresentable {
 			if let window {
 				router.install(in: window)
 				shortcuts.install(in: window)
-				littleDev?.follow(mainWindow: window)
 				BusyClick.install()
 				InputTrace.traceEvents()
 			} else {
