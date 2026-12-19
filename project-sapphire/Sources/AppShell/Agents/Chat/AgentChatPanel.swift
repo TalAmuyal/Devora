@@ -466,13 +466,12 @@ struct AgentContextWidget: View {
 			}
 			.monospacedDigit()
 			ContextRing(fraction: ringFraction).frame(width: 20, height: 20)
-				// A badge on the ring, taking no room, for an agent's own threshold.
+				// A badge on the ring, taking no room, for an agent's own threshold. Always there and only faded in: inserting it
+				// into the label while the popover is open (as the slider sets the threshold) could close the popover.
 				.overlay(alignment: .bottomTrailing) {
-					if overridden {
-						Image(systemName: "slider.horizontal.2.square").font(.system(size: 9))
-							.foregroundStyle(.secondary).background(.background, in: .rect(cornerRadius: 2))
-							.offset(x: 4, y: 3).accessibilityHidden(true)
-					}
+					Image(systemName: "slider.horizontal.2.square").font(.system(size: 9))
+						.foregroundStyle(.secondary).background(.background, in: .rect(cornerRadius: 2))
+						.offset(x: 4, y: 3).opacity(overridden ? 1 : 0).accessibilityHidden(true)
 				}
 		}
 		// A plain button takes clicks only where its label draws: the gaps beside the share would ignore them.
