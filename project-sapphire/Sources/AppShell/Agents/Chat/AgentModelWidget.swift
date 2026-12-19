@@ -92,10 +92,12 @@ struct AgentModelPresentation: Equatable {
 
 /// The model widget in an agent's widget bar: a glyph and the model's label, in a fixed width that fits the glyph and the
 /// widest of `names` (the models Claude Code offers the agent's profile), "Pending" and a named label, so it never moves the widgets
-/// beside it; a longer label (an unnamed model's ID) is cut at its tail, with the full ID in the tooltip.
+/// beside it; a longer label (an unnamed model's ID) is cut at its tail, with the full ID in the tooltip. In a bar too narrow
+/// for it, the glyph alone (`CompactWidgets`).
 struct AgentModelWidget: View {
 	let presentation: AgentModelPresentation
 	let names: [String]
+	@Environment(\.compactWidgets) private var compact
 
 	/// The labels the width fits: the profile's model names, "Pending", and the label itself when it's a name, so a named
 	/// model is never cut, even before the names arrive or when Claude Code couldn't be asked.
@@ -111,12 +113,14 @@ struct AgentModelWidget: View {
 			Image(systemName: presentation.mismatch ? "arrow.triangle.swap" : "cpu")
 				.foregroundStyle(presentation.mismatch ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
 				.help(presentation.glyphTooltip ?? presentation.tooltip)
-			ZStack(alignment: .leading) {
-				ForEach(Self.reserved(names: names, presentation: presentation), id: \.self) { Text($0).hidden() }
-			}
-			.overlay(alignment: .leading) {
-				Text(presentation.label).lineLimit(1).truncationMode(.tail)
-					.foregroundStyle(presentation.changed ? AnyShapeStyle(.orange) : AnyShapeStyle(presentation.grayed ? .secondary : .primary))
+			if !compact.contains(.model) {
+				ZStack(alignment: .leading) {
+					ForEach(Self.reserved(names: names, presentation: presentation), id: \.self) { Text($0).hidden() }
+				}
+				.overlay(alignment: .leading) {
+					Text(presentation.label).lineLimit(1).truncationMode(.tail)
+						.foregroundStyle(presentation.changed ? AnyShapeStyle(.orange) : AnyShapeStyle(presentation.grayed ? .secondary : .primary))
+				}
 			}
 		}
 		.font(.callout)
