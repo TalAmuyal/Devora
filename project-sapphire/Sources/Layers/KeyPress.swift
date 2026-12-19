@@ -47,6 +47,8 @@ public enum KeyCode {
 	public static let s: UInt16 = 0x01
 	public static let d: UInt16 = 0x02
 	public static let u: UInt16 = 0x20
+	public static let p: UInt16 = 0x23
+	public static let n: UInt16 = 0x2D
 	public static let digit1: UInt16 = 0x12
 	public static let digit2: UInt16 = 0x13
 	public static let digit3: UInt16 = 0x14

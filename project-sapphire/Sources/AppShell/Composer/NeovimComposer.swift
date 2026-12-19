@@ -134,7 +134,7 @@ struct NeovimComposer<Fallback: View>: View {
 }
 
 extension GridView: ComposerEditor, TextEditingView {
-	func send(_ key: Layers.KeyPress) -> Bool {
+	func handle(_ key: Layers.KeyPress) -> Bool {
 		guard key.keyCode == KeyCode.returnKey || key.keyCode == KeyCode.keypadEnter else { return false }
 		switch key.modifiers {
 		case .control: return send(.control)

@@ -21,7 +21,7 @@ struct MessageComposer: View {
 	@Binding var text: String
 	/// Which draft the text is, whose undo history and cursor the Neovim editor keeps between runs.
 	let draftKey: String?
-	/// Which agent `/` and `@` complete for, in the Neovim editor; none completes nothing.
+	/// Which agent `/` and `@` complete for; none completes nothing.
 	let completion: ComposerCompletion?
 	let settings: ComposerSettings
 	let onSend: () -> Void
@@ -70,13 +70,16 @@ struct MessageComposer: View {
 
 	private var plain: PlainComposer {
 		PlainComposer(
-			text: $text, enterSends: settings.enterSends, onSend: onSend, identifier: identifier, label: label, focus: focus)
+			text: $text, completion: completion, enterSends: settings.enterSends, onSend: onSend, identifier: identifier,
+			label: label, focus: focus)
 	}
 }
 
 /// AppKit's plain multi-line editor.
 struct PlainComposer: NSViewRepresentable {
 	@Binding var text: String
+	/// Which agent `/` and `@` complete for; none completes nothing.
+	let completion: ComposerCompletion?
 	let enterSends: Bool
 	let onSend: () -> Void
 	let identifier: String
@@ -109,21 +112,34 @@ struct PlainComposer: NSViewRepresentable {
 		if let label { editor.setAccessibilityLabel(label) }
 		scroll.documentView = editor
 		focus.attach(editor, neovim: nil)
+		context.coordinator.completion = completion
+		editor.completionMenu.source = completion?.source
 		return scroll
 	}
 	func updateNSView(_ scroll: NSScrollView, context: Context) {
 		context.coordinator.parent = self
 		guard let editor = scroll.documentView as? ComposerTextView else { return }
-		if editor.string != text, !editor.hasMarkedText() { editor.string = text }
+		if editor.string != text, !editor.hasMarkedText() { editor.replacePrompt(with: text) }
 		editor.enterSends = enterSends
 		editor.onSend = onSend
+		// Only a change of agent replaces the source, which closes the menu: this runs on every update.
+		if context.coordinator.completion != completion {
+			context.coordinator.completion = completion
+			editor.completionMenu.source = completion?.source
+		}
 	}
 	@MainActor final class Coordinator: NSObject, NSTextViewDelegate {
 		var parent: PlainComposer
+		/// The agent the editor's completion source is for.
+		var completion: ComposerCompletion?
 		init(_ parent: PlainComposer) { self.parent = parent }
 		func textDidChange(_ notification: Notification) {
-			guard let editor = notification.object as? NSTextView else { return }
+			guard let editor = notification.object as? ComposerTextView else { return }
 			parent.text = editor.string
+			editor.promptChanged()
+		}
+		func textViewDidChangeSelection(_ notification: Notification) {
+			(notification.object as? ComposerTextView)?.caretMoved()
 		}
 	}
 }
@@ -159,10 +175,11 @@ struct PlainComposer: NSViewRepresentable {
 	/// Whether an input method is composing in it, which owns every key until it ends.
 	var isComposing: Bool { editor?.hasMarkedText() == true }
 
-	/// Sends on a send chord while the editor has the focus; any other key is left to the caller.
+	/// Takes the editor's own keys while it has the focus (a send chord, an open completion menu's keys); any other key
+	/// is left to the caller.
 	func handle(_ key: Layers.KeyPress) -> Bool {
 		guard isFocused, let editor else { return false }
-		return editor.send(key)
+		return editor.handle(key)
 	}
 
 	/// The focus comes in from the owner's view on `side` (Control+j from above), which only Neovim's editor takes; false
@@ -184,8 +201,9 @@ struct PlainComposer: NSViewRepresentable {
 
 /// The view a composer types into.
 @MainActor protocol ComposerEditor: NSView {
-	/// Sends if `key` is a send chord; false leaves the key to the caller.
-	func send(_ key: Layers.KeyPress) -> Bool
+	/// Takes `key` if it is the editor's own (a send chord, an open completion menu's keys); false leaves it to the
+	/// caller.
+	func handle(_ key: Layers.KeyPress) -> Bool
 	var keepsEscape: Bool { get }
 	func hasMarkedText() -> Bool
 }
@@ -200,18 +218,130 @@ enum ComposerKeys {
 	}
 }
 
-/// AppKit's plain multi-line editor, sending on `ComposerKeys`' chords.
+/// AppKit's plain multi-line editor, sending on `ComposerKeys`' chords, with a completion menu for `/` and `@`
+/// (`PromptCompletionMenuModel`).
 final class ComposerTextView: NSTextView, ComposerEditor {
-	var keepsEscape: Bool { hasMarkedText() }
+	var keepsEscape: Bool { hasMarkedText() || completionMenu.isOpen }
 	var enterSends = false
 	var onSend: (() -> Void)?
-	func send(_ key: Layers.KeyPress) -> Bool {
+	let completionMenu = PromptCompletionMenuModel()
+	private var completionPanel: PromptCompletionPanel?
+	/// A taken completion is changing the text, which doesn't ask again by itself (`takeCompletion` does, after a folder).
+	private var takingCompletion = false
+
+	func handle(_ key: Layers.KeyPress) -> Bool {
+		if let action = completionMenu.action(for: key, composing: hasMarkedText()) {
+			switch action {
+			case .move(let step):
+				completionMenu.move(step)
+				announceHighlighted()
+			case .take: takeCompletion(completionMenu.highlighted)
+			case .close: completionMenu.close()
+			}
+			return true
+		}
 		guard ComposerKeys.sends(key, enterSends: enterSends, marked: hasMarkedText()) else { return false }
+		completionMenu.close()
 		onSend?()
 		return true
 	}
 
 	override func keyDown(with event: NSEvent) {
-		if !send(Layers.KeyPress(event)) { super.keyDown(with: event) }
+		if !handle(Layers.KeyPress(event)) { super.keyDown(with: event) }
+	}
+
+	/// The prompt changed: the menu asks for the word at the caret, if any.
+	func promptChanged() {
+		guard !takingCompletion else { return }
+		completionMenu.textChanged(string, caret: selectedRange().location, composing: hasMarkedText())
+	}
+
+	/// The caret moved without the text changing: the menu closes once the caret leaves its word.
+	func caretMoved() {
+		let now = selectedRange().length == 0 ? PromptCompletionContext(text: string, caret: selectedRange().location) : nil
+		completionMenu.caretMoved(into: now)
+	}
+
+	/// The prompt was replaced from outside (sent by its button, a draft restored), which tells no delegate: the menu's
+	/// word is gone with it.
+	func replacePrompt(with text: String) {
+		string = text
+		completionMenu.close()
+	}
+
+	/// Writes row `index` in place of the word it completes.
+	func takeCompletion(_ index: Int) {
+		guard let context = completionMenu.context, completionMenu.rows.indices.contains(index) else { return }
+		let row = completionMenu.rows[index]
+		let caret = selectedRange().location
+		completionMenu.close()
+		guard caret >= context.start else { return }
+		takingCompletion = true
+		insertText(context.replacement(row), replacementRange: NSRange(location: context.start, length: caret - context.start))
+		takingCompletion = false
+		// A folder goes on into it: its paths are what comes next.
+		if row.isFolder { promptChanged() }
+	}
+
+	override func resignFirstResponder() -> Bool {
+		let resigned = super.resignFirstResponder()
+		if resigned { completionMenu.close() }
+		return resigned
+	}
+
+	override func viewWillMove(toWindow newWindow: NSWindow?) {
+		if newWindow == nil { completionMenu.close() }
+		NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
+		NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+		super.viewWillMove(toWindow: newWindow)
+	}
+
+	/// The menu follows its word when the prompt scrolls or the window resizes; a child window only follows a move.
+	override func viewDidMoveToWindow() {
+		super.viewDidMoveToWindow()
+		guard let window else { return }
+		let center = NotificationCenter.default
+		center.addObserver(self, selector: #selector(placeCompletions), name: NSWindow.didResizeNotification, object: window)
+		if let clip = enclosingScrollView?.contentView {
+			center.addObserver(self, selector: #selector(placeCompletions), name: NSView.boundsDidChangeNotification, object: clip)
+		}
+	}
+
+	override init(frame: NSRect, textContainer: NSTextContainer?) {
+		super.init(frame: frame, textContainer: textContainer)
+		completionMenu.onChange = { [weak self] in self?.showCompletions() }
+	}
+
+	override init(frame: NSRect) {
+		super.init(frame: frame)
+		completionMenu.onChange = { [weak self] in self?.showCompletions() }
+	}
+
+	required init?(coder: NSCoder) { fatalError("not coded") }
+
+	/// Shows the menu at its word's trigger, or hides it.
+	private func showCompletions() {
+		placeCompletions()
+		if completionMenu.isOpen { announceHighlighted() }
+	}
+
+	@objc private func placeCompletions() {
+		guard completionMenu.isOpen, let context = completionMenu.context, let window else {
+			completionPanel?.hide()
+			return
+		}
+		let panel = completionPanel ?? PromptCompletionPanel(model: completionMenu) { [weak self] in self?.takeCompletion($0) }
+		completionPanel = panel
+		let trigger = NSRange(location: max(context.start - 1, 0), length: 0)
+		panel.show(over: window, at: firstRect(forCharacterRange: trigger, actualRange: nil), rows: completionMenu.rows)
+	}
+
+	/// VoiceOver reads the highlighted row as it changes, as it would a menu's; the keys stay in the prompt.
+	private func announceHighlighted() {
+		guard completionMenu.rows.indices.contains(completionMenu.highlighted) else { return }
+		NSAccessibility.post(
+			element: self, notification: .announcementRequested,
+			userInfo: [.announcement: PromptCompletionMenuView.spoken(completionMenu.rows[completionMenu.highlighted]),
+				.priority: NSAccessibilityPriorityLevel.high.rawValue])
 	}
 }

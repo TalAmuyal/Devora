@@ -251,6 +251,9 @@ final class UserInboxModel {
 		replyRefusal = nil
 		messages = []
 		await selectionChanged()
+		// The reply completes for the conversation's agent, found among the agents (`replyCompletion`), read afresh as
+		// the new message reads them.
+		if thread != nil { agents = await store.userInboxAgents() }
 	}
 
 	private func selectionChanged() async {
