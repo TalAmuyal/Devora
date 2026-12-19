@@ -137,6 +137,9 @@ final class TestBridge {
 			case ("POST", "/test/palette"):
 				try paletteAction(request.json())
 				return .init(status: 200, body: [:])
+			case ("POST", "/test/quick-open"):
+				try quickOpenAction(request.json())
+				return .init(status: 200, body: [:])
 			case ("POST", "/test/repurpose"):
 				try repurposeAction(request.json())
 				return .init(status: 200, body: [:])
@@ -350,8 +353,8 @@ final class TestBridge {
 				try pauseProgressAction(request.json())
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/window/close"):
-				// As the close button does; the window may close, and the app quit, before this answers.
-				guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else {
+				// As the main window's close button does; the window may close, and the app quit, before this answers.
+				guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && !($0 is LittleDevWindow) }) else {
 					throw BridgeError(status: 409, "no window")
 				}
 				window.performClose(nil)
@@ -380,6 +383,7 @@ final class TestBridge {
 			case ("POST", "/test/layers/clear"):
 				// Teardown, as Ember's `__test.layers.clear()`: it closes even the first-run welcome, which refuses `q` and Escape.
 				surfaces.windowStack.clear()
+				surfaces.littleDev.closeAll()
 				surfaces.router.focusActiveTab()
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/progress"):
@@ -420,6 +424,17 @@ final class TestBridge {
 			palette.fieldFocused = false
 			surfaces.router.clearFocus()
 		default: throw BridgeError(status: 400, "unknown palette action")
+		}
+	}
+
+	/// Types a query into Quick Open as its field does; its keys go through `/test/key`.
+	private func quickOpenAction(_ body: [String: Any]) throws {
+		guard let model = surfaces.quickOpen else { throw BridgeError(status: 409, "Quick Open is not open") }
+		switch body["action"] as? String {
+		case "query":
+			guard let value = body["value"] as? String else { throw BridgeError(status: 400, "missing value") }
+			model.query = value
+		default: throw BridgeError(status: 400, "unknown Quick Open action")
 		}
 	}
 
@@ -1684,6 +1699,12 @@ final class TestBridge {
 				 "selected": palette.selected?.title ?? NSNull(), "filter": palette.filter,
 				 "focused": surfaces.router.isEditingText] as [String: Any]
 			} ?? NSNull(),
+			"quickOpen": surfaces.quickOpen.map { model in
+				["query": model.query, "hits": model.hits.map(\.shown), "selected": model.selected?.shown ?? NSNull(),
+				 "answered": model.answered, "note": model.emptyNote ?? NSNull(), "showIgnored": model.showIgnored,
+				 "focused": surfaces.router.isEditingText] as [String: Any]
+			} ?? NSNull(),
+			"littleDev": surfaces.littleDev.windows.keys.sorted(),
 			"repurpose": surfaces.repurposeDialog.map { ["title": $0.title] } ?? NSNull(),
 			"hub": hubState(),
 			"newAgent": newAgentState(),

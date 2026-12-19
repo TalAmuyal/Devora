@@ -91,6 +91,22 @@ An agent open in a tab shows the same status emoji as its tab, beside its name (
 On the agents, `n` creates one (the New Agent dialog), `enter` opens the selected one in its tab, and `d` deletes it, after asking.
 The filter matches an agent's name and its role, and switching between the agents and the workspaces clears it.
 
+## Quick Open and Little Dev
+
+**Open File…** in the Command Palette opens Quick Open, to find a file and read it beside your work.
+
+- With a workspace or an agent space in focus, what you type is matched fuzzily against its files, as fzf matches: `mrs` finds `src/main.rs`.
+	The files are those git lists in each worktree (what git ignores is left out), and the space's other files.
+- What starts with `/` or `~` is a path: Quick Open lists the folder it names, by the name you're typing, and `enter` on a folder goes into it.
+	Without a workspace or an agent space in focus, only a path finds anything.
+- `cmd + i` shows what git ignores, and hidden files, too (`node_modules`, `.env`); `cmd + i` again hides them. For a path, it shows the folder's hidden files.
+
+`enter` opens the selected file in a **Little Dev** window: a small window of its own, beside Devora's, showing the file highlighted (Markdown, Python, JavaScript, TypeScript, CSS, HTML, Rust, SQL, CSV, JSON, Swift and more).
+- It follows the file: an edit saved in any editor shows at once, where you were reading, and it says so if the file is deleted.
+- Opening a file that's already open brings its window forward; each file has one.
+- A file over 512 KB shows as plain text, and one over 10 MB, or one that isn't text, isn't shown.
+- `esc` or `cmd + w` closes it. Closing Devora's window quits, with its Little Dev windows.
+
 ## Git shortcuts
 
 Devora's git tooling is centered on `debi git`, a thin namespace over git:
@@ -474,6 +490,13 @@ The current version is displayed in the window title.
 - `ctrl + 1 / 2 / 3`: Set font size to small / medium / large
 - `ctrl + shift + minus / plus`: Decrease / increase font size
 - `F1`: Open this User Guide (this)
+
+### Quick Open
+
+- `up / down` or `ctrl + p / n`: Move the selection
+- `<enter>`: Open the selected file in Little Dev, or go into the selected folder
+- `cmd + i`: Show or hide what git ignores, and hidden files (for a path, hidden files)
+- `esc`: Close Quick Open (and, in a Little Dev window, close it, as `cmd + w` does)
 
 ### Workspace Hub
 

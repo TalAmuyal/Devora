@@ -13,6 +13,7 @@ mod operations;
 mod plan;
 mod prompt_sections;
 mod prompt_templates;
+pub mod quick_open;
 mod templates_migration;
 pub use prompt_sections::{ListedSection, MIGRATED_INTRO, MIGRATED_SECTIONS};
 pub use prompt_templates::ListedTemplate;
@@ -879,6 +880,44 @@ impl Agents {
         let completions = lock(&self.inner).completions.clone();
         self.runtime
             .spawn(async move { completions.paths(&space, &typed).await })
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// What Quick Open's `query` finds: a path query's entries ([`quick_open::by_path`], `~` being `home`), or the files
+    /// of `space` (a workspace or an agent space) it matches fuzzily, from the listing the `@` completion
+    /// shares; none without a space. `ignored` lists what git ignores, and hidden entries, too. Matched off the main
+    /// thread, on the registry's runtime.
+    pub async fn quick_open(
+        &self,
+        space: Option<quick_open::Space>,
+        query: String,
+        ignored: bool,
+        home: PathBuf,
+    ) -> Result<quick_open::Answer, String> {
+        let space = space.map(|space| space.directory()).transpose()?;
+        let completions = lock(&self.inner).completions.clone();
+        self.runtime
+            .spawn(async move {
+                if quick_open::is_path(&query) {
+                    return tokio::task::spawn_blocking(move || quick_open::Answer {
+                        hits: quick_open::by_path(&query, &home, ignored),
+                        cut: false,
+                    })
+                    .await
+                    .map_err(|e| e.to_string());
+                }
+                let Some(space) = space else {
+                    return Ok(quick_open::Answer::default());
+                };
+                let listing = completions.listed(&space, ignored).await?;
+                tokio::task::spawn_blocking(move || quick_open::Answer {
+                    hits: quick_open::fuzzy(&space, &listing.paths, &query),
+                    cut: listing.cut,
+                })
+                .await
+                .map_err(|e| e.to_string())
+            })
             .await
             .map_err(|e| e.to_string())?
     }

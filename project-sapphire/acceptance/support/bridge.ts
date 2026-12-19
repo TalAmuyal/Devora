@@ -428,6 +428,10 @@ export interface AppState {
   newAgent: NewAgentState | null;
   githubIdentitySheet: GitHubIdentitySheetState | null;
 	palette: { items: { id: string; title: string }[]; selected: string | null; filter: string; focused: boolean } | null;
+	/** Quick Open: the query, the hits as shown, the selected one, and the note an empty list has. */
+	quickOpen: { query: string; hits: string[]; selected: string | null; answered: boolean; note: string | null; showIgnored: boolean; focused: boolean } | null;
+	/** The files the Little Dev windows show, sorted. */
+	littleDev: string[];
 	repurpose: { title: string } | null;
   health: HealthState | null;
   hub: HubState | null;
@@ -710,6 +714,10 @@ export class Bridge {
 
   async palette(action: 'shiftShift' | 'filter' | 'blur', value?: string): Promise<void> {
     await this.request('POST', '/test/palette', { action, value });
+  }
+
+  async quickOpenQuery(value: string): Promise<void> {
+    await this.request('POST', '/test/quick-open', { action: 'query', value });
   }
 
   async repurpose(action: 'title' | 'confirm' | 'cancel', value?: string): Promise<void> {

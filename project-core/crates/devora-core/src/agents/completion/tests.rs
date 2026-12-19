@@ -258,6 +258,97 @@ async fn a_spaces_paths_are_its_worktrees_as_git_lists_them_and_its_other_files(
     );
 }
 
+/// Quick Open's listing with what's ignored: what git ignores and hidden entries are in it, `.git` never, and it is
+/// cached apart from the `@` completion's, which still leaves them out.
+#[tokio::test]
+async fn a_listing_with_what_is_ignored_has_it_and_hidden_entries_but_never_git_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = dir.path();
+    let repo = space.join("Repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join(".gitignore"), "build/\n.env\n").unwrap();
+    std::fs::write(repo.join("main.rs"), "").unwrap();
+    git(&repo, &["add", "."]);
+    std::fs::create_dir_all(repo.join("build")).unwrap();
+    std::fs::write(repo.join("build/out.bin"), "").unwrap();
+    std::fs::write(repo.join(".env"), "").unwrap();
+    std::fs::create_dir_all(space.join(".hidden")).unwrap();
+    std::fs::write(space.join(".hidden/secret"), "").unwrap();
+    std::fs::create_dir_all(space.join("notes")).unwrap();
+    std::fs::write(space.join("notes/.draft"), "").unwrap();
+
+    let completions = Arc::new(Completions::new(log(&std::env::temp_dir())));
+    let with_ignored = completions.listed(space, true).await.unwrap();
+    for path in [
+        "Repo/build/out.bin",
+        "Repo/.env",
+        ".hidden/secret",
+        "notes/.draft",
+    ] {
+        assert!(
+            with_ignored.paths.contains(&path.to_owned()),
+            "{path} in {with_ignored:?}"
+        );
+    }
+    assert!(
+        !with_ignored.paths.iter().any(|path| path.contains(".git/")),
+        "nothing of a .git: {with_ignored:?}"
+    );
+    let without = completions.listed(space, false).await.unwrap();
+    for path in [
+        "Repo/build/out.bin",
+        "Repo/.env",
+        ".hidden/secret",
+        "notes/.draft",
+    ] {
+        assert!(
+            !without.paths.contains(&path.to_owned()),
+            "{path} left out of {without:?}"
+        );
+    }
+}
+
+/// With what's ignored, a big ignored folder in one worktree can't push out another worktree's tracked files: the
+/// listing without what's ignored comes first, the ignored entries fill the rest up to the cap, and the listing says it
+/// was cut.
+#[tokio::test]
+async fn ignored_files_fill_the_cap_only_after_what_the_listing_without_them_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let space = dir.path();
+    for repo in ["A", "B"] {
+        let repo = space.join(repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+        std::fs::write(repo.join("main.rs"), "").unwrap();
+        git(&repo, &["add", "."]);
+    }
+    std::fs::create_dir_all(space.join("A/target")).unwrap();
+    for n in 0..50 {
+        std::fs::write(space.join(format!("A/target/{n}.o")), "").unwrap();
+    }
+    let mut completions = Completions::new(log(&std::env::temp_dir()));
+    completions.most_paths = 20;
+    let completions = Arc::new(completions);
+
+    let without = completions.listed(space, false).await.unwrap();
+    assert!(!without.cut, "{without:?}");
+    let with_ignored = completions.listed(space, true).await.unwrap();
+    assert!(with_ignored.cut, "50 ignored files can't all fit in 20");
+    assert_eq!(with_ignored.paths.len(), 20);
+    for path in &without.paths {
+        assert!(
+            with_ignored.paths.contains(path),
+            "{path} is kept: {with_ignored:?}"
+        );
+    }
+    assert!(with_ignored
+        .paths
+        .iter()
+        .any(|path| path.starts_with("A/target/")));
+}
+
 /// A worktree of tens of thousands of files: its first answer, which lists it, comes within the listing's bound, and
 /// the keys typed while it runs, and after, share that one listing.
 #[tokio::test]

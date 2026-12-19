@@ -11,6 +11,7 @@
 //! - The paths are listed once per [`PATHS_FRESH`]: each worktree's through git, so what a repo ignores is left out
 //!   as git leaves it out, and the space's other files by a walk (as is a worktree git can't list, so that one broken
 //!   worktree doesn't take every `@` away). A listing under way is shared by the keys typed meanwhile.
+//!   Quick Open (`crate::quick_open`) shares these listings, and may ask for one with what git ignores.
 
 use devora_agent::commands::{self, SlashCommand};
 use devora_agent::models;
@@ -35,7 +36,7 @@ pub const PATHS_FRESH: Duration = Duration::from_secs(5);
 /// The most items an answer has: a menu longer than that isn't read, and the typing narrows it.
 pub const MOST_ITEMS: usize = 50;
 /// The most paths a space lists, so that a huge tree can't hold up the answer or the memory.
-const MOST_PATHS: usize = 200_000;
+pub const MOST_PATHS: usize = 200_000;
 /// How long git may take to list one worktree.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -51,15 +52,26 @@ pub struct Completion {
 
 type Outcome = Option<Result<Vec<SlashCommand>, String>>;
 /// A listing's outcome, once it has one.
-type Listed = Option<Result<Arc<Vec<String>>, String>>;
+type Listed = Option<Result<Arc<Listing>, String>>;
+
+/// A space's paths, as [`list_space`] lists them.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub paths: Vec<String>,
+    /// Whether the space has more paths than the cap, so that some of them aren't in it.
+    pub cut: bool,
+}
 
 struct CachedCommands {
     commands: Vec<SlashCommand>,
     at: Instant,
 }
 
+/// A listing's key: the space's directory, and whether what git ignores (and hidden entries) is in it.
+type ListingKey = (PathBuf, bool);
+
 struct CachedPaths {
-    paths: Arc<Vec<String>>,
+    listing: Arc<Listing>,
     at: Instant,
 }
 
@@ -73,15 +85,17 @@ struct Lookups {
 /// The completions of every agent's prompt, cached as the module says. The agent registry keeps one.
 pub struct Completions {
     commands: Mutex<BTreeMap<PathBuf, CachedCommands>>,
-    paths: Mutex<BTreeMap<PathBuf, CachedPaths>>,
-    /// By the space's directory: the listing under way.
-    listings: Mutex<BTreeMap<PathBuf, watch::Receiver<Listed>>>,
+    paths: Mutex<BTreeMap<ListingKey, CachedPaths>>,
+    /// By the space's directory (and whether it lists what git ignores): the listing under way.
+    listings: Mutex<BTreeMap<ListingKey, watch::Receiver<Listed>>>,
     /// How many listings have started, for the tests.
     listings_started: AtomicUsize,
     lookups: Mutex<Lookups>,
     log: Arc<Log>,
     /// [`COMMANDS_FRESH`], but in tests.
     commands_fresh: Duration,
+    /// [`MOST_PATHS`], but in tests.
+    most_paths: usize,
 }
 
 impl Completions {
@@ -94,6 +108,7 @@ impl Completions {
             lookups: Mutex::new(Lookups::default()),
             log,
             commands_fresh: COMMANDS_FRESH,
+            most_paths: MOST_PATHS,
         }
     }
 
@@ -208,26 +223,8 @@ impl Completions {
         space: &Path,
         typed: &str,
     ) -> Result<Vec<Completion>, String> {
-        let cached = {
-            let cache = self.paths.lock().unwrap_or_else(|e| e.into_inner());
-            cache
-                .get(space)
-                .filter(|cached| cached.at.elapsed() < PATHS_FRESH)
-                .map(|cached| cached.paths.clone())
-        };
-        let paths = match cached {
-            Some(paths) => paths,
-            None => {
-                let mut outcome = self.listing(space);
-                let result = outcome
-                    .wait_for(Option::is_some)
-                    .await
-                    .map_err(|_| "the listing was stopped".to_owned())?
-                    .clone();
-                result.expect("waited for an outcome")?
-            }
-        };
-        Ok(matching(&paths, typed)
+        let listing = self.listed(space, false).await?;
+        Ok(matching(&listing.paths, typed)
             .into_iter()
             .map(|word| Completion {
                 word,
@@ -237,30 +234,59 @@ impl Completions {
             .collect())
     }
 
+    /// Every path in `space` (as [`list_space`] lists it, with what git ignores when `ignored`), listed at most every
+    /// [`PATHS_FRESH`].
+    pub async fn listed(
+        self: &Arc<Self>,
+        space: &Path,
+        ignored: bool,
+    ) -> Result<Arc<Listing>, String> {
+        let key = (space.to_path_buf(), ignored);
+        let cached = {
+            let cache = self.paths.lock().unwrap_or_else(|e| e.into_inner());
+            cache
+                .get(&key)
+                .filter(|cached| cached.at.elapsed() < PATHS_FRESH)
+                .map(|cached| cached.listing.clone())
+        };
+        if let Some(listing) = cached {
+            return Ok(listing);
+        }
+        let mut outcome = self.listing(key);
+        let result = outcome
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| "the listing was stopped".to_owned())?
+            .clone();
+        result.expect("waited for an outcome")
+    }
+
     /// The listing of `space`: the one under way, which the keys typed meanwhile share, or a new one, which caches its
     /// paths and then leaves the listings under way.
-    fn listing(self: &Arc<Self>, space: &Path) -> watch::Receiver<Listed> {
+    fn listing(self: &Arc<Self>, key: ListingKey) -> watch::Receiver<Listed> {
         let mut listings = self.listings.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(outcome) = listings.get(space) {
+        if let Some(outcome) = listings.get(&key) {
             return outcome.clone();
         }
         let (sender, outcome) = watch::channel(None);
-        listings.insert(space.to_path_buf(), outcome.clone());
+        listings.insert(key.clone(), outcome.clone());
         self.listings_started.fetch_add(1, Ordering::Relaxed);
         let this = self.clone();
-        let space = space.to_path_buf();
+        let (space, ignored) = key;
         tokio::spawn(async move {
             let directory = space.clone();
             let log = this.log.clone();
-            let result = tokio::task::spawn_blocking(move || list_space(&directory, &log))
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|listed| listed.map(Arc::new));
-            if let Ok(paths) = &result {
+            let most = this.most_paths;
+            let result =
+                tokio::task::spawn_blocking(move || list_space(&directory, ignored, most, &log))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|listed| listed.map(Arc::new));
+            if let Ok(listing) = &result {
                 this.paths.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                    space.clone(),
+                    (space.clone(), ignored),
                     CachedPaths {
-                        paths: paths.clone(),
+                        listing: listing.clone(),
                         at: Instant::now(),
                     },
                 );
@@ -268,7 +294,7 @@ impl Completions {
             this.listings
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .remove(&space);
+                .remove(&(space, ignored));
             let _ = sender.send(Some(result));
         });
         outcome
@@ -336,14 +362,44 @@ pub fn matching(paths: &[String], typed: &str) -> Vec<String> {
 
 /// Every path in `space` an `@` may name, relative to it: each top-level entry; inside a git worktree, what git
 /// lists (tracked, and untracked but not ignored) and the directories holding it; inside any other directory, what a
-/// walk finds. Hidden entries (a leading `.`) aren't listed outside git. At most [`MOST_PATHS`].
-fn list_space(space: &Path, log: &Log) -> Result<Vec<String>, String> {
+/// walk finds. Hidden entries (a leading `.`) aren't listed outside git. At most `most` (`MOST_PATHS`).
+///
+/// With `ignored`, what git ignores and hidden entries (a `.git` aside) are added to that listing, up to the cap: one
+/// worktree's `target/` or `node_modules` can't push out what the listing without them has, the next worktree's tracked
+/// files included.
+fn list_space(space: &Path, ignored: bool, most: usize, log: &Log) -> Result<Listing, String> {
+    let (mut paths, mut cut) = list_pass(space, false, most, log)?;
+    if ignored {
+        let (all, all_cut) = list_pass(space, true, most, log)?;
+        cut |= all_cut;
+        for path in all {
+            if paths.len() >= most {
+                cut = true;
+                break;
+            }
+            paths.insert(path);
+        }
+    }
+    Ok(Listing {
+        paths: paths.into_iter().collect(),
+        cut,
+    })
+}
+
+/// One pass of [`list_space`]: with what's ignored or without, at most `most` paths, and whether it stopped there.
+fn list_pass(
+    space: &Path,
+    ignored: bool,
+    most: usize,
+    log: &Log,
+) -> Result<(BTreeSet<String>, bool), String> {
     let mut paths = BTreeSet::new();
+    let mut cut = false;
     let entries =
         std::fs::read_dir(space).map_err(|e| format!("couldn't list {}: {e}", space.display()))?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if hidden(&name, ignored) {
             continue;
         }
         let Ok(kind) = entry.file_type() else {
@@ -358,18 +414,19 @@ fn list_space(space: &Path, log: &Log) -> Result<Vec<String>, String> {
         // A worktree git can't list (a `.git` that points nowhere, a repo git deems unsafe, a listing too slow) is walked
         // instead, so the space's other paths are still offered.
         let files = if directory.join(".git").exists() {
-            git_files(&directory).unwrap_or_else(|error| {
+            git_files(&directory, ignored).unwrap_or_else(|error| {
                 log.write(
                     Level::Warn,
                     &format!("{error}; its files are listed without git's ignores"),
                 );
-                walk(&directory)
+                walk(&directory, ignored, most)
             })
         } else {
-            walk(&directory)
+            walk(&directory, ignored, most)
         };
         for file in files {
-            if paths.len() >= MOST_PATHS {
+            if paths.len() >= most {
+                cut = true;
                 break;
             }
             let mut parent = String::new();
@@ -386,11 +443,16 @@ fn list_space(space: &Path, log: &Log) -> Result<Vec<String>, String> {
             paths.insert(format!("{name}/{file}"));
         }
     }
-    Ok(paths.into_iter().collect())
+    Ok((paths, cut))
 }
 
-/// What git lists in the worktree at `directory`, relative to it.
-fn git_files(directory: &Path) -> Result<Vec<String>, String> {
+/// Whether a listing leaves out the entry `name`: a hidden one, unless the listing has what's ignored; `.git` always.
+fn hidden(name: &str, ignored: bool) -> bool {
+    name == ".git" || (!ignored && name.starts_with('.'))
+}
+
+/// What git lists in the worktree at `directory`, relative to it: what it ignores too, with `ignored`.
+fn git_files(directory: &Path, ignored: bool) -> Result<Vec<String>, String> {
     let lines = Arc::new(Mutex::new(Vec::new()));
     let collected = lines.clone();
     let run = ChildRun::spawn(
@@ -399,7 +461,8 @@ fn git_files(directory: &Path) -> Result<Vec<String>, String> {
             .args(["-c", "core.quotePath=false"])
             .arg("-C")
             .arg(directory)
-            .args(["ls-files", "--cached", "--others", "--exclude-standard"]),
+            .args(["ls-files", "--cached", "--others"])
+            .args((!ignored).then_some("--exclude-standard")),
         Stream::Lines(Arc::new(move |line| {
             collected
                 .lock()
@@ -431,9 +494,9 @@ fn git_files(directory: &Path) -> Result<Vec<String>, String> {
     Ok(lines)
 }
 
-/// The files and directories under `directory`, relative to it (a directory's ending in `/`), hidden ones aside; links
-/// aren't followed.
-fn walk(directory: &Path) -> Vec<String> {
+/// The files under `directory`, relative to it, hidden ones aside unless `ignored` ([`hidden`]), at most `most` (the
+/// listing then is cut); links aren't followed.
+fn walk(directory: &Path, ignored: bool, most: usize) -> Vec<String> {
     let mut found = Vec::new();
     let mut pending = vec![(directory.to_path_buf(), String::new())];
     while let Some((path, prefix)) = pending.pop() {
@@ -441,14 +504,14 @@ fn walk(directory: &Path) -> Vec<String> {
             continue;
         };
         for entry in entries.flatten() {
-            if found.len() >= MOST_PATHS {
+            if found.len() >= most {
                 return found;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if name.starts_with('.') {
+            if hidden(&name, ignored) {
                 continue;
             }
             if kind.is_dir() {

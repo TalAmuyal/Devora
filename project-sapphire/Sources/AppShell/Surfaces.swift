@@ -25,6 +25,9 @@ final class Surfaces {
 	@ObservationIgnored private(set) var newAgent: NewAgentDialogModel?
 	/// The open cheatsheet's scrolling; nil while it is closed.
 	@ObservationIgnored private(set) var cheatsheet: VimScroll?
+	@ObservationIgnored private(set) var quickOpen: QuickOpenModel?
+	/// The Little Dev windows beside the main one.
+	@ObservationIgnored private(set) var littleDev: LittleDev!
 	/// The open confirmation dialog; nil while none is.
 	@ObservationIgnored private(set) var dialog: ConfirmationDialogModel?
 	/// The pause progress the toolbar's pause status shows in its popover; nil while it is hidden.
@@ -67,6 +70,26 @@ final class Surfaces {
 			openUserGuide: { [unowned self] in openUserGuide() })
 		router.shortcuts = shortcuts.handle
 		shortcuts.openCommandPalette = { [unowned self] in openCommandPalette() }
+		littleDev = LittleDev(store: store)
+	}
+
+	/// Quick Open over the active tab's workspace or agent space; a file picked opens in Little Dev.
+	func openQuickOpen() {
+		guard windowStack.find(QuickOpenModel.layerName) == nil else { return }
+		let model = QuickOpenModel(space: store.quickOpenSpaceOfActiveTab()) { [store] space, query, ignored in
+			await store.quickOpen(space: space, query: query, showIgnored: ignored)
+		}
+		model.isEditingText = { [unowned self] in router.isEditingText }
+		model.open = { [unowned self] path in littleDev.open(file: path) }
+		var spec = pageLayer(LayerSpec(name: QuickOpenModel.layerName) { QuickOpenView(model: model) })
+		spec.onKey = model.handleKey
+		spec.focus = { model.fieldFocused = true }
+		spec.onCleanup = { [unowned self] in if quickOpen === model { quickOpen = nil } }
+		router.clearFocus()
+		let handle = windowStack.push(spec)
+		model.close = { [unowned self] in windowStack.remove(handle) }
+		quickOpen = model
+		model.start()
 	}
 
 	var windowStack: LayerStack { router.windowStack }
@@ -97,6 +120,7 @@ final class Surfaces {
 		case .runRepoUpdates: Task { await store.runRepoUpdates() }
 		case .toggleGlobalPause: store.dispatch(.setGlobalPaused(!store.app.globalPaused))
 		case .workspaceHub: openWorkspaceHub(on: .agents)
+		case .openFile: openQuickOpen()
 		case .newShell: store.dispatch(.openShell)
 		case .addRepo:
 			if let target = store.addRepoTargetOfActiveTab() { openAddRepoDialog(for: target) {} }

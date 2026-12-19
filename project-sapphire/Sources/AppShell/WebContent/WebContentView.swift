@@ -10,6 +10,15 @@ struct WebContentView: NSViewRepresentable {
 	let onError: (any Error) -> Void
 	let onView: (WKWebView) -> Void
 	var revision: String = "guide"
+	/// Shows the content as a file's code (a Little Dev window) rather than as Markdown.
+	var code: CodeRendering?
+
+	/// How a file's text is shown as code: its highlight.js language (empty for none), and whether it's highlighted at
+	/// all (a large file isn't, `FileViewerModel.mostHighlighted`).
+	struct CodeRendering: Equatable {
+		var language: String
+		var highlight: Bool
+	}
 
 	func makeCoordinator() -> Coordinator { Coordinator(content: content, onError: onError, revision: revision) }
 
@@ -27,6 +36,7 @@ struct WebContentView: NSViewRepresentable {
 
 	func updateNSView(_ view: WKWebView, context: Context) {
 		context.coordinator.content = content
+		context.coordinator.code = code
 		context.coordinator.revision = revision
 		context.coordinator.render(in: view)
 	}
@@ -41,6 +51,7 @@ struct WebContentView: NSViewRepresentable {
 		var content: () throws -> String
 		let onError: (any Error) -> Void
 		var revision: String
+		var code: CodeRendering?
 		private var ready = false
 		private var rendering = false
 		private var renderedRevision: String?
@@ -113,7 +124,17 @@ struct WebContentView: NSViewRepresentable {
 			do {
 				let markdown = try content()
 				rendering = true
-				webView.callAsyncJavaScript("await window.devoraRender(markdown, theme)", arguments: ["markdown": markdown, "theme": palette], in: nil, in: .page) { [weak self, weak webView] result in
+				// The text is an argument, never part of the script, so none of it can run (`devoraRenderCode` sets it as
+				// text, or as highlight.js's escaped output).
+				let script = code == nil
+					? "await window.devoraRender(markdown, theme)"
+					: "window.devoraRenderCode(markdown, language, theme, highlight)"
+				var arguments: [String: Any] = ["markdown": markdown, "theme": palette]
+				if let code {
+					arguments["language"] = code.language
+					arguments["highlight"] = code.highlight
+				}
+				webView.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { [weak self, weak webView] result in
 					guard let self, let webView else { return }
 					self.rendering = false
 					self.renderedRevision = requested
