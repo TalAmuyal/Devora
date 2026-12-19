@@ -287,6 +287,35 @@ struct AgentWidgetBar: View {
 
 	var body: some View {
 		HStack(spacing: 12) {
+			// The widgets give way, never the turn actions: the first form that fits is drawn, giving up the spend's text
+			// first (the widest and least acted on), then the model's and effort's; when even that doesn't fit, the
+			// widgets' end is clipped.
+			ViewThatFits(in: .horizontal) {
+				widgets.environment(\.compactWidgets, [])
+				widgets.environment(\.compactWidgets, [.plan])
+				widgets.environment(\.compactWidgets, [.plan, .model, .effort])
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.clipped()
+			let actions = Self.actions(turnRunning: turnRunning, agentTurn: agentTurn)
+			HStack(spacing: 12) {
+				if actions.stop {
+					Button("■ Stop", action: onStop)
+						.help(agentTurn ? "Interrupt the turn the agent started itself" : "Interrupt the current turn")
+						.accessibilityIdentifier("agent-stop")
+				}
+				if actions.send {
+					Button("Send", action: onSend).disabled(!canSend)
+						.help(agentTurn ? "\(sendHint) · Joins the turn the agent is running" : sendHint)
+						.accessibilityHint(sendHint)
+				}
+			}
+			.fixedSize()
+		}
+	}
+
+	private var widgets: some View {
+		HStack(spacing: 12) {
 			AgentMoreWidget(
 				command: command, onCommand: onCommand, githubIdentity: githubIdentity, onGitHubIdentity: onGitHubIdentity,
 				onInstructions: onInstructions
@@ -304,20 +333,22 @@ struct AgentWidgetBar: View {
 			}
 			AgentMessagesOnlyToggle(showsSystem: showsSystem, onShowsSystem: onShowsSystem)
 			AgentPauseWidget(presentation: pause, onPause: onPause, onResume: onResume, onKeepPaused: onKeepPaused)
-			Spacer(minLength: 12)
-			let actions = Self.actions(turnRunning: turnRunning, agentTurn: agentTurn)
-			if actions.stop {
-				Button("■ Stop", action: onStop)
-					.help(agentTurn ? "Interrupt the turn the agent started itself" : "Interrupt the current turn")
-					.accessibilityIdentifier("agent-stop")
-			}
-			if actions.send {
-				Button("Send", action: onSend).disabled(!canSend)
-					.help(agentTurn ? "\(sendHint) · Joins the turn the agent is running" : sendHint)
-					.accessibilityHint(sendHint)
-			}
 		}
+		.padding(.trailing, 12)
 	}
+}
+
+/// The Widget Bar's widgets that show only their glyph, their text staying in the tooltip, the accessibility value and
+/// the popover: so a narrow window (its minimum width, a region's wider numbers, a long model name) keeps the bar whole.
+struct CompactWidgets: OptionSet {
+	let rawValue: Int
+	static let plan = CompactWidgets(rawValue: 1 << 0)
+	static let model = CompactWidgets(rawValue: 1 << 1)
+	static let effort = CompactWidgets(rawValue: 1 << 2)
+}
+
+extension EnvironmentValues {
+	@Entry var compactWidgets: CompactWidgets = []
 }
 
 /// The chat's "Messages only" switch: on hides the system messages (tool calls, thinking, the session's notes), off

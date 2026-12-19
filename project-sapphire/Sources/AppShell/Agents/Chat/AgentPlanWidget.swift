@@ -155,7 +155,7 @@ extension AgentPlanPresentation.Tint {
 }
 
 /// Where the account stands against its plan's limits: the fullest window's share, "Limit reached", or without windows, what the agent spent today, else "Extra usage".
-/// A click opens the popover.
+/// A click opens the popover. In a bar too narrow for it, the gauge alone, the first widget to give way (`CompactWidgets`).
 /// It reads the clock each minute, since a window whose reset time passes shows as reset, and a day's spend is no longer today's the next day.
 struct AgentPlanWidget: View {
 	let plan: ChatPlan
@@ -170,13 +170,16 @@ struct AgentPlanWidget: View {
 private struct PlanButton: View {
 	let presentation: AgentPlanPresentation
 	@State private var shown = false
+	@Environment(\.compactWidgets) private var compact
 
 	var body: some View {
 		Button { shown.toggle() } label: {
 			HStack(spacing: 6) {
 				Image(systemName: "gauge.with.dots.needle.33percent").foregroundStyle(.secondary)
-				Text(presentation.text).monospacedDigit()
-					.foregroundStyle(presentation.tint.color ?? .primary)
+				if !compact.contains(.plan) {
+					Text(presentation.text).monospacedDigit()
+						.foregroundStyle(presentation.tint.color ?? .primary)
+				}
 			}
 			.font(.callout)
 			.fixedSize()

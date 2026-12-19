@@ -12,6 +12,9 @@ final class AgentPauseUITests: XCTestCase {
 		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
 		try app.useTheFakeClaude(reportingIn: scratch)
 		app.setPermissionClickDelay(seconds: 0)
+		// Norway's region writes amounts as "US$ 0,00", wider than the US's "$0.00": the bar that pushed Stop out of the window
+		// at its minimum width, which CI's US region drew a few points short of, so the check below fails anywhere it would.
+		app.launchArguments += ["-AppleLocale", "en_US@rg=nozzzz"]
 		app.launch()
 		addTeardownBlock { @MainActor in
 			if app.state != .notRunning {
@@ -80,7 +83,7 @@ final class AgentPauseUITests: XCTestCase {
 		}
 		XCTAssertTrue(keep.isHittable, "Keep paused must be clickable at the window's minimum width")
 		XCTAssertTrue(app.buttons["agent-stop"].isHittable, "Stop must be clickable at the window's minimum width")
-		XCTAssertLessThanOrEqual(app.buttons["agent-stop"].frame.maxX, window.frame.maxX)
+		XCTAssertLessThanOrEqual(app.buttons["agent-stop"].frame.maxX, window.frame.maxX, "Stop must sit inside the window at its minimum width")
 		keep.click()
 		waitUntil("Keep paused becomes selected and stays reversible", timeout: 15) { keepValue() == 1 && keep.isEnabled }
 		keep.click()
