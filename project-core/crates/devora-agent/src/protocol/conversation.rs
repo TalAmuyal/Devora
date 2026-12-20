@@ -110,6 +110,36 @@ pub enum System {
         #[serde(flatten)]
         extra: Map<String, Value>,
     },
+    // Known and ignored, so they are no protocol drift. Each keeps every field in `extra`, so a change in its shape
+    // can't make it fail to decode either.
+    /// Per-task events for background shells and subagents, which `BackgroundTasksChanged` already lists.
+    TaskStarted {
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    TaskProgress {
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    TaskUpdated {
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    TaskNotification {
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    /// A tool call has waited about four seconds on the CLI's automatic permission check ("checking"), then not
+    /// ("done"); display-only.
+    PermissionCheckStatus {
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
+    /// The agent published a change for review (a pull request): its provider, URL, repository and number.
+    CodeChangePublished {
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
 }
 
 /// One piece of background work the CLI tracks: a background shell
