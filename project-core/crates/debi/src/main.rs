@@ -1,7 +1,8 @@
 //! `debi`, Devora's CLI.
 //!
 //! Commands ported to Rust run here: `repo` and `ccc`, also reachable as a `ccc` symlink to this binary, `gh`, an
-//! agent's `gh` (`gh.rs`), and `agent`, what an agent's launch runs for it (`agent.rs`).
+//! agent's `gh` (`gh.rs`), `agent`, what an agent's launch runs for it (`agent.rs`), and `artifact`, which has no Go
+//! counterpart (`artifact.rs`).
 //! Every other command is handed to the Go `debi-go` by `exec`, so its arguments, stdio, exit code and signals pass through untouched.
 //! Command groups move here one at a time, and `debi-go` is retired once none is left (ADR-007, TalAmuyal/Devora#210).
 
@@ -15,6 +16,7 @@ use devora_config::config;
 
 mod agent;
 mod app;
+mod artifact;
 mod gh;
 mod repo;
 
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "repo" => ExitCode::from(repo::run(rest)),
         Some((command, rest)) if command == "gh" => gh::run(rest),
         Some((command, rest)) if command == "agent" => agent::run(rest),
+        Some((command, rest)) if command == "artifact" => artifact::run(rest),
         _ => delegate(&args),
     }
 }
@@ -52,8 +55,9 @@ fn own_dir() -> Option<PathBuf> {
 
 /// The Claude Code launch settings for this run, read from the config at each run so that a Settings change reaches
 /// the next `ccc` in a terminal that is already open: the profile its terminal names in `DEBI_PROFILE_PATH`, or User
-/// Defaults alone. A config that can't be read counts as absent, since the user's command should still run.
-fn launch() -> config::ClaudeLaunchSettings {
+/// Defaults alone. A config that can't be read counts as absent, since the user's command should still run; `command`
+/// names the command in the warning.
+fn launch(command: &str) -> config::ClaudeLaunchSettings {
     let (launch, unreadable) = config::claude_launch_lenient(
         config::global_config_path().ok().as_deref(),
         // An empty variable names no profile: left in, it would make the profile's config a file of the current directory.
@@ -63,7 +67,9 @@ fn launch() -> config::ClaudeLaunchSettings {
             .as_deref(),
     );
     if let Some(unreadable) = unreadable {
-        eprintln!("ccc: a config can't be read, so its settings count as unset: {unreadable}");
+        eprintln!(
+            "{command}: a config can't be read, so its settings count as unset: {unreadable}"
+        );
     }
     launch
 }
@@ -72,7 +78,7 @@ fn ccc(args: &[OsString]) -> ExitCode {
     // In the app bundle: `Resources/bundled-apps/debi` next to `Resources/cc-plugins/`.
     let plugins_dir =
         own_dir().and_then(|dir| dir.parent().map(|parent| parent.join("cc-plugins")));
-    let launch = launch();
+    let launch = launch("ccc");
     let ccc = devora_agent::ccc(
         args,
         plugins_dir.as_deref(),

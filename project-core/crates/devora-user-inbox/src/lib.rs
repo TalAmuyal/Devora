@@ -398,6 +398,19 @@ impl UserInbox {
         self.change(|conn| db::post_keyed(conn, id, key, title, body, now_ms()))
     }
 
+    /// Posts Devora's message for `key` in `profile` (its canonical path) into the key's own conversation, from
+    /// "Devora": a new one under `title` when the key has none or the user deleted it, else one more message under the
+    /// conversation's subject. Keys are compared exactly. Returns the message's id.
+    pub fn post_from_devora_keyed(
+        &self,
+        profile: &str,
+        key: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<i64, Error> {
+        self.change(|conn| db::post_from_devora_keyed(conn, profile, key, title, body, now_ms()))
+    }
+
     /// Posts what the subscription `id` reported into its conversation (a new one when it has none, or the user deleted
     /// it), and returns the message's id; None when the subscription is gone, as after its removal.
     pub fn post_from_subscription(&self, id: i64, body: &str) -> Result<Option<i64>, Error> {

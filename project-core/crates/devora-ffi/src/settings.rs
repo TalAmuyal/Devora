@@ -137,6 +137,9 @@ impl DevoraCore {
             state,
             value.as_deref(),
         )?;
+        if key == devora_core::config::ARTIFACT_WATCH_KEY {
+            self.artifact_watch_woke()?;
+        }
         if devora_core::repo_update_config::is_key(&key) {
             let settings = devora_core::repo_update_config::Settings::read(
                 &self.config_path,

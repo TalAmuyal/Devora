@@ -340,6 +340,7 @@ impl AgentLaunch {
         global_config: PathBuf,
         keychain: Arc<dyn devora_core::credentials::Keychain>,
         user_messages: Arc<dyn devora_core::agents::UserMessages>,
+        artifacts: Arc<dyn devora_core::agents::Artifacts>,
     ) -> Result<LaunchContext, CoreError> {
         let settings = serde_json::from_str(&self.settings_json)
             .map_err(|e| format!("invalid agent settings: {e}"))?;
@@ -347,6 +348,7 @@ impl AgentLaunch {
             global_config,
             keychain,
             user_messages,
+            artifacts,
             app_version: self.app_version,
             settings,
             plugins: self
@@ -913,6 +915,7 @@ impl DevoraCore {
                     self.config_path.clone(),
                     self.keychain.clone(),
                     self.agent_messages(),
+                    self.agent_artifacts(),
                 )?,
             )
             .await?)
@@ -1004,6 +1007,7 @@ impl DevoraCore {
             self.config_path.clone(),
             self.keychain.clone(),
             self.agent_messages(),
+            self.agent_artifacts(),
         )?;
         Ok(self
             .agents
@@ -1050,6 +1054,7 @@ impl DevoraCore {
             self.config_path.clone(),
             self.keychain.clone(),
             self.agent_messages(),
+            self.agent_artifacts(),
         )?;
         let completions = self
             .agents
@@ -1083,6 +1088,7 @@ impl DevoraCore {
             self.config_path.clone(),
             self.keychain.clone(),
             self.agent_messages(),
+            self.agent_artifacts(),
         )?;
         let list = self
             .agents
@@ -1259,6 +1265,7 @@ impl DevoraCore {
             self.config_path.clone(),
             self.keychain.clone(),
             self.agent_messages(),
+            self.agent_artifacts(),
         )?;
         // Before any agent launches, so each launches on its links.
         if let Err(error) = self.migrate_prompt_sections().await {

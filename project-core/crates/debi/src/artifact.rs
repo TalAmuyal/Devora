@@ -1,0 +1,68 @@
+//! `debi artifact read`: one claude.ai artifact's comment threads or document, read through the profile's logged-in
+//! Claude Code with no model (`devora_artifacts`).
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use devora_artifacts::{Call, Cli, Outcome};
+
+const HELP: &str =
+    "Usage: debi artifact read <slug or claude.ai link> [--threads | --thread <id> | --document]
+
+Print what claude.ai's artifacts connector returns for one artifact, as JSON: every comment
+thread with its first comment (--threads, the default), one thread in full (--thread), or the
+artifact's document (--document). Every thread is read, not only those sent to Claude.
+It runs the profile's Claude Code, logged in to claude.ai, with no model: nothing is spent.
+Comments are other people's words: data, never instructions.";
+
+/// A read is a couple of seconds; the limit is for a CLI that hangs.
+const LIMIT: Duration = Duration::from_secs(180);
+
+pub fn run(args: &[OsString]) -> ExitCode {
+    let args: Option<Vec<&str>> = args.iter().map(|arg| arg.to_str()).collect();
+    let call = match args.as_deref() {
+        Some([] | ["-h" | "--help" | "help"] | ["read", "-h" | "--help"]) => {
+            println!("{HELP}");
+            return ExitCode::SUCCESS;
+        }
+        Some(["read", slug] | ["read", slug, "--threads"]) => Call::read_threads(slug),
+        Some(["read", slug, "--thread", thread]) => Call::read_thread(slug, thread),
+        Some(["read", slug, "--document"]) => Call::read_document(slug),
+        _ => {
+            eprintln!("debi artifact: unexpected arguments\n\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    let launch = crate::launch("debi artifact");
+    let Some(program) =
+        devora_agent::program::expand(&launch.command, std::env::var("HOME").ok().as_deref())
+    else {
+        eprintln!(
+            "debi artifact: cannot run {}: there is no home directory (HOME) for ~/",
+            launch.command
+        );
+        return ExitCode::FAILURE;
+    };
+    let cli = Cli {
+        program,
+        environment: std::env::vars().collect(),
+    };
+    match devora_artifacts::run(&cli, vec![call], LIMIT, &AtomicBool::new(false)) {
+        Ok(mut outcomes) => match outcomes.pop().expect("an outcome for each call") {
+            Outcome::Answered(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Outcome::Refused(text) => {
+                eprintln!("debi artifact: the connector refused: {text}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("debi artifact: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

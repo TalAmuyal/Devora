@@ -19,6 +19,7 @@ pub use prompt_sections::{ListedSection, MIGRATED_INTRO, MIGRATED_SECTIONS};
 pub use prompt_templates::ListedTemplate;
 mod running;
 mod user_inbox;
+pub use devora_agent_space::artifacts::{Artifacts, Unavailable as ArtifactsUnavailable};
 pub use devora_agent_space::user_messages::UserMessages;
 pub use user_inbox::{AgentMessages, Started};
 

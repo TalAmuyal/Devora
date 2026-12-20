@@ -30,6 +30,7 @@ pub mod agents;
 pub mod format;
 pub mod inbox;
 
+pub mod artifact_watch;
 pub mod repo_updater;
 pub mod usage;
 pub mod user_subscriptions;

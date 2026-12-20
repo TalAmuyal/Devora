@@ -1,0 +1,208 @@
+//! Comment threads as the connector returns them, and who a comment is for: the agents it mentions or that follow its
+//! thread, and the user.
+//!
+//! Every name and text the connector returns is wrapped in a tag of its own (`<untrusted-comment-…>`), which is taken
+//! off here: what Devora passes on is still other people's words, framed as information.
+
+use serde_json::Value;
+
+/// One comment, its texts unwrapped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub id: String,
+    pub author: String,
+    /// The author's access to the artifact: owner, editor or commenter.
+    pub access: String,
+    pub text: String,
+    pub created_at: String,
+    /// Written by the user, and not a reply Claude posted for them (an agent's reply is posted under the user's name).
+    pub by_user: bool,
+    /// A reply Claude posted (for the user): an agent's reply, among others.
+    pub by_claude: bool,
+}
+
+/// A thread as the list of threads shows it: its first comment, and how far it has gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadSummary {
+    pub id: String,
+    pub comment_count: u64,
+    pub last_comment_at: String,
+    pub first: Comment,
+}
+
+/// The threads of `read_all_comments` without a thread.
+pub fn parse_threads(json: &str) -> Result<Vec<ThreadSummary>, String> {
+    let answer = crate::json_answer(json)?;
+    let threads = answer["threads"]
+        .as_array()
+        .ok_or("the answer has no threads")?;
+    threads
+        .iter()
+        .map(|thread| {
+            Ok(ThreadSummary {
+                id: field(thread, "id")?,
+                comment_count: thread["comment_count"]
+                    .as_u64()
+                    .ok_or("a thread has no comment_count")?,
+                last_comment_at: field(thread, "last_comment_at")?,
+                first: comment(&thread["first_comment"])?,
+            })
+        })
+        .collect()
+}
+
+/// The comments of one thread, oldest first, from `read_all_comments` with that thread.
+pub fn parse_thread(json: &str) -> Result<Vec<Comment>, String> {
+    let answer = crate::json_answer(json)?;
+    answer["thread"]["comments"]
+        .as_array()
+        .ok_or("the answer has no comments")?
+        .iter()
+        .map(comment)
+        .collect()
+}
+
+fn comment(value: &Value) -> Result<Comment, String> {
+    Ok(Comment {
+        id: field(value, "id")?,
+        author: unwrapped(&field(value, "author_name")?),
+        access: field(value, "author_access")?,
+        text: unwrapped(&field(value, "text")?),
+        created_at: field(value, "created_at")?,
+        by_user: value["by_user"] == true && value["author_role"] != "assistant",
+        by_claude: value["author_role"] == "assistant",
+    })
+}
+
+fn field(value: &Value, name: &str) -> Result<String, String> {
+    value[name]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("a {name} is missing"))
+}
+
+/// `text` without the connector's tag around it.
+fn unwrapped(text: &str) -> String {
+    const OPEN: &str = "<untrusted-comment-";
+    let Some(rest) = text.strip_prefix(OPEN) else {
+        return text.to_owned();
+    };
+    let Some((name, inner)) = rest.split_once('>') else {
+        return text.to_owned();
+    };
+    inner
+        .strip_suffix(&format!("</untrusted-comment-{name}>"))
+        .unwrap_or(text)
+        .to_owned()
+}
+
+/// Whether `text` mentions `name` as `@name`: in any case, and as a whole word (`@Delta,` but not `@Deltas` or
+/// `a@delta.dev`).
+pub fn mentions(text: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let lower = text.to_lowercase();
+    let name = name.to_lowercase();
+    let needle = format!("@{name}");
+    lower.match_indices(&needle).any(|(at, _)| {
+        let before = lower[..at].chars().next_back();
+        let after = lower[at + needle.len()..].chars().next();
+        !before.is_some_and(word) && !after.is_some_and(word)
+    })
+}
+
+/// Whether `text` mentions the user: `@me`, or the first word of the name the user's comments carry.
+pub fn mentions_user(text: &str, user_name: Option<&str>) -> bool {
+    mentions(text, "me")
+        || user_name
+            .and_then(|name| name.split_whitespace().next())
+            .is_some_and(|first| mentions(text, first))
+}
+
+/// The mark an agent's reply starts with (`Delta: …`), by which its own replies are told from the others'.
+pub fn reply_mark(agent: &str) -> String {
+    format!("{agent}: ")
+}
+
+/// The agent whose reply `comment` is, by its mark: only a reply Claude posted can be one, so nobody else's comment
+/// passes for an agent's.
+pub fn replying_agent<'a>(comment: &Comment, agents: &'a [String]) -> Option<&'a String> {
+    if !comment.by_claude {
+        return None;
+    }
+    agents
+        .iter()
+        .find(|agent| comment.text.starts_with(&reply_mark(agent)))
+}
+
+/// Whether `agent` may reply in a thread: one of the user's own comments in it mentions that agent. The connector
+/// adds that the user must have started the thread.
+pub fn may_reply(thread: &[Comment], agent: &str) -> bool {
+    thread
+        .iter()
+        .any(|comment| comment.by_user && mentions(&comment.text, agent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const THREADS: &str = r#"{"notice":"…","threads":[{"id":"t1","created_at":"2026-12-20T09:40:38Z","sent_by_user":false,
+        "comment_count":2,"last_comment_at":"2026-12-20T09:41:00Z","first_comment":{"id":"c1","author_id":"u_1",
+        "author_name":"<untrusted-comment-ab12>Tal Amuyal</untrusted-comment-ab12>","author_access":"owner",
+        "text":"<untrusted-comment-ab12>@Delta, can you read this?</untrusted-comment-ab12>",
+        "created_at":"2026-12-20T09:40:38Z","by_user":true}}]}"#;
+
+    #[test]
+    fn a_thread_list_parses_with_the_tags_taken_off() {
+        let threads = parse_threads(THREADS).unwrap();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].comment_count, 2);
+        assert_eq!(threads[0].first.author, "Tal Amuyal");
+        assert_eq!(threads[0].first.text, "@Delta, can you read this?");
+        assert!(threads[0].first.by_user);
+    }
+
+    #[test]
+    fn a_reply_claude_posted_for_the_user_is_not_the_users_comment() {
+        let thread = parse_thread(
+            r#"{"thread":{"id":"t1","comments":[
+            {"id":"c1","author_name":"Tal","author_access":"owner","text":"@Delta go","created_at":"x","by_user":true},
+            {"id":"c2","author_name":"Tal","author_access":"owner","text":"Delta: @Bravo, check this","created_at":"y",
+             "by_user":true,"author_role":"assistant"}]}}"#,
+        )
+        .unwrap();
+        assert!(thread[0].by_user);
+        assert!(!thread[1].by_user);
+        let agents = ["Bravo".to_owned(), "Delta".to_owned()];
+        assert_eq!(replying_agent(&thread[1], &agents), Some(&agents[1]));
+        assert_eq!(replying_agent(&thread[0], &agents), None);
+        assert!(may_reply(&thread, "Delta"));
+        assert!(
+            !may_reply(&thread, "Bravo"),
+            "an agent's mention opens nothing"
+        );
+    }
+
+    #[test]
+    fn a_mention_is_a_whole_word_in_any_case() {
+        assert!(mentions("@delta, please", "Delta"));
+        assert!(mentions("ask (@Delta)", "Delta"));
+        assert!(mentions("@Delta", "Delta"));
+        assert!(!mentions("@Deltas", "Delta"));
+        assert!(!mentions("@Delta-2 here", "Delta"));
+        assert!(!mentions("write to me@delta.dev", "Delta"));
+        assert!(!mentions("Delta, no at sign", "Delta"));
+        assert!(mentions_user("@me what now?", None));
+        assert!(mentions_user("thanks @tal", Some("Tal Amuyal")));
+        assert!(!mentions_user("thanks @amuyal", Some("Tal Amuyal")));
+    }
+
+    #[test]
+    fn text_with_a_forged_tag_is_left_whole() {
+        assert_eq!(
+            unwrapped("<untrusted-comment-ab>x</untrusted-comment-cd>"),
+            "<untrusted-comment-ab>x</untrusted-comment-cd>"
+        );
+        assert_eq!(unwrapped("plain"), "plain");
+    }
+}

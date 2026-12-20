@@ -571,6 +571,7 @@ pub(crate) async fn start(
     let warn_after = crate::inbox::warn_after(&context.environment);
     let keychain = context.keychain.clone();
     let user_messages = context.user_messages.clone();
+    let artifacts = context.artifacts.clone();
     let program = options.program.clone();
     let settings = options.settings.clone();
     let model = options.model.clone();
@@ -756,6 +757,7 @@ pub(crate) async fn start(
             &mut submissions,
             &log,
             user_messages.as_ref(),
+            &artifacts,
             &mut refresher,
         )
         .await;
@@ -1176,6 +1178,7 @@ async fn pump(
     submissions: &mut mpsc::UnboundedReceiver<Submitting>,
     log: &Arc<Log>,
     user_messages: &dyn crate::user_messages::UserMessages,
+    artifacts: &Arc<dyn crate::artifacts::Artifacts>,
     refresher: &mut crate::refresh::Refresher,
 ) -> Result<Option<StopInfo>, String> {
     // A stop's steps are logged, so one that never finishes names the step it's in.
@@ -1215,6 +1218,10 @@ async fn pump(
     let mut relaunching = false;
     // The agent's background work, as the CLI last listed it.
     let mut background: Vec<BackgroundTask> = vec![];
+    // The agent's artifact publishes, watched as each result comes (`crate::artifacts`), and whether a result that
+    // names no artifact was logged: once a run, since the connector's shape may have changed.
+    let mut publishing = crate::artifacts::Publishing::default();
+    let mut unnamed_publish_logged = false;
     let mut preparing: Option<Preparing> = None;
     // The prompts sent into a turn the agent's CLI started itself that the agent hasn't got yet: their turn's ID, and
     // their row. Only those are marked; one sent otherwise reaches the agent at once (within milliseconds, probed).
@@ -1459,10 +1466,35 @@ async fn pump(
                     chosen.awaiting_reply = false;
                     let _ = events.send(SpaceEvent::ChosenModel(chosen.clone()));
                 }
+                if let SessionEvent::Message(message) = &event {
+                    for finished in publishing.seen(message) {
+                        match finished {
+                            Ok(published) => {
+                                if let Err(error) = artifacts.published(&space.profile, &space.identity.name, &published) {
+                                    log.write(Level::Warn, &format!("{}: couldn't watch the artifact it published: {error}", space.identity.name));
+                                }
+                            }
+                            Err(tool) if !unnamed_publish_logged => {
+                                unnamed_publish_logged = true;
+                                log.write(Level::Warn, &format!("{}: {tool}'s result names no artifact, so what it published isn't watched", space.identity.name));
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                }
                 // A call of one of Devora's tools, which this actor answers: they act on the agent's subscriptions.
                 if let SessionEvent::McpRequested { request_id, server_name, message } = &event {
                     if let Some(call) = Call::read(server_name, message) {
                         match (call.tool.as_str(), crate::submit::Submission::read(&call.arguments, &space.path)) {
+                            // They run apart, since a read or a reply runs Claude Code for a few seconds.
+                            ("watch_artifact" | "reply_to_comment", _) => {
+                                let (artifacts, profile, name) = (artifacts.clone(), space.profile.clone(), space.identity.name.clone());
+                                let (runtime, request_id, call) = (session.handle(), request_id.clone(), call.clone());
+                                tokio::spawn(async move {
+                                    let outcome = crate::artifacts::called(artifacts.as_ref(), &profile, &name, &call.tool, &call.arguments).await;
+                                    let _ = runtime.answer_mcp(request_id, call.answer(outcome)).await;
+                                });
+                            }
                             // It runs apart, and is answered once it has (`Report::Submitted`).
                             ("submit_pr", Ok(submission)) => sources.submit(request_id.clone(), call, submission),
                             ("refresh_session", _) => {

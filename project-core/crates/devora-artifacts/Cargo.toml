@@ -1,0 +1,20 @@
+[package]
+name = "devora-artifacts"
+description = "claude.ai artifacts (their documents and comments), reached through the logged-in Claude Code CLI with no model (ADR-016)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+devora-platform.workspace = true
+devora-sqlite.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["sync", "macros"] }
+
+[dev-dependencies]
+devora-test-programs.workspace = true

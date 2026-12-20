@@ -99,7 +99,7 @@ fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
 }
 
 #[test]
@@ -109,14 +109,14 @@ fn a_database_from_a_newer_build_is_refused() {
     drop(UserInbox::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 9)
+        .pragma_update(None, "user_version", 10)
         .unwrap();
 
     let error = UserInbox::open(&path)
         .err()
         .expect("a newer schema can't be read");
 
-    assert!(error.to_string().contains("schema version 9"), "{error}");
+    assert!(error.to_string().contains("schema version 10"), "{error}");
 }
 
 #[test]
@@ -1530,4 +1530,35 @@ fn an_inbox_from_before_bookmarks_keeps_its_read_state_and_takes_them() {
     );
     inbox.mark_new_from(1, 1).unwrap();
     assert_eq!(inbox.bookmark(1).unwrap(), Some(1));
+}
+
+#[test]
+fn devoras_keyed_messages_keep_one_conversation_per_key_and_profile() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let first = inbox
+        .post_from_devora_keyed(DEVORA, "artifact:a", "Release checklist", "First.")
+        .unwrap();
+    let other_profile = inbox
+        .post_from_devora_keyed(WORK, "artifact:a", "Release checklist", "Elsewhere.")
+        .unwrap();
+    let again = inbox
+        .post_from_devora_keyed(DEVORA, "artifact:a", "Renamed", "Second.")
+        .unwrap();
+
+    let messages = inbox.thread(first).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].id, again);
+    assert!(messages
+        .iter()
+        .all(|message| message.subject == "Release checklist"));
+    assert_eq!(messages[1].sender_kind, SenderKind::Devora);
+    assert_eq!(messages[1].sender, DEVORA_SENDER);
+    assert_eq!(inbox.thread(other_profile).unwrap().len(), 1);
+
+    inbox.delete(first).unwrap();
+    let restarted = inbox
+        .post_from_devora_keyed(DEVORA, "artifact:a", "Started again", "After.")
+        .unwrap();
+    assert_ne!(restarted, first);
+    assert_eq!(inbox.thread(restarted).unwrap()[0].subject, "Started again");
 }

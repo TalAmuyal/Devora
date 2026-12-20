@@ -44,6 +44,7 @@ macro_rules! subscription {
 mod agent_settings;
 mod agents;
 mod app_state;
+mod artifact_watch;
 mod asana_credentials;
 mod claude_settings;
 mod creation;
@@ -195,6 +196,9 @@ pub struct DevoraCore {
     state: Arc<state::Store>,
     agents: devora_core::agents::Agents,
     updater: std::sync::Mutex<Option<devora_core::repo_updater::RepoUpdater>>,
+    /// The artifact watch, once the app started it (`artifact_watch.rs`), and where its store is.
+    artifact_watch: std::sync::Mutex<Option<Arc<devora_core::artifact_watch::ArtifactWatch>>>,
+    artifact_watch_store: Option<PathBuf>,
     ipc: std::sync::OnceLock<devora_core::ipc::IpcServer>,
     log: Arc<AppLog>,
     creations: creation::Creations,
@@ -237,6 +241,8 @@ impl DevoraCore {
             state,
             agents,
             updater: Default::default(),
+            artifact_watch: Default::default(),
+            artifact_watch_store: artifact_watch::store_path(state_path.as_deref()),
             ipc: Default::default(),
             log,
             creations: Default::default(),

@@ -440,6 +440,7 @@ version = "0.1.0"
 dependencies = [
  "devora-agent",
  "devora-agent-space",
+ "devora-artifacts",
  "devora-config",
  "devora-test-programs",
  "devora-workspace",
@@ -507,6 +508,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "devora-artifacts"
+version = "0.1.0"
+dependencies = [
+ "devora-platform",
+ "devora-sqlite",
+ "devora-test-programs",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "devora-config"
 version = "0.1.0"
 dependencies = [
@@ -524,6 +541,7 @@ dependencies = [
  "devora-agent",
  "devora-agent-space",
  "devora-app",
+ "devora-artifacts",
  "devora-config",
  "devora-health",
  "devora-ipc",

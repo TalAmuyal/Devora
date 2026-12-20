@@ -11,6 +11,7 @@ publish = false
 devora-agent = { path = "crates/devora-agent" }
 devora-agent-space = { path = "crates/devora-agent-space" }
 devora-app = { path = "crates/devora-app" }
+devora-artifacts = { path = "crates/devora-artifacts" }
 devora-config = { path = "crates/devora-config" }
 devora-core = { path = "crates/devora-core" }
 devora-health = { path = "crates/devora-health" }
