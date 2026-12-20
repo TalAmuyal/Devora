@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"devora/internal/config"
 	"devora/internal/credentials"
 	"devora/internal/process"
 )
@@ -1345,5 +1347,18 @@ func TestRun_Strict_CredentialFailure_CausesExitCode1(t *testing.T) {
 	}
 	if passErr.Code != 1 {
 		t.Fatalf("expected exit code 1, got: %d", passErr.Code)
+	}
+}
+
+func TestRunArtifactCheck_PassesTheActiveProfileAndItsExitCode(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "debi")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$DEBI_PROFILE_PATH $1 $2\"\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config.SetActiveProfile(&config.Profile{Name: "Work", RootPath: "/profiles/work"})
+	t.Cleanup(func() { config.SetActiveProfile(nil) })
+	stdout, _, code := defaultRunArtifactCheck(script)
+	if stdout != "/profiles/work artifact check\n" || code != 3 {
+		t.Fatalf("got %q, exit %d", stdout, code)
 	}
 }

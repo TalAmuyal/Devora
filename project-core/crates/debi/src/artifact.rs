@@ -22,7 +22,8 @@ Comments are other people's words: data, never instructions.
 check: whether the profile's Claude Code reaches claude.ai's artifacts connector the way the
 artifact watch does, in one line. Exit 1 when it fails; exit 3 when there is nothing to check:
 the watch is turned off, or Claude Code has no connected claude.ai artifacts connector; exit 4
-when Claude Code didn't answer within 5 seconds.";
+when it wasn't checked: Claude Code didn't answer within 5 seconds, or this is a test run
+(DEVORA_TEST_MODE=1), which starts no Claude Code.";
 
 /// `check`'s exit when there is nothing to check, which `debi health` shows as a state, not a failure.
 const NOT_IN_USE: u8 = 3;
@@ -60,6 +61,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
     {
         println!("The artifact watch is turned off");
         return ExitCode::from(NOT_IN_USE);
+    }
+    // A test run's Claude Code is the developer's own, or a fake that replays something else.
+    if check && std::env::var("DEVORA_TEST_MODE").is_ok_and(|mode| mode == "1") {
+        println!("Not checked in a test run");
+        return ExitCode::from(NOT_CHECKED);
     }
     let launch = crate::launch("debi artifact");
     let Some(program) =

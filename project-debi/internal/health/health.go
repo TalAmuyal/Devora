@@ -278,6 +278,11 @@ func defaultRunArtifactCheck(debi string) (string, string, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, debi, "artifact", "check")
+	// The Rust debi takes the profile from the environment; health's own was resolved from its flags.
+	cmd.Env = os.Environ()
+	if root := activeProfileRoot(); root != "" {
+		cmd.Env = append(cmd.Env, "DEBI_PROFILE_PATH="+root)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -291,6 +296,13 @@ func defaultRunArtifactCheck(debi string) (string, string, int) {
 	default:
 		return stdout.String(), err.Error(), -1
 	}
+}
+
+func activeProfileRoot() string {
+	if profile := config.GetActiveProfile(); profile != nil {
+		return profile.RootPath
+	}
+	return ""
 }
 
 func firstLine(text string) string {

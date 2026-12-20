@@ -3,6 +3,10 @@
 use std::process::{Command, Output};
 
 fn check(connected: bool, watching: bool) -> Output {
+    check_with(connected, watching, &[])
+}
+
+fn check_with(connected: bool, watching: bool, environment: &[(&str, &str)]) -> Output {
     let directory = tempfile::tempdir().unwrap();
     let program = directory.path().join("claude");
     devora_test_programs::write_claude_artifacts(&program);
@@ -19,6 +23,7 @@ fn check(connected: bool, watching: bool) -> Output {
         .env("HOME", directory.path())
         .env("DEVORA_CONFIG_PATH", &config)
         .env("FAKE_CLI_CONNECTED", if connected { "1" } else { "0" })
+        .envs(environment.iter().copied())
         .output()
         .unwrap()
 }
@@ -43,5 +48,15 @@ fn the_check_says_whether_claude_code_reads_artifacts_and_when_there_is_nothing_
     assert_eq!(
         String::from_utf8(off.stdout).unwrap(),
         "The artifact watch is turned off\n"
+    );
+}
+
+#[test]
+fn a_test_run_starts_no_claude_code_for_the_check() {
+    let skipped = check_with(true, true, &[("DEVORA_TEST_MODE", "1")]);
+    assert_eq!(skipped.status.code(), Some(4), "{skipped:?}");
+    assert_eq!(
+        String::from_utf8(skipped.stdout).unwrap(),
+        "Not checked in a test run\n"
     );
 }
