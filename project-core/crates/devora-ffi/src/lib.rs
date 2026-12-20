@@ -64,6 +64,7 @@ mod settings;
 mod terminal;
 #[cfg(test)]
 mod test_support;
+mod usage;
 mod user_inbox;
 mod user_subscriptions;
 

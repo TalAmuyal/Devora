@@ -3,7 +3,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
 import { SapphireWorld } from '../support/world';
-import { closeWindowSurfaces } from './workspace-hub.steps';
 import { TEST_REPO_NAME } from './workspace.steps';
 
 /** The scenario's folder, made in the Background. */
@@ -22,18 +21,14 @@ Given('a folder holding {string} and the hidden {string}', function (this: Sapph
   folders.set(this, made);
 });
 
-When('the user runs {string} from the Command Palette', async function (this: SapphireWorld, title: string) {
-  await closeWindowSurfaces(this);
-  await this.bridge.palette('shiftShift');
-  await this.bridge.waitFor('the palette to open', () => this.bridge.state(), (s) => s.palette !== null && s.palette.focused);
-  await this.bridge.palette('filter', title);
-  await this.bridge.waitFor(`${title} to be selected`, () => this.bridge.state(), (s) => s.palette?.selected === title);
-  await this.bridge.press('Return');
-  await this.bridge.waitFor('Quick Open to open', () => this.bridge.state(), (s) => s.quickOpen !== null);
-});
+/** Types into Quick Open once it is open, which the palette's command doesn't wait for. */
+async function query(world: SapphireWorld, text: string) {
+  await world.bridge.waitFor('Quick Open to open', () => world.bridge.state(), (s) => s.quickOpen !== null);
+  await world.bridge.quickOpenQuery(text);
+}
 
 When('the user types the folder\'s path in Quick Open', async function (this: SapphireWorld) {
-  await this.bridge.quickOpenQuery(`${folder(this)}/`);
+  await query(this, `${folder(this)}/`);
 });
 
 /** A workspace's worktree of the profile's test repo (`workspace.steps.ts`), as `<profile>/workspaces/<id>/<repo>`. */
@@ -48,8 +43,8 @@ Given('a file {string} in the worktree of workspace {string}', function (this: S
   fs.writeFileSync(at, 'fn probe() {}\n');
 });
 
-When('the user types {string} in Quick Open', async function (this: SapphireWorld, query: string) {
-  await this.bridge.quickOpenQuery(query);
+When('the user types {string} in Quick Open', async function (this: SapphireWorld, text: string) {
+  await query(this, text);
 });
 
 Then('a Little Dev window should show the worktree\'s {string} of workspace {string}', async function (this: SapphireWorld, file: string, workspace: string) {

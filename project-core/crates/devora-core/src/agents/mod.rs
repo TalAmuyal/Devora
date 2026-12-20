@@ -2221,16 +2221,9 @@ fn present_plans(inner: &Inner, state: &Store, which: impl Fn(&Key, &Owner) -> b
     }
 }
 
-fn today() -> Option<String> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    devora_app::log::local_date(now.as_millis() as i64)
-}
-
 /// What the agent `key` and its profile's agents spent, as the ledger sums it today; logged and none when it can't.
 fn spend(state: &Store, log: &Log, key: &Key) -> Option<devora_state::ChatSpend> {
-    let day = today()?;
+    let day = crate::today()?;
     state
         .spend(&key.profile.to_string_lossy(), &key.name, &day)
         .inspect_err(|error| log.write(Level::Warn, &format!("{}: {error}", key.name)))
@@ -2247,7 +2240,7 @@ fn spent(
     run_id: u64,
     result: &TurnResult,
 ) {
-    let (Some(total_usd), Some(day)) = (result.total_cost_usd(), today()) else {
+    let (Some(total_usd), Some(day)) = (result.total_cost_usd(), crate::today()) else {
         return;
     };
     // The write and the reads stay under the registry's lock, deliberately: a result racing a restart must not count against the next run, and the sums presented must include this one.

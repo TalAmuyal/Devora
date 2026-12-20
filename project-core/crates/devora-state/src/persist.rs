@@ -52,6 +52,7 @@ const MIGRATOR: Migrator = Migrator { steps: &[
      ALTER TABLE agent_views DROP COLUMN keep_paused;"),
     Step::Sql("ALTER TABLE agent_views ADD COLUMN show_system INTEGER NOT NULL DEFAULT 0;"),
     Step::Sql(crate::spend::SCHEMA),
+    Step::Sql(crate::usage::SCHEMA),
 ] };
 
 pub(crate) struct Db {

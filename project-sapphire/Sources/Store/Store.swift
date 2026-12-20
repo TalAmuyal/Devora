@@ -116,6 +116,8 @@ public final class Store {
 	@ObservationIgnored var unsavedUserInboxDrafts: Set<Int64> = []
 	@ObservationIgnored var unsavedUserInboxNewMessage = false
 	@ObservationIgnored var userInboxDraftSave: Task<Void, Never>?
+	/// The last usage call asked for, which the next waits for (`afterUsageCalls`).
+	@ObservationIgnored var usageCalls: Task<Void, Never>?
 	@ObservationIgnored var userInboxDraftsRead = false
 
 	/// Asks the window's display link to call `foldPending()` on its next frame; without one, events fold on the main actor's next turn.

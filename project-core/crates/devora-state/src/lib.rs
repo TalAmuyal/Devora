@@ -18,6 +18,7 @@ mod model;
 mod persist;
 mod spend;
 mod store;
+mod usage;
 
 pub use chat::{
     pause_view, AgentActivity, AgentInbox, AgentPause, Chat, ChatClaudeCommand, ChatCommand,
@@ -35,6 +36,7 @@ pub use model::{
 pub use persist::set_aside;
 pub use spend::{ChatSpend, ChatSpendAmount, SpendBasis, SpendReport};
 pub use store::Store;
+pub use usage::{day_number, Usage, WINDOWS as USAGE_WINDOWS};
 
 use command::apply;
 

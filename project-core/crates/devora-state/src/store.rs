@@ -4,7 +4,7 @@ use crate::feed::{feed, Feed, Subscription};
 use crate::persist::Db;
 use crate::{
     AgentInbox, AppState, Chat, ChatCommand, ChatEvent, ChatSpend, Command, Event, RunningAgents,
-    SpendReport, State, StateError,
+    SpendReport, State, StateError, Usage,
 };
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -169,6 +169,24 @@ impl Store {
         crate::spend::read(ledger(inner)?, profile_path, agent, day).map_err(spend_error)
     }
 
+    /// Adds one use of `key`, of the kind `kind` ("palette"), on `day` (the user's local date, "2026-12-12"); bookkeeping like the spend ledger, so it emits no events.
+    pub fn record_use(&self, kind: &str, key: &str, day: &str) -> Result<(), StateError> {
+        let inner = &mut *lock(&self.inner);
+        crate::usage::record(ledger(inner)?, kind, key, day).map_err(usage_error)
+    }
+
+    /// Every key of `kind` with a count, summed over the windows ending on `today` (`crate::usage::read`).
+    pub fn usage(&self, kind: &str, today: &str) -> Result<Vec<Usage>, StateError> {
+        let inner = &mut *lock(&self.inner);
+        crate::usage::read(ledger(inner)?, kind, today).map_err(usage_error)
+    }
+
+    /// Forgets every use of `kind`.
+    pub fn reset_usage(&self, kind: &str) -> Result<(), StateError> {
+        let inner = &mut *lock(&self.inner);
+        crate::usage::reset(ledger(inner)?, kind).map_err(usage_error)
+    }
+
     pub fn snapshot(&self) -> AppState {
         lock(&self.inner).state.snapshot().clone()
     }
@@ -221,9 +239,17 @@ fn ledger(inner: &mut Inner) -> Result<&mut rusqlite::Connection, StateError> {
         let conn = rusqlite::Connection::open_in_memory().map_err(spend_error)?;
         conn.execute_batch(crate::spend::SCHEMA)
             .map_err(spend_error)?;
+        conn.execute_batch(crate::usage::SCHEMA)
+            .map_err(usage_error)?;
         inner.memory_ledger = Some(conn);
     }
     Ok(inner.memory_ledger.as_mut().expect("made above"))
+}
+
+fn usage_error(error: rusqlite::Error) -> StateError {
+    StateError::Storage {
+        message: format!("couldn't update the usage counts: {error}"),
+    }
 }
 
 fn spend_error(error: rusqlite::Error) -> StateError {

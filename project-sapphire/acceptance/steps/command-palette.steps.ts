@@ -11,6 +11,16 @@ Given('the Command Palette is open', async function (this: SapphireWorld) {
   await this.bridge.waitFor('the palette to open', () => this.bridge.state(), (s) => s.palette !== null && s.palette.focused);
 });
 
+When('the user runs {string} from the Command Palette', async function (this: SapphireWorld, title: string) {
+  await closeWindowSurfaces(this);
+  await this.bridge.palette('shiftShift');
+  await this.bridge.waitFor('the palette to open', () => this.bridge.state(), (s) => s.palette !== null && s.palette.focused);
+  await this.bridge.palette('filter', title);
+  await this.bridge.waitFor(`${title} to be selected`, () => this.bridge.state(), (s) => s.palette?.selected === title);
+  await this.bridge.press('Return');
+  await this.bridge.waitFor('the palette to close', () => this.bridge.state(), (s) => s.palette === null);
+});
+
 Given('the user leaves the search field', async function (this: SapphireWorld) { await this.bridge.palette('blur'); });
 
 When('the user opens the Command Palette via shift+shift', async function (this: SapphireWorld) {
