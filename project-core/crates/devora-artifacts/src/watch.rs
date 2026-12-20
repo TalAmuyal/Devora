@@ -46,7 +46,7 @@ pub fn route(
                 deliveries.push(Delivery::Agent {
                     agent: agent.clone(),
                     comment: comment.clone(),
-                    may_reply: comments::may_reply(so_far, agent),
+                    may_reply: comments::may_reply(so_far, agent, agents),
                 });
             }
         }
@@ -127,17 +127,14 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_brought_in_by_another_agent_is_told_but_may_not_reply() {
+    fn an_agent_brought_in_by_another_agent_in_a_thread_the_user_opened_may_reply() {
         let thread = [
             comment("c1", "@Delta, what about this?", true, false),
             comment("c2", "Delta: @Bravo, can you check?", false, true),
         ];
         let (deliveries, followers) =
             route(&thread, &ids(&["c2"]), &ids(&["Delta"]), &agents(), None);
-        assert_eq!(
-            told(&deliveries),
-            vec![("Bravo".into(), "c2".into(), false)]
-        );
+        assert_eq!(told(&deliveries), vec![("Bravo".into(), "c2".into(), true)]);
         assert_eq!(followers, ids(&["Bravo", "Delta"]));
     }
 

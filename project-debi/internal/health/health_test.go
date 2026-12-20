@@ -23,7 +23,9 @@ func stubHealthDeps(t *testing.T) {
 	origStatFile := statFile
 	origGetTrackerProvider := getTrackerProvider
 	origGetTrackerToken := getTrackerToken
+	origCheckArtifacts := checkArtifacts
 	t.Cleanup(func() {
+		checkArtifacts = origCheckArtifacts
 		lookPath = origLookPath
 		getVersion = origGetVersion
 		checkGitHub = origCheckGitHub
@@ -44,6 +46,55 @@ func stubHealthDeps(t *testing.T) {
 	getTrackerToken = func(provider string) (string, error) {
 		t.Fatalf("getTrackerToken should not be called when no tracker is configured")
 		return "", nil
+	}
+	// Default: no claude.ai artifacts row, so that no test runs a real Claude Code; its own tests set it.
+	checkArtifacts = func() *CredentialResult { return nil }
+}
+
+func stubArtifactCheck(t *testing.T, debi string, stdout, stderr string, err error) {
+	t.Helper()
+	origFind, origRun := findRustDebi, runArtifactCheck
+	t.Cleanup(func() { findRustDebi, runArtifactCheck = origFind, origRun })
+	findRustDebi = func() string { return debi }
+	runArtifactCheck = func(string) (string, string, error) { return stdout, stderr, err }
+}
+
+func TestCheckArtifacts(t *testing.T) {
+	cases := []struct {
+		name           string
+		debi           string
+		stdout, stderr string
+		err            error
+		status         CredentialStatus
+		message        string
+	}{
+		{"reads", "/app/debi", "Claude Code 2.1.336 reads claude.ai artifacts\n", "", nil, CredentialOK, "Claude Code 2.1.336 reads claude.ai artifacts"},
+		{"no connector", "/app/debi", "", "debi artifact: Claude Code's claude.ai artifacts connector isn't connected\n", errors.New("exit status 1"), CredentialFailed, "Claude Code's claude.ai artifacts connector isn't connected"},
+		{"silent failure", "/app/debi", "", "", errors.New("signal: killed"), CredentialFailed, "signal: killed"},
+		{"no Rust debi", "", "", "", nil, CredentialUnchecked, "the Rust debi wasn't found"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stubArtifactCheck(t, c.debi, c.stdout, c.stderr, c.err)
+			got := defaultCheckArtifacts()
+			if got.Name != artifactsCredentialName || got.Status != c.status || got.Message != c.message {
+				t.Fatalf("got %+v", *got)
+			}
+		})
+	}
+}
+
+func TestCheckCredentials_ArtifactsRowCounts(t *testing.T) {
+	stubHealthDeps(t)
+	checkArtifacts = func() *CredentialResult {
+		return &CredentialResult{Name: artifactsCredentialName, Status: CredentialOK, Message: "reads"}
+	}
+	results := checkCredentials(false)
+	if len(results) != 3 || results[2].Name != artifactsCredentialName {
+		t.Fatalf("expected the artifacts row last, got %+v", results)
+	}
+	if countedCredentials(results) != 2 {
+		t.Fatalf("expected GitHub and artifacts to count, got %d", countedCredentials(results))
 	}
 }
 

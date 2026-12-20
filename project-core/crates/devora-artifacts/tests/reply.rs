@@ -25,6 +25,10 @@ fn comment(author: &str, access: &str, text: &str, by_user: bool) -> Value {
            "created_at": "2026-12-20T09:00:00Z", "by_user": by_user})
 }
 
+fn agents() -> Vec<String> {
+    vec!["Bravo".to_owned(), "Delta".to_owned()]
+}
+
 fn not_posted(replied: Replied) -> String {
     match replied {
         Replied::NotPosted(why) => why,
@@ -53,20 +57,38 @@ fn on_a_shared_artifact_only_the_users_own_mention_lets_an_agent_reply() {
         ],
     );
 
-    let refused = not_posted(reply(&cli, "Delta", "art", "theirs", "Yes.", &stop));
+    let refused = not_posted(reply(
+        &cli,
+        "Delta",
+        &agents(),
+        "art",
+        "theirs",
+        "Yes.",
+        false,
+        &stop,
+    ));
     assert!(
         refused.starts_with("You can't reply in this thread"),
         "{refused}"
     );
 
     assert_eq!(
-        reply(&cli, "Delta", "art", "users", "Yes.", &stop),
+        reply(&cli, "Delta", &agents(), "art", "users", "Yes.", false, &stop),
         Replied::Posted(
             r#"reply_shared_comment of {"asked_in": "chat", "shared_live": "org", "slug": "art", "text": "Delta: Yes.", "thread": "users"}"#
                 .into()
         )
     );
-    not_posted(reply(&cli, "Bravo", "art", "users", "Me too.", &stop));
+    not_posted(reply(
+        &cli,
+        "Bravo",
+        &agents(),
+        "art",
+        "users",
+        "Me too.",
+        false,
+        &stop,
+    ));
 }
 
 #[test]
@@ -80,8 +102,36 @@ fn on_an_artifact_only_the_user_can_open_the_reply_needs_no_sharing() {
         &[("t", comment("Tal", "owner", "@delta?", true))],
     );
     assert_eq!(
-        reply(&cli, "Delta", "art", "t", "Done.", &AtomicBool::new(false)),
+        reply(&cli, "Delta", &agents(), "art", "t", "Done.", false, &AtomicBool::new(false)),
         Replied::Posted(r#"reply_comment of {"asked_in": "chat", "slug": "art", "text": "Delta: Done.", "thread": "t"}"#.into())
+    );
+}
+
+/// The agent's word that the user asked it in chat opens a thread the user's rule doesn't.
+#[test]
+fn an_agent_the_user_asked_in_chat_replies_where_no_comment_mentions_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let results = directory.path().join("results.json");
+    let cli = common::stand_in(directory.path(), true, "", Some(&results));
+    let stop = AtomicBool::new(false);
+    answers(
+        &results,
+        "owner",
+        &[("t", comment("Tal", "owner", "Is this right?", true))],
+    );
+    not_posted(reply(
+        &cli,
+        "Delta",
+        &agents(),
+        "art",
+        "t",
+        "Yes.",
+        false,
+        &stop,
+    ));
+    assert_eq!(
+        reply(&cli, "Delta", &agents(), "art", "t", "Delta: Yes.", true, &stop),
+        Replied::Posted(r#"reply_comment of {"asked_in": "chat", "slug": "art", "text": "Delta: Yes.", "thread": "t"}"#.into())
     );
 }
 
@@ -99,7 +149,7 @@ fn a_run_that_ends_at_the_post_is_settled_by_the_thread() {
     );
     cli.environment
         .insert("FAKE_CLI_DIES".into(), "after posting".into());
-    let posted = reply(&cli, "Delta", "art", "t", "Done.", &stop);
+    let posted = reply(&cli, "Delta", &agents(), "art", "t", "Done.", false, &stop);
     assert!(
         matches!(posted, Replied::Posted(ref said) if said.starts_with("The thread shows the reply")),
         "{posted:?}"
@@ -112,7 +162,16 @@ fn a_run_that_ends_at_the_post_is_settled_by_the_thread() {
     );
     cli.environment
         .insert("FAKE_CLI_DIES".into(), "before posting".into());
-    let why = not_posted(reply(&cli, "Delta", "art", "t", "Done.", &stop));
+    let why = not_posted(reply(
+        &cli,
+        "Delta",
+        &agents(),
+        "art",
+        "t",
+        "Done.",
+        false,
+        &stop,
+    ));
     assert!(why.contains("the thread doesn't show the reply"), "{why}");
 }
 
@@ -138,9 +197,11 @@ fn a_reply_the_thread_already_holds_isnt_posted_again() {
     let replied = reply(
         &cli,
         "Delta",
+        &agents(),
         "art",
         "t",
         " Done. ",
+        false,
         &AtomicBool::new(false),
     );
     assert!(
@@ -156,9 +217,11 @@ fn a_reply_over_the_connectors_limit_is_refused_before_anything_runs() {
     let why = not_posted(reply(
         &cli,
         "Delta",
+        &agents(),
         "art",
         "t",
         &"x".repeat(TEXT_LIMIT),
+        false,
         &AtomicBool::new(false),
     ));
     assert!(why.contains("bytes with your name"), "{why}");

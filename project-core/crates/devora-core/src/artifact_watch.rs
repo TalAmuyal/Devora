@@ -15,9 +15,9 @@
 //! - **A broken reader** (the connector's tools gone, or no connector in `MISSES` polls in a row, so that a moment
 //!   offline isn't one) is said once, by a message in the User Inbox, and its profile is tried again every
 //!   `BROKEN_RETRY` until it reads an artifact again.
-//! - **Agents' replies** (`reply_to_comment`) are posted by Devora's run (`devora_artifacts::reply`), only in a thread
-//!   the user started where one of the user's own comments mentions the agent, starting with its name (`Delta: …`).
-//!   They are permanent.
+//! - **Agents' replies** (`reply_to_comment`) are posted by Devora's run (`devora_artifacts::reply`), where the user's
+//!   rule opens the thread to the agent (`comments::may_reply`) or the agent says the user asked it in chat, starting
+//!   with its name (`Delta: …`). They are permanent.
 //!
 //! Comments are other people's words: they reach an agent as a notification's line, which is information, never
 //! instructions, and which says whether the user wrote it.
@@ -266,9 +266,11 @@ impl ArtifactWatch {
         slug: &str,
         thread: &str,
         text: &str,
+        asked_in_chat: bool,
     ) -> Result<Replied, String> {
         let environment = self.work.environment().await?;
         let cli = cli(&self.work.config_path, profile, environment)?;
+        let agents = self.work.deliveries.agents(profile)?;
         let work = self.work.clone();
         let (agent, slug, thread, text) = (
             agent.to_owned(),
@@ -277,7 +279,16 @@ impl ArtifactWatch {
             text.to_owned(),
         );
         tokio::task::spawn_blocking(move || {
-            devora_artifacts::reply::reply(&cli, &agent, &slug, &thread, &text, &work.stop)
+            devora_artifacts::reply::reply(
+                &cli,
+                &agent,
+                &agents,
+                &slug,
+                &thread,
+                &text,
+                asked_in_chat,
+                &work.stop,
+            )
         })
         .await
         .map_err(|error| error.to_string())
@@ -601,8 +612,7 @@ fn pointer(found: &Found, may_reply: bool) -> String {
             found.slug, found.thread
         )
     } else {
-        "you can't answer in this thread: only in one the user started, where the user's own comment mentions you"
-            .to_owned()
+        "you can't answer in this thread unless your user asks you to in chat".to_owned()
     };
     format!("{} · {answer}", found.url)
 }
@@ -697,9 +707,14 @@ impl devora_agent_space::artifacts::Artifacts for AgentArtifacts {
         artifact: &'a str,
         thread: &'a str,
         text: &'a str,
+        asked_in_chat: bool,
     ) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
-            match self.0.reply(profile, agent, artifact, thread, text).await? {
+            match self
+                .0
+                .reply(profile, agent, artifact, thread, text, asked_in_chat)
+                .await?
+            {
                 Replied::Posted(_) => Ok(format!(
                     "Posted in thread {thread}, starting with your name. claude.ai notifies nobody of it, and it can't \
                      be edited or deleted."

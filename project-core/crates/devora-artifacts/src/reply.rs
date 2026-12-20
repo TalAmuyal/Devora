@@ -1,6 +1,6 @@
-//! An agent's reply in a comment thread (`reply_to_comment`), posted by Devora's run: only in a thread the user started
-//! where one of the user's own comments mentions the agent, starting with the agent's name, with the tool the
-//! artifact's sharing calls for.
+//! An agent's reply in a comment thread (`reply_to_comment`), posted by Devora's run with `asked_in: "chat"`: where
+//! the user's rule opens the thread to the agent (`comments::may_reply`), or where the agent says the user asked it in
+//! chat; starting with the agent's name, with the tool the artifact's sharing calls for.
 //!
 //! A posted reply can't be edited or deleted, so it is never posted twice: the run asks for it once and allows it once,
 //! a run that ended without saying whether it was posted is settled by reading the thread again, and a reply the
@@ -30,16 +30,20 @@ pub enum Replied {
     Unknown(String),
 }
 
-/// Reads the thread and the artifact's sharing, checks the user's mention of `agent`, then posts `text` as its reply.
+/// Reads the thread and the artifact's sharing, checks that `agent` (one of the profile's `agents`) may reply there,
+/// or that it says the user asked it in chat (`asked_in_chat`), then posts `text` as its reply.
+#[allow(clippy::too_many_arguments)]
 pub fn reply(
     cli: &Cli,
     agent: &str,
+    agents: &[String],
     slug: &str,
     thread: &str,
     text: &str,
+    asked_in_chat: bool,
     stop: &AtomicBool,
 ) -> Replied {
-    let text = format!("{}{}", comments::reply_mark(agent), text.trim());
+    let text = comments::marked_reply(agent, text);
     if text.len() > TEXT_LIMIT {
         return Replied::NotPosted(format!(
             "The reply is {} bytes with your name; the most is {TEXT_LIMIT}.",
@@ -59,10 +63,11 @@ pub fn reply(
         Ok(comments) => comments,
         Err(error) => return Replied::NotPosted(error),
     };
-    if !comments::may_reply(&comments, agent) {
+    if !asked_in_chat && !comments::may_reply(&comments, agent, agents) {
         return Replied::NotPosted(format!(
-            "You can't reply in this thread: only in one the user started, where the user's own comment mentions you \
-             as @{agent}."
+            "You can't reply in this thread unless the user asked you to in chat: it is open to you only when the \
+             user started it, one of the user's own comments in it mentions an agent, and you are mentioned as \
+             @{agent} by the user or in an agent's reply."
         ));
     }
     if posted(&comments, &text) {
@@ -78,7 +83,7 @@ pub fn reply(
         "slug": slug,
         "thread": thread,
         "text": text,
-        // The user's own @mention of the agent is their request (ADR-016).
+        // The user's rule, or the user's own chat message, is the request (ADR-016).
         "asked_in": "chat",
     });
     // `reply_comment` refuses an artifact other people can open; `reply_shared_comment` takes who can.

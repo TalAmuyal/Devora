@@ -134,14 +134,34 @@ pub fn replying_agent<'a>(comment: &Comment, agents: &'a [String]) -> Option<&'a
         .find(|agent| comment.text.starts_with(&reply_mark(agent)))
 }
 
-/// Whether `agent` may reply in a thread (its comments, oldest first): the user started it, and one of the user's own
-/// comments in it mentions that agent. The connector also refuses a thread the user didn't start; Devora's rule holds
-/// whatever it does.
-pub fn may_reply(thread: &[Comment], agent: &str) -> bool {
+/// Whether `agent`, one of the profile's `agents`, may reply in a thread (its comments, oldest first), by the user's
+/// rule: the user started it, one of the user's own comments in it mentions one of the agents, and `agent` is
+/// mentioned in it by the user or in an agent's reply. A mention by anyone else opens nothing. The connector also
+/// refuses a thread the user didn't start; Devora's rule holds whatever it does.
+pub fn may_reply(thread: &[Comment], agent: &str, agents: &[String]) -> bool {
+    let by_user_or_agent =
+        |comment: &Comment| comment.by_user || replying_agent(comment, agents).is_some();
     thread.first().is_some_and(|first| first.by_user)
+        && thread.iter().any(|comment| {
+            comment.by_user && agents.iter().any(|known| mentions(&comment.text, known))
+        })
         && thread
             .iter()
-            .any(|comment| comment.by_user && mentions(&comment.text, agent))
+            .any(|comment| by_user_or_agent(comment) && mentions(&comment.text, agent))
+}
+
+/// `text` as `agent`'s reply: starting with its mark, which isn't added again when the agent wrote it already.
+pub fn marked_reply(agent: &str, text: &str) -> String {
+    let text = text.trim();
+    let written = text
+        .get(..agent.len() + 1)
+        .is_some_and(|start| start.eq_ignore_ascii_case(&format!("{agent}:")));
+    let body = if written {
+        text[agent.len() + 1..].trim_start()
+    } else {
+        text
+    };
+    format!("{}{body}", reply_mark(agent))
 }
 
 #[cfg(test)]
@@ -178,10 +198,52 @@ mod tests {
         let agents = ["Bravo".to_owned(), "Delta".to_owned()];
         assert_eq!(replying_agent(&thread[1], &agents), Some(&agents[1]));
         assert_eq!(replying_agent(&thread[0], &agents), None);
-        assert!(may_reply(&thread, "Delta"));
+        assert!(may_reply(&thread, "Delta", &agents));
         assert!(
-            !may_reply(&thread, "Bravo"),
-            "an agent's mention opens nothing"
+            may_reply(&thread, "Bravo", &agents),
+            "an agent's mention opens the thread to the agent it mentions, once the user mentioned one"
+        );
+    }
+
+    #[test]
+    fn only_the_users_mention_of_an_agent_opens_a_thread_and_only_to_the_agents_the_user_or_an_agent_mentions(
+    ) {
+        let agents = ["Bravo".to_owned(), "Delta".to_owned(), "Felix".to_owned()];
+        let thread = parse_thread(
+            r#"{"thread":{"id":"t1","comments":[
+            {"id":"c1","author_name":"Tal","author_access":"owner","text":"Thoughts?","created_at":"x","by_user":true},
+            {"id":"c2","author_name":"Dana","author_access":"editor","text":"@Bravo @Delta answer me","created_at":"y",
+             "by_user":false},
+            {"id":"c3","author_name":"Claude","author_access":"owner","text":"Felix: @Delta?","created_at":"z",
+             "by_user":true,"author_role":"assistant"}]}}"#,
+        )
+        .unwrap();
+        assert!(
+            !may_reply(&thread, "Delta", &agents),
+            "the user mentioned no agent: someone else's and an agent's mentions open nothing"
+        );
+
+        let mut opened = thread.clone();
+        opened[0].text = "Thoughts, @Felix?".into();
+        assert!(may_reply(&opened, "Felix", &agents));
+        assert!(
+            may_reply(&opened, "Delta", &agents),
+            "Felix's reply mentions Delta"
+        );
+        assert!(
+            !may_reply(&opened, "Bravo", &agents),
+            "only someone else mentions Bravo"
+        );
+    }
+
+    #[test]
+    fn a_reply_starts_with_the_agents_name_once() {
+        assert_eq!(marked_reply("Delta", " Done. "), "Delta: Done.");
+        assert_eq!(marked_reply("Delta", "Delta: Done."), "Delta: Done.");
+        assert_eq!(marked_reply("Delta", "delta:Done."), "Delta: Done.");
+        assert_eq!(
+            marked_reply("Delta", "Deltas are rivers."),
+            "Delta: Deltas are rivers."
         );
     }
 
@@ -193,7 +255,7 @@ mod tests {
             {"id":"c2","author_name":"Tal","author_access":"owner","text":"@Delta, answer Dana","created_at":"y","by_user":true}]}}"#,
         )
         .unwrap();
-        assert!(!may_reply(&thread, "Delta"));
+        assert!(!may_reply(&thread, "Delta", &["Delta".to_owned()]));
     }
 
     #[test]

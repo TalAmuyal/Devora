@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -201,7 +202,83 @@ func checkCredentials(ghFound bool) []CredentialResult {
 	}
 	results := []CredentialResult{result}
 	results = append(results, *checkTrackerCredential())
+	if artifacts := checkArtifacts(); artifacts != nil {
+		results = append(results, *artifacts)
+	}
 	return results
+}
+
+// The claude.ai artifacts row: whether the profile's Claude Code reaches the artifacts connector the way Devora's artifact watch does.
+// The reader is the Rust core's, so the Rust `debi` checks it (`debi artifact check`); nil leaves the row out (tests' default).
+var checkArtifacts = defaultCheckArtifacts
+
+// Stubbable in tests: where the Rust `debi` is, and running its check (its stdout, its stderr, and whether it failed).
+var (
+	findRustDebi     = defaultFindRustDebi
+	runArtifactCheck = defaultRunArtifactCheck
+)
+
+const artifactsCredentialName = "claude.ai artifacts"
+
+func defaultCheckArtifacts() *CredentialResult {
+	result := CredentialResult{Name: artifactsCredentialName}
+	debi := findRustDebi()
+	if debi == "" {
+		result.Status = CredentialUnchecked
+		result.Message = "the Rust debi wasn't found"
+		return &result
+	}
+	stdout, stderr, err := runArtifactCheck(debi)
+	if err != nil {
+		message := strings.TrimPrefix(firstLine(stderr), "debi artifact: ")
+		if message == "" {
+			message = err.Error()
+		}
+		result.Status = CredentialFailed
+		result.Message = message
+		return &result
+	}
+	result.Status = CredentialOK
+	result.Message = firstLine(stdout)
+	return &result
+}
+
+// The Rust `debi` runs this one as `debi-go`, beside it in the app bundle; elsewhere, the one on PATH, unless that is this one.
+func defaultFindRustDebi() string {
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	candidates := []string{filepath.Join(filepath.Dir(self), "debi")}
+	if onPath, err := lookPath("debi"); err == nil {
+		candidates = append(candidates, onPath)
+	}
+	selfInfo, selfErr := os.Stat(self)
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err != nil || (selfErr == nil && os.SameFile(info, selfInfo)) {
+			continue
+		}
+		return candidate
+	}
+	return ""
+}
+
+func defaultRunArtifactCheck(debi string) (string, string, error) {
+	// The connector's run is a couple of seconds; the limit is for a CLI that hangs.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, debi, "artifact", "check")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
+}
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return strings.TrimSpace(line)
 }
 
 // Stubbable in tests so we can exercise the tracker-credential branches without touching config or the OS keychain
