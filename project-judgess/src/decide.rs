@@ -36,6 +36,7 @@ pub fn decide(request: &Request) -> Verdict {
         | "mcp__devora__read_message"
         | "mcp__devora__refresh_session"
         | "mcp__devora__watch_artifact"
+        | "mcp__devora__unwatch_artifact"
         | "mcp__devora__reply_to_comment" => Verdict::Approve,
         other => Verdict::unknown(format!("unhandled tool {other}")),
     }

@@ -1487,7 +1487,7 @@ async fn pump(
                     if let Some(call) = Call::read(server_name, message) {
                         match (call.tool.as_str(), crate::submit::Submission::read(&call.arguments, &space.path)) {
                             // They run apart, since a read or a reply runs Claude Code for a few seconds.
-                            ("watch_artifact" | "reply_to_comment", _) => {
+                            ("watch_artifact" | "unwatch_artifact" | "reply_to_comment", _) => {
                                 let (artifacts, profile, name) = (artifacts.clone(), space.profile.clone(), space.identity.name.clone());
                                 let (runtime, request_id, call) = (session.handle(), request_id.clone(), call.clone());
                                 tokio::spawn(async move {

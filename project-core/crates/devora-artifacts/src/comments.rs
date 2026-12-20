@@ -134,12 +134,14 @@ pub fn replying_agent<'a>(comment: &Comment, agents: &'a [String]) -> Option<&'a
         .find(|agent| comment.text.starts_with(&reply_mark(agent)))
 }
 
-/// Whether `agent` may reply in a thread: one of the user's own comments in it mentions that agent. The connector
-/// adds that the user must have started the thread.
+/// Whether `agent` may reply in a thread (its comments, oldest first): the user started it, and one of the user's own
+/// comments in it mentions that agent. The connector also refuses a thread the user didn't start; Devora's rule holds
+/// whatever it does.
 pub fn may_reply(thread: &[Comment], agent: &str) -> bool {
-    thread
-        .iter()
-        .any(|comment| comment.by_user && mentions(&comment.text, agent))
+    thread.first().is_some_and(|first| first.by_user)
+        && thread
+            .iter()
+            .any(|comment| comment.by_user && mentions(&comment.text, agent))
 }
 
 #[cfg(test)]
@@ -181,6 +183,17 @@ mod tests {
             !may_reply(&thread, "Bravo"),
             "an agent's mention opens nothing"
         );
+    }
+
+    #[test]
+    fn a_thread_someone_else_started_stays_closed_even_to_the_users_mention() {
+        let thread = parse_thread(
+            r#"{"thread":{"id":"t1","comments":[
+            {"id":"c1","author_name":"Dana","author_access":"editor","text":"A question","created_at":"x","by_user":false},
+            {"id":"c2","author_name":"Tal","author_access":"owner","text":"@Delta, answer Dana","created_at":"y","by_user":true}]}}"#,
+        )
+        .unwrap();
+        assert!(!may_reply(&thread, "Delta"));
     }
 
     #[test]

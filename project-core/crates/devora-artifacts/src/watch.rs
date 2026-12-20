@@ -59,14 +59,6 @@ pub fn route(
     (deliveries, followers)
 }
 
-/// The name the user's own comments carry, for `@First` mentions of them.
-pub fn user_name(thread: &[Comment]) -> Option<&str> {
-    thread
-        .iter()
-        .find(|comment| comment.by_user)
-        .map(|comment| comment.author.as_str())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,7 +166,7 @@ mod tests {
             &ids(&["c1", "c2"]),
             &BTreeSet::new(),
             &agents(),
-            user_name(&thread),
+            Some("Tal Amuyal"),
         );
         let to_user: Vec<&str> = deliveries
             .iter()

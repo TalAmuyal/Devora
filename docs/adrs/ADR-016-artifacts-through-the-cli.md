@@ -11,9 +11,7 @@ There is no public API for artifact comments, and the connector's `watch` can't 
 
 Devora reaches the connector by driving the user's own Claude Code CLI (the profile's command) against a local fake model, through an internal switch of the CLI.
 
-- The CLI runs once per poll with `ANTHROPIC_BASE_URL` set to a Messages API that Devora serves on loopback, and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, without which the CLI drops the claude.ai connectors for a base URL that isn't Anthropic's.
-- The fake model's only answers are the tool calls Devora planned and then the end of the turn. No model takes part, so a read spends nothing against the plan, and Devora takes each result from the CLI's stream-json output. It never takes text a model wrote.
-- The CLI asks before each connector call. Devora answers through the permission prompt protocol and allows exactly its planned calls, each with its own input.
+- The CLI runs with `ANTHROPIC_BASE_URL` set to a Messages API that Devora serves on loopback, whose only answers are the calls Devora planned, and with `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, without which the CLI drops the claude.ai connectors for a base URL that isn't Anthropic's. No model takes part, so a read spends nothing against the plan, and every result is the connector's own.
 - The reader also writes. An agent's reply is posted by Devora's run, not by the agent's own connector, with `asked_in: "chat"`, and only in a thread the user started where one of the user's own comments mentions that agent. The connector's description says that only the user's own chat message counts as asking. Devora treats the user's own @Name mention as that request, by the user's decision, and checks it again before each reply.
 
 ## Alternatives considered
@@ -25,7 +23,7 @@ Devora reaches the connector by driving the user's own Claude Code CLI (the prof
 
 ## Consequences
 
-- The switch is internal to Claude Code and can change or go with any update. When it does, the run finds no connected connector, or not the tools it needs. Devora then says so once, stops polling until the CLI's version changes, and nothing else breaks.
+- The switch is internal to Claude Code and can change or go with any update. When it does, the run finds no connected connector, or not the tools it needs. Devora then says so once and tries again now and then, and nothing else breaks.
 - The CLI sends the user's login token to the fake model, in the request's headers. The fake model listens on `127.0.0.1` only, binds its port before the CLI starts, and never reads, keeps or logs a header.
 - A posted reply can't be edited or deleted, by Devora or by the user. Replies are possible only in threads the user started.
 - The current reader, its flags and its tests are documented in the code: the core's `devora-artifacts` crate.

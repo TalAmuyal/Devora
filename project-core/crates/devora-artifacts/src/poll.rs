@@ -1,10 +1,13 @@
 //! One poll of a profile's due artifacts: at most two runs of the CLI, the first for the list of artifacts and every
-//! due artifact's threads, the second for each thread in full that has moved since it was last read. What it finds is
-//! recorded before it is returned, so a comment is found once, and the caller delivers it.
+//! due artifact's threads, the second for each thread in full that has moved since it was last read. What it finds to
+//! deliver is stored in the outbox in the same write that marks its comments seen, and the caller delivers from there,
+//! so a comment is found once and never lost on the way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+
+use serde_json::{json, Value};
 
 use crate::comments::{self, Comment, ThreadSummary};
 use crate::pace::unix_millis;
@@ -12,7 +15,7 @@ use crate::store::{self, Store, ThreadState, Watched};
 use crate::watch::{self, Delivery};
 use crate::{run, Call, Cli, ConnectorError, Outcome};
 
-/// A delivery a poll found, with where it was found.
+/// A delivery a poll found, with where it was found, as the outbox keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub slug: String,
@@ -22,13 +25,66 @@ pub struct Found {
     pub delivery: Delivery,
 }
 
+impl Found {
+    pub fn to_json(&self) -> String {
+        let comment = |comment: &Comment| {
+            json!({"id": comment.id, "author": comment.author, "access": comment.access, "text": comment.text,
+                   "created_at": comment.created_at, "by_user": comment.by_user, "by_claude": comment.by_claude})
+        };
+        let delivery = match &self.delivery {
+            Delivery::Agent {
+                agent,
+                comment: said,
+                may_reply,
+            } => {
+                json!({"to": "agent", "agent": agent, "may_reply": may_reply, "comment": comment(said)})
+            }
+            Delivery::User { comment: said } => json!({"to": "user", "comment": comment(said)}),
+        };
+        json!({"slug": self.slug, "title": self.title, "url": self.url, "thread": self.thread, "delivery": delivery})
+            .to_string()
+    }
+
+    pub fn from_json(text: &str) -> Option<Found> {
+        let found: Value = serde_json::from_str(text).ok()?;
+        let text = |value: &Value, name: &str| value[name].as_str().map(str::to_owned);
+        let said = &found["delivery"]["comment"];
+        let comment = Comment {
+            id: text(said, "id")?,
+            author: text(said, "author")?,
+            access: text(said, "access")?,
+            text: text(said, "text")?,
+            created_at: text(said, "created_at")?,
+            by_user: said["by_user"].as_bool()?,
+            by_claude: said["by_claude"].as_bool()?,
+        };
+        let delivery = match found["delivery"]["to"].as_str()? {
+            "agent" => Delivery::Agent {
+                agent: text(&found["delivery"], "agent")?,
+                comment,
+                may_reply: found["delivery"]["may_reply"].as_bool()?,
+            },
+            "user" => Delivery::User { comment },
+            _ => return None,
+        };
+        Some(Found {
+            slug: text(&found, "slug")?,
+            title: text(&found, "title")?,
+            url: text(&found, "url")?,
+            thread: text(&found, "thread")?,
+            delivery,
+        })
+    }
+}
+
 /// How a poll went.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Polled {
-    /// What it found; artifacts whose read failed are backed off and are in `failures`, with why.
+    /// It read what it could: what it found is in the outbox. Artifacts whose read failed are backed off and are in
+    /// `failures`, with why; `gone` are those claude.ai no longer has, which are no longer watched.
     Read {
-        found: Vec<Found>,
         failures: Vec<(String, String)>,
+        gone: Vec<String>,
     },
     /// The reader itself doesn't work: no connector, or tools it needs are gone. Nothing was recorded.
     Broken(ConnectorError),
@@ -37,6 +93,9 @@ pub enum Polled {
 }
 
 const RUN_LIMIT: Duration = Duration::from_secs(180);
+/// The most artifacts one poll reads, the most overdue first, so that a run stays well within its limit; the rest
+/// stay due for the next poll.
+const PER_POLL: usize = 20;
 
 /// Reads `profile`'s artifacts that are due at `now` (Unix milliseconds), `agents` being the names of its agents.
 pub fn poll(
@@ -47,17 +106,17 @@ pub fn poll(
     now: u64,
     stop: &AtomicBool,
 ) -> Result<Polled, store::Error> {
-    let due: Vec<Watched> = store
+    let mut due: Vec<Watched> = store
         .watched()?
         .into_iter()
         .filter(|watched| watched.profile == profile && watched.due_at <= now)
         .collect();
+    due.sort_by_key(|watched| watched.due_at);
+    due.truncate(PER_POLL);
     let mut failures = Vec::new();
+    let mut gone = Vec::new();
     if due.is_empty() {
-        return Ok(Polled::Read {
-            found: Vec::new(),
-            failures,
-        });
+        return Ok(Polled::Read { failures, gone });
     }
     let calls = std::iter::once(Call::list_artifacts())
         .chain(due.iter().map(|watched| Call::read_threads(&watched.slug)))
@@ -68,7 +127,7 @@ pub fn poll(
     };
     let listed = match &outcomes[0] {
         Outcome::Answered(text) => listing(text),
-        Outcome::Refused(_) => BTreeMap::new(),
+        Outcome::Refused(_) => None,
     };
 
     // Each artifact's threads, and which of them need a read in full.
@@ -76,7 +135,18 @@ pub fn poll(
     for (watched, outcome) in due.iter().zip(&outcomes[1..]) {
         let threads = match outcome {
             Outcome::Answered(text) => comments::parse_threads(text),
-            Outcome::Refused(text) => Err(text.clone()),
+            Outcome::Refused(text) => {
+                // Refused, and missing from the user's artifacts: claude.ai no longer has it.
+                if listed
+                    .as_ref()
+                    .is_some_and(|listed| !listed.contains_key(&watched.slug))
+                {
+                    store.unwatch(profile, &watched.slug)?;
+                    gone.push(watched.slug.clone());
+                    continue;
+                }
+                Err(text.clone())
+            }
         };
         match threads {
             Ok(threads) => read.push((watched, threads)),
@@ -136,14 +206,29 @@ pub fn poll(
         }
     }
 
-    let mut found = Vec::new();
+    // The user's name, for `@First` mentions: from any comment of theirs this poll read, else as last known.
+    let found_name = read
+        .iter()
+        .flat_map(|(_, threads)| threads.iter().map(|thread| &thread.first))
+        .chain(full.values().flatten())
+        .find(|comment| comment.by_user)
+        .map(|comment| comment.author.clone());
+    let user_name = match found_name {
+        Some(name) => {
+            store.set_user_name(profile, &name)?;
+            Some(name)
+        }
+        None => store.user_name(profile)?,
+    };
+
     for (index, (watched, threads)) in read.iter().enumerate() {
         if unread.contains(&index) {
             back_off(store, watched, now)?;
             continue;
         }
         let (title, url, opened) = listed
-            .get(&watched.slug)
+            .as_ref()
+            .and_then(|listed| listed.get(&watched.slug))
             .cloned()
             .unwrap_or_else(|| (watched.title.clone(), watched.url.clone(), None));
         let seen = store.seen(&watched.profile, &watched.slug)?;
@@ -154,25 +239,28 @@ pub fn poll(
             let ids: BTreeSet<String> = comments.iter().map(|comment| comment.id.clone()).collect();
             let new: BTreeSet<String> = ids.difference(&seen).cloned().collect();
             let followers = store.followers(&watched.profile, &watched.slug, &thread.id)?;
-            let followers = if watched.baselined {
-                let (deliveries, followers) = watch::route(
-                    &comments,
-                    &new,
-                    &followers,
-                    agents,
-                    watch::user_name(&comments),
-                );
-                found.extend(deliveries.into_iter().map(|delivery| Found {
-                    slug: watched.slug.clone(),
-                    title: title.clone(),
-                    url: url.clone(),
-                    thread: thread.id.clone(),
-                    delivery,
-                }));
-                followers
-            } else {
-                followers
-            };
+            let (deliveries, followers) =
+                watch::route(&comments, &new, &followers, agents, user_name.as_deref());
+            // The first read sets the followers from every mention there, and delivers only what came since the watch
+            // began: what was there before is the past the user moved on from.
+            let deliveries: Vec<String> = deliveries
+                .into_iter()
+                .filter(|delivery| {
+                    watched.baselined
+                        || unix_millis(&delivered(delivery).created_at)
+                            .is_some_and(|at| at >= watched.watched_at)
+                })
+                .map(|delivery| {
+                    Found {
+                        slug: watched.slug.clone(),
+                        title: title.clone(),
+                        url: url.clone(),
+                        thread: thread.id.clone(),
+                        delivery,
+                    }
+                    .to_json()
+                })
+                .collect();
             store.thread_read(
                 &watched.profile,
                 &watched.slug,
@@ -180,6 +268,7 @@ pub fn poll(
                 &state(thread),
                 &ids,
                 &followers,
+                &deliveries,
             )?;
         }
         let kept = threads.iter().map(|thread| thread.id.clone()).collect();
@@ -199,7 +288,13 @@ pub fn poll(
             now + wait.as_millis() as u64,
         )?;
     }
-    Ok(Polled::Read { found, failures })
+    Ok(Polled::Read { failures, gone })
+}
+
+fn delivered(delivery: &Delivery) -> &Comment {
+    match delivery {
+        Delivery::Agent { comment, .. } | Delivery::User { comment } => comment,
+    }
 }
 
 /// A first run that gave nothing: the reader is broken, the poll was stopped, or every due artifact backs off.
@@ -217,11 +312,11 @@ fn failed_run(
                 back_off(store, watched, now)?;
             }
             Ok(Polled::Read {
-                found: Vec::new(),
                 failures: due
                     .iter()
                     .map(|watched| (watched.slug.clone(), error.to_string()))
                     .collect(),
+                gone: Vec::new(),
             })
         }
     }
@@ -245,26 +340,29 @@ fn state(thread: &ThreadSummary) -> ThreadState {
     }
 }
 
-/// Each listed artifact's title, link and when the user last opened it, by slug.
-fn listing(text: &str) -> BTreeMap<String, (String, String, Option<u64>)> {
-    let Ok(answer) = crate::json_answer(text) else {
-        return BTreeMap::new();
-    };
-    answer["artifacts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|artifact| {
-            Some((
-                artifact["slug"].as_str()?.to_owned(),
-                (
-                    artifact["title"].as_str()?.to_owned(),
-                    artifact["url"].as_str()?.to_owned(),
-                    artifact["last_opened_by_you"]
-                        .as_str()
-                        .and_then(unix_millis),
-                ),
-            ))
-        })
-        .collect()
+/// A listed artifact's title, link and when the user last opened it.
+type Listed = (String, String, Option<u64>);
+
+/// Each listed artifact's title, link and when the user last opened it, by slug; None for an answer that isn't a
+/// listing.
+fn listing(text: &str) -> Option<BTreeMap<String, Listed>> {
+    let answer = crate::json_answer(text).ok()?;
+    Some(
+        answer["artifacts"]
+            .as_array()?
+            .iter()
+            .filter_map(|artifact| {
+                Some((
+                    artifact["slug"].as_str()?.to_owned(),
+                    (
+                        artifact["title"].as_str()?.to_owned(),
+                        artifact["url"].as_str()?.to_owned(),
+                        artifact["last_opened_by_you"]
+                            .as_str()
+                            .and_then(unix_millis),
+                    ),
+                ))
+            })
+            .collect(),
+    )
 }

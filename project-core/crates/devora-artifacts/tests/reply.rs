@@ -1,12 +1,12 @@
 //! Agents' replies against the stand-in CLI: only the user's own mention opens a thread to an agent, whoever else can
-//! open the artifact, and the sharing picks the tool.
+//! open the artifact; the sharing picks the tool; and a reply is never posted twice.
 
 mod common;
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use devora_artifacts::reply::reply;
+use devora_artifacts::reply::{reply, Replied, TEXT_LIMIT};
 use serde_json::{json, Value};
 
 fn answers(path: &Path, read: &str, threads: &[(&str, Value)]) {
@@ -23,6 +23,13 @@ fn answers(path: &Path, read: &str, threads: &[(&str, Value)]) {
 fn comment(author: &str, access: &str, text: &str, by_user: bool) -> Value {
     json!({"id": "c1", "author_id": "u", "author_name": author, "author_access": access, "text": text,
            "created_at": "2026-12-20T09:00:00Z", "by_user": by_user})
+}
+
+fn not_posted(replied: Replied) -> String {
+    match replied {
+        Replied::NotPosted(why) => why,
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -46,21 +53,20 @@ fn on_a_shared_artifact_only_the_users_own_mention_lets_an_agent_reply() {
         ],
     );
 
-    let refused = reply(&cli, "Delta", "art", "theirs", "Yes.", &stop).unwrap_err();
+    let refused = not_posted(reply(&cli, "Delta", "art", "theirs", "Yes.", &stop));
     assert!(
         refused.starts_with("You can't reply in this thread"),
         "{refused}"
     );
 
-    let posted = reply(&cli, "Delta", "art", "users", "Yes.", &stop).unwrap();
     assert_eq!(
-        posted,
-        r#"reply_shared_comment of {"asked_in": "chat", "shared_live": "org", "slug": "art", "text": "Delta: Yes.", "thread": "users"}"#
+        reply(&cli, "Delta", "art", "users", "Yes.", &stop),
+        Replied::Posted(
+            r#"reply_shared_comment of {"asked_in": "chat", "shared_live": "org", "slug": "art", "text": "Delta: Yes.", "thread": "users"}"#
+                .into()
+        )
     );
-    assert!(
-        reply(&cli, "Bravo", "art", "users", "Me too.", &stop).is_err(),
-        "the user's mention of one agent doesn't open the thread to another"
-    );
+    not_posted(reply(&cli, "Bravo", "art", "users", "Me too.", &stop));
 }
 
 #[test]
@@ -73,9 +79,54 @@ fn on_an_artifact_only_the_user_can_open_the_reply_needs_no_sharing() {
         "owner",
         &[("t", comment("Tal", "owner", "@delta?", true))],
     );
-    let posted = reply(&cli, "Delta", "art", "t", "Done.", &AtomicBool::new(false)).unwrap();
     assert_eq!(
-        posted,
-        r#"reply_comment of {"asked_in": "chat", "slug": "art", "text": "Delta: Done.", "thread": "t"}"#
+        reply(&cli, "Delta", "art", "t", "Done.", &AtomicBool::new(false)),
+        Replied::Posted(r#"reply_comment of {"asked_in": "chat", "slug": "art", "text": "Delta: Done.", "thread": "t"}"#.into())
     );
+}
+
+#[test]
+fn a_run_that_ends_at_the_post_is_settled_by_the_thread() {
+    let directory = tempfile::tempdir().unwrap();
+    let results = directory.path().join("results.json");
+    let mut cli = common::stand_in(directory.path(), true, "", Some(&results));
+    let stop = AtomicBool::new(false);
+
+    answers(
+        &results,
+        "owner",
+        &[("t", comment("Tal", "owner", "@Delta?", true))],
+    );
+    cli.environment
+        .insert("FAKE_CLI_DIES".into(), "after posting".into());
+    let posted = reply(&cli, "Delta", "art", "t", "Done.", &stop);
+    assert!(
+        matches!(posted, Replied::Posted(ref said) if said.starts_with("The thread shows the reply")),
+        "{posted:?}"
+    );
+
+    answers(
+        &results,
+        "owner",
+        &[("t", comment("Tal", "owner", "@Delta?", true))],
+    );
+    cli.environment
+        .insert("FAKE_CLI_DIES".into(), "before posting".into());
+    let why = not_posted(reply(&cli, "Delta", "art", "t", "Done.", &stop));
+    assert!(why.contains("the thread doesn't show the reply"), "{why}");
+}
+
+#[test]
+fn a_reply_over_the_connectors_limit_is_refused_before_anything_runs() {
+    let directory = tempfile::tempdir().unwrap();
+    let cli = common::stand_in(directory.path(), true, "", None);
+    let why = not_posted(reply(
+        &cli,
+        "Delta",
+        "art",
+        "t",
+        &"x".repeat(TEXT_LIMIT),
+        &AtomicBool::new(false),
+    ));
+    assert!(why.contains("bytes with your name"), "{why}");
 }

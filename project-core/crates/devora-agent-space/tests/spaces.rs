@@ -4557,6 +4557,7 @@ async fn an_agent_is_served_devoras_tools_and_a_subagents_call_is_refused() {
             "message_user",
             "read_message",
             "watch_artifact",
+            "unwatch_artifact",
             "reply_to_comment",
             "refresh_session"
         ])

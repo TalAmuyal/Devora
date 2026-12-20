@@ -1,10 +1,11 @@
 //! The model the CLI talks to: a Messages API on loopback whose only answers are the planned tool calls and then the
 //! end of the turn, so that what the CLI prints is the connector's own results and never a model's words.
 //!
-//! The CLI sends the user's login token to it, in the request's headers: it binds `127.0.0.1` only, and never reads,
-//! keeps or logs a header.
+//! The CLI sends the user's login token to it, in the request's headers: it binds `127.0.0.1` only, and never reads or
+//! keeps a header. It has no log at all, so the token can't reach one.
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use http_body_util::{BodyExt, Full};
@@ -15,6 +16,13 @@ use hyper::{Method, Request, Response, StatusCode};
 use serde_json::{json, Value};
 
 use crate::Call;
+
+/// The calls a run makes, and whether the model has asked for them yet: it asks once per run, whatever the CLI's later
+/// requests look like, since a call can be a write (a reply) that must never be made twice.
+struct Plan {
+    calls: Vec<Call>,
+    emitted: AtomicBool,
+}
 
 /// The model's answers, served until it is dropped.
 pub(crate) struct FakeModel {
@@ -40,10 +48,13 @@ impl FakeModel {
             .enable_io()
             .build()?;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
-        let calls = Arc::new(calls);
+        let plan = Arc::new(Plan {
+            calls,
+            emitted: AtomicBool::new(false),
+        });
         std::thread::Builder::new()
             .name("devora-artifacts-model".into())
-            .spawn(move || runtime.block_on(serve(listener, calls, stopped)))?;
+            .spawn(move || runtime.block_on(serve(listener, plan, stopped)))?;
         Ok(FakeModel {
             port,
             shutdown: Some(shutdown),
@@ -57,7 +68,7 @@ impl FakeModel {
 
 async fn serve(
     listener: std::net::TcpListener,
-    calls: Arc<Vec<Call>>,
+    plan: Arc<Plan>,
     mut stopped: tokio::sync::oneshot::Receiver<()>,
 ) {
     let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
@@ -69,9 +80,9 @@ async fn serve(
             accepted = listener.accept() => accepted,
         };
         let Ok((stream, _)) = accepted else { continue };
-        let calls = calls.clone();
+        let plan = plan.clone();
         tokio::spawn(async move {
-            let service = service_fn(move |request| answer(request, calls.clone()));
+            let service = service_fn(move |request| answer(request, plan.clone()));
             let _ = http1::Builder::new()
                 .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
                 .await;
@@ -81,7 +92,7 @@ async fn serve(
 
 async fn answer(
     request: Request<Incoming>,
-    calls: Arc<Vec<Call>>,
+    plan: Arc<Plan>,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
     if request.method() != Method::POST {
         return Ok(reply(StatusCode::NOT_FOUND, "text/plain", Vec::new()));
@@ -96,7 +107,7 @@ async fn answer(
             json!({"input_tokens": 1}).to_string().into_bytes(),
         ));
     }
-    let (content, stop_reason) = turn(&body, &calls);
+    let (content, stop_reason) = turn(&body, &plan.calls, &plan.emitted);
     let model = body["model"].as_str().unwrap_or("devora-artifacts");
     if body["stream"].as_bool() == Some(true) {
         return Ok(reply(
@@ -116,9 +127,10 @@ async fn answer(
     ))
 }
 
-/// The model's turn: every planned call at once, in a request that offers all of their tools and answers none of
-/// them yet; otherwise (the calls' results came back, or a request of the CLI's own) the end of the turn.
-fn turn(body: &Value, calls: &[Call]) -> (Vec<Value>, &'static str) {
+/// The model's turn: every planned call at once, the first time a request offers all of their tools and answers none
+/// of them yet; otherwise (the calls were asked for already, their results came back, or a request of the CLI's own)
+/// the end of the turn.
+fn turn(body: &Value, calls: &[Call], emitted: &AtomicBool) -> (Vec<Value>, &'static str) {
     let offered = |name: &str| {
         body["tools"]
             .as_array()
@@ -129,7 +141,10 @@ fn turn(body: &Value, calls: &[Call]) -> (Vec<Value>, &'static str) {
         .and_then(|messages| messages.last())
         .and_then(|last| last["content"].as_array())
         .is_some_and(|content| content.iter().any(|block| block["type"] == "tool_result"));
-    if !answered && calls.iter().all(|call| offered(&call.tool_name())) {
+    if !answered
+        && calls.iter().all(|call| offered(&call.tool_name()))
+        && !emitted.swap(true, Ordering::AcqRel)
+    {
         let uses = calls
             .iter()
             .enumerate()
@@ -207,6 +222,7 @@ mod tests {
         let (content, stop) = turn(
             &offering(&["Bash", "mcp__claude-artifacts__read_all_comments"]),
             &calls,
+            &AtomicBool::new(false),
         );
         assert_eq!(stop, "tool_use");
         assert_eq!(content.len(), 2);
@@ -220,8 +236,23 @@ mod tests {
         let mut answered = offering(&["mcp__claude-artifacts__read_all_comments"]);
         answered["messages"] =
             json!([{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x"}]}]);
-        assert_eq!(turn(&answered, &calls).1, "end_turn");
-        assert_eq!(turn(&offering(&["Bash"]), &calls).1, "end_turn");
+        assert_eq!(
+            turn(&answered, &calls, &AtomicBool::new(false)).1,
+            "end_turn"
+        );
+        assert_eq!(
+            turn(&offering(&["Bash"]), &calls, &AtomicBool::new(false)).1,
+            "end_turn"
+        );
+    }
+
+    #[test]
+    fn the_calls_are_asked_for_once_per_run_whatever_comes_after() {
+        let calls = [read("a")];
+        let emitted = AtomicBool::new(false);
+        let request = offering(&["mcp__claude-artifacts__read_all_comments"]);
+        assert_eq!(turn(&request, &calls, &emitted).1, "tool_use");
+        assert_eq!(turn(&request, &calls, &emitted).1, "end_turn");
     }
 
     #[test]
@@ -230,6 +261,7 @@ mod tests {
         let (content, stop) = turn(
             &offering(&["mcp__claude-artifacts__read_all_comments"]),
             &calls,
+            &AtomicBool::new(false),
         );
         let sse = events("m", &content, stop);
         assert!(

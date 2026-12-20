@@ -295,15 +295,19 @@ struct Exchange {
     /// The connector's state and tools, from the CLI's `init`.
     connected: Option<(bool, Vec<String>)>,
     results: Vec<Option<Outcome>>,
+    /// Which planned calls were allowed already.
+    allowed: Vec<bool>,
 }
 
 impl Exchange {
     fn new(calls: Vec<Call>) -> Exchange {
         let results = vec![None; calls.len()];
+        let allowed = vec![false; calls.len()];
         Exchange {
             calls,
             connected: None,
             results,
+            allowed,
         }
     }
 
@@ -335,11 +339,16 @@ impl Exchange {
             }
             Some("control_request") if event["request"]["subtype"] == "can_use_tool" => {
                 let request = &event["request"];
-                let planned = self.calls.iter().any(|call| {
-                    request["tool_name"] == call.tool_name().as_str()
-                        && request["input"] == call.input
+                // Each planned call is allowed once, since a call can be a write that must never be made twice.
+                let planned = (0..self.calls.len()).find(|index| {
+                    !self.allowed[*index]
+                        && request["tool_name"] == self.calls[*index].tool_name().as_str()
+                        && request["input"] == self.calls[*index].input
                 });
-                let answer = if planned {
+                if let Some(index) = planned {
+                    self.allowed[index] = true;
+                }
+                let answer = if planned.is_some() {
                     json!({"behavior": "allow", "updatedInput": request["input"]})
                 } else {
                     json!({"behavior": "deny", "message": "Only Devora's planned calls are allowed."})
@@ -489,6 +498,11 @@ mod tests {
         assert_eq!(
             message["response"]["response"]["updatedInput"],
             json!({"slug": "a"})
+        );
+        assert_eq!(
+            behavior(&exchange.on_line(&ask("r1b", READ_ALL, json!({"slug": "a"})))),
+            "deny",
+            "a planned call is allowed once"
         );
         assert_eq!(
             behavior(&exchange.on_line(&ask("r2", READ_ALL, json!({"slug": "b"})))),

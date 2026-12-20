@@ -25,6 +25,7 @@ const MIGRATOR: Migrator = Migrator {
             due_at INTEGER NOT NULL,
             idle_polls INTEGER NOT NULL DEFAULT 0,
             failures INTEGER NOT NULL DEFAULT 0,
+            watched_at INTEGER NOT NULL,
             PRIMARY KEY (profile, slug)
         );
         CREATE TABLE threads (
@@ -52,6 +53,16 @@ const MIGRATOR: Migrator = Migrator {
             profile TEXT PRIMARY KEY,
             cli_version TEXT NOT NULL,
             reason TEXT NOT NULL
+        );
+        CREATE TABLE outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            profile TEXT NOT NULL,
+            delivery TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE user_names (
+            profile TEXT PRIMARY KEY,
+            name TEXT NOT NULL
         );",
     )],
 };
@@ -70,6 +81,8 @@ pub struct Watched {
     /// When it is next read (Unix milliseconds).
     pub due_at: u64,
     pub pace: Pace,
+    /// When it began to be watched (Unix milliseconds): its first read delivers what was written since.
+    pub watched_at: u64,
 }
 
 /// A thread's state when it was last read, to tell whether it has moved since.
@@ -148,7 +161,8 @@ impl Store {
         now: u64,
     ) -> Result<bool, Error> {
         let added = self.lock().execute(
-            "INSERT OR IGNORE INTO artifacts (profile, slug, title, url, added_by, due_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT OR IGNORE INTO artifacts (profile, slug, title, url, added_by, due_at, watched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
             params![profile, slug, title, url, added_by, now as i64],
         )?;
         Ok(added == 1)
@@ -158,7 +172,7 @@ impl Store {
     pub fn watched(&self) -> Result<Vec<Watched>, Error> {
         let conn = self.lock();
         let mut statement = conn.prepare(
-            "SELECT profile, slug, title, url, added_by, baselined, due_at, idle_polls, failures FROM artifacts
+            "SELECT profile, slug, title, url, added_by, baselined, due_at, idle_polls, failures, watched_at FROM artifacts
              ORDER BY profile, title, slug",
         )?;
         let rows = statement.query_map([], |row| {
@@ -174,6 +188,7 @@ impl Store {
                     idle_polls: row.get(7)?,
                     failures: row.get(8)?,
                 },
+                watched_at: row.get::<_, i64>(9)? as u64,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -237,7 +252,9 @@ impl Store {
             .optional()?)
     }
 
-    /// Records what was read of a thread: its state, the comments now seen, and its followers.
+    /// Records what was read of a thread: its state, the comments now seen, its followers, and what is to be delivered
+    /// of it, all at once, so a comment marked seen is never lost before it is delivered.
+    #[allow(clippy::too_many_arguments)]
     pub fn thread_read(
         &self,
         profile: &str,
@@ -246,6 +263,7 @@ impl Store {
         state: &ThreadState,
         seen: &BTreeSet<String>,
         followers: &BTreeSet<String>,
+        deliveries: &[String],
     ) -> Result<(), Error> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
@@ -265,7 +283,85 @@ impl Store {
                 params![profile, slug, thread, agent],
             )?;
         }
+        for delivery in deliveries {
+            tx.execute(
+                "INSERT INTO outbox (profile, delivery) VALUES (?1, ?2)",
+                params![profile, delivery],
+            )?;
+        }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// What is waiting to be delivered in `profile`, oldest first: each with its id and its failed attempts.
+    pub fn outbox(&self, profile: &str) -> Result<Vec<(i64, String, u32)>, Error> {
+        let conn = self.lock();
+        let mut statement = conn
+            .prepare("SELECT id, delivery, attempts FROM outbox WHERE profile = ?1 ORDER BY id")?;
+        let rows =
+            statement.query_map([profile], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The profiles with something waiting to be delivered.
+    pub fn outbox_profiles(&self) -> Result<Vec<String>, Error> {
+        let conn = self.lock();
+        let mut statement = conn.prepare("SELECT DISTINCT profile FROM outbox ORDER BY profile")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// A delivery is done with: delivered, or given up on.
+    pub fn delivered(&self, id: i64) -> Result<(), Error> {
+        self.lock()
+            .execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// A delivery failed once more.
+    pub fn undelivered(&self, id: i64) -> Result<(), Error> {
+        self.lock().execute(
+            "UPDATE outbox SET attempts = attempts + 1 WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Stops watching an artifact, forgetting what was seen of it; false when it wasn't watched.
+    pub fn unwatch(&self, profile: &str, slug: &str) -> Result<bool, Error> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let removed = tx.execute(
+            "DELETE FROM artifacts WHERE profile = ?1 AND slug = ?2",
+            params![profile, slug],
+        )?;
+        for table in ["threads", "seen", "followers"] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE profile = ?1 AND slug = ?2"),
+                params![profile, slug],
+            )?;
+        }
+        tx.commit()?;
+        Ok(removed == 1)
+    }
+
+    /// The name the user's own comments carry in `profile`, once one was read.
+    pub fn user_name(&self, profile: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT name FROM user_names WHERE profile = ?1",
+                [profile],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_user_name(&self, profile: &str, name: &str) -> Result<(), Error> {
+        self.lock().execute(
+            "INSERT OR REPLACE INTO user_names (profile, name) VALUES (?1, ?2)",
+            params![profile, name],
+        )?;
         Ok(())
     }
 
@@ -389,6 +485,7 @@ mod tests {
                 &state,
                 &ids(&["c1", "c2"]),
                 &ids(&["Delta"]),
+                &["delivery".to_owned()],
             )
             .unwrap();
         store
@@ -416,6 +513,16 @@ mod tests {
         assert_eq!(store.thread_state("/p", "a", "t1").unwrap(), Some(state));
         assert_eq!(store.seen("/p", "a").unwrap(), ids(&["c1", "c2"]));
         assert_eq!(store.followers("/p", "a", "t1").unwrap(), ids(&["Delta"]));
+        let outbox = store.outbox("/p").unwrap();
+        assert_eq!(
+            outbox,
+            vec![(outbox[0].0, "delivery".to_owned(), 0)],
+            "kept until delivered"
+        );
+        store.undelivered(outbox[0].0).unwrap();
+        assert_eq!(store.outbox("/p").unwrap()[0].2, 1);
+        store.delivered(outbox[0].0).unwrap();
+        assert!(store.outbox("/p").unwrap().is_empty());
     }
 
     #[test]
@@ -428,7 +535,15 @@ mod tests {
         };
         for thread in ["t1", "t2"] {
             store
-                .thread_read("/p", "a", thread, &state, &ids(&[thread]), &ids(&["Delta"]))
+                .thread_read(
+                    "/p",
+                    "a",
+                    thread,
+                    &state,
+                    &ids(&[thread]),
+                    &ids(&["Delta"]),
+                    &[],
+                )
                 .unwrap();
         }
         store.threads_gone("/p", "a", &ids(&["t2"])).unwrap();
