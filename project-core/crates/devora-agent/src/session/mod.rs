@@ -99,13 +99,15 @@ pub enum SessionEvent {
     Failed(String),
 }
 
-/// A message of a kind Devora knows that didn't decode (`SessionEvent::ProtocolDrift`), with the message as it came.
+/// A message of a kind (and subtype) Devora knows that didn't decode (`SessionEvent::ProtocolDrift`), with the message
+/// as it came. A message of a kind or subtype Devora doesn't know is no drift: it is only logged, since the CLI adds
+/// them often and nothing breaks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drift {
     pub kind: String,
     pub subtype: Option<String>,
-    /// Why it didn't decode, as the decoder said it; None when Devora doesn't know its subtype.
-    pub error: Option<String>,
+    /// Why it didn't decode, as the decoder said it.
+    pub error: String,
     pub message: Value,
 }
 
@@ -116,11 +118,7 @@ impl Drift {
         if let Some(subtype) = &self.subtype {
             text += &format!(", subtype {subtype}");
         }
-        text += ", decoded as Raw";
-        if let Some(error) = &self.error {
-            text += &format!(": {error}");
-        }
-        text
+        text + &format!(", decoded as Raw: {}", self.error)
     }
 
     /// What makes two drifts the same problem: their kind, subtype and class of error.
@@ -129,12 +127,10 @@ impl Drift {
     }
 
     /// The decoder's error without what it quotes from the message, which can be private, and without where in the
-    /// message it was: "unknown subtype", "missing field `x`", "invalid type: string, expected u64". Drifts of one
+    /// message it was: "unknown variant `x`", "missing field `x`", "invalid type: string, expected u64". Drifts of one
     /// kind and subtype with the same class are the same problem.
     pub fn error_class(&self) -> String {
-        let Some(error) = &self.error else {
-            return "unknown subtype".into();
-        };
+        let error = &self.error;
         let error = error.split(" at line ").next().unwrap_or(error);
         if error.starts_with("unknown variant ") {
             return error.split(", expected").next().unwrap_or(error).to_owned();
@@ -150,6 +146,38 @@ impl Drift {
         // Anything else passes through whole: serde_json's other errors name a field or a count, not a value; a decoder
         // with messages of its own needs its own branch here.
         error.to_owned()
+    }
+}
+
+/// The keys whose text values name a message's shape rather than carry its content, kept by `shape`.
+const SHAPE_KEYS: [&str; 3] = ["type", "subtype", "role"];
+
+/// `message` with every text value replaced by its length, except those that name its shape: the `SHAPE_KEYS` of the
+/// message, its `message` and the items of their `content`. Anywhere else (a tool's input, a tool result) such a key is
+/// data like any other. What can be logged or reported of a message, which can hold conversation text.
+pub fn shape(message: &Value) -> Value {
+    shaped(message, true)
+}
+
+fn shaped(value: &Value, protocol: bool) -> Value {
+    match value {
+        Value::String(text) => Value::String(format!("<{} chars>", text.chars().count())),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| shaped(item, protocol)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let key = key.as_str();
+                    let kept = match value {
+                        Value::String(_) if protocol && SHAPE_KEYS.contains(&key) => value.clone(),
+                        _ => shaped(value, protocol && matches!(key, "message" | "content")),
+                    };
+                    (key.to_owned(), kept)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 

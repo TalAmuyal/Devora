@@ -1,0 +1,60 @@
+# The `system` subtypes of Claude Code that were looked at and left aside: Devora neither decodes nor uses them, and
+# cli-system-subtypes.sh doesn't print them again. One per line. To use one instead, add it to `System` in
+# project-core's protocol (and remove it here).
+#
+# Reviewed against Claude Code 2.1.336. Most are marked internal in the CLI's own schema, or belong to cloud workers,
+# the interactive REPL or plugin UIs, none of which reaches Devora's sessions; `api_error` is the REPL's twin of
+# `api_retry`, which Devora decodes. A subtype that may matter to a user isn't here until an item decides it, so the
+# script keeps printing it.
+agents_killed
+api_error
+away_summary
+cloud_session_delta
+control_request_progress
+dev_intent
+elicitation_complete
+feedback_draft_queued
+file_attachments_missing
+file_snapshot
+files_persisted
+hook_progress
+informational
+inherited_asks_settled
+instruction_size_warning
+late_allow_not_run
+memory_recall
+memory_saved
+mirror_error
+model_consent_fallback
+notification
+peer_message_hold
+per_turn_effort_changed
+permission_retry
+plugin_install
+post_turn_summary
+scheduled_task_fire
+session_metadata
+session_state_changed
+session_title_changed
+shell_cwd
+stop_hook_summary
+subagent_file_changes
+task_list_statuses
+task_summary
+thinking
+turn_duration
+turn_handoff_available
+turn_preempted
+ui_focus
+ui_invalidate
+ui_log
+ui_notify
+ui_notify_cancel
+ui_panes
+ui_placed
+ui_scroll
+ui_status
+ui_toast
+upgrade_relay_marker
+vcs_state_changed
+worker_shutting_down

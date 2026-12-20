@@ -704,11 +704,11 @@ fn a_subagents_prompt_stays_a_user_row_of_its_thread() {
 #[test]
 fn a_drift_row_keeps_the_message_it_is_about() {
     let mut t = Transcript::new(vec![], "cli".into());
-    let raw = json!({"type":"system","subtype":"future_subtype"});
+    let raw = json!({"type":"system","subtype":"init"});
     t.event(&SessionEvent::ProtocolDrift(crate::session::Drift {
         kind: "system".into(),
-        subtype: Some("future_subtype".into()),
-        error: None,
+        subtype: Some("init".into()),
+        error: "missing field `session_id`".into(),
         message: raw.clone(),
     }));
     let TranscriptContent::System {
@@ -721,7 +721,7 @@ fn a_drift_row_keeps_the_message_it_is_about() {
     };
     assert_eq!(
         text,
-        "Claude protocol drift: known kind system, subtype future_subtype, decoded as Raw"
+        "Claude protocol drift: known kind system, subtype init, decoded as Raw: missing field `session_id`"
     );
     assert_eq!(
         serde_json::from_str::<Value>(detail_json).unwrap(),

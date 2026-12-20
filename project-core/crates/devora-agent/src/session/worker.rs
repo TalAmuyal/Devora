@@ -272,6 +272,8 @@ struct Worker {
     mcp: HashSet<String>,
     /// The protocol drifts this session has shown (`Drift::key`).
     warned: HashSet<(String, Option<String>, String)>,
+    /// The kinds and subtypes of the unrecognized messages this session has logged (`unrecognized`), each once.
+    unrecognized: HashSet<(String, Option<String>)>,
     stopping: Option<Stopping>,
     crash_restarts: usize,
     /// The last non-blank line the CLI wrote to stderr.
@@ -332,6 +334,7 @@ pub(super) async fn run(
         questions: HashMap::new(),
         mcp: HashSet::new(),
         warned: HashSet::new(),
+        unrecognized: HashSet::new(),
         stopping: None,
         crash_restarts: 0,
         last_stderr: None,
@@ -885,6 +888,11 @@ impl Worker {
                 self.log.write(Level::Warn, &drift.text());
                 self.emit(SessionEvent::ProtocolDrift(drift));
             }
+        } else if let Some(key) = unrecognized(&message) {
+            if self.unrecognized.insert(key.clone()) {
+                self.log
+                    .write(Level::Info, &unrecognized_line(&key, &json!(message)));
+            }
         }
         match &message {
             Message::Known(KnownMessage::ControlResponse {
@@ -1151,59 +1159,120 @@ impl Worker {
     }
 }
 
-/// The drift a message is, when it is of a known kind that went `Raw`.
+/// The message kinds Devora decodes; a message of any other kind is unrecognized, not drift.
+const KINDS: [&str; 8] = [
+    "user",
+    "assistant",
+    "system",
+    "result",
+    "stream_event",
+    "control_request",
+    "control_response",
+    "control_cancel_request",
+];
+
+/// The control requests from the CLI that Devora decodes; another one is unrecognized, and answered with an error.
+const CONTROL_REQUESTS: [&str; 8] = [
+    "initialize",
+    "interrupt",
+    "set_permission_mode",
+    "set_model",
+    "stop_task",
+    "can_use_tool",
+    "hook_callback",
+    "mcp_message",
+];
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// For a `Raw` message of a kind Devora knows, why it didn't decode; None when only its subtype is unknown to Devora,
+/// as serde's "unknown variant" for that subtype says.
+fn decode_error(value: &Value) -> Option<String> {
+    let subtype = text(value, "subtype");
+    serde_json::from_value::<KnownMessage>(value.clone())
+        .err()
+        .map(|error| error.to_string())
+        .filter(|error| {
+            subtype
+                .as_ref()
+                .is_none_or(|subtype| !error.starts_with(&format!("unknown variant `{subtype}`")))
+        })
+}
+
+/// A message Devora doesn't know at all, as its kind and subtype: a kind outside `KINDS`, a subtype of a known kind
+/// that Devora has no variant for, or a control request outside `CONTROL_REQUESTS`. The CLI adds these often, and
+/// nothing breaks: they are logged, never reported to the user (`drift` is for what does break).
+fn unrecognized(message: &Message) -> Option<(String, Option<String>)> {
+    match message {
+        Message::Raw(value) => {
+            let kind = text(value, "type").unwrap_or_else(|| "(no type)".into());
+            let subtype = text(value, "subtype");
+            if !KINDS.contains(&kind.as_str()) || decode_error(value).is_none() {
+                Some((kind, subtype))
+            } else {
+                None
+            }
+        }
+        Message::Known(KnownMessage::ControlRequest {
+            request: Extensible::Raw(value),
+            ..
+        }) => {
+            let subtype = text(value, "subtype");
+            (!subtype
+                .as_deref()
+                .is_some_and(|subtype| CONTROL_REQUESTS.contains(&subtype)))
+            .then(|| ("control_request".into(), subtype))
+        }
+        _ => None,
+    }
+}
+
+/// The most characters of a message's shape in `unrecognized_line`: replacing text by its length keeps every key and
+/// array item, so a message with a long list would otherwise write a line of its size.
+const LOGGED_SHAPE_LIMIT: usize = 1200;
+
+/// The log line for an unrecognized message: its kind and subtype, and its shape (`shape`), cut visibly at
+/// `LOGGED_SHAPE_LIMIT` characters.
+fn unrecognized_line((kind, subtype): &(String, Option<String>), message: &Value) -> String {
+    let subtype = subtype
+        .as_ref()
+        .map(|subtype| format!(", subtype {subtype}"))
+        .unwrap_or_default();
+    let shape = super::shape(message).to_string();
+    let total = shape.chars().count();
+    let shape = if total > LOGGED_SHAPE_LIMIT {
+        let kept: String = shape.chars().take(LOGGED_SHAPE_LIMIT).collect();
+        format!("{kept}… {} more characters", total - LOGGED_SHAPE_LIMIT)
+    } else {
+        shape
+    };
+    format!("Claude sent a message Devora doesn't know (kind {kind}{subtype}), left aside: {shape}")
+}
+
+/// The drift a message is: of a kind (and subtype) Devora knows, it didn't decode, or part of it went `Raw`.
 fn drift(message: &Message) -> Option<Drift> {
-    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let (kind, subtype, error) = match message {
         Message::Raw(value) => {
             let kind = text(value, "type")?;
-            if !matches!(
-                kind.as_str(),
-                "user"
-                    | "assistant"
-                    | "system"
-                    | "result"
-                    | "stream_event"
-                    | "control_request"
-                    | "control_response"
-                    | "control_cancel_request"
-            ) {
+            if !KINDS.contains(&kind.as_str()) {
                 return None;
             }
-            let subtype = text(value, "subtype");
-            // A subtype Devora doesn't know needs no reason; a known one that didn't decode says what didn't fit.
-            let error = serde_json::from_value::<KnownMessage>(value.clone())
-                .err()
-                .map(|error| error.to_string())
-                .filter(|error| {
-                    subtype.as_ref().is_none_or(|subtype| {
-                        !error.starts_with(&format!("unknown variant `{subtype}`"))
-                    })
-                });
-            (kind, subtype, error)
+            (kind, text(value, "subtype"), decode_error(value)?)
         }
         Message::Known(KnownMessage::ControlRequest {
             request: Extensible::Raw(value),
             ..
         }) => {
             let subtype = text(value, "subtype")?;
-            if !matches!(
-                subtype.as_str(),
-                "initialize"
-                    | "interrupt"
-                    | "set_permission_mode"
-                    | "set_model"
-                    | "stop_task"
-                    | "can_use_tool"
-                    | "hook_callback"
-                    | "mcp_message"
-            ) {
+            if !CONTROL_REQUESTS.contains(&subtype.as_str()) {
                 return None;
             }
             (
                 "control_request".into(),
                 Some(subtype),
-                Some("its request didn't decode".into()),
+                "its request didn't decode".into(),
             )
         }
         Message::Known(KnownMessage::ControlResponse {
@@ -1212,7 +1281,7 @@ fn drift(message: &Message) -> Option<Drift> {
         }) => (
             "control_response".into(),
             None,
-            Some("its response didn't decode".into()),
+            "its response didn't decode".into(),
         ),
         Message::Known(KnownMessage::StreamEvent {
             event: Extensible::Raw(_),
@@ -1220,7 +1289,7 @@ fn drift(message: &Message) -> Option<Drift> {
         }) => (
             "stream_event".into(),
             None,
-            Some("its event didn't decode".into()),
+            "its event didn't decode".into(),
         ),
         Message::Known(KnownMessage::StreamEvent {
             event:
@@ -1232,7 +1301,7 @@ fn drift(message: &Message) -> Option<Drift> {
         }) => (
             "stream_event".into(),
             Some("content_block_delta".into()),
-            Some("its delta didn't decode".into()),
+            "its delta didn't decode".into(),
         ),
         _ => return None,
     };
@@ -1248,10 +1317,30 @@ fn drift(message: &Message) -> Option<Drift> {
 mod tests {
     use super::*;
 
-    // Subtypes the CLI sends that Devora reads and ignores, each in the CLI's shape with made-up values: they decode as
-    // known messages, so none is reported as protocol drift, while a subtype Devora doesn't know still is.
+    // A large unknown message is logged with its shape cut, visibly, so one message can't write a line of its size.
     #[test]
-    fn the_system_subtypes_devora_ignores_are_no_drift() {
+    fn an_unrecognized_messages_log_line_is_cut() {
+        let key = ("system".to_owned(), Some("future_subtype".to_owned()));
+        let large = json!({"type": "system", "subtype": "future_subtype", "items": vec![1; 5000]});
+        let line = unrecognized_line(&key, &large);
+        assert!(
+            line.chars().count() < LOGGED_SHAPE_LIMIT + 200,
+            "{}",
+            line.chars().count()
+        );
+        assert!(line.ends_with(" more characters"), "{line}");
+        let small = json!({"type": "system", "subtype": "future_subtype", "note": "private"});
+        assert_eq!(
+            unrecognized_line(&key, &small),
+            r#"Claude sent a message Devora doesn't know (kind system, subtype future_subtype), left aside: {"note":"<7 chars>","subtype":"future_subtype","type":"system"}"#
+        );
+    }
+
+    // Subtypes the CLI sends that Devora reads and ignores, each in the CLI's shape with made-up values, decode as known
+    // messages. A kind, subtype or control request Devora doesn't know is only logged (`unrecognized`), and only a known
+    // one that doesn't decode is reported as drift.
+    #[test]
+    fn only_a_known_message_that_doesnt_decode_is_drift() {
         let ignored = [
             json!({"type": "system", "subtype": "task_started", "task_id": "t1", "description": "Build",
                 "task_type": "local_bash", "is_backgrounded": false, "session_id": "s", "uuid": "u"}),
@@ -1279,14 +1368,40 @@ mod tests {
                 "{value} must not be reported as drift"
             );
         }
-        let unknown: Message = serde_json::from_value(
-            json!({"type": "system", "subtype": "future_subtype", "session_id": "s"}),
-        )
-        .unwrap();
+        for (value, key) in [
+            (
+                json!({"type": "system", "subtype": "future_subtype", "session_id": "s"}),
+                ("system", Some("future_subtype")),
+            ),
+            (
+                json!({"type": "future_kind", "session_id": "s"}),
+                ("future_kind", None),
+            ),
+            (
+                json!({"type": "control_request", "request_id": "r",
+                    "request": {"subtype": "future_request"}}),
+                ("control_request", Some("future_request")),
+            ),
+        ] {
+            let message: Message = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(drift(&message), None, "{value} is unknown, not drift");
+            assert_eq!(
+                unrecognized(&message),
+                Some((key.0.to_owned(), key.1.map(str::to_owned))),
+                "{value} is logged as unrecognized"
+            );
+        }
+        // A message of a kind and subtype Devora knows that doesn't decode is still drift, and isn't "unrecognized".
+        let broken: Message =
+            serde_json::from_value(json!({"type": "system", "subtype": "init", "session_id": "s"}))
+                .unwrap();
+        let reported = drift(&broken).expect("a known subtype missing its fields is drift");
         assert!(
-            drift(&unknown).is_some(),
-            "an unknown subtype is still drift"
+            reported.error.starts_with("missing field"),
+            "{}",
+            reported.error
         );
+        assert_eq!(unrecognized(&broken), None);
     }
 
     #[test]

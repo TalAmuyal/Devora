@@ -15,6 +15,10 @@ Nothing bumps a pin automatically: a bump is made by hand, by changing the versi
 Each bump is a PR of its own, never batched with other work, so its CI is about the new version alone.
 Its manifest is a build manifest, which the module map (`scripts/ci/modules.toml`) treats as affecting every app, so the bump runs both apps' CI, about 47 macOS minutes.
 
+Before merging, look at what the new version can send that Devora hasn't seen: `mise run cli-system-subtypes <claude>`, with the new version's executable (`project-sapphire/build/agent-cli/<version>/node_modules/.bin/claude`, which `mise run -C project-sapphire test-agent-cli` installs).
+It prints the `system` message subtypes the CLI declares that Devora neither decodes nor has looked at, since Devora only logs an unknown one and nothing tells a user about it.
+For each one printed, add it to `cli-system-subtypes-reviewed.txt` in the bump's PR, or open an item to use it.
+
 When a bump's CI is green, it's merged as it is.
 
 When it's red, the PR becomes an item, rather than sitting open:

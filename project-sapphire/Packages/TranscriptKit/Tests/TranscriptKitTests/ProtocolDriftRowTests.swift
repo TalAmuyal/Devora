@@ -37,10 +37,10 @@ struct ProtocolDriftRowTests {
 	}
 
 	@Test func aDriftRowOpensToTheMessageAsItCameAndHidesWithSystemMessages() async throws {
-		let message: [String: Any] = ["type": "system", "subtype": "future_subtype", "data": 10]
-		let text = "Claude protocol drift: known kind system, subtype future_subtype, decoded as Raw"
+		let message: [String: Any] = ["type": "system", "subtype": "init", "data": 10]
+		let text = "Claude protocol drift: known kind system, subtype init, decoded as Raw: missing field `session_id`"
 		let drift = item(4, .system(kind: .protocolDrift, text: text, detailJson: try json(["message": message])))
-		let pretty = "{\n  \"data\" : 10,\n  \"subtype\" : \"future_subtype\",\n  \"type\" : \"system\"\n}"
+		let pretty = "{\n  \"data\" : 10,\n  \"subtype\" : \"init\",\n  \"type\" : \"system\"\n}"
 		let closed = TranscriptRowModel(drift, document: nil, now: .now, calendar: calendar)
 		#expect(closed.collapsible)
 		#expect(closed.driftMessage == pretty)
