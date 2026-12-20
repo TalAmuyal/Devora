@@ -170,6 +170,12 @@ final class NewAgentDialogModel {
 			: "The instructions list these knowledge bases: \(listed.joined(separator: ", "))."
 	}
 
+	/// The dialog's title, naming the profile the agent is created in, as it reads in a sentence ("New work agent").
+	var title: String {
+		guard let profile = store.profiles.first(where: { $0.path == store.selectedProfilePath }) else { return "New agent" }
+		return "New \((try? formatInSentence(name: profile.name)) ?? profile.name) agent"
+	}
+
 	/// Where the agent's space will be created, shown under its name.
 	var spacePath: String? {
 		guard !trimmedName.isEmpty, let profile = store.selectedProfilePath else { return nil }
@@ -342,7 +348,7 @@ struct NewAgentDialogView: View {
 				.onClick { if model.run == nil { model.cancel() } }
 				.accessibilityHidden(true)
 			VStack(alignment: .leading, spacing: 10) {
-				Text("New Agent").font(.title3.weight(.semibold))
+				Text(model.title).font(.title3.weight(.semibold))
 				if let run = model.run {
 					AgentCreationProgress(run: run, cancel: model.cancel)
 						.frame(width: 520)

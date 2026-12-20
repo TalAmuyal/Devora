@@ -22,6 +22,7 @@ final class NewAgentDialogUITests: XCTestCase {
 		app.typeKey("n", modifierFlags: [])
 		let form = app.scrollViews["new-agent-form"]
 		XCTAssertTrue(form.waitToExist(timeout: 10), "The New Agent dialog must open")
+		XCTAssertTrue(app.staticTexts["New work agent"].firstMatch.exists, "The title must name the profile, Work, as it reads in a sentence")
 		let name = app.textFields["new-agent-name"]
 		let filter = app.textFields["new-agent-filter"]
 		let model = app.textFields["new-agent-model"]

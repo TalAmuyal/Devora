@@ -14,9 +14,40 @@ pub fn duration(seconds: u64) -> String {
     }
 }
 
+/// A name as it reads inside a sentence ("New work agent"): lowercased when it is only capitalized, its first letter
+/// upper case and the rest lower ("Work"), since that is a word's capital, not the name's; any other name is kept as
+/// it is ("private", "OSS", "MyCo"), since its case is the user's own.
+pub fn in_sentence(name: &str) -> String {
+    let mut chars = name.chars();
+    let capitalized =
+        chars.next().is_some_and(char::is_uppercase) && !chars.any(char::is_uppercase);
+    if capitalized {
+        name.to_lowercase()
+    } else {
+        name.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::duration;
+    use super::{duration, in_sentence};
+
+    #[test]
+    fn a_name_loses_only_a_capital_that_starts_it() {
+        for (name, shown) in [
+            ("Work", "work"),
+            ("Work stuff", "work stuff"),
+            ("private", "private"),
+            ("OSS", "OSS"),
+            ("MyCo", "MyCo"),
+            ("Work Stuff", "Work Stuff"),
+            ("Ärzte", "ärzte"),
+            ("2024 Work", "2024 Work"),
+            ("", ""),
+        ] {
+            assert_eq!(in_sentence(name), shown, "{name:?}");
+        }
+    }
 
     #[test]
     fn a_duration_shows_its_two_largest_units() {
