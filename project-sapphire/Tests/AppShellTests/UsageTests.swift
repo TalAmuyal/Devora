@@ -43,13 +43,14 @@ struct UsageTests {
 	@Test func runningUsageWhileItsPageIsOpenReadsTheCountsAgain() async throws {
 		let store = try store()
 		let surfaces = Surfaces(store: store)
-		for _ in 0..<2 {
+		// The page has read its first count before the second run, so only a read after that run can show 2.
+		for runs in 1...2 {
 			surfaces.openCommandPalette()
 			let palette = try #require(surfaces.palette)
 			palette.filter = "Usage"
 			palette.execute()
+			try await eventually { surfaces.usage?.rows?.first { $0.key == "usage" }?.last21Days == UInt64(runs) }
 		}
-		try await eventually { surfaces.usage?.rows?.first { $0.key == "usage" }?.last21Days == 2 }
 	}
 
 	@Test func everyCommandHasARowWithZerosWhenNeverRunAndTheMostRunComeFirst() {
