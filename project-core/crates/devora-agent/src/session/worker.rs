@@ -890,17 +890,8 @@ impl Worker {
             }
         } else if let Some(key) = unrecognized(&message) {
             if self.unrecognized.insert(key.clone()) {
-                let (kind, subtype) = key;
-                let subtype = subtype
-                    .map(|s| format!(", subtype {s}"))
-                    .unwrap_or_default();
-                self.log.write(
-                    Level::Info,
-                    &format!(
-                        "Claude sent a message Devora doesn't know (kind {kind}{subtype}), left aside: {}",
-                        super::shape(&json!(message))
-                    ),
-                );
+                self.log
+                    .write(Level::Info, &unrecognized_line(&key, &json!(message)));
             }
         }
         match &message {
@@ -1238,6 +1229,28 @@ fn unrecognized(message: &Message) -> Option<(String, Option<String>)> {
     }
 }
 
+/// The most characters of a message's shape in `unrecognized_line`: replacing text by its length keeps every key and
+/// array item, so a message with a long list would otherwise write a line of its size.
+const LOGGED_SHAPE_LIMIT: usize = 1200;
+
+/// The log line for an unrecognized message: its kind and subtype, and its shape (`shape`), cut visibly at
+/// `LOGGED_SHAPE_LIMIT` characters.
+fn unrecognized_line((kind, subtype): &(String, Option<String>), message: &Value) -> String {
+    let subtype = subtype
+        .as_ref()
+        .map(|subtype| format!(", subtype {subtype}"))
+        .unwrap_or_default();
+    let shape = super::shape(message).to_string();
+    let total = shape.chars().count();
+    let shape = if total > LOGGED_SHAPE_LIMIT {
+        let kept: String = shape.chars().take(LOGGED_SHAPE_LIMIT).collect();
+        format!("{kept}… {} more characters", total - LOGGED_SHAPE_LIMIT)
+    } else {
+        shape
+    };
+    format!("Claude sent a message Devora doesn't know (kind {kind}{subtype}), left aside: {shape}")
+}
+
 /// The drift a message is: of a kind (and subtype) Devora knows, it didn't decode, or part of it went `Raw`.
 fn drift(message: &Message) -> Option<Drift> {
     let (kind, subtype, error) = match message {
@@ -1303,6 +1316,25 @@ fn drift(message: &Message) -> Option<Drift> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A large unknown message is logged with its shape cut, visibly, so one message can't write a line of its size.
+    #[test]
+    fn an_unrecognized_messages_log_line_is_cut() {
+        let key = ("system".to_owned(), Some("future_subtype".to_owned()));
+        let large = json!({"type": "system", "subtype": "future_subtype", "items": vec![1; 5000]});
+        let line = unrecognized_line(&key, &large);
+        assert!(
+            line.chars().count() < LOGGED_SHAPE_LIMIT + 200,
+            "{}",
+            line.chars().count()
+        );
+        assert!(line.ends_with(" more characters"), "{line}");
+        let small = json!({"type": "system", "subtype": "future_subtype", "note": "private"});
+        assert_eq!(
+            unrecognized_line(&key, &small),
+            r#"Claude sent a message Devora doesn't know (kind system, subtype future_subtype), left aside: {"note":"<7 chars>","subtype":"future_subtype","type":"system"}"#
+        );
+    }
 
     // Subtypes the CLI sends that Devora reads and ignores, each in the CLI's shape with made-up values, decode as known
     // messages. A kind, subtype or control request Devora doesn't know is only logged (`unrecognized`), and only a known
