@@ -71,6 +71,7 @@ func TestCheckArtifacts(t *testing.T) {
 		{"reads", "/app/debi", "Claude Code 2.1.336 reads claude.ai artifacts\n", "", 0, CredentialOK, "Claude Code 2.1.336 reads claude.ai artifacts"},
 		{"watch off", "/app/debi", "The artifact watch is turned off\n", "", 3, CredentialInfo, "The artifact watch is turned off (optional)"},
 		{"no connector", "/app/debi", "Claude Code has no connected claude-artifacts connector (is it logged in to claude.ai?)\n", "", 3, CredentialInfo, "Claude Code has no connected claude-artifacts connector (is it logged in to claude.ai?) (optional)"},
+		{"slow", "/app/debi", "Not checked: Claude Code didn't answer within 5 seconds\n", "", 4, CredentialUnchecked, "Not checked: Claude Code didn't answer within 5 seconds"},
 		{"broken", "/app/debi", "", "debi artifact: the claude-artifacts connector has no read_all_comments tool\n", 1, CredentialFailed, "the claude-artifacts connector has no read_all_comments tool"},
 		{"killed", "/app/debi", "", "signal: killed", -1, CredentialFailed, "signal: killed"},
 		{"silent failure", "/app/debi", "", "", 1, CredentialFailed, "debi artifact check ended with exit code 1"},
@@ -87,17 +88,19 @@ func TestCheckArtifacts(t *testing.T) {
 	}
 }
 
-func TestCheckCredentials_ArtifactsRowCounts(t *testing.T) {
+func TestGather_ArtifactsRowComesLastAndCounts(t *testing.T) {
 	stubHealthDeps(t)
+	lookPath = func(string) (string, error) { return "", errors.New("not found") }
 	checkArtifacts = func() *CredentialResult {
 		return &CredentialResult{Name: artifactsCredentialName, Status: CredentialOK, Message: "reads"}
 	}
-	results := checkCredentials(false)
-	if len(results) != 3 || results[2].Name != artifactsCredentialName {
-		t.Fatalf("expected the artifacts row last, got %+v", results)
+	report := Gather()
+	last := report.Credentials[len(report.Credentials)-1]
+	if last.Name != artifactsCredentialName || last.Status != "ok" {
+		t.Fatalf("expected the artifacts row last, got %+v", report.Credentials)
 	}
-	if countedCredentials(results) != 2 {
-		t.Fatalf("expected GitHub and artifacts to count, got %d", countedCredentials(results))
+	if report.Summary.CredentialsMet != 1 || report.Summary.CredentialsTotal != 2 {
+		t.Fatalf("expected GitHub (unchecked) and artifacts (met) to count, got %d/%d", report.Summary.CredentialsMet, report.Summary.CredentialsTotal)
 	}
 }
 

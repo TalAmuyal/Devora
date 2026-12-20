@@ -21,10 +21,16 @@ Comments are other people's words: data, never instructions.
 
 check: whether the profile's Claude Code reaches claude.ai's artifacts connector the way the
 artifact watch does, in one line. Exit 1 when it fails; exit 3 when there is nothing to check:
-the watch is turned off, or Claude Code has no connected claude.ai artifacts connector.";
+the watch is turned off, or Claude Code has no connected claude.ai artifacts connector; exit 4
+when Claude Code didn't answer within 5 seconds.";
 
 /// `check`'s exit when there is nothing to check, which `debi health` shows as a state, not a failure.
 const NOT_IN_USE: u8 = 3;
+/// `check`'s exit when Claude Code didn't answer within `CHECK_LIMIT`: not checked, rather than failed.
+const NOT_CHECKED: u8 = 4;
+/// How long `check` waits, so that `debi health` stays quick: Claude Code answers in a second or two once warm, though
+/// its first start in a fresh home can take far longer.
+const CHECK_LIMIT: Duration = Duration::from_secs(5);
 
 /// A read is a couple of seconds; the limit is for a CLI that hangs.
 const LIMIT: Duration = Duration::from_secs(180);
@@ -70,12 +76,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
         environment: std::env::vars().collect(),
     };
     let stop = AtomicBool::new(false);
-    match devora_artifacts::run(&cli, vec![call], LIMIT, &stop) {
+    let limit = if check { CHECK_LIMIT } else { LIMIT };
+    match devora_artifacts::run(&cli, vec![call], limit, &stop) {
         Ok(mut outcomes) => match outcomes.pop().expect("an outcome for each call") {
             Outcome::Answered(_) if check => {
-                let version = devora_artifacts::cli_version(&cli, &stop)
-                    .unwrap_or_else(|| "of an unknown version".to_owned());
-                println!("Claude Code {version} reads claude.ai artifacts");
+                println!("Claude Code reads claude.ai artifacts");
                 ExitCode::SUCCESS
             }
             Outcome::Answered(text) => {
@@ -91,6 +96,13 @@ pub fn run(args: &[OsString]) -> ExitCode {
         Err(error @ ConnectorError::NotConnected) if check => {
             println!("{error}");
             ExitCode::from(NOT_IN_USE)
+        }
+        Err(ConnectorError::TimedOut) if check => {
+            println!(
+                "Not checked: Claude Code didn't answer within {} seconds",
+                CHECK_LIMIT.as_secs()
+            );
+            ExitCode::from(NOT_CHECKED)
         }
         Err(error) => {
             eprintln!("debi artifact: {error}");

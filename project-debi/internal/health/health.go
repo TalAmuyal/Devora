@@ -202,9 +202,6 @@ func checkCredentials(ghFound bool) []CredentialResult {
 	}
 	results := []CredentialResult{result}
 	results = append(results, *checkTrackerCredential())
-	if artifacts := checkArtifacts(); artifacts != nil {
-		results = append(results, *artifacts)
-	}
 	return results
 }
 
@@ -220,8 +217,11 @@ var (
 
 const artifactsCredentialName = "claude.ai artifacts"
 
-// `debi artifact check`'s exit when there is nothing to check (the watch is off, or Claude Code has no claude.ai connector): a state, not a failure.
-const artifactsNotInUse = 3
+// `debi artifact check`'s exits that aren't a failure: nothing to check (the watch is off, or Claude Code has no claude.ai connector), and Claude Code not answering within the check's limit.
+const (
+	artifactsNotInUse  = 3
+	artifactsUnchecked = 4
+)
 
 func defaultCheckArtifacts() *CredentialResult {
 	result := CredentialResult{Name: artifactsCredentialName}
@@ -239,6 +239,9 @@ func defaultCheckArtifacts() *CredentialResult {
 	case artifactsNotInUse:
 		result.Status = CredentialInfo
 		result.Message = firstLine(stdout) + " (optional)"
+	case artifactsUnchecked:
+		result.Status = CredentialUnchecked
+		result.Message = firstLine(stdout)
 	default:
 		result.Status = CredentialFailed
 		result.Message = strings.TrimPrefix(firstLine(stderr), "debi artifact: ")
@@ -271,8 +274,8 @@ func defaultFindRustDebi() string {
 }
 
 func defaultRunArtifactCheck(debi string) (string, string, int) {
-	// The connector's run is a couple of seconds; the limit is for a CLI that hangs.
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	// The check bounds its own run (exit 4); this is for a debi that hangs.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, debi, "artifact", "check")
 	var stdout, stderr bytes.Buffer
@@ -416,6 +419,10 @@ func credStatusString(s CredentialStatus) string {
 // Gather runs every health check and returns the structured result.
 // It is the single source of truth for both the text renderer (Run) and the JSON output (RunJSON / the Ember Health Hub).
 func Gather() Report {
+	// The slowest check, as it starts Claude Code: run beside the others rather than after them.
+	artifacts := make(chan *CredentialResult, 1)
+	go func() { artifacts <- checkArtifacts() }()
+
 	var required, optional []DependencyStatus
 	requiredMet := 0
 	optionalMet := 0
@@ -446,6 +453,9 @@ func Gather() Report {
 	}
 
 	credResults := checkCredentials(ghFound)
+	if artifactsResult := <-artifacts; artifactsResult != nil {
+		credResults = append(credResults, *artifactsResult)
+	}
 	creds := make([]CredentialReport, 0, len(credResults))
 	credMet := 0
 	for _, r := range credResults {
