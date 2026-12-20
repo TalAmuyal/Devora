@@ -48,3 +48,8 @@ description = "Lint every shell script, check Swift indentation, the UI tests' w
 [lint-shell]
 run = "bash scripts/lint-shell.sh"
 description = "Lint every shell script with shellcheck (found, not listed: *.sh and sh/bash executables; --list prints them)"
+
+[cli-system-subtypes]
+description = "The system message subtypes a Claude Code CLI declares that Devora hasn't looked at (run at each bump of the pinned CLI: scripts/ci/tools/README.md)"
+usage = 'arg "<claude>" help="The CLI executable, e.g. project-sapphire/build/agent-cli/<version>/node_modules/.bin/claude"'
+run = 'bash scripts/ci/tools/cli-system-subtypes.sh "$usage_claude"'
