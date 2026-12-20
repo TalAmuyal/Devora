@@ -1248,6 +1248,47 @@ fn drift(message: &Message) -> Option<Drift> {
 mod tests {
     use super::*;
 
+    // Subtypes the CLI sends that Devora reads and ignores, each in the CLI's shape with made-up values: they decode as
+    // known messages, so none is reported as protocol drift, while a subtype Devora doesn't know still is.
+    #[test]
+    fn the_system_subtypes_devora_ignores_are_no_drift() {
+        let ignored = [
+            json!({"type": "system", "subtype": "task_started", "task_id": "t1", "description": "Build",
+                "task_type": "local_bash", "is_backgrounded": false, "session_id": "s", "uuid": "u"}),
+            json!({"type": "system", "subtype": "task_progress", "task_id": "t1", "description": "Build",
+                "usage": {"total_tokens": 10, "tool_uses": 1, "duration_ms": 5}, "session_id": "s", "uuid": "u"}),
+            json!({"type": "system", "subtype": "task_updated", "task_id": "t1",
+                "patch": {"status": "completed", "end_time": 1}, "session_id": "s", "uuid": "u"}),
+            json!({"type": "system", "subtype": "task_notification", "task_id": "t1", "status": "completed",
+                "output_file": "", "summary": "Build", "session_id": "s", "uuid": "u"}),
+            json!({"type": "system", "subtype": "permission_check_status", "tool_use_id": "tu", "status": "checking",
+                "session_id": "s", "uuid": "u"}),
+            json!({"type": "system", "subtype": "code_change_published", "provider": "github",
+                "url": "https://github.com/owner/repo/pull/1", "repo": "owner/repo", "identifier": "1",
+                "action": "created", "session_id": "s", "uuid": "u"}),
+        ];
+        for value in ignored {
+            let message: Message = serde_json::from_value(value.clone()).unwrap();
+            assert!(
+                matches!(message, Message::Known(_)),
+                "{value} must decode as a known message"
+            );
+            assert_eq!(
+                drift(&message),
+                None,
+                "{value} must not be reported as drift"
+            );
+        }
+        let unknown: Message = serde_json::from_value(
+            json!({"type": "system", "subtype": "future_subtype", "session_id": "s"}),
+        )
+        .unwrap();
+        assert!(
+            drift(&unknown).is_some(),
+            "an unknown subtype is still drift"
+        );
+    }
+
     #[test]
     fn idle_sessions_have_no_timer_and_stopping_uses_the_earliest_deadline() {
         let mut pending = HashMap::new();
