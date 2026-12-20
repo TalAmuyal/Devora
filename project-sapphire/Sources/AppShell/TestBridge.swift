@@ -1718,6 +1718,11 @@ final class TestBridge {
 			"newAgent": newAgentState(),
 			"githubIdentitySheet": githubIdentitySheetState(),
 			"health": healthState(),
+			"usage": surfaces.usage.map { usage in
+				usage.rows.map { rows in
+					rows.map { ["key": $0.key, "title": $0.title, "counts": [$0.last3Days, $0.last7Days, $0.last21Days], "lastUsed": $0.lastUsed] as [String: Any] }
+				} ?? NSNull()
+			} ?? NSNull(),
 			"dialog": dialogState(),
 			"pauseProgress": pauseProgressState(),
 			"pauseIndicator": (surfaces.shutdownProblems != nil ? "Stopped" : store.pauseIndicator) ?? NSNull(),

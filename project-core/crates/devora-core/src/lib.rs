@@ -31,7 +31,16 @@ pub mod format;
 pub mod inbox;
 
 pub mod repo_updater;
+pub mod usage;
 pub mod user_subscriptions;
 
 /// What a Little Dev window shows of a file: its text and its changes.
 pub mod viewed_file;
+
+/// The user's local date today, "2026-12-20"; None when the clock or the time zone can't tell it.
+pub(crate) fn today() -> Option<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    devora_app::log::local_date(now.as_millis() as i64)
+}

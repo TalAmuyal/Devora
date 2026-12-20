@@ -384,6 +384,16 @@ Dirty repos, attached branches, active Git operations and leftover Git lock file
 Fetch failures are logged and later repos can still update.
 The next periodic interval starts when the round completes.
 
+## Usage
+
+Devora counts how often you run each Command Palette command, so you can see which ones you use and which you never do.
+Only a run from the palette counts: a command run by its keyboard shortcut or a button doesn't.
+The counts are kept per day in Devora's own state on this Mac, and are never sent anywhere.
+
+The **Usage** palette command opens the Usage page: every palette command with how often it ran in the last 3, 7 and 21 days (today included) and the day it was last run, the most run first.
+A command never run shows 0, and every Switch Profile counts as one command.
+**Reset…** (or `x`) clears the counts, after asking.
+
 ## Settings
 
 Devora's behavior is configured from the **[Settings Hub](#profiles)** (the Workspace Hub, or the Command Palette).

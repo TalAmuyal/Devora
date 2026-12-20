@@ -44,6 +44,8 @@ final class Surfaces {
 	@ObservationIgnored private(set) var settings: SettingsHubModel?
 	/// The open Health Hub; nil while it is closed.
 	@ObservationIgnored private(set) var health: HealthHubModel?
+	/// The open Usage page; nil while it is closed.
+	@ObservationIgnored private(set) var usage: UsageModel?
 	/// The open Prompt Sections page; nil while it is closed.
 	@ObservationIgnored private(set) var promptSections: PromptSectionsModel?
 	/// The open guide's rendering model; observed by the test bridge.
@@ -108,6 +110,7 @@ final class Surfaces {
 		let handle = windowStack.push(spec)
 		model.close = { [unowned self] in windowStack.remove(handle) }
 		model.run = { [unowned self] action in runPaletteCommand(action) }
+		model.counted = { [store] key in store.recordCommandUse(key) }
 		palette = model
 		Task { [weak self, weak model, store] in
 			guard await store.listProfiles(), let self, let model, self.palette === model else { return }
@@ -133,6 +136,7 @@ final class Surfaces {
 		case .closeSession:
 			if let tab = store.app.window.activeTab { store.dispatch(.closeTab(id: tab)) }
 		case .health: openHealthHub()
+		case .usage: openUsage()
 		case .newProfile: openSettingsHub(.newProfile)
 		case .settings: openSettingsHub(.list)
 		case .promptSections:
@@ -650,6 +654,22 @@ final class Surfaces {
 		windowStack.push(spec)
 		health = model
 		model.rerun()
+	}
+
+	/// Opens the Usage page, or reads the counts again on the open one, which this run has just changed.
+	private func openUsage() {
+		if windowStack.find(UsageModel.layerName) != nil {
+			usage?.load()
+			return
+		}
+		let model = UsageModel(store: store)
+		model.confirm = { [unowned self] confirmation, action in confirm(confirmation, then: action) }
+		var spec = pageLayer(LayerSpec(name: UsageModel.layerName) { UsageView(model: model) })
+		spec.onKey = model.handleKey
+		spec.onCleanup = { [unowned self] in if usage === model { usage = nil } }
+		windowStack.push(spec)
+		usage = model
+		model.load()
 	}
 
 	/// Opens the guide above any window surface, without stacking duplicates.

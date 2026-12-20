@@ -6,7 +6,7 @@ import SwiftUI
 struct PaletteCommand: Identifiable {
 	enum Action: Equatable {
 		case workspaceHub, openFile, newShell, repurpose, addRepo, cloneRepo, duplicate, closeSession
-		case health, newProfile, settings, promptSections, switchProfile(String), toggleGlobalPause, runRepoUpdates
+		case health, newProfile, settings, promptSections, switchProfile(String), toggleGlobalPause, runRepoUpdates, usage
 	}
 	let id: String
 	let title: String
@@ -14,6 +14,13 @@ struct PaletteCommand: Identifiable {
 	let icon: String
 	let action: Action
 	var shortcut: AppShortcut?
+
+	/// What a run of it is counted under: its id, but one key for every profile switch, so the Usage page has one row for them.
+	var usageKey: String {
+		if case .switchProfile = action { return Self.switchProfileKey }
+		return id
+	}
+	static let switchProfileKey = "switch-profile"
 
 	static func commands(profiles: [Profile], active: String?, globalPaused: Bool = false) -> [Self] {
 		[
@@ -31,6 +38,7 @@ struct PaletteCommand: Identifiable {
 			Self(id: "new-profile", title: "New Profile", description: "Create or register a profile root directory", icon: "＋", action: .newProfile),
 			Self(id: "prompt-sections", title: "Prompt Sections", description: "Write or link the sections agents' instructions are made of, global and the active profile's", icon: "¶", action: .promptSections),
 			Self(id: "manage-profiles", title: "Settings / Manage Profiles", description: "Open the Settings Hub — switch, create, and delete profiles; edit Claude models, effort, and repos", icon: "⚙", action: .settings),
+			Self(id: "usage", title: "Usage", description: "How often you ran each of these commands, counted on this Mac only", icon: "∑", action: .usage),
 		] + profiles.filter { $0.path != active }.map {
 			Self(id: "switch-profile:\($0.path)", title: "Switch Profile: \($0.name)", description: $0.path, icon: "⇄", action: .switchProfile($0.path))
 		}
@@ -47,6 +55,8 @@ final class CommandPaletteModel {
 	private(set) var cursor = ListCursor()
 	@ObservationIgnored var run: (PaletteCommand.Action) -> Void = { _ in }
 	@ObservationIgnored var close: () -> Void = {}
+	/// Counts a run by its `usageKey`; only a run from here counts, not one by a shortcut or a button.
+	@ObservationIgnored var counted: (String) -> Void = { _ in }
 	@ObservationIgnored var isEditingText: () -> Bool = { true }
 
 	init(commands: [PaletteCommand]) { self.commands = commands }
@@ -66,7 +76,12 @@ final class CommandPaletteModel {
 	}
 	var selected: PaletteCommand? { cursor.position(in: items.count).map { items[$0] } }
 	func select(_ index: Int) { cursor.select(index) }
-	func execute() { if let selected { close(); run(selected.action) } }
+	func execute() {
+		guard let selected else { return }
+		counted(selected.usageKey)
+		close()
+		run(selected.action)
+	}
 
 	func handleKey(_ key: Layers.KeyPress) -> Bool {
 		guard key.modifiers.isDisjoint(with: [.control, .option, .command]) else { return false }

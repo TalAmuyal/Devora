@@ -434,6 +434,8 @@ export interface AppState {
 	littleDev: string[];
 	repurpose: { title: string } | null;
   health: HealthState | null;
+  /** The Usage page's rows, in its order (null until its counts are read); counts over the last 3, 7 and 21 days. */
+  usage: { key: string; title: string; counts: [number, number, number]; lastUsed: string }[] | null | undefined;
   hub: HubState | null;
   dialog: DialogState | null;
   newTask: NewTaskState | null;

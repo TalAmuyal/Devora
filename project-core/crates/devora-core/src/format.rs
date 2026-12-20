@@ -28,9 +28,37 @@ pub fn in_sentence(name: &str) -> String {
     }
 }
 
+/// The day something last happened, as Devora names it from `today` (both "2026-12-18"): "Today", "Yesterday", "Dec 18",
+/// and "Dec 18, 2025" in another year; the date as given when either isn't one.
+pub fn day(day: &str, today: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (Some(that), Some(now)) = (
+        devora_state::day_number(day),
+        devora_state::day_number(today),
+    ) else {
+        return day.to_string();
+    };
+    match now - that {
+        0 => return "Today".to_string(),
+        1 => return "Yesterday".to_string(),
+        _ => {}
+    }
+    let parts: Vec<&str> = day.split('-').collect();
+    let month = parts[1].parse::<usize>().expect("a valid day's month");
+    let date = parts[2].parse::<u32>().expect("a valid day's date");
+    let shown = format!("{} {date}", MONTHS[month - 1]);
+    if today.get(..4) == day.get(..4) {
+        shown
+    } else {
+        format!("{shown}, {}", parts[0])
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{duration, in_sentence};
+    use super::{day, duration, in_sentence};
 
     #[test]
     fn a_name_loses_only_a_capital_that_starts_it() {
@@ -46,6 +74,21 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(in_sentence(name), shown, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_day_is_named_from_today() {
+        for (that, today, shown) in [
+            ("2026-12-20", "2026-12-20", "Today"),
+            ("2026-12-19", "2026-12-20", "Yesterday"),
+            ("2026-12-31", "2027-01-01", "Yesterday"),
+            ("2026-12-18", "2026-12-20", "Dec 18"),
+            ("2026-01-05", "2026-12-20", "Jan 5"),
+            ("2025-12-30", "2027-01-01", "Dec 30, 2025"),
+            ("someday", "2026-12-20", "someday"),
+        ] {
+            assert_eq!(day(that, today), shown, "{that} from {today}");
         }
     }
 
