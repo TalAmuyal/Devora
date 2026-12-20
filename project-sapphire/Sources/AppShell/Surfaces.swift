@@ -656,8 +656,12 @@ final class Surfaces {
 		model.rerun()
 	}
 
+	/// Opens the Usage page, or reads the counts again on the open one, which this run has just changed.
 	private func openUsage() {
-		guard windowStack.find(UsageModel.layerName) == nil else { return }
+		if windowStack.find(UsageModel.layerName) != nil {
+			usage?.load()
+			return
+		}
 		let model = UsageModel(store: store)
 		model.confirm = { [unowned self] confirmation, action in confirm(confirmation, then: action) }
 		var spec = pageLayer(LayerSpec(name: UsageModel.layerName) { UsageView(model: model) })

@@ -61,7 +61,8 @@ final class UsageModel {
 		Task { [weak self, store] in
 			let usage = await store.commandUsage()
 			guard let self, generation == token else { return }
-			rows = usage.map(UsageRow.rows) ?? rows ?? UsageRow.rows([])
+			// A failed read, which has its banner, keeps what was shown: zeros would say no command was ever run.
+			if let usage { rows = UsageRow.rows(usage) }
 		}
 	}
 

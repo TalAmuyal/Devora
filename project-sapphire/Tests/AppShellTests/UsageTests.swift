@@ -40,6 +40,18 @@ struct UsageTests {
 		#expect(usage.first?.last21Days == 1)
 	}
 
+	@Test func runningUsageWhileItsPageIsOpenReadsTheCountsAgain() async throws {
+		let store = try store()
+		let surfaces = Surfaces(store: store)
+		for _ in 0..<2 {
+			surfaces.openCommandPalette()
+			let palette = try #require(surfaces.palette)
+			palette.filter = "Usage"
+			palette.execute()
+		}
+		try await eventually { surfaces.usage?.rows?.first { $0.key == "usage" }?.last21Days == 2 }
+	}
+
 	@Test func everyCommandHasARowWithZerosWhenNeverRunAndTheMostRunComeFirst() {
 		func used(_ key: String, _ last21: UInt64, on day: String) -> CommandUsage {
 			CommandUsage(key: key, last3Days: 0, last7Days: 0, last21Days: last21, lastDay: day, lastUsed: day)
