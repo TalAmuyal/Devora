@@ -70,7 +70,7 @@ func TestCheckArtifacts(t *testing.T) {
 		status         CredentialStatus
 		message        string
 	}{
-		{"reads", "/app/debi", "Claude Code 2.1.336 reads claude.ai artifacts\n", "", 0, CredentialOK, "Claude Code 2.1.336 reads claude.ai artifacts"},
+		{"reads", "/app/debi", "Claude Code reads claude.ai artifacts\n", "", 0, CredentialOK, "Claude Code reads claude.ai artifacts"},
 		{"watch off", "/app/debi", "The artifact watch is turned off\n", "", 3, CredentialInfo, "The artifact watch is turned off (optional)"},
 		{"no connector", "/app/debi", "Claude Code has no connected claude-artifacts connector (is it logged in to claude.ai?)\n", "", 3, CredentialInfo, "Claude Code has no connected claude-artifacts connector (is it logged in to claude.ai?) (optional)"},
 		{"slow", "/app/debi", "Not checked: Claude Code didn't answer within 5 seconds\n", "", 4, CredentialUnchecked, "Not checked: Claude Code didn't answer within 5 seconds"},
