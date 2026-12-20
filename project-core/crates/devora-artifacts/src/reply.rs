@@ -3,7 +3,8 @@
 //! artifact's sharing calls for.
 //!
 //! A posted reply can't be edited or deleted, so it is never posted twice: the run asks for it once and allows it once,
-//! and a run that ended without saying whether it was posted is settled by reading the thread again.
+//! a run that ended without saying whether it was posted is settled by reading the thread again, and a reply the
+//! thread already holds (a post that landed after that read) isn't posted again.
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -64,6 +65,11 @@ pub fn reply(
              as @{agent}."
         ));
     }
+    if posted(&comments, &text) {
+        return Replied::Posted(
+            "The thread already holds this reply; it wasn't posted again.".to_owned(),
+        );
+    }
     let sharing = match answered(&read[1]).and_then(|answer| crate::json_answer(&answer)) {
         Ok(sharing) => sharing,
         Err(error) => return Replied::NotPosted(error),
@@ -118,20 +124,24 @@ fn settled(
         return unknown();
     };
     match answered(&read[0]).and_then(|answer| comments::parse_thread(&answer)) {
-        Ok(comments)
-            if comments
-                .iter()
-                .any(|comment| comment.by_claude && comment.text.trim() == text) =>
-        {
+        Ok(comments) if posted(&comments, text) => {
             Replied::Posted(format!(
                 "The thread shows the reply, though its run ended early ({error})."
             ))
         }
         Ok(_) => Replied::NotPosted(format!(
-            "The run ended early ({error}), and the thread doesn't show the reply."
+            "The run ended early ({error}), and the thread doesn't show the reply yet. Read the thread again \
+             (`debi artifact read {slug} --thread {thread}`) before trying again: a post in flight may still land."
         )),
         Err(_) => unknown(),
     }
+}
+
+/// Whether the thread holds `text` as a reply from Claude.
+fn posted(comments: &[comments::Comment], text: &str) -> bool {
+    comments
+        .iter()
+        .any(|comment| comment.by_claude && comment.text.trim() == text)
 }
 
 fn answered(outcome: &Outcome) -> Result<String, String> {

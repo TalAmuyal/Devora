@@ -44,6 +44,9 @@ pub struct Call {
     pub input: Value,
 }
 
+/// The most artifacts one listing asks for, the most one call gives: a listing of fewer is the user's whole list.
+pub const LISTING_LIMIT: usize = 500;
+
 impl Call {
     /// Every thread of an artifact, each with its first comment, its comment count and its last comment's time; not
     /// only the threads sent to Claude.
@@ -78,11 +81,11 @@ impl Call {
         }
     }
 
-    /// The user's artifacts with their titles, links and when the user last opened each; as many as one call lists.
+    /// The user's artifacts with their titles, links and when the user last opened each; up to `LISTING_LIMIT`.
     pub fn list_artifacts() -> Call {
         Call {
             tool: "list_artifacts",
-            input: json!({"limit": 500}),
+            input: json!({"limit": LISTING_LIMIT}),
         }
     }
 

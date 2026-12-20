@@ -13,7 +13,7 @@ use crate::comments::{self, Comment, ThreadSummary};
 use crate::pace::unix_millis;
 use crate::store::{self, Store, ThreadState, Watched};
 use crate::watch::{self, Delivery};
-use crate::{run, Call, Cli, ConnectorError, Outcome};
+use crate::{run, Call, Cli, ConnectorError, Outcome, LISTING_LIMIT};
 
 /// A delivery a poll found, with where it was found, as the outbox keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,9 +80,11 @@ impl Found {
 /// How a poll went.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Polled {
-    /// It read what it could: what it found is in the outbox. Artifacts whose read failed are backed off and are in
-    /// `failures`, with why; `gone` are those claude.ai no longer has, which are no longer watched.
+    /// It read what it could: what it found is in the outbox, `read` being how many artifacts were in fact read.
+    /// Artifacts whose read failed are backed off and are in `failures`, with why; `gone` are those claude.ai no
+    /// longer has, which are no longer watched.
     Read {
+        read: usize,
         failures: Vec<(String, String)>,
         gone: Vec<String>,
     },
@@ -96,6 +98,9 @@ const RUN_LIMIT: Duration = Duration::from_secs(180);
 /// The most artifacts one poll reads, the most overdue first, so that a run stays well within its limit; the rest
 /// stay due for the next poll.
 const PER_POLL: usize = 20;
+/// Polls in a row that must find an artifact gone before it is no longer watched, so that one odd answer can't drop
+/// its followers and what was seen of it.
+const GONE_POLLS: u32 = 2;
 
 /// Reads `profile`'s artifacts that are due at `now` (Unix milliseconds), `agents` being the names of its agents.
 pub fn poll(
@@ -116,7 +121,11 @@ pub fn poll(
     let mut failures = Vec::new();
     let mut gone = Vec::new();
     if due.is_empty() {
-        return Ok(Polled::Read { failures, gone });
+        return Ok(Polled::Read {
+            read: 0,
+            failures,
+            gone,
+        });
     }
     let calls = std::iter::once(Call::list_artifacts())
         .chain(due.iter().map(|watched| Call::read_threads(&watched.slug)))
@@ -126,32 +135,39 @@ pub fn poll(
         Err(error) => return failed_run(store, &due, error, now),
     };
     let listed = match &outcomes[0] {
-        Outcome::Answered(text) => listing(text),
-        Outcome::Refused(_) => None,
+        Outcome::Answered(text) => Listing::parse(text),
+        Outcome::Refused(_) => Listing::default(),
     };
 
     // Each artifact's threads, and which of them need a read in full.
     let mut read = Vec::new();
     for (watched, outcome) in due.iter().zip(&outcomes[1..]) {
+        // Deleted by the user, or refused and missing from the user's whole list: claude.ai no longer has it.
+        if listed.complete
+            && (listed.deleted.contains(&watched.slug)
+                || (matches!(outcome, Outcome::Refused(_))
+                    && !listed.present.contains(&watched.slug)))
+        {
+            if watched.missing + 1 >= GONE_POLLS {
+                store.unwatch(profile, &watched.slug)?;
+                gone.push(watched.slug.clone());
+            } else {
+                back_off(store, watched, watched.missing + 1, now)?;
+                failures.push((
+                    watched.slug.clone(),
+                    "claude.ai seems not to have it".to_owned(),
+                ));
+            }
+            continue;
+        }
         let threads = match outcome {
             Outcome::Answered(text) => comments::parse_threads(text),
-            Outcome::Refused(text) => {
-                // Refused, and missing from the user's artifacts: claude.ai no longer has it.
-                if listed
-                    .as_ref()
-                    .is_some_and(|listed| !listed.contains_key(&watched.slug))
-                {
-                    store.unwatch(profile, &watched.slug)?;
-                    gone.push(watched.slug.clone());
-                    continue;
-                }
-                Err(text.clone())
-            }
+            Outcome::Refused(text) => Err(text.clone()),
         };
         match threads {
             Ok(threads) => read.push((watched, threads)),
             Err(error) => {
-                back_off(store, watched, now)?;
+                back_off(store, watched, 0, now)?;
                 failures.push((watched.slug.clone(), error));
             }
         }
@@ -223,12 +239,12 @@ pub fn poll(
 
     for (index, (watched, threads)) in read.iter().enumerate() {
         if unread.contains(&index) {
-            back_off(store, watched, now)?;
+            back_off(store, watched, 0, now)?;
             continue;
         }
         let (title, url, opened) = listed
-            .as_ref()
-            .and_then(|listed| listed.get(&watched.slug))
+            .artifacts
+            .get(&watched.slug)
             .cloned()
             .unwrap_or_else(|| (watched.title.clone(), watched.url.clone(), None));
         let seen = store.seen(&watched.profile, &watched.slug)?;
@@ -288,7 +304,11 @@ pub fn poll(
             now + wait.as_millis() as u64,
         )?;
     }
-    Ok(Polled::Read { failures, gone })
+    Ok(Polled::Read {
+        read: read.len() - unread.len(),
+        failures,
+        gone,
+    })
 }
 
 fn delivered(delivery: &Delivery) -> &Comment {
@@ -309,9 +329,10 @@ fn failed_run(
         ConnectorError::Stopped => Ok(Polled::Stopped),
         error => {
             for watched in due {
-                back_off(store, watched, now)?;
+                back_off(store, watched, watched.missing, now)?;
             }
             Ok(Polled::Read {
+                read: 0,
                 failures: due
                     .iter()
                     .map(|watched| (watched.slug.clone(), error.to_string()))
@@ -322,7 +343,8 @@ fn failed_run(
     }
 }
 
-fn back_off(store: &Store, watched: &Watched, now: u64) -> Result<(), store::Error> {
+/// Backs off an artifact that wasn't read, found gone by the last `missing` polls in a row.
+fn back_off(store: &Store, watched: &Watched, missing: u32, now: u64) -> Result<(), store::Error> {
     let mut pace = watched.pace;
     let wait = pace.failed();
     store.failed(
@@ -330,6 +352,7 @@ fn back_off(store: &Store, watched: &Watched, now: u64) -> Result<(), store::Err
         &watched.slug,
         pace,
         now + wait.as_millis() as u64,
+        missing,
     )
 }
 
@@ -343,26 +366,51 @@ fn state(thread: &ThreadSummary) -> ThreadState {
 /// A listed artifact's title, link and when the user last opened it.
 type Listed = (String, String, Option<u64>);
 
-/// Each listed artifact's title, link and when the user last opened it, by slug; None for an answer that isn't a
-/// listing.
-fn listing(text: &str) -> Option<BTreeMap<String, Listed>> {
-    let answer = crate::json_answer(text).ok()?;
-    Some(
-        answer["artifacts"]
-            .as_array()?
-            .iter()
-            .filter_map(|artifact| {
-                Some((
-                    artifact["slug"].as_str()?.to_owned(),
-                    (
-                        artifact["title"].as_str()?.to_owned(),
-                        artifact["url"].as_str()?.to_owned(),
-                        artifact["last_opened_by_you"]
-                            .as_str()
-                            .and_then(unix_millis),
-                    ),
-                ))
-            })
-            .collect(),
-    )
+/// What the user's list of artifacts says.
+#[derive(Default)]
+struct Listing {
+    /// Each listed artifact's title, link and when the user last opened it, by slug.
+    artifacts: BTreeMap<String, Listed>,
+    /// Every listed artifact the user hasn't deleted, whatever its entry lacks.
+    present: BTreeSet<String>,
+    /// The user's own artifacts listed as deleted (`soft_deleted`).
+    deleted: BTreeSet<String>,
+    /// Whether it is the user's whole list, so that what it lacks is gone.
+    complete: bool,
+}
+
+impl Listing {
+    /// The listing in the connector's answer; an empty, incomplete one for an answer that isn't a listing.
+    fn parse(text: &str) -> Listing {
+        let Ok(answer) = crate::json_answer(text) else {
+            return Listing::default();
+        };
+        let Some(entries) = answer["artifacts"].as_array() else {
+            return Listing::default();
+        };
+        let mut listing = Listing {
+            complete: entries.len() < LISTING_LIMIT,
+            ..Listing::default()
+        };
+        for artifact in entries {
+            let Some(slug) = artifact["slug"].as_str() else {
+                continue;
+            };
+            if artifact["soft_deleted"].as_bool() == Some(true) {
+                listing.deleted.insert(slug.to_owned());
+                continue;
+            }
+            listing.present.insert(slug.to_owned());
+            if let (Some(title), Some(url)) = (artifact["title"].as_str(), artifact["url"].as_str())
+            {
+                let opened = artifact["last_opened_by_you"]
+                    .as_str()
+                    .and_then(unix_millis);
+                listing
+                    .artifacts
+                    .insert(slug.to_owned(), (title.to_owned(), url.to_owned(), opened));
+            }
+        }
+        listing
+    }
 }

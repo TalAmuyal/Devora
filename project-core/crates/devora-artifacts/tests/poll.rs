@@ -45,7 +45,7 @@ fn answers(path: &Path, threads: Vec<Value>, full: &[(&str, Vec<Value>)]) {
 /// What the outbox holds, as the worker would deliver it, which empties it.
 fn delivered(store: &Store) -> Vec<String> {
     store
-        .outbox("/p")
+        .outbox("/p", i64::MAX as u64)
         .unwrap()
         .into_iter()
         .map(|(id, delivery, _)| {
@@ -98,6 +98,14 @@ fn setup() -> Setup {
     }
 }
 
+fn read(read: usize) -> Polled {
+    Polled::Read {
+        read,
+        failures: vec![],
+        gone: vec![],
+    }
+}
+
 impl Setup {
     fn poll(&self, now: u64) -> Polled {
         poll(&self.store, &self.cli, "/p", &self.agents, now, &self.stop).unwrap()
@@ -120,13 +128,7 @@ fn the_first_poll_sets_followers_without_telling_the_past_and_later_ones_deliver
         vec![thread("t1", 1, "2026-12-20T09:00:30Z", c1.clone())],
         &[],
     );
-    assert_eq!(
-        s.poll(s.start),
-        Polled::Read {
-            failures: vec![],
-            gone: vec![]
-        }
-    );
+    assert_eq!(s.poll(s.start), read(1));
     assert_eq!(
         delivered(&s.store),
         Vec::<String>::new(),
@@ -148,7 +150,7 @@ fn the_first_poll_sets_followers_without_telling_the_past_and_later_ones_deliver
             "c2",
             "2026-12-20T09:02:00Z",
             "Tal Amuyal",
-            "@Delta, and this?",
+            "And this?",
             true,
         ),
         comment(
@@ -173,22 +175,9 @@ fn the_first_poll_sets_followers_without_telling_the_past_and_later_ones_deliver
         ],
         &[("t1", t1)],
     );
-    assert_eq!(
-        s.poll(later - 1),
-        Polled::Read {
-            failures: vec![],
-            gone: vec![]
-        },
-        "nothing is due yet"
-    );
+    assert_eq!(s.poll(later - 1), read(0), "nothing is due yet");
     assert_eq!(delivered(&s.store), Vec::<String>::new());
-    assert_eq!(
-        s.poll(later),
-        Polled::Read {
-            failures: vec![],
-            gone: vec![]
-        }
-    );
+    assert_eq!(s.poll(later), read(1));
     assert_eq!(
         delivered(&s.store),
         vec![
@@ -199,7 +188,8 @@ fn the_first_poll_sets_followers_without_telling_the_past_and_later_ones_deliver
             "Delta t1 c4 may reply",
             "user t2 c5",
         ],
-        "Delta followed t1 from its first read; the user's first name is known from another thread"
+        "Delta follows t1 from its first read, which c2 doesn't mention it in; the user's first name is known from \
+         another thread"
     );
 
     let again = s.store.watched().unwrap()[0].due_at;
@@ -255,35 +245,135 @@ fn a_cli_without_the_connector_breaks_the_reader_and_a_refused_read_backs_off() 
 
     // Without a listing to tell it's gone, a refused read is a failure.
     let cli = common::stand_in(directory.path(), true, "", None);
-    let Polled::Read { failures, .. } = poll(&store, &cli, "/p", &[], 0, &stop).unwrap() else {
+    let Polled::Read { read, failures, .. } = poll(&store, &cli, "/p", &[], 0, &stop).unwrap()
+    else {
         panic!("not read")
     };
-    assert_eq!(failures.len(), 1);
+    assert_eq!(
+        (read, failures.len()),
+        (0, 1),
+        "a refused read reads nothing"
+    );
     let watched = &store.watched().unwrap()[0];
     assert_eq!(watched.pace.failures, 1);
     assert_eq!(watched.due_at, 120_000);
 }
 
+/// Gone from claude.ai only when two polls in a row say so, and only by the user's whole list: refused but listed
+/// is a failure, and so is refused when the list may be cut short.
 #[test]
-fn an_artifact_claude_ai_no_longer_has_is_no_longer_watched() {
+fn an_artifact_is_unwatched_only_when_two_whole_listings_in_a_row_lack_it() {
     let s = setup();
-    s.store
-        .watch("/p", "missing", "Gone", "", "Delta", s.start)
-        .unwrap();
-    answers(&s.results, vec![], &[]);
-    assert_eq!(
-        s.poll(s.start),
+    for slug in ["missing-listed", "deleted", "missing"] {
+        s.store
+            .watch("/p", slug, slug, "", "Delta", s.start)
+            .unwrap();
+    }
+    let listing = |entries: Vec<Value>| {
+        json!({
+            r#"list_artifacts {"limit": 500}"#: json!({"artifacts": entries}).to_string(),
+            r#"read_all_comments {"slug": "art"}"#: json!({"threads": []}).to_string(),
+            r#"read_all_comments {"slug": "deleted"}"#: json!({"threads": []}).to_string(),
+        })
+        .to_string()
+    };
+    let entry = |slug: &str| json!({"slug": slug, "title": slug, "url": format!("https://claude.ai/artifact/{slug}")});
+    let whole = vec![
+        entry("art"),
+        entry("missing-listed"),
+        json!({"slug": "deleted", "title": "deleted", "url": "u", "soft_deleted": true}),
+    ];
+    let slugs = |s: &Setup| -> Vec<String> {
+        s.store
+            .watched()
+            .unwrap()
+            .into_iter()
+            .map(|watched| watched.slug)
+            .collect()
+    };
+    let polled = |s: &Setup, now: u64| match s.poll(now) {
         Polled::Read {
-            failures: vec![],
-            gone: vec!["missing".into()]
-        }
+            read,
+            failures,
+            gone,
+        } => (
+            read,
+            failures
+                .into_iter()
+                .map(|(slug, _)| slug)
+                .collect::<Vec<_>>(),
+            gone,
+        ),
+        other => panic!("{other:?}"),
+    };
+
+    // Cut short: the list holds as many as it may, so what it lacks may be there.
+    let mut cut = whole.clone();
+    cut.extend((0..497).map(|n| entry(&format!("other-{n}"))));
+    std::fs::write(&s.results, listing(cut)).unwrap();
+    assert_eq!(
+        polled(&s, s.start),
+        (
+            2,
+            vec!["missing".to_owned(), "missing-listed".to_owned()],
+            vec![]
+        ),
+        "deleted reads, and the two refused are failures"
     );
-    let slugs: Vec<String> = s
-        .store
+
+    std::fs::write(&s.results, listing(whole)).unwrap();
+    let later = s.start + 60 * 60_000;
+    assert_eq!(
+        polled(&s, later),
+        (
+            1,
+            vec![
+                "deleted".to_owned(),
+                "missing".to_owned(),
+                "missing-listed".to_owned()
+            ],
+            vec![]
+        ),
+        "one whole listing that lacks them isn't enough"
+    );
+    assert_eq!(
+        polled(&s, later * 2),
+        (
+            1,
+            vec!["missing-listed".to_owned()],
+            vec!["deleted".to_owned(), "missing".to_owned()]
+        ),
+        "the second in a row is; refused but listed stays watched"
+    );
+    assert_eq!(slugs(&s), vec!["art", "missing-listed"]);
+}
+
+/// A poll reads at most 20 artifacts, the most overdue first; the rest stay due.
+#[test]
+fn a_poll_reads_the_twenty_most_overdue_artifacts() {
+    let directory = tempfile::tempdir().unwrap();
+    let cli = common::stand_in(directory.path(), true, "", None);
+    let store = Store::in_memory().unwrap();
+    for n in 0..25u64 {
+        store
+            .watch("/p", &format!("a{n:02}"), "T", "", "user", 100 - n)
+            .unwrap();
+    }
+    let Polled::Read { failures, .. } =
+        poll(&store, &cli, "/p", &[], 1_000, &AtomicBool::new(false)).unwrap()
+    else {
+        panic!("not read")
+    };
+    let mut tried: Vec<String> = failures.into_iter().map(|(slug, _)| slug).collect();
+    tried.sort();
+    let expected: Vec<String> = (5..25).map(|n| format!("a{n:02}")).collect();
+    assert_eq!(tried, expected);
+    let still_due: Vec<String> = store
         .watched()
         .unwrap()
         .into_iter()
+        .filter(|watched| watched.due_at <= 1_000)
         .map(|watched| watched.slug)
         .collect();
-    assert_eq!(slugs, vec!["art"]);
+    assert_eq!(still_due.len(), 5);
 }

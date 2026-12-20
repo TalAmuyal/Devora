@@ -116,6 +116,39 @@ fn a_run_that_ends_at_the_post_is_settled_by_the_thread() {
     assert!(why.contains("the thread doesn't show the reply"), "{why}");
 }
 
+/// A post that landed after the run that made it was settled: the retry finds it in the thread and posts nothing.
+#[test]
+fn a_reply_the_thread_already_holds_isnt_posted_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let results = directory.path().join("results.json");
+    let cli = common::stand_in(directory.path(), true, "", Some(&results));
+    let landed = json!({"id": "c2", "author_id": "c", "author_name": "Claude", "author_access": "owner",
+                        "author_role": "assistant", "text": "Delta: Done.", "created_at": "2026-12-20T09:05:00Z",
+                        "by_user": false});
+    std::fs::write(
+        &results,
+        json!({
+            r#"get_artifact {"slug": "art"}"#: json!({"slug": "art", "read": "owner"}).to_string(),
+            r#"read_all_comments {"slug": "art", "thread": "t"}"#: json!({"thread": {"id": "t", "comments": [
+                comment("Tal", "owner", "@Delta?", true), landed]}}).to_string(),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let replied = reply(
+        &cli,
+        "Delta",
+        "art",
+        "t",
+        " Done. ",
+        &AtomicBool::new(false),
+    );
+    assert!(
+        matches!(replied, Replied::Posted(ref said) if said.starts_with("The thread already holds this reply")),
+        "{replied:?}"
+    );
+}
+
 #[test]
 fn a_reply_over_the_connectors_limit_is_refused_before_anything_runs() {
     let directory = tempfile::tempdir().unwrap();

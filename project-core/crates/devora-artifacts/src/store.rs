@@ -26,6 +26,7 @@ const MIGRATOR: Migrator = Migrator {
             idle_polls INTEGER NOT NULL DEFAULT 0,
             failures INTEGER NOT NULL DEFAULT 0,
             watched_at INTEGER NOT NULL,
+            missing INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (profile, slug)
         );
         CREATE TABLE threads (
@@ -58,7 +59,8 @@ const MIGRATOR: Migrator = Migrator {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             profile TEXT NOT NULL,
             delivery TEXT NOT NULL,
-            attempts INTEGER NOT NULL DEFAULT 0
+            attempts INTEGER NOT NULL DEFAULT 0,
+            due_at INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE user_names (
             profile TEXT PRIMARY KEY,
@@ -83,6 +85,8 @@ pub struct Watched {
     pub pace: Pace,
     /// When it began to be watched (Unix milliseconds): its first read delivers what was written since.
     pub watched_at: u64,
+    /// Polls in a row that found it gone from claude.ai.
+    pub missing: u32,
 }
 
 /// A thread's state when it was last read, to tell whether it has moved since.
@@ -172,7 +176,7 @@ impl Store {
     pub fn watched(&self) -> Result<Vec<Watched>, Error> {
         let conn = self.lock();
         let mut statement = conn.prepare(
-            "SELECT profile, slug, title, url, added_by, baselined, due_at, idle_polls, failures, watched_at FROM artifacts
+            "SELECT profile, slug, title, url, added_by, baselined, due_at, idle_polls, failures, watched_at, missing FROM artifacts
              ORDER BY profile, title, slug",
         )?;
         let rows = statement.query_map([], |row| {
@@ -189,13 +193,14 @@ impl Store {
                     failures: row.get(8)?,
                 },
                 watched_at: row.get::<_, i64>(9)? as u64,
+                missing: row.get(10)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Records a read of an artifact: its title and link as the connector has them now, that it was read once, its
-    /// pace and when it is next due.
+    /// Records a read of an artifact: its title and link as the connector has them now, that it was read once and
+    /// isn't gone, its pace and when it is next due.
     pub fn read(
         &self,
         profile: &str,
@@ -206,18 +211,33 @@ impl Store {
         due_at: u64,
     ) -> Result<(), Error> {
         self.lock().execute(
-            "UPDATE artifacts SET title = ?3, url = ?4, baselined = 1, idle_polls = ?5, failures = ?6, due_at = ?7
-             WHERE profile = ?1 AND slug = ?2",
+            "UPDATE artifacts SET title = ?3, url = ?4, baselined = 1, idle_polls = ?5, failures = ?6, due_at = ?7,
+             missing = 0 WHERE profile = ?1 AND slug = ?2",
             params![profile, slug, title, url, pace.idle_polls, pace.failures, due_at as i64],
         )?;
         Ok(())
     }
 
-    /// Records a failed read: the pace and when it is next due.
-    pub fn failed(&self, profile: &str, slug: &str, pace: Pace, due_at: u64) -> Result<(), Error> {
+    /// Records a failed read: the pace, when it is next due, and the polls in a row that found it gone.
+    pub fn failed(
+        &self,
+        profile: &str,
+        slug: &str,
+        pace: Pace,
+        due_at: u64,
+        missing: u32,
+    ) -> Result<(), Error> {
         self.lock().execute(
-            "UPDATE artifacts SET idle_polls = ?3, failures = ?4, due_at = ?5 WHERE profile = ?1 AND slug = ?2",
-            params![profile, slug, pace.idle_polls, pace.failures, due_at as i64],
+            "UPDATE artifacts SET idle_polls = ?3, failures = ?4, due_at = ?5, missing = ?6
+             WHERE profile = ?1 AND slug = ?2",
+            params![
+                profile,
+                slug,
+                pace.idle_polls,
+                pace.failures,
+                due_at as i64,
+                missing
+            ],
         )?;
         Ok(())
     }
@@ -293,13 +313,16 @@ impl Store {
         Ok(())
     }
 
-    /// What is waiting to be delivered in `profile`, oldest first: each with its id and its failed attempts.
-    pub fn outbox(&self, profile: &str) -> Result<Vec<(i64, String, u32)>, Error> {
+    /// What is waiting to be delivered in `profile` and due at `now`, oldest first: each with its id and its failed
+    /// attempts.
+    pub fn outbox(&self, profile: &str, now: u64) -> Result<Vec<(i64, String, u32)>, Error> {
         let conn = self.lock();
-        let mut statement = conn
-            .prepare("SELECT id, delivery, attempts FROM outbox WHERE profile = ?1 ORDER BY id")?;
-        let rows =
-            statement.query_map([profile], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let mut statement = conn.prepare(
+            "SELECT id, delivery, attempts FROM outbox WHERE profile = ?1 AND due_at <= ?2 ORDER BY id",
+        )?;
+        let rows = statement.query_map(params![profile, now as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -318,11 +341,11 @@ impl Store {
         Ok(())
     }
 
-    /// A delivery failed once more.
-    pub fn undelivered(&self, id: i64) -> Result<(), Error> {
+    /// A delivery failed once more, to be tried again at `due_at`.
+    pub fn undelivered(&self, id: i64, due_at: u64) -> Result<(), Error> {
         self.lock().execute(
-            "UPDATE outbox SET attempts = attempts + 1 WHERE id = ?1",
-            [id],
+            "UPDATE outbox SET attempts = attempts + 1, due_at = ?2 WHERE id = ?1",
+            params![id, due_at as i64],
         )?;
         Ok(())
     }
@@ -513,16 +536,20 @@ mod tests {
         assert_eq!(store.thread_state("/p", "a", "t1").unwrap(), Some(state));
         assert_eq!(store.seen("/p", "a").unwrap(), ids(&["c1", "c2"]));
         assert_eq!(store.followers("/p", "a", "t1").unwrap(), ids(&["Delta"]));
-        let outbox = store.outbox("/p").unwrap();
+        let outbox = store.outbox("/p", 0).unwrap();
         assert_eq!(
             outbox,
             vec![(outbox[0].0, "delivery".to_owned(), 0)],
             "kept until delivered"
         );
-        store.undelivered(outbox[0].0).unwrap();
-        assert_eq!(store.outbox("/p").unwrap()[0].2, 1);
+        store.undelivered(outbox[0].0, 500).unwrap();
+        assert!(
+            store.outbox("/p", 499).unwrap().is_empty(),
+            "a failed delivery waits before it is tried again"
+        );
+        assert_eq!(store.outbox("/p", 500).unwrap()[0].2, 1);
         store.delivered(outbox[0].0).unwrap();
-        assert!(store.outbox("/p").unwrap().is_empty());
+        assert!(store.outbox("/p", 500).unwrap().is_empty());
     }
 
     #[test]

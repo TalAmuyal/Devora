@@ -14,15 +14,21 @@ if os.environ.get("_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL") != "1" or os.envir
 if "CARGO_MANIFEST_DIR" in os.environ:
     sys.exit("the parent's environment leaked in")
 results = {}
+results = {}
 if os.environ.get("FAKE_CLI_RESULTS"):
     with open(os.environ["FAKE_CLI_RESULTS"]) as file:
         results = json.load(file)
-connected = os.environ["FAKE_CLI_CONNECTED"] == "1"
+# A setting in the results file overrides the environment's, for a test whose CLI's environment is fixed.
+def setting(name):
+    return results.get(name, os.environ.get(name))
+connected = setting("FAKE_CLI_CONNECTED") == "1"
 names = ["mcp__claude-artifacts__" + tool for tool in ["read_all_comments", "read_artifact", "list_artifacts", "get_artifact",
                                                             "reply_comment", "reply_shared_comment"]] if connected else []
 emit({"type": "system", "subtype": "init", "tools": ["Bash"] + names,
       "mcp_servers": [{"name": "claude-artifacts", "status": "connected" if connected else "needs-auth"}]})
 sys.stdin.readline()
+if setting("FAKE_CLI_DIES") == "before answering":
+    sys.exit("killed before answering")
 tools = [{"name": name} for name in ["Bash"] + names]
 messages = [{"role": "user", "content": "go"}]
 turn = ask_model(messages, tools)
@@ -40,9 +46,9 @@ for n, block in enumerate(b for b in turn["content"] if b["type"] == "tool_use")
             sys.exit("a call that wasn't planned was allowed")
     tool = block["name"].rsplit("__", 1)[1]
     given = json.dumps(answer["response"]["updatedInput"], sort_keys=True)
-    if tool.startswith("reply_") and os.environ.get("FAKE_CLI_DIES") == "before posting":
+    if tool.startswith("reply_") and setting("FAKE_CLI_DIES") == "before posting":
         sys.exit("killed before posting")
-    if tool.startswith("reply_") and os.environ.get("FAKE_CLI_DIES") == "after posting":
+    if tool.startswith("reply_") and setting("FAKE_CLI_DIES") == "after posting":
         posted = answer["response"]["updatedInput"]
         key = "read_all_comments " + json.dumps({"slug": posted["slug"], "thread": posted["thread"]}, sort_keys=True)
         thread = json.loads(results[key])
@@ -55,7 +61,7 @@ for n, block in enumerate(b for b in turn["content"] if b["type"] == "tool_use")
         sys.exit("killed after posting")
     text = results.get(tool + " " + given, tool + " of " + given)
     answers.append({"type": "tool_result", "tool_use_id": block["id"], "content": [{"type": "text", "text": text}],
-                    "is_error": block["input"].get("slug") == "missing"})
+                    "is_error": block["input"].get("slug", "").startswith("missing")})
 if answers:
     emit({"type": "user", "message": {"role": "user", "content": answers}})
     final = ask_model(messages + [{"role": "assistant", "content": turn["content"]}, {"role": "user", "content": answers}], tools)

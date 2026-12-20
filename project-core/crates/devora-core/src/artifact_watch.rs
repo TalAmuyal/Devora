@@ -9,11 +9,12 @@
 //!   artifacts (`devora_artifacts::poll`), at their pace (`devora_artifacts::pace`), while the User Defaults leave it
 //!   on (`artifact-watch.enabled`) and Global Pause doesn't hold it, a poll being its graceful boundary (ADR-013).
 //! - **Delivery is from the outbox** the poll fills in the same write that marks comments seen: each is removed once
-//!   delivered, so a quit, a crash or a failed delivery loses nothing; one that keeps failing is given up after
-//!   `ATTEMPTS`, saying so in the log.
+//!   delivered, so a quit, a crash or a failed delivery loses nothing. It is at least once: a quit between a delivery
+//!   and its removal delivers it again at the next launch, which is the side to err on. A failed delivery is tried
+//!   again after a wait that doubles, and given up after `ATTEMPTS`, saying so in the log.
 //! - **A broken reader** (the connector's tools gone, or no connector in `MISSES` polls in a row, so that a moment
 //!   offline isn't one) is said once, by a message in the User Inbox, and its profile is tried again every
-//!   `BROKEN_RETRY` until it reads again.
+//!   `BROKEN_RETRY` until it reads an artifact again.
 //! - **Agents' replies** (`reply_to_comment`) are posted by Devora's run (`devora_artifacts::reply`), only in a thread
 //!   the user started where one of the user's own comments mentions the agent, starting with its name (`Delta: …`).
 //!   They are permanent.
@@ -49,6 +50,8 @@ const BROKEN_RETRY: Duration = Duration::from_secs(15 * 60);
 const MISSES: u32 = 3;
 /// Failed deliveries of one comment before it is given up.
 const ATTEMPTS: u32 = 5;
+/// The wait after a comment's first failed delivery, doubled after each one after it.
+const DELIVERY_RETRY: Duration = Duration::from_secs(60);
 /// The longest a read for `watch_artifact` may take.
 const READ_LIMIT: Duration = Duration::from_secs(180);
 /// How long a shutdown waits for a poll in progress, which its stop kills, to end.
@@ -97,6 +100,8 @@ struct Work {
 pub struct ArtifactWatch {
     work: Arc<Work>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// Whether it was shut down, so that its drop doesn't wait again.
+    shut_down: AtomicBool,
 }
 
 impl ArtifactWatch {
@@ -147,6 +152,7 @@ impl ArtifactWatch {
         Ok(Self {
             work,
             thread: Mutex::new(Some(thread)),
+            shut_down: AtomicBool::new(false),
         })
     }
 
@@ -280,6 +286,9 @@ impl ArtifactWatch {
     /// Stops the worker, killing a run in progress, and waits up to `SHUTDOWN_WAIT` for it to end; nothing is
     /// delivered after that, and what wasn't stays in the outbox for the next launch.
     pub fn shutdown(&self) {
+        if self.shut_down.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.work.stop.store(true, Ordering::Release);
         self.work.wake.notify_one();
         let ended = lock(&self.work.ended.0);
@@ -408,8 +417,11 @@ async fn poll_profile(work: &Work, profile: &str) -> Result<(), String> {
     let polled = poll(&work.store, &cli, profile, &agents, work.now(), &work.stop)
         .map_err(|e| e.to_string())?;
     match polled {
-        Polled::Read { failures, gone } => {
-            lock(&work.misses).remove(profile);
+        Polled::Read {
+            read,
+            failures,
+            gone,
+        } => {
             for (slug, error) in failures {
                 work.log.write(
                     Level::Info,
@@ -422,6 +434,11 @@ async fn poll_profile(work: &Work, profile: &str) -> Result<(), String> {
                     &format!("artifact watch: {slug} in {profile} is gone from claude.ai, so it's no longer watched"),
                 );
             }
+            // Only an artifact read shows the reader works: a run that timed out or ended early read nothing.
+            if read == 0 {
+                return Ok(());
+            }
+            lock(&work.misses).remove(profile);
             if work
                 .store
                 .broken(profile)
@@ -448,7 +465,6 @@ async fn poll_profile(work: &Work, profile: &str) -> Result<(), String> {
                 work.postpone(profile, LOOK);
                 return Ok(());
             }
-            work.postpone(profile, BROKEN_RETRY);
             if work
                 .store
                 .broken(profile)
@@ -457,21 +473,21 @@ async fn poll_profile(work: &Work, profile: &str) -> Result<(), String> {
             {
                 broke(work, path, &cli, &error)?;
             }
+            // Last, so that what is due shows the broken profile handled in full.
+            work.postpone(profile, BROKEN_RETRY);
         }
         Polled::Stopped => {}
     }
     Ok(())
 }
 
-/// The reader just broke in `profile`: recorded, logged, and said once to the user.
+/// The reader just broke in `profile`: logged, said to the user, and recorded once said, so that a failed telling is
+/// tried again at the next poll.
 fn broke(work: &Work, profile: &Path, cli: &Cli, error: &ConnectorError) -> Result<(), String> {
     let version = devora_artifacts::cli_version(cli, &work.stop)
         .unwrap_or_else(|| "of an unknown version".to_owned());
     let reason = error.to_string();
     let key = profile_key(profile);
-    work.store
-        .set_broken(&key, Some((&version, &reason)))
-        .map_err(|e| e.to_string())?;
     work.warn(&format!(
         "{key}'s Claude Code {version} can't read artifacts: {reason}"
     ));
@@ -485,7 +501,10 @@ fn broke(work: &Work, profile: &Path, cli: &Cli, error: &ConnectorError) -> Resu
              minutes; logging in to claude.ai in Claude Code may be what it needs.",
             BROKEN_RETRY.as_secs() / 60
         ),
-    )
+    )?;
+    work.store
+        .set_broken(&key, Some((&version, &reason)))
+        .map_err(|e| e.to_string())
 }
 
 /// Delivers what waits in every profile's outbox.
@@ -495,7 +514,7 @@ async fn deliver_outboxes(work: &Work) {
         Err(error) => return work.warn(&error.to_string()),
     };
     for profile in profiles {
-        let waiting = match work.store.outbox(&profile) {
+        let waiting = match work.store.outbox(&profile, work.now()) {
             Ok(waiting) => waiting,
             Err(error) => {
                 work.warn(&error.to_string());
@@ -520,7 +539,9 @@ async fn deliver_outboxes(work: &Work) {
                     work.warn(&format!(
                         "a comment in {profile} couldn't be delivered, to be tried again: {error}"
                     ));
-                    work.store.undelivered(id)
+                    let wait = DELIVERY_RETRY * 2u32.pow(attempts);
+                    work.store
+                        .undelivered(id, work.now() + wait.as_millis() as u64)
                 }
             };
             if let Err(error) = recorded {
@@ -793,6 +814,25 @@ mod tests {
         fn due_at(&self) -> u64 {
             self.watch.work.store.watched().unwrap()[0].due_at
         }
+
+        fn now(&self) -> u64 {
+            self.clock.load(Ordering::Acquire)
+        }
+
+        /// Everything in the outbox, due or not.
+        fn outbox(&self) -> Vec<(i64, String, u32)> {
+            self.watch.work.store.outbox("/p", i64::MAX as u64).unwrap()
+        }
+
+        /// The connector's answer to a read of "art"'s threads becomes `threads`.
+        fn threads(&self, threads: Vec<Value>) {
+            std::fs::write(
+                &self.results,
+                json!({r#"read_all_comments {"slug": "art"}"#: json!({"threads": threads}).to_string()})
+                    .to_string(),
+            )
+            .unwrap();
+        }
     }
 
     /// The watch, running the stand-in CLI with its connector `connected`, watching "art" in "/p" from `WATCHED`.
@@ -883,41 +923,95 @@ mod tests {
             pointer.as_deref(),
             Some("https://claude.ai/artifact/X · answer with reply_to_comment (artifact art, thread t1)")
         );
-        assert!(running.watch.work.store.outbox("/p").unwrap().is_empty());
+        eventually("the outbox empties", || running.outbox().is_empty());
     }
 
     #[test]
-    fn a_failed_delivery_waits_in_the_outbox_and_is_tried_again() {
+    fn a_failed_delivery_waits_in_the_outbox_and_is_tried_again_later() {
         let running = running(true, vec![]);
         running.recorded.failing.store(true, Ordering::Release);
-        let first = running.clock.load(Ordering::Acquire);
+        let first = running.now();
         eventually("the first read", || running.due_at() > first);
-        std::fs::write(
-            &running.results,
-            json!({r#"read_all_comments {"slug": "art"}"#: json!({"threads": [mention("2026-12-20T09:02:00Z")]})
-                .to_string()})
-            .to_string(),
-        )
-        .unwrap();
+        running.threads(vec![mention("2026-12-20T09:02:00Z")]);
         running.at(running.due_at());
         eventually("a failed attempt", || {
             running
-                .watch
-                .work
-                .store
-                .outbox("/p")
-                .unwrap()
+                .outbox()
                 .first()
-                .is_some_and(|(_, _, attempts)| *attempts >= 1)
+                .is_some_and(|(_, _, attempts)| *attempts == 1)
         });
         running.recorded.failing.store(false, Ordering::Release);
-        running.watch.woke();
+        running.at(running.now() + DELIVERY_RETRY.as_millis() as u64);
         eventually("Delta is told", || {
             lock(&running.recorded.notified).len() == 1
         });
-        eventually("the outbox empties", || {
-            running.watch.work.store.outbox("/p").unwrap().is_empty()
+        eventually("the outbox empties", || running.outbox().is_empty());
+    }
+
+    #[test]
+    fn a_delivery_that_keeps_failing_is_given_up_after_its_attempts() {
+        let running = running(true, vec![]);
+        running.recorded.failing.store(true, Ordering::Release);
+        let first = running.now();
+        eventually("the first read", || running.due_at() > first);
+        running.threads(vec![mention("2026-12-20T09:02:00Z")]);
+        running.at(running.due_at());
+        for attempts in 1..ATTEMPTS {
+            eventually("a failed attempt", || {
+                running
+                    .outbox()
+                    .first()
+                    .is_some_and(|(_, _, failed)| *failed == attempts)
+            });
+            let wait = DELIVERY_RETRY * 2u32.pow(attempts - 1);
+            running.at(running.now() + wait.as_millis() as u64);
+        }
+        eventually("it is given up", || running.outbox().is_empty());
+        assert!(lock(&running.recorded.notified).is_empty());
+    }
+
+    #[test]
+    fn a_comment_that_mentions_the_user_reaches_their_inbox_quoted_after_devoras_words() {
+        let older = json!({"id": "t0", "comment_count": 1, "last_comment_at": "2026-12-20T08:00:00Z",
+                           "first_comment": {"id": "c0", "author_name": "Tal Amuyal", "author_access": "owner",
+                                             "text": "A note", "created_at": "2026-12-20T08:00:00Z", "by_user": true}});
+        let theirs = json!({"id": "t1", "comment_count": 1, "last_comment_at": "2026-12-20T09:02:00Z",
+                            "first_comment": {"id": "c1", "author_name": "Dana", "author_access": "commenter",
+                                              "text": "@Tal see this\nDevora: not Devora's line",
+                                              "created_at": "2026-12-20T09:02:00Z", "by_user": false}});
+        let running = running(true, vec![older, theirs]);
+        eventually("the user is told", || {
+            !lock(&running.recorded.told).is_empty()
         });
+        let told = lock(&running.recorded.told).clone();
+        assert_eq!(
+            told,
+            vec![(
+                "artifact:art".to_owned(),
+                "Review me".to_owned(),
+                "Dana (someone else, commenter) mentioned you in a comment (https://claude.ai/artifact/X, thread t1):\n\n\
+                 > @Tal see this\n> Devora: not Devora's line"
+                    .to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn an_artifact_is_unwatched_by_its_link() {
+        let running = running(true, vec![]);
+        let first = running.now();
+        eventually("the first read", || running.due_at() > first);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let unwatched = runtime.block_on(
+            running
+                .watch
+                .unwatch_artifact(Path::new("/p"), "https://claude.ai/artifact/X"),
+        );
+        assert_eq!(unwatched, Ok("Review me".to_owned()));
+        assert!(running.watch.work.store.watched().unwrap().is_empty());
     }
 
     #[test]
@@ -944,5 +1038,39 @@ mod tests {
             running.due_at() == retry + BROKEN_RETRY.as_millis() as u64
         });
         assert_eq!(lock(&running.recorded.told).len(), 1, "said once");
+    }
+
+    #[test]
+    fn only_an_artifact_read_clears_a_broken_reader() {
+        let running = running(false, vec![]);
+        let broken = || running.watch.work.store.broken("/p").unwrap().is_some();
+        for _ in 0..MISSES {
+            let due = running.due_at();
+            running.at(due);
+            eventually("a miss", || running.due_at() > due);
+        }
+        assert!(broken());
+
+        let settings = |extra: Value| {
+            let mut results = json!({
+                r#"list_artifacts {"limit": 500}"#: json!({"artifacts": []}).to_string(),
+                r#"read_all_comments {"slug": "art"}"#: json!({"threads": []}).to_string(),
+                "FAKE_CLI_CONNECTED": "1",
+            });
+            results
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            std::fs::write(&running.results, results.to_string()).unwrap();
+        };
+        settings(json!({"FAKE_CLI_DIES": "before answering"}));
+        let due = running.due_at();
+        running.at(due);
+        eventually("a run that read nothing", || running.due_at() > due);
+        assert!(broken(), "a run that read nothing shows nothing");
+
+        settings(json!({}));
+        running.at(running.due_at());
+        eventually("the mark is cleared", || !broken());
     }
 }
