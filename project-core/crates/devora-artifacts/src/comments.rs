@@ -27,6 +27,8 @@ pub struct ThreadSummary {
     pub id: String,
     pub comment_count: u64,
     pub last_comment_at: String,
+    /// Whether the user sent it to Claude by hand, which opens it to a plain reply.
+    pub sent_by_user: bool,
     pub first: Comment,
 }
 
@@ -45,6 +47,7 @@ pub fn parse_threads(json: &str) -> Result<Vec<ThreadSummary>, String> {
                     .as_u64()
                     .ok_or("a thread has no comment_count")?,
                 last_comment_at: field(thread, "last_comment_at")?,
+                sent_by_user: thread["sent_by_user"] == true,
                 first: comment(&thread["first_comment"])?,
             })
         })

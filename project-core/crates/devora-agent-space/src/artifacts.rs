@@ -114,7 +114,8 @@ pub(crate) fn tools() -> Vec<Tool> {
                           to a comment. Devora posts it, starting with your name, in a thread your user started, when \
                           your user's own comment there mentions an agent and you are mentioned there as @YourName by \
                           your user or in an agent's reply (a notification says whether you may answer), or when your \
-                          user asked you in chat (asked_in_chat). The reply is shown under your user's name as \
+                          user asked you in chat (asked_in_chat); and in a thread your user sent to Claude. The \
+                          reply is shown under your user's name as \
                           written by Claude, everyone who can read the artifact's comments reads it, and nobody can \
                           edit or delete it afterwards: write only what answers the comment."
                 .into(),

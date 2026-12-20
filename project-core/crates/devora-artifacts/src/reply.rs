@@ -1,6 +1,7 @@
-//! An agent's reply in a comment thread (`reply_to_comment`), posted by Devora's run with `asked_in: "chat"`: where
-//! the user's rule opens the thread to the agent (`comments::may_reply`), or where the agent says the user asked it in
-//! chat; starting with the agent's name, with the tool the artifact's sharing calls for.
+//! An agent's reply in a comment thread (`reply_to_comment`), posted by Devora's run: a plain reply in a thread the
+//! user sent to Claude, and otherwise, with `asked_in: "chat"`, in a thread the user started where the user's rule
+//! opens it to the agent (`comments::may_reply`) or the agent says the user asked it in chat; starting with the
+//! agent's name, with the tool the artifact's sharing calls for.
 //!
 //! A posted reply can't be edited or deleted, so it is never posted twice: the run asks for it once and allows it once,
 //! a run that ended without saying whether it was posted is settled by reading the thread again, and a reply the
@@ -52,7 +53,11 @@ pub fn reply(
     }
     let read = match run(
         cli,
-        vec![Call::read_thread(slug, thread), Call::get_artifact(slug)],
+        vec![
+            Call::read_thread(slug, thread),
+            Call::get_artifact(slug),
+            Call::read_threads(slug),
+        ],
         LIMIT,
         stop,
     ) {
@@ -63,7 +68,22 @@ pub fn reply(
         Ok(comments) => comments,
         Err(error) => return Replied::NotPosted(error),
     };
-    if !asked_in_chat && !comments::may_reply(&comments, agent, agents) {
+    // A listing that can't be read leaves the thread as not sent: the stricter rule.
+    let sent = answered(&read[2])
+        .and_then(|answer| comments::parse_threads(&answer))
+        .is_ok_and(|threads| {
+            threads
+                .iter()
+                .any(|listed| listed.id == thread && listed.sent_by_user)
+        });
+    let started_by_user = comments.first().is_some_and(|first| first.by_user);
+    if !sent && !started_by_user {
+        return Replied::NotPosted(
+            "You can't reply in this thread: the user didn't start it, or send it to Claude."
+                .to_owned(),
+        );
+    }
+    if !sent && !asked_in_chat && !comments::may_reply(&comments, agent, agents) {
         return Replied::NotPosted(format!(
             "You can't reply in this thread unless the user asked you to in chat: it is open to you only when the \
              user started it, one of the user's own comments in it mentions an agent, and you are mentioned as \
@@ -79,13 +99,11 @@ pub fn reply(
         Ok(sharing) => sharing,
         Err(error) => return Replied::NotPosted(error),
     };
-    let mut input = json!({
-        "slug": slug,
-        "thread": thread,
-        "text": text,
+    let mut input = json!({"slug": slug, "thread": thread, "text": text});
+    if !sent {
         // The user's rule, or the user's own chat message, is the request (ADR-016).
-        "asked_in": "chat",
-    });
+        input["asked_in"] = Value::String("chat".to_owned());
+    }
     // `reply_comment` refuses an artifact other people can open; `reply_shared_comment` takes who can.
     let tool = match sharing["read"].as_str() {
         Some("owner") => "reply_comment",

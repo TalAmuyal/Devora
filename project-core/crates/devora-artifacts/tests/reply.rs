@@ -135,6 +135,54 @@ fn an_agent_the_user_asked_in_chat_replies_where_no_comment_mentions_it() {
     );
 }
 
+/// A thread someone else started is closed whatever the agent says, unless the user sent it to Claude: then it takes a
+/// plain reply, which needs no `asked_in`.
+#[test]
+fn a_thread_someone_else_started_takes_a_reply_only_once_the_user_sent_it_to_claude() {
+    let directory = tempfile::tempdir().unwrap();
+    let results = directory.path().join("results.json");
+    let cli = common::stand_in(directory.path(), true, "", Some(&results));
+    let stop = AtomicBool::new(false);
+    let write = |sent: bool| {
+        let first = comment("Dana", "editor", "What about this?", false);
+        std::fs::write(
+            &results,
+            json!({
+                r#"get_artifact {"slug": "art"}"#: json!({"slug": "art", "read": "org"}).to_string(),
+                r#"read_all_comments {"slug": "art", "thread": "t"}"#:
+                    json!({"thread": {"id": "t", "comments": [first.clone()]}}).to_string(),
+                r#"read_all_comments {"slug": "art"}"#: json!({"threads": [{"id": "t", "comment_count": 1,
+                    "last_comment_at": "2026-12-20T09:00:00Z", "sent_by_user": sent, "first_comment": first}]})
+                    .to_string(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+
+    write(false);
+    let why = not_posted(reply(
+        &cli,
+        "Delta",
+        &agents(),
+        "art",
+        "t",
+        "Yes.",
+        true,
+        &stop,
+    ));
+    assert!(why.contains("the user didn't start it"), "{why}");
+
+    write(true);
+    assert_eq!(
+        reply(&cli, "Delta", &agents(), "art", "t", "Yes.", false, &stop),
+        Replied::Posted(
+            r#"reply_shared_comment of {"shared_live": "org", "slug": "art", "text": "Delta: Yes.", "thread": "t"}"#
+                .into()
+        )
+    );
+}
+
 #[test]
 fn a_run_that_ends_at_the_post_is_settled_by_the_thread() {
     let directory = tempfile::tempdir().unwrap();
