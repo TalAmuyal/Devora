@@ -150,4 +150,18 @@ impl DevoraCore {
             .await?;
         Ok(())
     }
+
+    /// Drops the notification `id` queued for the agent `name` of the profile, for the user; the agent isn't told. An
+    /// error says it isn't queued any more.
+    pub async fn drop_agent_queued(
+        &self,
+        profile_path: String,
+        name: String,
+        id: i64,
+    ) -> Result<(), CoreError> {
+        self.agents
+            .drop_queued(Path::new(&profile_path), &name, id)
+            .await?;
+        Ok(())
+    }
 }

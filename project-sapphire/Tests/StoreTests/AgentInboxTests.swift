@@ -31,6 +31,13 @@ import TestSupport
 
 	#expect(await store.removeAgentSubscription(profile: profile, name: "Delta", id: 1, message: nil) == false)
 	#expect(store.errorBanners.visible.last?.message.contains("There is no subscription #1 any more.") == true)
+
+	let dropped = await store.dropAgentQueued(profile: profile, name: "Delta", id: inbox.queued[0].id)
+	#expect(dropped)
+	try await eventually { store.inboxSummary(profile: profile, name: "Delta") == InboxSummary(subscriptions: 0, queued: 0, attention: 0) }
+	let again = await store.dropAgentQueued(profile: profile, name: "Delta", id: inbox.queued[0].id)
+	#expect(again == false)
+	#expect(store.errorBanners.visible.last?.message.contains("isn't queued any more") == true)
 	try await core.shutdownAgents()
 }
 

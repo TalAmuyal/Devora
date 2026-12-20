@@ -628,6 +628,11 @@ export class Bridge {
     await this.request('POST', '/test/agent-chat', { action: 'removeSubscription', id, text: message });
   }
 
+  /** The inbox popover's drop button on the queued notification that says `line`. */
+  async dropQueued(line: string): Promise<void> {
+    await this.request('POST', '/test/agent-chat', { action: 'dropQueued', text: line });
+  }
+
   /** What macOS would say of the Mac, which decides whether a failing subscription asks for the user. */
   async setSystemState(online: boolean, attended = true): Promise<void> {
     await this.request('POST', '/test/system-state', { online, attended });

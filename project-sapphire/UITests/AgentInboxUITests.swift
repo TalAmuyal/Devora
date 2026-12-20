@@ -1,10 +1,10 @@
 import XCTest
 
 /// The inbox widget's popover, with real clicks and keys: an ID copied with its toast, a subscription removed through
-/// its form, and Escape. Its screenshots are in the Mac's appearance.
+/// its form, the agent's notice of it dropped from the queue, and Escape. Its screenshots are in the Mac's appearance.
 final class AgentInboxUITests: XCTestCase {
 	@MainActor
-	func testTheInboxPopoverCopiesAnIDAndRemovesASubscriptionWithAMessage() throws {
+	func testTheInboxPopoverCopiesAnIDRemovesASubscriptionWithAMessageAndDropsItsNotice() throws {
 		continueAfterFailure = false
 		// The toast stays up long enough for a busy machine's first look after the click (`DEVORA_TEST_TOAST_SECONDS`).
 		let (app, editor, _) = try launchWithANewAgent(
@@ -53,6 +53,12 @@ final class AgentInboxUITests: XCTestCase {
 		XCTAssertTrue(
 			app.staticTexts["The agent has no subscriptions."].firstMatch.waitToExist(timeout: 10), "The subscription must be gone")
 		capture(popover, "the inbox popover with the notice queued")
+		// The user drops the notice: the agent never gets it.
+		let drop = popover.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Drop notification Nightly build'")).firstMatch
+		XCTAssertTrue(drop.waitToExist(timeout: 10), "The queued notice must have its drop button")
+		drop.click()
+		XCTAssertTrue(
+			app.staticTexts["Nothing is waiting for the agent."].firstMatch.waitToExist(timeout: 10), "The dropped notice must be gone")
 		// Escape on the form is Cancel, and on the list closes the popover.
 		app.typeKey(.escape, modifierFlags: [])
 		XCTAssertTrue(popover.waitToDisappear(timeout: 10), "Escape must close the popover")

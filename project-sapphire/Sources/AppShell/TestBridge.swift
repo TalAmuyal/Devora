@@ -305,6 +305,14 @@ final class TestBridge {
 					inbox.startRemoving(subscription)
 					inbox.message = body["text"] as? String ?? ""
 					await inbox.confirmRemoval()
+				// The popover's drop button on the queued notification that says `text`.
+				case "dropQueued":
+					guard let inbox = panel.inbox else { throw BridgeError(status: 409, "the agent has no inbox") }
+					await inbox.load()
+					guard let queued = inbox.inbox?.queued.first(where: { $0.line == body["text"] as? String }) else {
+						throw BridgeError(status: 409, "no queued notification says \(body["text"] ?? "")")
+					}
+					await inbox.drop(queued)
 				// The restart line's Restart Now, and the failure line's Revert and (confirmed) Clear conversation.
 				case "restart": await panel.chat.restart()
 				case "revertCommand": await panel.chat.revertCommand()

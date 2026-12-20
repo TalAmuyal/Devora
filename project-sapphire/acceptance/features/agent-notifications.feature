@@ -37,3 +37,17 @@ Feature: Agent notifications
     When the user resumes the agent chat
     Then the agent transcript contains "Devora delivered 2 notifications to the agent"
     And the agent was sent 1 batch of notifications
+
+  Scenario: The user drops a paused agent's queued notification, and the agent never gets it
+    When the user requests Pause in the agent chat
+    Then the agent chat is paused
+    When the notification "CI failed" about "PR #7" arrives for "Echo"
+    And the notification "CI passed" about "PR #7" arrives for "Echo"
+    Then the agent's inbox widget reads "2 queued"
+    When the user drops the queued notification "CI failed"
+    Then the agent's inbox widget reads "1 queued"
+    When the user resumes the agent chat
+    Then the agent transcript contains "Devora delivered 1 notification to the agent"
+    And the agent transcript contains "CI passed"
+    And the agent transcript does not contain "CI failed"
+    And the agent was sent 1 batch of notifications

@@ -50,6 +50,19 @@ extension Store {
 		}
 	}
 
+	/// Drops the notification `id` queued for the agent, which isn't told; false when the core refused (it went out in a
+	/// batch meanwhile), which has its banner.
+	public func dropAgentQueued(profile: String, name: String, id: Int64) async -> Bool {
+		guard let core else { return false }
+		do {
+			try await core.dropAgentQueued(profilePath: profile, name: name, id: id)
+			return true
+		} catch {
+			_ = shown(error, of: "drop_agent_queued")
+			return false
+		}
+	}
+
 	func receivedInbox(_ inbox: AgentInbox) {
 		let key = inboxKey(profile: inbox.profilePath, name: inbox.name)
 		guard agentInboxes[key] != inbox.summary else { return }

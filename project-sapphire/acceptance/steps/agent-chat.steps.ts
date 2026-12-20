@@ -346,6 +346,9 @@ Then('the agent\'s subscription {int} about {string} is {string}', async functio
 When('the user removes the agent\'s subscription {int} saying {string}', async function (this: SapphireWorld, id: number, message: string) {
   await this.bridge.removeSubscription(id, message);
 });
+When('the user drops the queued notification {string}', async function (this: SapphireWorld, line: string) {
+  await this.bridge.dropQueued(line);
+});
 Then('the agent has no subscriptions', async function (this: SapphireWorld) {
   await this.bridge.waitFor('no subscriptions', () => this.bridge.agentInbox(), read => read.subscriptions.length === 0);
 });

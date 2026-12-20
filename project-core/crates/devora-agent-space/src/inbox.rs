@@ -397,6 +397,24 @@ pub(crate) fn remove(db: &mut crate::db::Db, id: i64, message: Option<&str>) -> 
     Ok(())
 }
 
+/// Drops the queued notification `id` of the agent `name` for the user, unbeknown to the agent. The log keeps a line of
+/// it, so that the agent's not reacting to something can be explained later. An error says it isn't queued any more.
+pub(crate) fn drop_queued(
+    db: &mut crate::db::Db,
+    id: i64,
+    name: &str,
+    log: &devora_app::log::Log,
+) -> Result<(), String> {
+    let subject = db
+        .drop_queued(id)?
+        .ok_or("This notification isn't queued any more: it went to the agent, or was dropped.")?;
+    log.write(
+        devora_app::log::Level::Info,
+        &format!("{name}: the user dropped a queued notification ({subject})"),
+    );
+    Ok(())
+}
+
 /// The line the agent gets when the user removed its subscription, with what the user said, as untrusted as any
 /// notification's line: one line, within a notification's length.
 pub(crate) fn removal_notice(

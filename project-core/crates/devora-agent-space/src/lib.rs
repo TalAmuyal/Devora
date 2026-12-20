@@ -691,6 +691,11 @@ impl Space {
     pub fn remove_subscription(&mut self, id: i64, message: Option<&str>) -> Result<(), String> {
         inbox::remove(&mut self.db, id, message)
     }
+    /// Drops the notification `id` queued for the agent, for the user (`inbox::drop_queued`). A running agent's goes
+    /// through `SpaceHandle::drop_queued`.
+    pub fn drop_queued(&mut self, id: i64, log: &Log) -> Result<(), String> {
+        inbox::drop_queued(&mut self.db, id, &self.identity.name, log)
+    }
     /// The events queued for the agent and not yet sent, oldest first.
     pub fn queued_notifications(&self) -> Result<Vec<Notification>, String> {
         Ok(self

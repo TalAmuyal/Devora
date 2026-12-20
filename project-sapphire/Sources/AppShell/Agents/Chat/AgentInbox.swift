@@ -77,6 +77,13 @@ final class AgentInboxModel {
 		shown = false
 	}
 
+	/// Drops a queued notification, unbeknown to the agent, and reads the inbox again: a drop the core refused (a batch
+	/// took it meanwhile) has its banner, and the row mustn't stay to be clicked again.
+	func drop(_ queued: InboxQueued) async {
+		_ = await store.dropAgentQueued(profile: profile, name: name, id: queued.id)
+		await load()
+	}
+
 	func copied(_ said: String) {
 		toast = said
 		toastTask?.cancel()
@@ -214,8 +221,12 @@ struct AgentInboxPopover: View {
 				}
 				Spacer(minLength: 8)
 				Text(wording.arrivals[safe: index] ?? "").font(.caption).foregroundStyle(.secondary)
+				Button { Task { await model.drop(queued) } } label: { Image(systemName: "minus.circle") }
+					.buttonStyle(.borderless)
+					.help("Drop this notification: the agent won't get it, and isn't told")
+					.accessibilityLabel("Drop notification \(queued.subject): \(queued.line)")
 			}
-			.accessibilityElement(children: .combine)
+			.accessibilityElement(children: .contain)
 		}
 	}
 
