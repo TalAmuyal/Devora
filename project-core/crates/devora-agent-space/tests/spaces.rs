@@ -5384,6 +5384,13 @@ async fn the_user_drops_a_running_agents_queued_notification_and_the_agent_never
             .await
             .unwrap();
     }
+    // `until` reads on from here, so the summary of the first notification, which also says 1, is behind it.
+    until(
+        &mut running,
+        "the summary with both",
+        |update| matches!(update, SpaceEvent::Inbox(summary) if summary.queued == 2),
+    )
+    .await;
     let stale = running.handle().inbox().await.unwrap().queued[0].id;
     running.handle().drop_queued(stale).await.unwrap();
     let lines = |inbox: devora_agent_space::inbox::Inbox| {
@@ -5430,6 +5437,43 @@ async fn the_user_drops_a_running_agents_queued_notification_and_the_agent_never
         matches!(update, SpaceEvent::TurnEnded)
     })
     .await;
+    running.pause().await.unwrap();
+}
+
+// The countdown of a notification the user dropped ends on an empty queue, and sends no batch.
+#[tokio::test]
+async fn a_countdown_whose_only_notification_was_dropped_sends_no_batch() {
+    let space = OwnTurns::new();
+    let mut running = space
+        .launch(counting_down(space.fixture.context(), 50))
+        .await;
+    // The agent's own turn holds the batch back until the drop is done.
+    space.begin(&mut running).await;
+    running
+        .handle()
+        .notify(event("PR #7", "CI failed", None))
+        .await
+        .unwrap();
+    let stale = running.handle().inbox().await.unwrap().queued[0].id;
+    running.handle().drop_queued(stale).await.unwrap();
+    space.cue("end");
+    until(&mut running, "the agent's own turn to end", |update| {
+        matches!(update, SpaceEvent::AgentTurnEnded)
+    })
+    .await;
+    // Ten times the countdown: an empty batch, if one were sent, would be reported before the probe's turn. Under
+    // heavy load the countdown may end later, which can only let the test pass without proving it, never fail it.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    running.handle().send_turn("probe".into()).await.unwrap();
+    until(&mut running, "the probe's turn to end", |update| {
+        matches!(update, SpaceEvent::TurnEnded)
+    })
+    .await;
+    assert!(
+        batches(&space.reported()).is_empty(),
+        "{:?}",
+        space.reported()
+    );
     running.pause().await.unwrap();
 }
 
