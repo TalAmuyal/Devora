@@ -212,13 +212,16 @@ func checkCredentials(ghFound bool) []CredentialResult {
 // The reader is the Rust core's, so the Rust `debi` checks it (`debi artifact check`); nil leaves the row out (tests' default).
 var checkArtifacts = defaultCheckArtifacts
 
-// Stubbable in tests: where the Rust `debi` is, and running its check (its stdout, its stderr, and whether it failed).
+// Stubbable in tests: where the Rust `debi` is, and running its check (its stdout, its stderr, and its exit code: -1 when it didn't exit, stderr then saying why).
 var (
 	findRustDebi     = defaultFindRustDebi
 	runArtifactCheck = defaultRunArtifactCheck
 )
 
 const artifactsCredentialName = "claude.ai artifacts"
+
+// `debi artifact check`'s exit when there is nothing to check (the watch is off, or Claude Code has no claude.ai connector): a state, not a failure.
+const artifactsNotInUse = 3
 
 func defaultCheckArtifacts() *CredentialResult {
 	result := CredentialResult{Name: artifactsCredentialName}
@@ -228,18 +231,21 @@ func defaultCheckArtifacts() *CredentialResult {
 		result.Message = "the Rust debi wasn't found"
 		return &result
 	}
-	stdout, stderr, err := runArtifactCheck(debi)
-	if err != nil {
-		message := strings.TrimPrefix(firstLine(stderr), "debi artifact: ")
-		if message == "" {
-			message = err.Error()
-		}
+	stdout, stderr, code := runArtifactCheck(debi)
+	switch code {
+	case 0:
+		result.Status = CredentialOK
+		result.Message = firstLine(stdout)
+	case artifactsNotInUse:
+		result.Status = CredentialInfo
+		result.Message = firstLine(stdout) + " (optional)"
+	default:
 		result.Status = CredentialFailed
-		result.Message = message
-		return &result
+		result.Message = strings.TrimPrefix(firstLine(stderr), "debi artifact: ")
+		if result.Message == "" {
+			result.Message = fmt.Sprintf("debi artifact check ended with exit code %d", code)
+		}
 	}
-	result.Status = CredentialOK
-	result.Message = firstLine(stdout)
 	return &result
 }
 
@@ -264,7 +270,7 @@ func defaultFindRustDebi() string {
 	return ""
 }
 
-func defaultRunArtifactCheck(debi string) (string, string, error) {
+func defaultRunArtifactCheck(debi string) (string, string, int) {
 	// The connector's run is a couple of seconds; the limit is for a CLI that hangs.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -273,7 +279,15 @@ func defaultRunArtifactCheck(debi string) (string, string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	return stdout.String(), stderr.String(), err
+	var exited *exec.ExitError
+	switch {
+	case err == nil:
+		return stdout.String(), stderr.String(), 0
+	case errors.As(err, &exited) && exited.ExitCode() >= 0:
+		return stdout.String(), stderr.String(), exited.ExitCode()
+	default:
+		return stdout.String(), err.Error(), -1
+	}
 }
 
 func firstLine(text string) string {

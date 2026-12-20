@@ -51,12 +51,12 @@ func stubHealthDeps(t *testing.T) {
 	checkArtifacts = func() *CredentialResult { return nil }
 }
 
-func stubArtifactCheck(t *testing.T, debi string, stdout, stderr string, err error) {
+func stubArtifactCheck(t *testing.T, debi string, stdout, stderr string, code int) {
 	t.Helper()
 	origFind, origRun := findRustDebi, runArtifactCheck
 	t.Cleanup(func() { findRustDebi, runArtifactCheck = origFind, origRun })
 	findRustDebi = func() string { return debi }
-	runArtifactCheck = func(string) (string, string, error) { return stdout, stderr, err }
+	runArtifactCheck = func(string) (string, string, int) { return stdout, stderr, code }
 }
 
 func TestCheckArtifacts(t *testing.T) {
@@ -64,18 +64,21 @@ func TestCheckArtifacts(t *testing.T) {
 		name           string
 		debi           string
 		stdout, stderr string
-		err            error
+		code           int
 		status         CredentialStatus
 		message        string
 	}{
-		{"reads", "/app/debi", "Claude Code 2.1.336 reads claude.ai artifacts\n", "", nil, CredentialOK, "Claude Code 2.1.336 reads claude.ai artifacts"},
-		{"no connector", "/app/debi", "", "debi artifact: Claude Code's claude.ai artifacts connector isn't connected\n", errors.New("exit status 1"), CredentialFailed, "Claude Code's claude.ai artifacts connector isn't connected"},
-		{"silent failure", "/app/debi", "", "", errors.New("signal: killed"), CredentialFailed, "signal: killed"},
-		{"no Rust debi", "", "", "", nil, CredentialUnchecked, "the Rust debi wasn't found"},
+		{"reads", "/app/debi", "Claude Code 2.1.336 reads claude.ai artifacts\n", "", 0, CredentialOK, "Claude Code 2.1.336 reads claude.ai artifacts"},
+		{"watch off", "/app/debi", "The artifact watch is turned off\n", "", 3, CredentialInfo, "The artifact watch is turned off (optional)"},
+		{"no connector", "/app/debi", "Claude Code has no connected claude-artifacts connector (is it logged in to claude.ai?)\n", "", 3, CredentialInfo, "Claude Code has no connected claude-artifacts connector (is it logged in to claude.ai?) (optional)"},
+		{"broken", "/app/debi", "", "debi artifact: the claude-artifacts connector has no read_all_comments tool\n", 1, CredentialFailed, "the claude-artifacts connector has no read_all_comments tool"},
+		{"killed", "/app/debi", "", "signal: killed", -1, CredentialFailed, "signal: killed"},
+		{"silent failure", "/app/debi", "", "", 1, CredentialFailed, "debi artifact check ended with exit code 1"},
+		{"no Rust debi", "", "", "", 0, CredentialUnchecked, "the Rust debi wasn't found"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			stubArtifactCheck(t, c.debi, c.stdout, c.stderr, c.err)
+			stubArtifactCheck(t, c.debi, c.stdout, c.stderr, c.code)
 			got := defaultCheckArtifacts()
 			if got.Name != artifactsCredentialName || got.Status != c.status || got.Message != c.message {
 				t.Fatalf("got %+v", *got)
