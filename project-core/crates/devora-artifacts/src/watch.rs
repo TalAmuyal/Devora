@@ -1,5 +1,6 @@
-//! Who a thread's new comments go to: each agent it mentions becomes a follower of the thread and is told of every
-//! later comment, its own replies aside; a mention of the user goes to the user.
+//! Who a thread's new comments go to: each agent the user or an agent's reply mentions becomes a follower of the thread
+//! and is told of every later comment, other people's included, its own replies aside; someone else's mention makes no
+//! follower and tells no one (by the user's decision). A mention of the user goes to the user.
 
 use std::collections::BTreeSet;
 
@@ -19,7 +20,7 @@ pub enum Delivery {
 }
 
 /// The deliveries for `new` comments (ids) of `thread` (every comment, oldest first), and the followers once they are
-/// made: `followers` before, plus every agent a new comment mentions.
+/// made: `followers` before, plus every agent a new comment of the user's or an agent's mentions.
 pub fn route(
     thread: &[Comment],
     new: &BTreeSet<String>,
@@ -33,13 +34,15 @@ pub fn route(
         if !new.contains(&comment.id) {
             continue;
         }
-        followers.extend(
-            agents
-                .iter()
-                .filter(|agent| comments::mentions(&comment.text, agent))
-                .cloned(),
-        );
         let author = comments::replying_agent(comment, agents);
+        if comment.by_user || author.is_some() {
+            followers.extend(
+                agents
+                    .iter()
+                    .filter(|agent| comments::mentions(&comment.text, agent))
+                    .cloned(),
+            );
+        }
         let so_far = &thread[..=index];
         for agent in agents {
             if followers.contains(agent) && Some(agent) != author {
@@ -139,16 +142,24 @@ mod tests {
     }
 
     #[test]
-    fn someone_elses_mention_is_told_without_a_right_to_reply_and_old_comments_are_not_told_again()
-    {
+    fn someone_elses_mention_tells_no_one_but_a_followed_thread_brings_their_comments() {
         let thread = [
             comment("c1", "Looks fine", true, false),
             comment("c2", "@delta is this right?", false, false),
         ];
-        let (deliveries, _) = route(&thread, &ids(&["c2"]), &BTreeSet::new(), &agents(), None);
+        let (deliveries, followers) =
+            route(&thread, &ids(&["c2"]), &BTreeSet::new(), &agents(), None);
+        assert_eq!(told(&deliveries), vec![]);
+        assert!(
+            followers.is_empty(),
+            "someone else's mention makes no follower"
+        );
+
+        let (deliveries, _) = route(&thread, &ids(&["c2"]), &ids(&["Bravo"]), &agents(), None);
         assert_eq!(
             told(&deliveries),
-            vec![("Delta".into(), "c2".into(), false)]
+            vec![("Bravo".into(), "c2".into(), false)],
+            "Bravo follows the thread, so it hears of every comment, but Delta isn't brought in"
         );
     }
 

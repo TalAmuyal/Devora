@@ -1,6 +1,6 @@
 //! The artifact watch: claude.ai artifacts watched for comments, read through each profile's own Claude Code
-//! (ADR-016, `devora_artifacts`), with what they find delivered to the agents they mention or that follow the thread,
-//! and to the user when they mention the user.
+//! (ADR-016, `devora_artifacts`), with what they find delivered to the agents the user's or an agent's comments mention,
+//! or that follow the thread, and to the user when they mention the user.
 //!
 //! - **What is watched:** an artifact an agent published, and one an agent is asked to watch (`watch_artifact`), as
 //!   when the user gives it a link, each in its profile, until an agent is asked to stop (`unwatch_artifact`) or

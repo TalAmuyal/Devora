@@ -182,14 +182,12 @@ fn the_first_poll_sets_followers_without_telling_the_past_and_later_ones_deliver
         delivered(&s.store),
         vec![
             "Delta t1 c2 may reply",
-            "Bravo t1 c3",
             "Delta t1 c3 may reply",
-            "Bravo t1 c4",
             "Delta t1 c4 may reply",
             "user t2 c5",
         ],
-        "Delta follows t1 from its first read, which c2 doesn't mention it in; the user's first name is known from \
-         another thread"
+        "Delta follows t1 from its first read, which c2 doesn't mention it in, and hears of Dana's comments there, \
+         though Dana's mention brings Bravo no notification; the user's first name is known from another thread"
     );
 
     let again = s.store.watched().unwrap()[0].due_at;
@@ -257,6 +255,32 @@ fn a_cli_without_the_connector_breaks_the_reader_and_a_refused_read_backs_off() 
     let watched = &store.watched().unwrap()[0];
     assert_eq!(watched.pace.failures, 1);
     assert_eq!(watched.due_at, 120_000);
+}
+
+/// The user can bring any of the profile's agents into a thread on an artifact another agent published: on Delta's
+/// artifact, the user's own thread mentioning Bravo tells Bravo, who may reply there, and not Delta.
+#[test]
+fn the_users_mention_brings_any_agent_into_a_thread_on_another_agents_artifact() {
+    let s = setup();
+    assert_eq!(s.store.watched().unwrap()[0].added_by, "Delta");
+    answers(
+        &s.results,
+        vec![thread(
+            "t1",
+            1,
+            "2026-12-20T09:02:00Z",
+            comment(
+                "c1",
+                "2026-12-20T09:02:00Z",
+                "Tal Amuyal",
+                "@Bravo, what do you think?",
+                true,
+            ),
+        )],
+        &[],
+    );
+    assert_eq!(s.poll(s.start + 60_000), read(1));
+    assert_eq!(delivered(&s.store), vec!["Bravo t1 c1 may reply"]);
 }
 
 /// Gone from claude.ai only when two polls in a row say so, and only by the user's whole list: refused but listed
