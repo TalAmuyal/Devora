@@ -160,11 +160,12 @@ fn settled(
     }
 }
 
-/// Whether the thread holds `text` as a reply from Claude.
+/// Whether the thread holds `text` as a reply from Claude, any Claude's: a reply counted as posted that wasn't is only
+/// a reply not sent, while one missed would be posted twice.
 fn posted(comments: &[comments::Comment], text: &str) -> bool {
     comments
         .iter()
-        .any(|comment| comment.by_claude && comment.text.trim() == text)
+        .any(|comment| comment.claude_reply && comment.text.trim() == text)
 }
 
 fn answered(outcome: &Outcome) -> Result<String, String> {

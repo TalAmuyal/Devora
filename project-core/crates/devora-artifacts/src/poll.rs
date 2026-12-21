@@ -29,7 +29,8 @@ impl Found {
     pub fn to_json(&self) -> String {
         let comment = |comment: &Comment| {
             json!({"id": comment.id, "author": comment.author, "access": comment.access, "text": comment.text,
-                   "created_at": comment.created_at, "by_user": comment.by_user, "by_claude": comment.by_claude})
+                   "created_at": comment.created_at, "by_user": comment.by_user, "by_claude": comment.by_claude,
+                   "claude_reply": comment.claude_reply})
         };
         let delivery = match &self.delivery {
             Delivery::Agent {
@@ -57,6 +58,7 @@ impl Found {
             created_at: text(said, "created_at")?,
             by_user: said["by_user"].as_bool()?,
             by_claude: said["by_claude"].as_bool()?,
+            claude_reply: said["claude_reply"].as_bool()?,
         };
         let delivery = match found["delivery"]["to"].as_str()? {
             "agent" => Delivery::Agent {

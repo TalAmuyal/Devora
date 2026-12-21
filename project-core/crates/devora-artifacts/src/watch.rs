@@ -80,6 +80,7 @@ mod tests {
             created_at: "2026-12-20T09:40:38Z".into(),
             by_user,
             by_claude,
+            claude_reply: by_claude,
         }
     }
 
@@ -161,6 +162,26 @@ mod tests {
             vec![("Bravo".into(), "c2".into(), false)],
             "Bravo follows the thread, so it hears of every comment, but Delta isn't brought in"
         );
+    }
+
+    #[test]
+    fn another_persons_claude_reply_brings_no_agent_in() {
+        let thread = [
+            comment("c1", "@Delta, what about this?", true, false),
+            Comment {
+                author: "Dana".into(),
+                claude_reply: true,
+                ..comment("c2", "Delta: @Bravo, can you check?", false, false)
+            },
+        ];
+        let (deliveries, followers) =
+            route(&thread, &ids(&["c2"]), &ids(&["Delta"]), &agents(), None);
+        assert_eq!(
+            told(&deliveries),
+            vec![("Delta".into(), "c2".into(), true)],
+            "Delta, who follows the thread, hears of it as someone else's comment; Bravo isn't brought in"
+        );
+        assert_eq!(followers, ids(&["Delta"]));
     }
 
     #[test]

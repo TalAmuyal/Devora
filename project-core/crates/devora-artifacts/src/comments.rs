@@ -17,8 +17,12 @@ pub struct Comment {
     pub created_at: String,
     /// Written by the user, and not a reply Claude posted for them (an agent's reply is posted under the user's name).
     pub by_user: bool,
-    /// A reply Claude posted (for the user): an agent's reply, among others.
+    /// A reply the user's own Claude posted for them: an agent's reply, among others. Another person's Claude reply is
+    /// someone else's comment, as the connector marks only the user's own comments `by_user`.
     pub by_claude: bool,
+    /// A reply any Claude posted, the user's or another person's: only for telling whether a reply was already posted,
+    /// where a reply the connector marks differently than expected must still count, so it is never posted twice.
+    pub claude_reply: bool,
 }
 
 /// A thread as the list of threads shows it: its first comment, and how far it has gone.
@@ -73,7 +77,8 @@ fn comment(value: &Value) -> Result<Comment, String> {
         text: unwrapped(&field(value, "text")?),
         created_at: field(value, "created_at")?,
         by_user: value["by_user"] == true && value["author_role"] != "assistant",
-        by_claude: value["author_role"] == "assistant",
+        by_claude: value["by_user"] == true && value["author_role"] == "assistant",
+        claude_reply: value["author_role"] == "assistant",
     })
 }
 
@@ -248,6 +253,25 @@ mod tests {
             marked_reply("Delta", "Deltas are rivers."),
             "Delta: Deltas are rivers."
         );
+    }
+
+    #[test]
+    fn another_persons_claude_reply_is_someone_elses_comment() {
+        let thread = parse_thread(
+            r#"{"thread":{"id":"t1","comments":[
+            {"id":"c1","author_name":"Tal","author_access":"owner","text":"@Delta go","created_at":"x","by_user":true},
+            {"id":"c2","author_name":"Dana","author_access":"editor","text":"Delta: @Bravo, check this","created_at":"y",
+             "by_user":false,"author_role":"assistant"}]}}"#,
+        )
+        .unwrap();
+        assert!(!thread[1].by_user && !thread[1].by_claude && thread[1].claude_reply);
+        let agents = ["Bravo".to_owned(), "Delta".to_owned()];
+        assert_eq!(
+            replying_agent(&thread[1], &agents),
+            None,
+            "it can't pass for Delta's reply"
+        );
+        assert!(!may_reply(&thread, "Bravo", &agents));
     }
 
     #[test]
