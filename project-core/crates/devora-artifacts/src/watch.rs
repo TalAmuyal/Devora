@@ -45,7 +45,11 @@ pub fn route(
         }
         let so_far = &thread[..=index];
         for agent in agents {
-            if followers.contains(agent) && Some(agent) != author {
+            // Any Claude's reply with the agent's mark may be its own, if the connector marks the user's Claude replies
+            // otherwise than expected: telling it would invite a reply to its own reply, and so on.
+            let maybe_its_own =
+                comment.claude_reply && comment.text.starts_with(&comments::reply_mark(agent));
+            if followers.contains(agent) && Some(agent) != author && !maybe_its_own {
                 deliveries.push(Delivery::Agent {
                     agent: agent.clone(),
                     comment: comment.clone(),
@@ -178,10 +182,33 @@ mod tests {
             route(&thread, &ids(&["c2"]), &ids(&["Delta"]), &agents(), None);
         assert_eq!(
             told(&deliveries),
-            vec![("Delta".into(), "c2".into(), true)],
-            "Delta, who follows the thread, hears of it as someone else's comment; Bravo isn't brought in"
+            vec![],
+            "Bravo isn't brought in, and Delta isn't told of a reply with its own mark"
         );
         assert_eq!(followers, ids(&["Delta"]));
+    }
+
+    #[test]
+    fn a_claude_reply_with_an_agents_mark_never_reaches_that_agent() {
+        let thread = [
+            comment("c1", "@Delta @Bravo, what about this?", true, false),
+            Comment {
+                claude_reply: true,
+                ..comment("c2", "Delta: it's covered.", false, false)
+            },
+        ];
+        let (deliveries, _) = route(
+            &thread,
+            &ids(&["c2"]),
+            &ids(&["Bravo", "Delta"]),
+            &agents(),
+            None,
+        );
+        assert_eq!(
+            told(&deliveries),
+            vec![("Bravo".into(), "c2".into(), true)],
+            "whoever's Claude posted it, Delta isn't told of what may be its own reply; Bravo is"
+        );
     }
 
     #[test]
