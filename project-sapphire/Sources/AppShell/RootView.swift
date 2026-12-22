@@ -113,10 +113,6 @@ public struct RootView: View {
 				}
 			}
 		}
-		.onChange(of: store.app.globalPaused) { _, _ in
-			surfaces.palette?.updateProfiles(store.profiles, active: store.selectedProfilePath, globalPaused: store.app.globalPaused)
-			surfaces.finishPendingQuit()
-		}
 		.onChange(of: store.appearance) { _, setting in appearance.apply(setting) }
 		// The terminals follow the effective appearance and the chosen palette, live.
 		.onChange(of: appearance.effective, initial: true) { _, _ in applyTerminalPalette() }
@@ -158,6 +154,7 @@ public struct RootView: View {
 		AppTermination.pauseAgents = store.agentShutdown()
 		AppTermination.mayQuit = { [weak surfaces] in surfaces?.mayQuit() ?? true }
 		store.runningAgentsChanged = { [weak surfaces] in surfaces?.finishPendingQuit() }
+		surfaces.follow(terminals: terminals)
 		AppTermination.showProblems = { [weak surfaces] problems in surfaces?.showShutdownProblems(problems) }
 		AppTermination.logWarning = { [weak store] message in store?.logWarning(message) }
 		await store.dispatch(.load).value

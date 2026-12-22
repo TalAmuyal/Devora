@@ -69,16 +69,6 @@ struct TabContent: View {
 		}
 		// The tabs' region fills the window even with no tabs, so the window's surfaces, which take its size, do too.
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
-		.onChange(of: window.tabs, initial: true) { _, tabs in
-			surfaces.sync(with: tabs)
-			terminals.sync(with: tabs, store: store) { [store, surfaces] tab, session in
-				surfaces.pushTerminal(session, tab: tab.id) { store.dispatch(.closeTab(id: tab.id)) }
-			}
-			surfaces.retireProgressPages(of: tabs)
-		}
-		.onChange(of: window.activeTab) {
-			surfaces.router.focusActiveTab()
-		}
 	}
 }
 

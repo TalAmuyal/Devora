@@ -56,4 +56,22 @@ final class TabBarUITests: XCTestCase {
 		XCTAssertTrue(tabs.element(boundBy: 1).isSelected, "the tab that was active stays active")
 		XCTAssertFalse(tabs.element(boundBy: 0).isSelected, "the closed tab's neighbour isn't selected instead")
 	}
+
+	/// A shell that exits closes its tab, as Ember does, leaving the other tab active.
+	@MainActor
+	func testAShellThatExitsClosesItsTab() throws {
+		let config = try writeConfigWithAProfile(in: scratch)
+		let app = XCUIApplication.underTest()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		app.launch()
+		app.openFirstShell()
+		app.openShell()
+		let tabs = app.groups.matching(identifier: "tab")
+		waitUntil("two tabs are open", timeout: 10) { tabs.count == 2 }
+
+		app.typeText("exit\n")
+		waitUntil("the exited shell's tab closes", timeout: 20) { tabs.count == 1 }
+		XCTAssertTrue(tabs.element(boundBy: 0).isSelected, "the remaining tab is the active one")
+	}
 }
