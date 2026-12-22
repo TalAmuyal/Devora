@@ -7,9 +7,9 @@ import Testing
 /// exposed.
 @MainActor
 struct TranscriptTableTests {
-	/// 120 rows: a prompt and a reply long enough to wrap, 60 times.
-	private func shown() async -> (NSWindow, TranscriptScrollView) {
-		let items = (0..<UInt64(60)).flatMap { turn -> [TranscriptItem] in
+	/// A prompt and a reply long enough to wrap, for each of `turns`.
+	private func items(_ turns: Range<UInt64>) -> [TranscriptItem] {
+		turns.flatMap { turn -> [TranscriptItem] in
 			[
 				TranscriptItem(
 					sequence: turn * 2 + 1, cliSession: "s", parentToolUseId: nil, state: .complete,
@@ -19,6 +19,10 @@ struct TranscriptTableTests {
 					content: .assistant(text: String(repeating: "A reply that wraps. ", count: 20), model: nil), createdAt: nil),
 			]
 		}
+	}
+
+	/// 120 rows: 60 turns.
+	private func shown() async -> (NSWindow, TranscriptScrollView) {
 		let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
 		window.isReleasedWhenClosed = false
 		let view = TranscriptScrollView(anchor: nil)
@@ -26,7 +30,7 @@ struct TranscriptTableTests {
 		view.frame = window.contentView!.bounds
 		window.contentView!.addSubview(view)
 		window.layoutIfNeeded()
-		view.apply(items)
+		view.apply(items(0..<60))
 		await settle(view)
 		return (window, view)
 	}
@@ -79,6 +83,24 @@ struct TranscriptTableTests {
 		#expect(exposedRowIndices(table).first == 0, "the oldest row is a child once in view")
 		view.noteExposure()
 		#expect(view.exposureAnnouncements == told + 1)
+	}
+
+	/// Rows that arrive while the view stays at the bottom move the exposed range's end, and accessibility hears of it
+	/// from the arrival itself.
+	@Test func rowsThatArriveAtTheBottomAreAnnounced() async throws {
+		let (window, view) = await shown()
+		defer { window.close() }
+		view.noteExposure()
+		let told = view.exposureAnnouncements
+		view.apply(items(0..<65))
+		await settle(view)
+		var looks = 0
+		while view.exposureAnnouncements == told && looks < 100 {
+			looks += 1
+			await Task.yield()
+		}
+		#expect(view.exposureAnnouncements == told + 1)
+		#expect(view.table.exposedRows.upperBound == 130, "the new rows are exposed: \(view.table.exposedRows)")
 	}
 
 	/// What the UI test's whole-transcript checks saw before only the near rows were exposed: after a scroll through the

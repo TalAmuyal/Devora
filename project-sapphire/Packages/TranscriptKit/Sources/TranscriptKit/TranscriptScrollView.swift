@@ -19,7 +19,7 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	let table = TranscriptTable()
 	/// The rows accessibility was last told it sees (`TranscriptTable.exposedRows`).
 	private var announcedExposure: Range<Int>?
-	/// How many times accessibility was told the exposed rows changed.
+	/// How many times accessibility was told the exposed rows changed; for tests.
 	private(set) var exposureAnnouncements = 0
 	/// The rows: the chat's items, with a card after each question's tool row (`TranscriptEntry.layout`).
 	private(set) var entries: [TranscriptEntry] = []
@@ -534,7 +534,8 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	}
 
 	/// Tells accessibility its rows changed when the rows near the view (`TranscriptTable.exposedRows`) did: once per
-	/// change of the range, not per scroll tick, since each notice has assistive apps read the table again.
+	/// change of the range, not per scroll tick, since each notice has assistive apps read the table again. Runs with
+	/// `noteShownCards`, after whatever can move the range (a scroll, new rows, a resize, the tab showing).
 	func noteExposure() {
 		let exposed = table.exposedRows
 		guard exposed != announcedExposure else { return }
