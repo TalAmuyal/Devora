@@ -18,12 +18,15 @@ struct MessageComposer: View {
 	static let cornerRadius: CGFloat = 10
 	static let inset: CGFloat = 8
 
-	@Binding var text: String
+	let text: ComposerText
 	/// Which draft the text is, whose undo history and cursor the Neovim editor keeps between runs.
-	let draftKey: String?
+	///
+	/// This, `completion`, `settings` and `text` read the owner's state, which the Neovim editor follows by itself
+	/// (`NeovimComposerModel`): the owner's model lives as long as the composer.
+	let draftKey: @MainActor () -> String?
 	/// Which agent `/` and `@` complete for; none completes nothing.
-	let completion: ComposerCompletion?
-	let settings: ComposerSettings
+	let completion: @MainActor () -> ComposerCompletion?
+	let settings: @MainActor () -> ComposerSettings
 	let onSend: () -> Void
 	/// What UI tests and accessibility find it by.
 	let identifier: String
@@ -57,12 +60,16 @@ struct MessageComposer: View {
 	}
 
 	@ViewBuilder private var editor: some View {
-		switch settings.editor {
+		switch settings().editor {
 		case .plain:
 			plain
 		case .neovim:
 			NeovimComposer(
-				text: $text, draftKey: draftKey, completion: completion, spellFile: settings.spellFile, onSend: onSend,
+				text: text,
+				inputs: { [text, draftKey, completion, settings] in
+					NeovimComposerInputs(draftKey: draftKey(), text: text.get(), completion: completion(), spellFile: settings().spellFile)
+				},
+				onSend: onSend,
 				identifier: identifier, focus: focus, background: Self.fill, spec: neovimSpec
 			) { plain }
 		}
@@ -70,9 +77,18 @@ struct MessageComposer: View {
 
 	private var plain: PlainComposer {
 		PlainComposer(
-			text: $text, completion: completion, enterSends: settings.enterSends, onSend: onSend, identifier: identifier,
+			text: Binding(get: text.get, set: text.set), completion: completion(), enterSends: settings().enterSends, onSend: onSend, identifier: identifier,
 			label: label, focus: focus)
 	}
+}
+
+/// The text a composer edits, read and written through its owner's state, by closures rather than a `Binding`, which is a
+/// view's tool. When the Neovim editor's model (`NeovimComposerModel`) followed `$text` of this view's `@Binding` (made
+/// by the owner's body with `Binding(get:set:)`), it never applied a change after the first, and a send left the sent
+/// prompt in the editor; why wasn't found (a `Binding(get:set:)` made outside a view is followed fine).
+struct ComposerText {
+	let get: @MainActor () -> String
+	let set: @MainActor (String) -> Void
 }
 
 /// AppKit's plain multi-line editor.

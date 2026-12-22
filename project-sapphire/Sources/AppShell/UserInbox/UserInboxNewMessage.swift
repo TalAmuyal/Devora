@@ -168,8 +168,8 @@ struct UserInboxNewMessagePane: View {
 			}
 			Divider()
 			MessageComposer(
-				text: Binding(get: { model.newMessage.body }, set: { model.newMessage.body = $0 }),
-				draftKey: "inbox-new-message", completion: model.newMessageCompletion, settings: model.composerSettings, onSend: { Task { await model.start() } },
+				text: ComposerText(get: { model.newMessage.body }, set: { model.newMessage.body = $0 }),
+				draftKey: { "inbox-new-message" }, completion: { model.newMessageCompletion }, settings: { model.composerSettings }, onSend: { Task { await model.start() } },
 				identifier: "user-inbox-new-message-body", label: "Your message", focus: model.newMessageComposer)
 				.padding(8)
 			if let refusal = model.startRefusal {

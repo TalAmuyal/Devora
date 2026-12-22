@@ -63,6 +63,12 @@ final class Surfaces {
 	@ObservationIgnored private var hubMenu: LayerHandle?
 	@ObservationIgnored private var userInboxTab: UInt64?
 	@ObservationIgnored private let store: Store
+	/// How a held quit quits once nothing is left to wait for; a test's own.
+	@ObservationIgnored var terminate: @MainActor () -> Void = { NSApp.terminate(nil) }
+	/// What follows the store from here (`follow(terminals:)`).
+	@ObservationIgnored private var followings: [Following] = []
+	/// The active tab the focus last went to.
+	@ObservationIgnored private var focusedTab: UInt64?
 
 	init(store: Store) {
 		self.store = store
@@ -254,6 +260,33 @@ final class Surfaces {
 		spec.focus = model.focus
 		spec.onUserDismissRequest = { .veto }
 		stack.push(spec)
+	}
+
+	/// From the launch on: keeps each tab's surfaces and terminal in step with the window's tabs, retiring the progress
+	/// pages of the tabs that have their workspace; gives the active tab the focus when it changes; and on a pause or a
+	/// resume, updates the open palette and lets a held quit finish if that was all it waited for (a resume, with only
+	/// idle agents left: nothing in the running agents changes then).
+	func follow(terminals: Terminals) {
+		followings += [
+			// One follower, so the order is this code's: a new tab, which is also the active one, has its stack before the
+			// focus looks for it.
+			Following({ [store] in TabsAndActive(tabs: store.app.window.tabs, active: store.app.window.activeTab) }) {
+				[unowned self, store] new in
+				sync(with: new.tabs)
+				terminals.sync(with: new.tabs, store: store) { tab, session in
+					self.pushTerminal(session, tab: tab.id) { store.dispatch(.closeTab(id: tab.id)) }
+				}
+				retireProgressPages(of: new.tabs)
+				if new.active != focusedTab {
+					focusedTab = new.active
+					router.focusActiveTab()
+				}
+			},
+			Following({ [store] in store.app.globalPaused }, initial: false) { [unowned self, store] paused in
+				palette?.updateProfiles(store.profiles, active: store.selectedProfilePath, globalPaused: paused)
+				finishPendingQuit()
+			},
+		]
 	}
 
 	/// Removes the progress page of each tab that has its workspace; its terminal is already beneath it (`pushTerminal`), so the page reveals it.
@@ -489,7 +522,7 @@ final class Surfaces {
 		store.logInfo("Quit held: nothing left to wait for, quitting")
 		quitPending = false
 		hidePauseProgress()
-		NSApp.terminate(nil)
+		terminate()
 	}
 
 	/// The running agents' activities, by name: what a held quit waits for.
@@ -708,22 +741,12 @@ final class Surfaces {
 	/// Puts a tab's terminal at the bottom of its stack, as soon as the tab has one, so that it takes the keys before it runs; a tab that created its workspace gets it under its progress page, which `retireProgressPages` then removes.
 	func pushTerminal(_ session: TerminalSession, tab: UInt64, onExit: @escaping () -> Void) {
 		guard let stack = tabStacks[tab], stack.find(Self.terminalLayerName) == nil else { return }
-		var spec = terminalLayer(LayerSpec(name: Self.terminalLayerName) { TerminalTab(session: session, onExit: onExit) })
+		var spec = terminalLayer(LayerSpec(name: Self.terminalLayerName) { TerminalPane(session: session) })
 		spec.focus = { session.focus() }
+		// The tab closes once its process exits, as Ember does; followed for as long as the layer is there.
+		let exit = Following({ session.exitCode != nil || session.isClosed }) { ended in if ended { onExit() } }
+		spec.onCleanup = { exit.cancel() }
 		stack.insertAtBottom(spec)
-	}
-}
-
-/// Closes its tab once the terminal's process exits, as Ember does.
-private struct TerminalTab: View {
-	let session: TerminalSession
-	let onExit: () -> Void
-
-	var body: some View {
-		TerminalPane(session: session)
-			.onChange(of: session.exitCode != nil || session.isClosed) { _, ended in
-				if ended { onExit() }
-			}
 	}
 }
 
@@ -780,3 +803,9 @@ extension ConfirmationDialogModel: ModalDialogModel {}
 extension NewTaskDialogModel: ModalDialogModel {}
 extension AddRepoDialogModel: ModalDialogModel {}
 extension CloneRepoDialogModel: ModalDialogModel {}
+
+/// The window's tabs and its active one, followed together (`Surfaces.follow(terminals:)`).
+private struct TabsAndActive: Equatable {
+	var tabs: [AppTab]
+	var active: UInt64?
+}

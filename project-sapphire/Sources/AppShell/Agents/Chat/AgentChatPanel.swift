@@ -10,7 +10,10 @@ import TranscriptKit
 @Observable
 final class AgentPanelModel {
 	let chat: AgentChat
-	var prepared = false
+	/// Whether the history is ready to show: the older pages down to the saved top row are loaded (`prepareHistory`).
+	private(set) var prepared = false
+	@ObservationIgnored private var preparing: Following?
+	@ObservationIgnored private var startedPreparing = false
 	@ObservationIgnored let composer = ComposerFocus()
 	@ObservationIgnored weak var transcript: TranscriptScrollView?
 	/// Whether the chat is what the user sees: its tab is the active one, with no page over it or over the window. The
@@ -31,6 +34,17 @@ final class AgentPanelModel {
 	init(chat: AgentChat) {
 		self.chat = chat
 		inbox = chat.store.map { AgentInboxModel(store: $0, profile: chat.profile, name: chat.name) }
+		// Once the chat is past opening, already or later: followed here, since the panel waits on `prepared` to show
+		// anything, and a missed phase change would leave it empty.
+		preparing = Following({ [chat] in chat.chat.map { $0.phase != .opening } ?? false }) { [weak self] ready in
+			guard ready, let self, !startedPreparing else { return }
+			startedPreparing = true
+			Task {
+				await chat.prepareHistory()
+				self.prepared = true
+			}
+		}
+		if startedPreparing { preparing?.cancel() }
 	}
 
 	/// Opens the sheet that edits the agent's role, intro and prompt sections.
@@ -175,10 +189,10 @@ struct AgentChatPanel: View {
 				) { Task { await model.chat.askSessionRefresh() } }
 			}
 			MessageComposer(
-				text: Binding(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
-				draftKey: "agent:\(model.chat.profile)/\(model.chat.name)",
-				completion: model.chat.store.map { ComposerCompletion(profilePath: model.chat.profile, agent: model.chat.name, store: $0) },
-				settings: model.chat.composerSettings, onSend: { Task { await model.chat.send() } },
+				text: ComposerText(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
+				draftKey: { "agent:\(model.chat.profile)/\(model.chat.name)" },
+				completion: { model.chat.store.map { ComposerCompletion(profilePath: model.chat.profile, agent: model.chat.name, store: $0) } },
+				settings: { model.chat.composerSettings }, onSend: { Task { await model.chat.send() } },
 				identifier: "agent-prompt", focus: model.composer, editorHeight: .init(min: 85, ideal: 110, max: 180)
 			)
 			.padding(8)
@@ -228,11 +242,6 @@ struct AgentChatPanel: View {
 		}
 		.sheet(item: $model.commandSwitch) { AgentCommandSwitchSheet(model: $0) }
 		.sheet(item: $model.instructionsSheet) { AgentInstructionsSheet(model: $0) }
-		.task(id: model.chat.chat?.phase) {
-			guard let phase = model.chat.chat?.phase, phase != .opening else { return }
-			await model.chat.prepareHistory()
-			model.prepared = true
-		}
 	}
 }
 
