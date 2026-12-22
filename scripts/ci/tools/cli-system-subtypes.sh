@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the `system` message subtypes a Claude Code CLI can send that Devora hasn't looked at yet: those the CLI declares
 # in its own SDK schema, minus the ones Devora decodes (`System` in project-core's protocol) and the ones looked at and
-# left aside (cli-system-subtypes-reviewed.txt). Run at each bump of the pinned CLI (README.md, "Bumps").
+# left aside (cli-system-subtypes-reviewed.txt). Run at each bump of the pinned CLI (README.md, "Changing the pin").
 #
 # Usage: cli-system-subtypes.sh <claude>, the CLI's executable (a symlink is followed to the binary).
 #
