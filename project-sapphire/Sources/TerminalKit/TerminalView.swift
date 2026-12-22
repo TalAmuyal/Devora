@@ -88,7 +88,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 	/// As in Ghostty's app: libghostty draws at the window's scale itself, but the compositor also scales the layer's
 	/// contents by its `contentsScale`, which stays at the scale of the screen the surface was made on. After a move
 	/// between a 2x and a 1x screen (a display attached or detached, a scaling change), the terminal was then drawn over
-	/// a quarter of the view, or showed a quarter of itself.
+	/// a quarter of the view, or showed a quarter of itself. AppKit calls it too when the view enters a window, so a
+	/// terminal that was out of the window while the screen changed (a tab in the background) is updated when shown.
 	override func viewDidChangeBackingProperties() {
 		super.viewDidChangeBackingProperties()
 		guard let window else { return }

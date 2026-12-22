@@ -7,13 +7,25 @@ import Testing
 /// doesn't scale what libghostty already draws at the window's scale (the terminal over a quarter of the view).
 @MainActor
 struct TerminalViewScaleTests {
-	/// A terminal view in a window, its layer at a scale that isn't the window's (the old screen's).
-	private func stale() -> (NSWindow, TerminalView) {
+	private func window() -> NSWindow {
 		let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
 		window.isReleasedWhenClosed = false
+		return window
+	}
+
+	/// A terminal view whose layer is at a scale that isn't the window's (the old screen's). The layer is the view's own,
+	/// as libghostty's is (a layer-hosting view), so AppKit leaves its scale alone.
+	private func staleView(scale: CGFloat) -> TerminalView {
 		let view = TerminalView(session: TerminalSession())
-		// libghostty installs its own layer with the surface; any layer shows what the view does with it.
+		view.layer = CALayer()
 		view.wantsLayer = true
+		view.layer!.contentsScale = scale + 1
+		return view
+	}
+
+	private func stale() -> (NSWindow, TerminalView) {
+		let window = window()
+		let view = staleView(scale: window.backingScaleFactor)
 		window.contentView!.addSubview(view)
 		view.layer!.contentsScale = window.backingScaleFactor + 1
 		return (window, view)
@@ -41,6 +53,18 @@ struct TerminalViewScaleTests {
 			turns += 1
 			await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
 		}
+		#expect(view.layer?.contentsScale == window.backingScaleFactor)
+	}
+
+	/// A terminal out of the window while the screen changed (a tab in the background) takes the window's scale when it
+	/// is shown again.
+	@Test func aTerminalEnteringAWindowTakesItsScale() {
+		let window = window()
+		defer { window.close() }
+		let view = staleView(scale: window.backingScaleFactor)
+
+		window.contentView!.addSubview(view)
+
 		#expect(view.layer?.contentsScale == window.backingScaleFactor)
 	}
 }
