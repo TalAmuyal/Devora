@@ -655,6 +655,50 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_a_task_claimed_meanwhile_is_not_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (source, ws) = workspace_with_a_worktree(tmp.path());
+        fs::write(ws.join("initialized"), "").unwrap();
+        let core = core_with_config(tmp.path(), "{}");
+
+        let error = core
+            .delete_workspace(ws.to_string_lossy().into_owned())
+            .unwrap_err();
+
+        assert!(error.to_string().contains("has a task now"), "{error}");
+        assert!(ws.join("repo").join("tracked.txt").exists());
+        assert!(git_output(&source, &["worktree", "list"]).contains("ws-1"));
+    }
+
+    /// The workspace leaves the list, and so New Task's reuse, before its worktrees are removed, which takes seconds:
+    /// a deletion that fails there leaves nothing to reuse half-removed.
+    #[test]
+    fn a_deletion_takes_the_workspace_out_of_reuse_before_removing_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, ws) = workspace_with_a_worktree(tmp.path());
+        fs::remove_file(ws.join("task.json")).unwrap();
+        fs::write(ws.join("initialized"), "").unwrap();
+        let profile = ws
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let core = core_with_config(tmp.path(), "{}");
+        assert_eq!(core.list_workspaces(profile.clone()).unwrap().len(), 1);
+        // A worktree that git can't remove stops the deletion after the workspace left reuse.
+        fs::write(ws.join("repo").join(".git"), "gitdir: /nonexistent\n").unwrap();
+
+        assert!(core
+            .delete_workspace(ws.to_string_lossy().into_owned())
+            .is_err());
+
+        assert!(ws.exists());
+        assert!(core.list_workspaces(profile).unwrap().is_empty());
+    }
+
+    #[test]
     fn repurpose_revalidates_before_replacing_the_task() {
         let tmp = tempfile::tempdir().unwrap();
         let (_, ws) = workspace_with_a_worktree(tmp.path());

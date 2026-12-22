@@ -497,15 +497,7 @@ fn select_workspace(
     task_name: &str,
     on_claim: &dyn Fn(&RecoveryDescriptor) -> Result<(), String>,
 ) -> Result<(PathBuf, String, Mode), String> {
-    let lock_path = workspaces_dir.join(".creation-lock");
-    let lock_file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|e| format!("failed to open creation lock: {e}"))?;
-    let _lock = devora_platform::lock::FileLock::exclusive(lock_file)
-        .map_err(|e| format!("failed to acquire creation lock: {e}"))?;
+    let _lock = creation_lock(workspaces_dir)?;
 
     let result = (|| {
         let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
@@ -530,6 +522,21 @@ fn select_workspace(
     })();
 
     result
+}
+
+/// The profile's workspaces creation lock, held while a workspace is picked and claimed, or taken out of reuse
+/// (`workspace::delete_workspace`), so that no creation reuses a workspace another call is changing.
+pub(crate) fn creation_lock(
+    workspaces_dir: &Path,
+) -> Result<devora_platform::lock::FileLock, String> {
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(workspaces_dir.join(".creation-lock"))
+        .map_err(|e| format!("failed to open creation lock: {e}"))?;
+    devora_platform::lock::FileLock::exclusive(lock_file)
+        .map_err(|e| format!("failed to acquire creation lock: {e}"))
 }
 
 /// First reusable workspace: `initialized`, no `task.json` (inactive), and whose worktree set exactly matches the requested repos.
