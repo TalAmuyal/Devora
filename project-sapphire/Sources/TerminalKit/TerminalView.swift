@@ -14,7 +14,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 	/// Non-nil while inside keyDown: text the input method commits is collected here and sent with the key.
 	private var keyTextAccumulator: [String]?
 	private var trackingArea: NSTrackingArea?
-	/// Its window's key-status observers, for `syncFocus`.
+	/// Its window's key-status observers, for `syncFocus`, and its screen observer, for `windowDidChangeScreen`.
 	private var keyObservers: [NSObjectProtocol] = []
 
 	init(session: TerminalSession) {
@@ -85,11 +85,32 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 		updateSurfaceSize()
 	}
 
+	/// As in Ghostty's app: libghostty draws at the window's scale itself, but the compositor also scales the layer's
+	/// contents by its `contentsScale`, which stays at the scale of the screen the surface was made on. After a move
+	/// between a 2x and a 1x screen (a display attached or detached, a scaling change), the terminal was then drawn over
+	/// a quarter of the view, or showed a quarter of itself. AppKit calls it too when the view enters a window, so a
+	/// terminal that was out of the window while the screen changed (a tab in the background) is updated when shown.
 	override func viewDidChangeBackingProperties() {
 		super.viewDidChangeBackingProperties()
-		guard let surface, let window else { return }
+		guard let window else { return }
+		CATransaction.begin()
+		// Without it, Core Animation animates the change of scale.
+		CATransaction.setDisableActions(true)
+		layer?.contentsScale = window.backingScaleFactor
+		CATransaction.commit()
+		guard let surface else { return }
 		ghostty_surface_set_content_scale(surface, window.backingScaleFactor, window.backingScaleFactor)
 		updateSurfaceSize()
+	}
+
+	/// A window moved to another screen: libghostty gets the screen (for vsync), and the backing update runs again, since
+	/// AppKit doesn't always report the new screen's scale as a backing change (Ghostty's issue 2731).
+	private func windowDidChangeScreen() {
+		guard let window else { return }
+		if let surface, let id = window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 {
+			ghostty_surface_set_display_id(surface, id)
+		}
+		DispatchQueue.main.async { [weak self] in self?.viewDidChangeBackingProperties() }
 	}
 
 	private func updateSurfaceSize() {
@@ -132,6 +153,9 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 				MainActor.assumeIsolated { self?.syncFocus() }
 			}
 		}
+		keyObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in
+			MainActor.assumeIsolated { self?.windowDidChangeScreen() }
+		})
 	}
 
 	// MARK: Keyboard
