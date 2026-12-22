@@ -44,9 +44,12 @@ struct NeovimComposerTests {
 		}
 		defer { model.shutdown() }
 		let editor = try #require(model.editor)
+		// Before the view shows it, the model follows nothing: a change waits for `start`, which applies it at once.
 		owner.key = "b"
 		owner.text = "B's draft"
-		try await eventually { editor.draftKey == "b" }
+		#expect(editor.draftKey == "a")
+		model.start()
+		#expect(editor.draftKey == "b" && editor.text == "B's draft", "the change made before it started")
 		owner.key = "c"
 		owner.text = "C's draft"
 		owner.spellFile = "/words"

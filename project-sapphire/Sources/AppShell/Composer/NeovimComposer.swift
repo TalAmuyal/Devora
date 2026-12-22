@@ -18,26 +18,39 @@ final class NeovimComposerModel {
 	/// Why the plain editor is in Neovim's place.
 	private(set) var failure: String?
 	@ObservationIgnored private var following: Following?
+	@ObservationIgnored private let inputs: @MainActor () -> NeovimComposerInputs
+	/// What the editor shows and completes now.
+	@ObservationIgnored private var applied: NeovimComposerInputs
 
+	/// The editor starts from the owner's inputs as they are; nothing follows them until `start`, since SwiftUI may build
+	/// the model more than once, and a throwaway's follower would switch its own editor's draft (`Following`).
 	init(inputs: @escaping @MainActor () -> NeovimComposerInputs, spec: () throws -> NeovimSpawnSpec) {
+		self.inputs = inputs
 		let first = inputs()
+		applied = first
 		do {
 			let editor = NeovimPromptEditor(spec: try spec(), text: first.text, draftKey: first.draftKey, noticeLifetime: .standard)
 			editor.onFailure = { [weak self] in self?.fail($0) }
 			editor.completionSource = first.completion?.source
 			editor.setSpellFile(first.spellFile)
 			self.editor = editor
-			var applied = first
-			following = Following(inputs, initial: false) { new in
-				// One call: moving to another conversation gives the other draft's key and text together, and the text set
-				// before the key would be a change to the previous draft.
-				if new.draftKey != applied.draftKey || new.text != applied.text { editor.switchDraft(to: new.draftKey, text: new.text) }
-				if new.completion != applied.completion { editor.completionSource = new.completion?.source }
-				if new.spellFile != applied.spellFile { editor.setSpellFile(new.spellFile) }
-				applied = new
-			}
 		} catch {
 			fail(error)
+		}
+	}
+
+	/// Follows the owner's inputs from now on, starting with any change since the editor was made. Called by the view
+	/// that shows the editor; a second call does nothing.
+	func start() {
+		guard following == nil, let editor else { return }
+		following = Following(inputs) { [weak self] new in
+			guard let self else { return }
+			// One call: moving to another conversation gives the other draft's key and text together, and the text set
+			// before the key would be a change to the previous draft.
+			if new.draftKey != applied.draftKey || new.text != applied.text { editor.switchDraft(to: new.draftKey, text: new.text) }
+			if new.completion != applied.completion { editor.completionSource = new.completion?.source }
+			if new.spellFile != applied.spellFile { editor.setSpellFile(new.spellFile) }
+			applied = new
 		}
 	}
 
@@ -135,6 +148,7 @@ struct NeovimComposer<Fallback: View>: View {
 
 	/// `onSend` is the first view's, as connected when the editor appears.
 	private func connect(_ editor: NeovimPromptEditor) {
+		model.start()
 		editor.onTextChange = { [text] in text.set($0) }
 		editor.onSend = { [text] sent in
 			text.set(sent)
