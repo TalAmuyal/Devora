@@ -57,14 +57,19 @@ struct TerminalViewScaleTests {
 	}
 
 	/// A terminal out of the window while the screen changed (a tab in the background) takes the window's scale when it
-	/// is shown again.
+	/// enters it, the first time and when it comes back.
 	@Test func aTerminalEnteringAWindowTakesItsScale() {
 		let window = window()
 		defer { window.close() }
 		let view = staleView(scale: window.backingScaleFactor)
 
 		window.contentView!.addSubview(view)
-
 		#expect(view.layer?.contentsScale == window.backingScaleFactor)
+
+		// A tab's terminal comes back to the window it was in before.
+		view.removeFromSuperview()
+		view.layer!.contentsScale = window.backingScaleFactor + 1
+		window.contentView!.addSubview(view)
+		#expect(view.layer?.contentsScale == window.backingScaleFactor, "a return to the same window too")
 	}
 }
