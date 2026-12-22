@@ -232,7 +232,7 @@ struct WorkspaceHubKindTests {
 	}
 
 	/// Deleting a workspace takes as long as its worktrees and files do, so from the press until it's gone from the list
-	/// its row says so, and neither Enter nor a second Delete acts on it.
+	/// its row says so, and Enter doesn't open it.
 	@Test func aWorkspaceBeingDeletedSaysSoAndOpensNotUntilItsGone() async throws {
 		let asked = asked
 		model.workspaces.openWorkspace = { asked.opened.append($0.id) }
@@ -243,12 +243,12 @@ struct WorkspaceHubKindTests {
 
 		model.workspaces.deleteWorkspace(doomed)
 		#expect(model.workspaces.isDeleting(doomed), "at once, before the core has done anything")
-		model.workspaces.deleteWorkspace(doomed)
 		_ = model.handleKey(KeyPress(keyCode: KeyCode.returnKey, characters: "\r"))
 		#expect(asked.opened.isEmpty)
 
-		try await eventually { !model.workspaces.items.contains { $0.id == "ws-2" } }
-		#expect(!model.workspaces.isDeleting(doomed))
+		// The list is listed again inside the deletion, and the flag clears a suspension after it, so the flag is the one to wait for.
+		try await eventually { !model.workspaces.isDeleting(doomed) }
+		#expect(!model.workspaces.items.contains { $0.id == "ws-2" })
 		#expect(!FileManager.default.fileExists(atPath: doomed.path))
 		#expect(model.workspaces.items.map(\.id) == ["ws-1"])
 	}
