@@ -189,7 +189,7 @@ struct AgentChatPanel: View {
 				) { Task { await model.chat.askSessionRefresh() } }
 			}
 			MessageComposer(
-				text: ComposerText(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
+				text: Binding(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
 				draftKey: { "agent:\(model.chat.profile)/\(model.chat.name)" },
 				completion: { model.chat.store.map { ComposerCompletion(profilePath: model.chat.profile, agent: model.chat.name, store: $0) } },
 				settings: { model.chat.composerSettings }, onSend: { Task { await model.chat.send() } },
