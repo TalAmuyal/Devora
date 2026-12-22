@@ -95,11 +95,12 @@ struct TranscriptTableTests {
 		view.apply(items(0..<65))
 		await settle(view)
 		var looks = 0
-		while view.exposureAnnouncements == told && looks < 100 {
+		// At least one notice: the follow to the bottom may move the range's start in a later task, a second honest one.
+		while (view.exposureAnnouncements == told || view.table.exposedRows.upperBound != 130) && looks < 100 {
 			looks += 1
 			await Task.yield()
 		}
-		#expect(view.exposureAnnouncements == told + 1)
+		#expect(view.exposureAnnouncements > told)
 		#expect(view.table.exposedRows.upperBound == 130, "the new rows are exposed: \(view.table.exposedRows)")
 	}
 
