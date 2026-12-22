@@ -175,10 +175,10 @@ struct AgentChatPanel: View {
 				) { Task { await model.chat.askSessionRefresh() } }
 			}
 			MessageComposer(
-				text: Binding(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
-				draftKey: "agent:\(model.chat.profile)/\(model.chat.name)",
-				completion: model.chat.store.map { ComposerCompletion(profilePath: model.chat.profile, agent: model.chat.name, store: $0) },
-				settings: model.chat.composerSettings, onSend: { Task { await model.chat.send() } },
+				text: ComposerText(get: { model.chat.draft }, set: { model.chat.draft = $0 }),
+				draftKey: { "agent:\(model.chat.profile)/\(model.chat.name)" },
+				completion: { model.chat.store.map { ComposerCompletion(profilePath: model.chat.profile, agent: model.chat.name, store: $0) } },
+				settings: { model.chat.composerSettings }, onSend: { Task { await model.chat.send() } },
 				identifier: "agent-prompt", focus: model.composer, editorHeight: .init(min: 85, ideal: 110, max: 180)
 			)
 			.padding(8)

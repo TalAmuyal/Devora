@@ -2,23 +2,29 @@
 import CoreBindings
 import Foundation
 import NeovimKit
+import Observation
 import Testing
 import TestSupport
 
-/// A composer set to Neovim falls back to the plain editor, saying why, when Neovim can't start.
+/// A composer set to Neovim falls back to the plain editor, saying why, when Neovim can't start; and its editor follows
+/// its owner's draft.
 @MainActor
 struct NeovimComposerTests {
 	private struct NoSpec: Error {}
 
+	private static func draft(_ text: String) -> @MainActor () -> NeovimComposerInputs {
+		{ NeovimComposerInputs(draftKey: nil, text: text) }
+	}
+
 	@Test func withoutASpecTheComposerFallsBackToThePlainEditor() {
-		let model = NeovimComposerModel(text: "draft", draftKey: nil) { throw NoSpec() }
+		let model = NeovimComposerModel(inputs: Self.draft("draft")) { throw NoSpec() }
 		#expect(model.editor == nil)
 		#expect(model.failure?.hasPrefix("Neovim couldn't start") == true)
 	}
 
 	@Test(arguments: ["/usr/bin/false", "/nonexistent/nvim"])
 	func aNeovimThatCannotStartFallsBackToThePlainEditor(program: String) async throws {
-		let model = NeovimComposerModel(text: "draft", draftKey: nil) {
+		let model = NeovimComposerModel(inputs: Self.draft("draft")) {
 			NeovimSpawnSpec(program: program, arguments: [], environment: [:], removedEnvironment: [])
 		}
 		let editor = try #require(model.editor)
@@ -27,6 +33,34 @@ struct NeovimComposerTests {
 		#expect(model.editor == nil)
 		#expect(editor.text == "draft")
 	}
+
+	/// The reply composer moving to another conversation: the editor must end on the last one's draft, key and text
+	/// together, or what the user types next is saved into the conversation they left. The editor isn't started, so it
+	/// takes each switch as it comes.
+	@Test func theEditorEndsOnTheOwnersLastDraft() async throws {
+		let owner = DraftOwner()
+		let model = NeovimComposerModel(inputs: { NeovimComposerInputs(draftKey: owner.key, text: owner.text, spellFile: owner.spellFile) }) {
+			NeovimSpawnSpec(program: "/nonexistent/nvim", arguments: [], environment: [:], removedEnvironment: [])
+		}
+		defer { model.shutdown() }
+		let editor = try #require(model.editor)
+		owner.key = "b"
+		owner.text = "B's draft"
+		try await eventually { editor.draftKey == "b" }
+		owner.key = "c"
+		owner.text = "C's draft"
+		owner.spellFile = "/words"
+		try await eventually { editor.draftKey == "c" }
+		#expect(editor.text == "C's draft")
+	}
+}
+
+@MainActor
+@Observable
+private final class DraftOwner {
+	var key: String? = "a"
+	var text = "A's draft"
+	var spellFile: String?
 }
 
 private let nvimOnPath = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":")
