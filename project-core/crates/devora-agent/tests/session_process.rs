@@ -390,6 +390,7 @@ async fn crash_recovery_preserves_id_model_effort_and_mode_and_bounds_crash_loop
         let index = args.iter().position(|arg| arg == key).unwrap();
         assert_eq!(args[index + 1], value);
     }
+    assert!(args.contains(&json!("--allow-account-switch")));
     handle.send_turn(turn_id(), "crash".into()).await.unwrap();
     event(&mut session, |event| {
         matches!(event, SessionEvent::Failed(_))
@@ -655,6 +656,7 @@ async fn an_unused_session_recovers_with_a_fresh_id_without_resuming() {
         .map(|start| {
             let args = start["args"].as_array().unwrap();
             assert!(!args.contains(&json!("--resume")));
+            assert!(!args.contains(&json!("--allow-account-switch")));
             let index = args.iter().position(|arg| arg == "--session-id").unwrap();
             args[index + 1].as_str().unwrap().to_owned()
         })

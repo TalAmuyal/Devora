@@ -1584,10 +1584,14 @@ async fn first_turn_stop_roundtrip(partial_stream: bool) {
     if !partial_stream {
         assert!(transcript.is_some());
     }
+    // The CLI may save the file before the user turn (a route line); it holds no conversation entry without the marker.
     if let Some(file) = &transcript {
-        assert!(std::fs::read_to_string(file)
-            .unwrap()
-            .contains("FIRST_TURN_MARKER"));
+        let saved = std::fs::read_to_string(file).unwrap();
+        let has_entry = saved.lines().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .is_ok_and(|entry| matches!(entry["type"].as_str(), Some("user" | "assistant")))
+        });
+        assert!(!has_entry || saved.contains("FIRST_TURN_MARKER"), "{saved}");
     }
     let pid = std::fs::read_to_string(&pid_file).unwrap();
     assert!(Command::new("/bin/kill")
@@ -1753,6 +1757,8 @@ async fn pinned_cli_forced_stop_leaves_no_background_shell_running() {
         backend.port,
         Instructions::Append("Forced stop probe".into()),
     );
+    // Auto mode refuses a shell command with a comment, which the marker path needs.
+    options.permission_mode = "default".into();
     options.settings["permissions"] = json!({"allow":["Bash"]});
     let mut session = Session::start(options, fixture.log()).await.unwrap();
     session
