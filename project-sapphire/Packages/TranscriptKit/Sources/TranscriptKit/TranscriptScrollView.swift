@@ -16,7 +16,11 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 	/// The idle measurement's budget per frame.
 	static let measureBudget: CFTimeInterval = 0.002
 
-	let table = NSTableView()
+	let table = TranscriptTable()
+	/// The rows accessibility was last told it sees (`TranscriptTable.exposedRows`).
+	private var announcedExposure: Range<Int>?
+	/// How many times accessibility was told the exposed rows changed.
+	private(set) var exposureAnnouncements = 0
 	/// The rows: the chat's items, with a card after each question's tool row (`TranscriptEntry.layout`).
 	private(set) var entries: [TranscriptEntry] = []
 	var items: [TranscriptItem] { entries.compactMap(\.item) }
@@ -525,7 +529,18 @@ public final class TranscriptScrollView: NSScrollView, NSTableViewDataSource, NS
 		Task { @MainActor [weak self] in
 			self?.notingShownCards = false
 			self?.noteShownCards()
+			self?.noteExposure()
 		}
+	}
+
+	/// Tells accessibility its rows changed when the rows near the view (`TranscriptTable.exposedRows`) did: once per
+	/// change of the range, not per scroll tick, since each notice has assistive apps read the table again.
+	func noteExposure() {
+		let exposed = table.exposedRows
+		guard exposed != announcedExposure else { return }
+		announcedExposure = exposed
+		exposureAnnouncements += 1
+		NSAccessibility.post(element: table, notification: .layoutChanged)
 	}
 
 	/// "On screen" is the table's to say, not SwiftUI's `onAppear` (the scroll view prepares rows beyond what shows), and
@@ -974,5 +989,40 @@ public struct TranscriptView: NSViewRepresentable {
 		view.isOnScreen = isOnScreen
 		view.apply(items, questions: questions, generation: generation)
 		onView(view)
+	}
+}
+
+/// The transcript's table, which shows accessibility only the rows near the view: `NSTableView` exposes every row it
+/// has, and every read of the transcript's accessibility (each XCUITest query, an assistive app walking the window)
+/// builds them all, which took 0.6 to 1 s for a 200-row tail and held the main thread meanwhile.
+///
+/// Only the children are narrowed: `rows` and the visible rows stay as AppKit reports them, so that VoiceOver's table
+/// navigation, which may read `rows`, still reaches every row.
+final class TranscriptTable: NSTableView {
+	/// How far past the visible rows accessibility sees, in visible heights each way: a screen's worth for VoiceOver to
+	/// move into before the next scroll exposes more.
+	static let exposedMargin: CGFloat = 1
+
+	/// The rows accessibility sees: those within `exposedMargin` of the visible ones.
+	var exposedRows: Range<Int> {
+		let near = rows(in: visibleRect.insetBy(dx: 0, dy: -visibleRect.height * Self.exposedMargin))
+		return near.location..<(near.location + near.length)
+	}
+
+	/// AppKit's children without the far rows. A row element is new on every call, but equal (`isEqual`) to the same
+	/// row's element in `rows`, so the far ones are found by equality. Should AppKit's elements stop being equal, nothing
+	/// matches and every child stays: the transcript is only slower again, never empty (`TranscriptTableTests` fails then).
+	override func accessibilityChildren() -> [Any]? {
+		guard let children = super.accessibilityChildren() else { return nil }
+		let exposed = exposedRows
+		let far = Set(allRowElements.enumerated().compactMap { exposed.contains($0.offset) ? nil : $0.element as? NSObject })
+		guard !far.isEmpty else { return children }
+		return children.filter { !far.contains(($0 as AnyObject) as? NSObject ?? NSNull()) }
+	}
+
+	/// `rows`, read untyped: Swift's `accessibilityRows()` casts to `[NSAccessibilityRow]`, and AppKit's own row elements
+	/// don't conform, so the cast traps.
+	private var allRowElements: [Any] {
+		(perform(#selector(NSTableView.accessibilityRows))?.takeUnretainedValue() as? [Any]) ?? []
 	}
 }

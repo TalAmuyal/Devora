@@ -89,8 +89,11 @@ final class NativeTranscriptUITests: XCTestCase {
 		capture(app, "Native transcript scrolled up")
 		XCTAssertLessThan(up.top, afterSideways.top - 2_000, "The wheel must scroll the transcript up (\(up))\(upFrames)")
 		view = try TranscriptSnapshot(transcript)
-		// `NSTableView` exposes every row, in view or not, so that VoiceOver can reach it; what a reused cell must not leave
-		// behind is a row's text twice, or at another row's place.
+		// Accessibility sees only the rows within a screen of the view (`TranscriptTable`), not the whole 200-row tail,
+		// which made every read of the transcript slow.
+		XCTAssertLessThan(view.turns.count, 100, "Only the rows near the view are exposed, not \(view.turns.count)")
+		// What a reused cell must not leave behind is a row's text twice, or at another row's place (the whole chat's rows
+		// are checked in `TranscriptTableTests`).
 		XCTAssertEqual(Set(view.turns.map(\.text)).count, view.turns.count, "No row text twice: \(view.turns.map(\.number).sorted())")
 		let byNumber = view.turns.sorted { $0.number < $1.number }
 		let misplaced = zip(byNumber, byNumber.dropFirst()).filter { $0.top >= $1.top }
@@ -388,8 +391,8 @@ final class NativeTranscriptUITests: XCTestCase {
 /// The transcript as one accessibility snapshot: reading each element's frame separately costs a round trip per element,
 /// which over hundreds of rows takes minutes.
 ///
-/// A text can be in the snapshot more than once (a row's stale copy outside the visible area), so every occurrence is
-/// kept, and the one in view is the one that counts.
+/// A text can be in the snapshot more than once (a row's stale copy near the visible area), so every occurrence is kept,
+/// and the one in view is the one that counts.
 private struct TranscriptSnapshot {
 	struct Turn {
 		let text: String
