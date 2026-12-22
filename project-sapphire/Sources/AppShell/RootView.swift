@@ -130,6 +130,7 @@ public struct RootView: View {
 		.environment(\.pasteboard, Self.pasteboard)
 		.frame(minWidth: 900, minHeight: 560)
 		.task {
+			following.start()
 			if store.startupProblem == nil {
 				await Self.launch(store: store, terminals: terminals, surfaces: surfaces, appearance: appearance)
 			} else if TestBridge.isEnabled {

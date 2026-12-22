@@ -30,6 +30,8 @@ struct AppFollowingTests {
 				applyAppearance: { appearances.append($0) },
 				applyPalette: { palettes.append("\($0) \($1)") },
 				launch: { Issue.record("no startup problem was answered") }))
+		#expect(palettes.isEmpty, "nothing before it's started")
+		following.start()
 		#expect(palettes == ["selenized light"], "the palette as it is now")
 
 		#expect(await store.setConfigSetting(profilePath: nil, key: "appearance", value: "dark"))
@@ -51,6 +53,7 @@ struct AppFollowingTests {
 		let following = AppFollowing(
 			store: store, effective: { .light },
 			effects: .init(applyAppearance: { _ in }, applyPalette: { _, _ in }, launch: { launches += 1 }))
+		following.start()
 		#expect(launches == 0, "not while the problem waits for its answer")
 		store.dispatch(.startFresh)
 		try await eventually { launches == 1 }
