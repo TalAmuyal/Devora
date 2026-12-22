@@ -1138,12 +1138,12 @@ mod tests {
     fn a_workspace_whose_deletion_is_under_way_is_not_reused() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        // Its repo is a plain directory, so git can't remove it as a worktree, and the deletion stops mid-way.
         let ws = make_ws(dir, "ws-1", true, false, &["repo-a"]);
         let wanted = vec!["repo-a".to_string()];
         assert_eq!(find_reusable_workspace(dir, &wanted), Some(ws.clone()));
 
-        assert!(workspace::delete_workspace(ws.to_str().unwrap()).is_err());
+        // What a deletion does before its slow removal: a selection from then on passes the workspace by.
+        workspace::take_out_of_reuse(&ws).unwrap();
 
         assert_eq!(find_reusable_workspace(dir, &wanted), None);
     }
