@@ -130,7 +130,11 @@ mod tests {
         let batch = tokio::time::timeout(Duration::from_secs(60), watched.next_batch(10))
             .await
             .expect("a change within a minute");
-        assert_eq!(batch, [FileChange::Changed]);
+        // `fs::write` truncates, then writes: a watcher that looks between the two sees two states, and says so twice.
+        assert!(
+            !batch.is_empty() && batch.iter().all(|change| *change == FileChange::Changed),
+            "{batch:?}"
+        );
         watched.close();
         assert!(watched.next_batch(10).await.is_empty());
     }
