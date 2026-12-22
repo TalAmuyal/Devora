@@ -525,7 +525,7 @@ fn select_workspace(
 }
 
 /// The profile's workspaces creation lock, held while a workspace is picked and claimed, or taken out of reuse
-/// (`workspace::delete_workspace`), so that no creation reuses a workspace another call is changing.
+/// (`workspace::delete_workspace`), so that no creation reuses a workspace being deleted.
 pub(crate) fn creation_lock(
     workspaces_dir: &Path,
 ) -> Result<devora_platform::lock::FileLock, String> {
@@ -539,7 +539,7 @@ pub(crate) fn creation_lock(
         .map_err(|e| format!("failed to acquire creation lock: {e}"))
 }
 
-/// First reusable workspace: `initialized`, no `task.json` (inactive), and whose worktree set exactly matches the requested repos.
+/// First reusable workspace: `initialized`, no `task.json` (inactive), not being deleted, and whose worktree set exactly matches the requested repos.
 /// Picks the lowest `ws-N` for determinism.
 pub(crate) fn find_reusable_workspace(
     workspaces_dir: &Path,
@@ -561,7 +561,7 @@ pub(crate) fn find_reusable_workspace(
         if !path.join("initialized").exists() {
             continue;
         }
-        if path.join("task.json").exists() {
+        if path.join("task.json").exists() || path.join(workspace::DELETING_MARKER).exists() {
             continue;
         }
         let mut got = workspace::list_repo_subdirs(&path);
@@ -1132,6 +1132,20 @@ mod tests {
             .open(common_lock)
             .unwrap();
         file.try_lock_exclusive().unwrap();
+    }
+
+    #[test]
+    fn a_workspace_whose_deletion_is_under_way_is_not_reused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // Its repo is a plain directory, so git can't remove it as a worktree, and the deletion stops mid-way.
+        let ws = make_ws(dir, "ws-1", true, false, &["repo-a"]);
+        let wanted = vec!["repo-a".to_string()];
+        assert_eq!(find_reusable_workspace(dir, &wanted), Some(ws.clone()));
+
+        assert!(workspace::delete_workspace(ws.to_str().unwrap()).is_err());
+
+        assert_eq!(find_reusable_workspace(dir, &wanted), None);
     }
 
     #[test]

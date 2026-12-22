@@ -670,10 +670,9 @@ mod tests {
         assert!(git_output(&source, &["worktree", "list"]).contains("ws-1"));
     }
 
-    /// The workspace leaves the list, and so New Task's reuse, before its worktrees are removed, which takes seconds:
-    /// a deletion that fails there leaves nothing to reuse half-removed.
+    /// A deletion cut short (here a worktree git can't remove) leaves the workspace listed, so it can be deleted again.
     #[test]
-    fn a_deletion_takes_the_workspace_out_of_reuse_before_removing_it() {
+    fn a_deletion_cut_short_leaves_a_workspace_that_can_be_deleted_again() {
         let tmp = tempfile::tempdir().unwrap();
         let (_, ws) = workspace_with_a_worktree(tmp.path());
         fs::remove_file(ws.join("task.json")).unwrap();
@@ -686,15 +685,17 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         let core = core_with_config(tmp.path(), "{}");
-        assert_eq!(core.list_workspaces(profile.clone()).unwrap().len(), 1);
-        // A worktree that git can't remove stops the deletion after the workspace left reuse.
         fs::write(ws.join("repo").join(".git"), "gitdir: /nonexistent\n").unwrap();
 
         assert!(core
             .delete_workspace(ws.to_string_lossy().into_owned())
             .is_err());
+        assert_eq!(core.list_workspaces(profile.clone()).unwrap().len(), 1);
 
-        assert!(ws.exists());
+        fs::remove_dir_all(ws.join("repo")).unwrap();
+        core.delete_workspace(ws.to_string_lossy().into_owned())
+            .unwrap();
+        assert!(!ws.exists());
         assert!(core.list_workspaces(profile).unwrap().is_empty());
     }
 

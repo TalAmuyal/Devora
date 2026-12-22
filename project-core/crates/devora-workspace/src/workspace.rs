@@ -573,9 +573,14 @@ pub fn repurpose_task(workspace_path: &str, new_title: &str) -> Result<(), Strin
     write_task_json(ws_dir, new_title)
 }
 
+/// Marks a workspace whose deletion has begun: reuse skips it (`creation::find_reusable_workspace`), while the hub
+/// still lists it, so one whose deletion was cut short can be deleted again.
+pub(crate) const DELETING_MARKER: &str = "deleting";
+
 /// Deletes an inactive workspace. It leaves reuse first, under the creation lock: removing its worktrees and files
 /// takes seconds, and a New Task meanwhile could otherwise claim it and have it removed from under its task. A
-/// workspace that a task claimed before the lock is refused.
+/// workspace that a task claimed before the lock is refused. The lock is held only for that, not for the removal,
+/// so a New Task doesn't wait for the deletion.
 pub fn delete_workspace(workspace_path: &str) -> Result<(), String> {
     let path = Path::new(workspace_path);
     let workspaces_dir = path
@@ -588,11 +593,8 @@ pub fn delete_workspace(workspace_path: &str) -> Result<(), String> {
                 "the workspace has a task now, so it wasn't deleted: {workspace_path}"
             ));
         }
-        match fs::remove_file(path.join("initialized")) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("failed to take the workspace out of reuse: {e}")),
-        }
+        fs::write(path.join(DELETING_MARKER), "")
+            .map_err(|e| format!("failed to take the workspace out of reuse: {e}"))?;
     }
     remove_worktree_directory(path, list_repo_subdirs(path))
 }
