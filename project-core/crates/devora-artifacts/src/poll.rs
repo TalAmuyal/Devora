@@ -52,7 +52,7 @@ impl Found {
         let said = &found["delivery"]["comment"];
         let comment = Comment {
             id: text(said, "id")?,
-            author_id: text(said, "author_id")?,
+            author_id: text(said, "author_id"),
             author: text(said, "author")?,
             access: text(said, "access")?,
             text: text(said, "text")?,

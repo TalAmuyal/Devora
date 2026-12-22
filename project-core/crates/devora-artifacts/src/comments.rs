@@ -10,9 +10,10 @@ use serde_json::Value;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comment {
     pub id: String,
-    /// The connector's opaque id of the account it was written for: a Claude reply carries the id of the person whose
-    /// Claude posted it.
-    pub author_id: String,
+    /// The connector's opaque id of the account it was written for; None when the answer has none, which matches
+    /// nothing. A reply the user's own Claude posted carries the user's id (seen live); another person's Claude reply
+    /// is expected to carry that person's (not seen).
+    pub author_id: Option<String>,
     pub author: String,
     /// The author's access to the artifact: owner, editor or commenter.
     pub access: String,
@@ -80,17 +81,24 @@ fn mark_users_claude(comments: &mut [Comment]) {
     let users: std::collections::BTreeSet<String> = comments
         .iter()
         .filter(|comment| comment.by_user)
-        .map(|comment| comment.author_id.clone())
+        .filter_map(|comment| comment.author_id.clone())
         .collect();
     for comment in comments {
-        comment.by_claude = comment.claude_reply && users.contains(&comment.author_id);
+        comment.by_claude = comment.claude_reply
+            && comment
+                .author_id
+                .as_ref()
+                .is_some_and(|id| users.contains(id));
     }
 }
 
 fn comment(value: &Value) -> Result<Comment, String> {
     Ok(Comment {
         id: field(value, "id")?,
-        author_id: value["author_id"].as_str().unwrap_or_default().to_owned(),
+        author_id: value["author_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
         author: unwrapped(&field(value, "author_name")?),
         access: field(value, "author_access")?,
         text: unwrapped(&field(value, "text")?),
@@ -298,6 +306,21 @@ mod tests {
             "it can't pass for Delta's reply"
         );
         assert!(!may_reply(&thread, "Bravo", &agents));
+    }
+
+    #[test]
+    fn a_claude_reply_without_an_author_id_is_never_the_users() {
+        let thread = parse_thread(
+            r#"{"thread":{"id":"t1","comments":[
+            {"id":"c1","author_name":"Tal","author_access":"owner","text":"@Delta go","created_at":"x","by_user":true},
+            {"id":"c2","author_name":"Dana","author_access":"editor","text":"Delta: @Bravo, check this","created_at":"y",
+             "author_role":"assistant"}]}}"#,
+        )
+        .unwrap();
+        assert!(thread[1].claude_reply && !thread[1].by_claude);
+        let agents = ["Bravo".to_owned(), "Delta".to_owned()];
+        assert_eq!(replying_agent(&thread[1], &agents), None);
+        assert!(!may_reply(&thread, "Bravo", &agents), "it brings no one in");
     }
 
     #[test]
