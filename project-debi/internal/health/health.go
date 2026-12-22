@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -204,6 +205,111 @@ func checkCredentials(ghFound bool) []CredentialResult {
 	return results
 }
 
+// The claude.ai artifacts row: whether the profile's Claude Code reaches the artifacts connector the way Devora's artifact watch does.
+// The reader is the Rust core's, so the Rust `debi` checks it (`debi artifact check`); nil leaves the row out (tests' default).
+var checkArtifacts = defaultCheckArtifacts
+
+// Stubbable in tests: where the Rust `debi` is, and running its check (its stdout, its stderr, and its exit code: -1 when it didn't exit, stderr then saying why).
+var (
+	findRustDebi     = defaultFindRustDebi
+	runArtifactCheck = defaultRunArtifactCheck
+)
+
+const artifactsCredentialName = "claude.ai artifacts"
+
+// `debi artifact check`'s exits that aren't a failure: nothing to check (the watch is off, or Claude Code has no claude.ai connector), and Claude Code not answering within the check's limit.
+const (
+	artifactsNotInUse  = 3
+	artifactsUnchecked = 4
+)
+
+func defaultCheckArtifacts() *CredentialResult {
+	result := CredentialResult{Name: artifactsCredentialName}
+	debi := findRustDebi()
+	if debi == "" {
+		result.Status = CredentialUnchecked
+		result.Message = "the Rust debi wasn't found"
+		return &result
+	}
+	stdout, stderr, code := runArtifactCheck(debi)
+	switch code {
+	case 0:
+		result.Status = CredentialOK
+		result.Message = firstLine(stdout)
+	case artifactsNotInUse:
+		result.Status = CredentialInfo
+		result.Message = firstLine(stdout) + " (optional)"
+	case artifactsUnchecked:
+		result.Status = CredentialUnchecked
+		result.Message = firstLine(stdout)
+	default:
+		result.Status = CredentialFailed
+		result.Message = strings.TrimPrefix(firstLine(stderr), "debi artifact: ")
+		if result.Message == "" {
+			result.Message = fmt.Sprintf("debi artifact check ended with exit code %d", code)
+		}
+	}
+	return &result
+}
+
+// The Rust `debi` runs this one as `debi-go`, beside it in the app bundle; elsewhere, the one on PATH, unless that is this one.
+func defaultFindRustDebi() string {
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	candidates := []string{filepath.Join(filepath.Dir(self), "debi")}
+	if onPath, err := lookPath("debi"); err == nil {
+		candidates = append(candidates, onPath)
+	}
+	selfInfo, selfErr := os.Stat(self)
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err != nil || (selfErr == nil && os.SameFile(info, selfInfo)) {
+			continue
+		}
+		return candidate
+	}
+	return ""
+}
+
+func defaultRunArtifactCheck(debi string) (string, string, int) {
+	// The check bounds its own run (exit 4); this is for a debi that hangs.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, debi, "artifact", "check")
+	// The Rust debi takes the profile from the environment; health's own was resolved from its flags.
+	cmd.Env = os.Environ()
+	if root := activeProfileRoot(); root != "" {
+		cmd.Env = append(cmd.Env, "DEBI_PROFILE_PATH="+root)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exited *exec.ExitError
+	switch {
+	case err == nil:
+		return stdout.String(), stderr.String(), 0
+	case errors.As(err, &exited) && exited.ExitCode() >= 0:
+		return stdout.String(), stderr.String(), exited.ExitCode()
+	default:
+		return stdout.String(), err.Error(), -1
+	}
+}
+
+func activeProfileRoot() string {
+	if profile := config.GetActiveProfile(); profile != nil {
+		return profile.RootPath
+	}
+	return ""
+}
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return strings.TrimSpace(line)
+}
+
 // Stubbable in tests so we can exercise the tracker-credential branches without touching config or the OS keychain
 var (
 	getTrackerProvider = config.GetTaskTrackerProvider
@@ -325,6 +431,10 @@ func credStatusString(s CredentialStatus) string {
 // Gather runs every health check and returns the structured result.
 // It is the single source of truth for both the text renderer (Run) and the JSON output (RunJSON / the Ember Health Hub).
 func Gather() Report {
+	// The slowest check, as it starts Claude Code: run beside the others rather than after them.
+	artifacts := make(chan *CredentialResult, 1)
+	go func() { artifacts <- checkArtifacts() }()
+
 	var required, optional []DependencyStatus
 	requiredMet := 0
 	optionalMet := 0
@@ -355,6 +465,9 @@ func Gather() Report {
 	}
 
 	credResults := checkCredentials(ghFound)
+	if artifactsResult := <-artifacts; artifactsResult != nil {
+		credResults = append(credResults, *artifactsResult)
+	}
 	creds := make([]CredentialReport, 0, len(credResults))
 	credMet := 0
 	for _, r := range credResults {

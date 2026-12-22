@@ -123,6 +123,19 @@ pub fn get_prepare_command(profile_path: Option<&str>) -> Option<String> {
         .and_then(|v| v.as_str().map(str::to_string))
 }
 
+/// Whether Devora watches claude.ai artifacts for comments (`devora-core`'s `artifact_watch`), in the User Defaults.
+pub const ARTIFACT_WATCH_KEY: &str = "artifact-watch.enabled";
+
+/// Whether artifacts are watched: the User Defaults' setting, on unless turned off; a config that can't be read
+/// leaves it on, as its default.
+pub fn artifact_watch_enabled(global_config: &Path) -> bool {
+    let user_cfg = read_config_lenient(global_config);
+    config_field(ARTIFACT_WATCH_KEY)
+        .and_then(|spec| resolve_config(None, user_cfg.as_ref(), spec))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
+}
+
 /// Devora's built-in default for `terminal.git-shortcuts`.
 /// Shared with the Settings Hub registry so the displayed default and the PTY consumer below cannot drift.
 pub const DEFAULT_GIT_SHORTCUTS: bool = true;
@@ -693,6 +706,12 @@ const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
         user_defaults_only: true,
     },
     ConfigFieldSpec {
+        key: ARTIFACT_WATCH_KEY,
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(true),
+        user_defaults_only: true,
+    },
+    ConfigFieldSpec {
         key: "agent.enter-sends",
         kind: ConfigFieldKind::Bool,
         builtin_default: BuiltinDefault::Bool(false),
@@ -1089,6 +1108,20 @@ mod tests {
     // Serializes tests that mutate process-global env vars (HOME / DEVORA_CONFIG_PATH) read by `global_config_path`; concurrent mutation would make config reads non-deterministic.
     // `into_inner` recovers from a poisoned lock so one failing test doesn't cascade.
     static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn artifacts_are_watched_unless_the_user_defaults_turn_it_off() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.json");
+        assert!(artifact_watch_enabled(&path));
+        write_config_setting_in(&path, None, ARTIFACT_WATCH_KEY, "value", Some("false")).unwrap();
+        assert!(!artifact_watch_enabled(&path));
+        fs::write(&path, "not json").unwrap();
+        assert!(
+            artifact_watch_enabled(&path),
+            "an unreadable config leaves the default"
+        );
+    }
 
     #[test]
     fn atomic_write_replaces_config_without_leaving_temporary_files() {

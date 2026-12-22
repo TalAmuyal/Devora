@@ -139,6 +139,7 @@ impl Fixture {
             settings: json!({"env":{"SPACE_CONFIG":"explicit"}}),
             keychain: Arc::new(devora_platform::credentials::MemoryKeychain::default()),
             user_messages: Arc::new(devora_agent_space::user_messages::Unavailable),
+            artifacts: Arc::new(devora_agent_space::artifacts::Unavailable),
             app_version: "0.0.0-test".into(),
             environment: BTreeMap::from([
                 (
@@ -4555,6 +4556,9 @@ async fn an_agent_is_served_devoras_tools_and_a_subagents_call_is_refused() {
             "unsubscribe",
             "message_user",
             "read_message",
+            "watch_artifact",
+            "unwatch_artifact",
+            "reply_to_comment",
             "refresh_session"
         ])
     );

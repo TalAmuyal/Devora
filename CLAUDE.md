@@ -88,6 +88,7 @@ Reference those homes rather than restating them.
 - [ADR-013: Global Pause](docs/adrs/ADR-013-global-pause.md) — a durable per-app hold with graceful work boundaries
 - [ADR-014: Native Agent Transcript](docs/adrs/ADR-014-native-agent-transcript.md) — the chat transcript as an `NSTableView` of hosted SwiftUI rows
 - [ADR-015: One Module Map for CI Test Selection](docs/adrs/ADR-015-ci-module-map.md) — CI runs a module's tests only when its inputs changed, from one declared module map
+- [ADR-016: claude.ai Artifacts Through the Logged-In CLI](docs/adrs/ADR-016-artifacts-through-the-cli.md) — the CLI driven against a local fake model reads and answers artifact comments
 
 ## Pull Request Guidelines
 

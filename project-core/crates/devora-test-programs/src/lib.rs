@@ -52,6 +52,26 @@ pub fn write_python_program(path: &Path, source: &str) {
     write_program(path, &format!("#!{}\n{source}", python.trim()));
 }
 
+/// Writes to `path` a stand-in for Claude Code with claude.ai's artifacts connector (`devora-artifacts`' runs): it does
+/// what the real one does with Devora's fake model, asking the model, asking permission for each tool call on stdin,
+/// and printing the connector's results as stream-json. Its behavior comes from its environment:
+/// - `FAKE_CLI_CONNECTED`: "1" for a connected connector.
+/// - `FAKE_CLI_DENY_SLUG`: a slug it asks about once more first, with another input, to see that ask refused.
+/// - `FAKE_CLI_RESULTS`: a JSON file, read at each run, of each call's result text by "<tool> <input as sorted JSON>";
+///   a call it doesn't list gets "<tool> of <input>". A call on a slug that starts with "missing" is refused.
+/// - `FAKE_CLI_DIES`: "before answering" makes it exit before asking the model; "before posting" or "after posting"
+///   makes it exit at a reply's call without its result, having added the reply to its thread in `FAKE_CLI_RESULTS`
+///   for the latter, as a connector that posted it would.
+///
+/// `FAKE_CLI_CONNECTED` and `FAKE_CLI_DIES` in the results file override the environment's, for a CLI whose
+/// environment a test can't change.
+///
+/// It fails when the connector's switches aren't set, or when the test process's environment leaked into it (cargo's
+/// `CARGO_MANIFEST_DIR`).
+pub fn write_claude_artifacts(path: &Path) {
+    write_python_program(path, include_str!("claude_artifacts.py"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

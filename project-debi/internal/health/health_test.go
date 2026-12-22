@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"devora/internal/config"
 	"devora/internal/credentials"
 	"devora/internal/process"
 )
@@ -23,7 +25,9 @@ func stubHealthDeps(t *testing.T) {
 	origStatFile := statFile
 	origGetTrackerProvider := getTrackerProvider
 	origGetTrackerToken := getTrackerToken
+	origCheckArtifacts := checkArtifacts
 	t.Cleanup(func() {
+		checkArtifacts = origCheckArtifacts
 		lookPath = origLookPath
 		getVersion = origGetVersion
 		checkGitHub = origCheckGitHub
@@ -44,6 +48,61 @@ func stubHealthDeps(t *testing.T) {
 	getTrackerToken = func(provider string) (string, error) {
 		t.Fatalf("getTrackerToken should not be called when no tracker is configured")
 		return "", nil
+	}
+	// Default: no claude.ai artifacts row, so that no test runs a real Claude Code; its own tests set it.
+	checkArtifacts = func() *CredentialResult { return nil }
+}
+
+func stubArtifactCheck(t *testing.T, debi string, stdout, stderr string, code int) {
+	t.Helper()
+	origFind, origRun := findRustDebi, runArtifactCheck
+	t.Cleanup(func() { findRustDebi, runArtifactCheck = origFind, origRun })
+	findRustDebi = func() string { return debi }
+	runArtifactCheck = func(string) (string, string, int) { return stdout, stderr, code }
+}
+
+func TestCheckArtifacts(t *testing.T) {
+	cases := []struct {
+		name           string
+		debi           string
+		stdout, stderr string
+		code           int
+		status         CredentialStatus
+		message        string
+	}{
+		{"reads", "/app/debi", "Claude Code reads claude.ai artifacts\n", "", 0, CredentialOK, "Claude Code reads claude.ai artifacts"},
+		{"watch off", "/app/debi", "The artifact watch is turned off\n", "", 3, CredentialInfo, "The artifact watch is turned off (optional)"},
+		{"no connector", "/app/debi", "Claude Code has no connected claude-artifacts connector (is it logged in to claude.ai?)\n", "", 3, CredentialInfo, "Claude Code has no connected claude-artifacts connector (is it logged in to claude.ai?) (optional)"},
+		{"slow", "/app/debi", "Not checked: Claude Code didn't answer within 5 seconds\n", "", 4, CredentialUnchecked, "Not checked: Claude Code didn't answer within 5 seconds"},
+		{"broken", "/app/debi", "", "debi artifact: the claude-artifacts connector has no read_all_comments tool\n", 1, CredentialFailed, "the claude-artifacts connector has no read_all_comments tool"},
+		{"killed", "/app/debi", "", "signal: killed", -1, CredentialFailed, "signal: killed"},
+		{"silent failure", "/app/debi", "", "", 1, CredentialFailed, "debi artifact check ended with exit code 1"},
+		{"no Rust debi", "", "", "", 0, CredentialUnchecked, "the Rust debi wasn't found"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stubArtifactCheck(t, c.debi, c.stdout, c.stderr, c.code)
+			got := defaultCheckArtifacts()
+			if got.Name != artifactsCredentialName || got.Status != c.status || got.Message != c.message {
+				t.Fatalf("got %+v", *got)
+			}
+		})
+	}
+}
+
+func TestGather_ArtifactsRowComesLastAndCounts(t *testing.T) {
+	stubHealthDeps(t)
+	lookPath = func(string) (string, error) { return "", errors.New("not found") }
+	checkArtifacts = func() *CredentialResult {
+		return &CredentialResult{Name: artifactsCredentialName, Status: CredentialOK, Message: "reads"}
+	}
+	report := Gather()
+	last := report.Credentials[len(report.Credentials)-1]
+	if last.Name != artifactsCredentialName || last.Status != "ok" {
+		t.Fatalf("expected the artifacts row last, got %+v", report.Credentials)
+	}
+	if report.Summary.CredentialsMet != 1 || report.Summary.CredentialsTotal != 2 {
+		t.Fatalf("expected GitHub (unchecked) and artifacts (met) to count, got %d/%d", report.Summary.CredentialsMet, report.Summary.CredentialsTotal)
 	}
 }
 
@@ -1288,5 +1347,18 @@ func TestRun_Strict_CredentialFailure_CausesExitCode1(t *testing.T) {
 	}
 	if passErr.Code != 1 {
 		t.Fatalf("expected exit code 1, got: %d", passErr.Code)
+	}
+}
+
+func TestRunArtifactCheck_PassesTheActiveProfileAndItsExitCode(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "debi")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$DEBI_PROFILE_PATH $1 $2\"\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config.SetActiveProfile(&config.Profile{Name: "Work", RootPath: "/profiles/work"})
+	t.Cleanup(func() { config.SetActiveProfile(nil) })
+	stdout, _, code := defaultRunArtifactCheck(script)
+	if stdout != "/profiles/work artifact check\n" || code != 3 {
+		t.Fatalf("got %q, exit %d", stdout, code)
 	}
 }

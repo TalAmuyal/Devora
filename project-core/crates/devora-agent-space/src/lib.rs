@@ -6,6 +6,7 @@
 //! The blocking catalogue lock covers short reservation/removal sections. Listing
 //! is read-only, and each space retains its own ownership lock while creating or open; opening one waits a moment
 //! (`LOCK_WAIT`) for a holder that only writes to it, and fails for one that keeps it.
+pub mod artifacts;
 pub mod bases;
 mod compaction;
 mod db;
@@ -160,6 +161,8 @@ pub struct LaunchContext {
     pub keychain: Arc<dyn devora_platform::credentials::Keychain>,
     /// Where the agent's messages to the user go (`message_user`, `read_message`): the host's user inbox.
     pub user_messages: Arc<dyn user_messages::UserMessages>,
+    /// Where `watch_artifact`, `reply_to_comment` and the artifacts the agent publishes go: the host's artifact watch.
+    pub artifacts: Arc<dyn artifacts::Artifacts>,
     /// The app's version, for what Devora reports of itself.
     pub app_version: String,
 }
@@ -978,6 +981,7 @@ impl Space {
             tools: [
                 subscriptions::tools(),
                 user_messages::tools(),
+                artifacts::tools(),
                 vec![session_refresh::tool()],
             ]
             .concat(),

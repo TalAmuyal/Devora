@@ -138,7 +138,13 @@ struct ConfigCard {
 		userDefaultsOnly(.text("repo-update.interval-minutes", "Interval", hint: "positive number of minutes", placeholder: "60")),
 	])
 
-	static let all = [appearance, agent, claudeTools, terminal, pullRequests, taskTracker, repoUpdates]
+	static let artifactComments = ConfigCard(title: "Artifact Comments", fields: [
+		ConfigField(
+			key: "artifact-watch.enabled", label: "Watch artifacts", hint: "tell agents of claude.ai comments that mention them", kind: .bool,
+			userDefaultsOnly: true),
+	])
+
+	static let all = [appearance, agent, claudeTools, terminal, pullRequests, taskTracker, repoUpdates, artifactComments]
 
 	private static func userDefaultsOnly(_ field: ConfigField) -> ConfigField {
 		var field = field

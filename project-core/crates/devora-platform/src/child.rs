@@ -6,7 +6,7 @@
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -83,12 +83,38 @@ pub struct ChildRun {
 impl ChildRun {
     /// Spawns `command` with no input, in a process group of its own, its output streams as given.
     pub fn spawn(command: &mut Command, stdout: Stream, stderr: Stream) -> io::Result<ChildRun> {
+        command.stdin(Stdio::null());
+        Self::start(command, stdout, stderr).map(|(run, _)| run)
+    }
+
+    /// [`Self::spawn`] with the child's input piped, handed back beside the run: dropping it ends the child's input.
+    pub fn spawn_with_input(
+        command: &mut Command,
+        stdout: Stream,
+        stderr: Stream,
+    ) -> io::Result<(ChildRun, ChildStdin)> {
+        command.stdin(Stdio::piped());
+        let (run, input) = Self::start(command, stdout, stderr)?;
+        match input {
+            Some(input) => Ok((run, input)),
+            None => {
+                run.end();
+                Err(io::Error::other("the child's input isn't piped"))
+            }
+        }
+    }
+
+    fn start(
+        command: &mut Command,
+        stdout: Stream,
+        stderr: Stream,
+    ) -> io::Result<(ChildRun, Option<ChildStdin>)> {
         command
-            .stdin(Stdio::null())
             .stdout(stdio(&stdout))
             .stderr(stdio(&stderr))
             .process_group(0);
         let mut child = command.spawn()?;
+        let input = child.stdin.take();
         let kept = (
             Arc::new(Mutex::new(Vec::new())),
             Arc::new(Mutex::new(Vec::new())),
@@ -100,14 +126,15 @@ impl ChildRun {
         if let Some(pipe) = child.stderr.take() {
             readers.push(read(Box::new(pipe), stderr, kept.1.clone()));
         }
-        Ok(ChildRun {
+        let run = ChildRun {
             group: ProcessGroup {
                 leader: Arc::new(Mutex::new(Some(child))),
             },
             readers,
             stdout: kept.0,
             stderr: kept.1,
-        })
+        };
+        Ok((run, input))
     }
 
     /// The run's process group, to kill it from elsewhere at once, rather than at the run's next look at `stop`.
@@ -329,6 +356,18 @@ mod tests {
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 5000);
         assert_eq!(lines[4999], "line-4999");
+    }
+
+    #[test]
+    fn a_child_with_input_reads_what_is_written_and_ends_when_it_is_dropped() {
+        let (run, mut input) =
+            ChildRun::spawn_with_input(&mut sh("cat"), Stream::Collected, Stream::Ignored).unwrap();
+        use std::io::Write;
+        input.write_all(b"one\ntwo\n").unwrap();
+        drop(input);
+        let ended = run.wait(&AtomicBool::new(false), None).unwrap();
+        assert!(matches!(ended.how, How::Exited(status) if status.success()));
+        assert_eq!(ended.stdout, "one\ntwo\n");
     }
 
     #[test]

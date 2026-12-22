@@ -124,7 +124,10 @@ public struct RootView: View {
 			}
 		}
 		.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
-			Task { await store.repoUpdatesWoke() }
+			Task {
+				await store.repoUpdatesWoke()
+				await store.artifactWatchWoke()
+			}
 		}
 		// A test run copies into a pasteboard of its own, so no test touches the user's clipboard.
 		.environment(\.pasteboard, Self.pasteboard)
@@ -163,6 +166,7 @@ public struct RootView: View {
 		AppTermination.logWarning = { [weak store] message in store?.logWarning(message) }
 		await store.dispatch(.load).value
 		await store.startRepoUpdates()
+		await store.startArtifactWatch()
 		// A test run says what the Mac's state is through the bridge (`POST /test/system-state`), so the machine's own can't change a scenario.
 		if !TestBridge.isEnabled { store.watchSystem(MacSystemMonitor()) }
 		// Restored agent tabs resume in the background, each showing its own failure.

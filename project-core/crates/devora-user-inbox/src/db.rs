@@ -133,6 +133,16 @@ pub(crate) const MIGRATOR: Migrator = Migrator {
         CREATE INDEX messages_list ON messages (archived, profile, created_at);
         CREATE INDEX messages_thread ON messages (thread);",
         ),
+        // The conversation each of Devora's keys posts to in a profile (`UserInbox::post_from_devora_keyed`), set by
+        // the key's first message.
+        Step::Sql(
+            "CREATE TABLE devora_threads (
+            profile TEXT NOT NULL,
+            key TEXT NOT NULL,
+            thread INTEGER NOT NULL,
+            PRIMARY KEY (profile, key)
+        );",
+        ),
     ],
 };
 
@@ -672,28 +682,18 @@ pub(crate) fn post_keyed(
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?;
-    let (thread, subject) = match continued {
-        Some((thread, subject)) => (Some(thread), subject),
-        None => (
-            None,
-            title.map_or_else(
-                || keyed_subject(&own_subject, key),
-                |title| title.chars().take(SUBJECT_LIMIT).collect(),
-            ),
-        ),
-    };
     let message = NewMessage {
         profile,
-        thread,
+        thread: None,
         sender_kind: SenderKind::Subscription,
         sender: format!("Subscription #{id}"),
         kind: Some(MessageKind::Fyi),
-        subject,
-        body: body.chars().take(BODY_LIMIT).collect(),
+        subject: title.map_or_else(|| keyed_subject(&own_subject, key), str::to_owned),
+        body: body.to_owned(),
         recipient: None,
     };
-    let posted = insert(&tx, &message, now_ms)?;
-    if thread.is_none() {
+    let (posted, started) = post_continuing(&tx, continued, message, now_ms)?;
+    if started {
         tx.execute(
             "INSERT OR REPLACE INTO subscription_threads (subscription, key, thread) VALUES (?1, ?2, ?3)",
             params![id, key, posted],
@@ -701,6 +701,67 @@ pub(crate) fn post_keyed(
     }
     tx.commit()?;
     Ok(Some(posted))
+}
+
+/// Posts Devora's message for `key` in `profile` into the key's own conversation: a new one under `title` when the key
+/// has none or the user deleted it, else one more message under the conversation's subject.
+pub(crate) fn post_from_devora_keyed(
+    conn: &mut Connection,
+    profile: &str,
+    key: &str,
+    title: &str,
+    body: &str,
+    now_ms: i64,
+) -> Result<i64, Error> {
+    let tx = conn.transaction()?;
+    let continued = tx
+        .query_row(
+            "SELECT t.thread, m.subject FROM devora_threads t JOIN messages m ON m.id = t.thread
+             WHERE t.profile = ?1 AND t.key = ?2",
+            params![profile, key],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let message = NewMessage {
+        profile: profile.to_owned(),
+        thread: None,
+        sender_kind: SenderKind::Devora,
+        sender: crate::DEVORA_SENDER.to_owned(),
+        kind: Some(MessageKind::Fyi),
+        subject: title.to_owned(),
+        body: body.to_owned(),
+        recipient: None,
+    };
+    let (posted, started) = post_continuing(&tx, continued, message, now_ms)?;
+    if started {
+        tx.execute(
+            "INSERT OR REPLACE INTO devora_threads (profile, key, thread) VALUES (?1, ?2, ?3)",
+            params![profile, key, posted],
+        )?;
+    }
+    tx.commit()?;
+    Ok(posted)
+}
+
+/// Posts `message` into the conversation `continued` names (its first message's id and its subject, which the message
+/// takes), or, with none, as a new conversation under the message's own subject, cut to the limit; the body is cut to
+/// its limit too. Returns the message's id, and whether it started a conversation.
+fn post_continuing(
+    tx: &Connection,
+    continued: Option<(i64, String)>,
+    mut message: NewMessage,
+    now_ms: i64,
+) -> Result<(i64, bool), Error> {
+    let started = continued.is_none();
+    match continued {
+        Some((thread, subject)) => {
+            message.thread = Some(thread);
+            message.subject = subject;
+        }
+        None => message.subject = message.subject.chars().take(SUBJECT_LIMIT).collect(),
+    }
+    message.body = message.body.chars().take(BODY_LIMIT).collect();
+    Ok((insert(tx, &message, now_ms)?, started))
 }
 
 /// A keyed conversation's subject without a title: "<the subscription's subject>: <key>", within the limit. The key
