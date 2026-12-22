@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { When, Then } from '@cucumber/cucumber';
 import { SapphireWorld } from '../support/world';
 
-When('the Health Hub finishes loading', async function (this: SapphireWorld) {
-  const state = await this.bridge.waitFor('the Health Hub to finish', () => this.bridge.state(), (s) => s.health !== null && !s.health.loading);
+// A minute, not the default 10 s (and the step outlives the 30 s step default): a real check runs `debi health`, whose child processes took 12 s once on a busy CI runner
+// (median 3.4 s), and a wait for what is expected costs time only when it fails (project-core/CLAUDE.md).
+When('the Health Hub finishes loading', { timeout: 70_000 }, async function (this: SapphireWorld) {
+  const state = await this.bridge.waitFor('the Health Hub to finish', () => this.bridge.state(), (s) => s.health !== null && !s.health.loading, 60_000);
   assert.equal(state.health?.error, null, `Health Hub failed: ${state.health?.error}`);
 });
 Then('the Health Hub should be visible', async function (this: SapphireWorld) {
