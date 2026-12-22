@@ -28,7 +28,7 @@ pub struct Found {
 impl Found {
     pub fn to_json(&self) -> String {
         let comment = |comment: &Comment| {
-            json!({"id": comment.id, "author": comment.author, "access": comment.access, "text": comment.text,
+            json!({"id": comment.id, "author_id": comment.author_id, "author": comment.author, "access": comment.access, "text": comment.text,
                    "created_at": comment.created_at, "by_user": comment.by_user, "by_claude": comment.by_claude,
                    "claude_reply": comment.claude_reply})
         };
@@ -52,6 +52,7 @@ impl Found {
         let said = &found["delivery"]["comment"];
         let comment = Comment {
             id: text(said, "id")?,
+            author_id: text(said, "author_id")?,
             author: text(said, "author")?,
             access: text(said, "access")?,
             text: text(said, "text")?,

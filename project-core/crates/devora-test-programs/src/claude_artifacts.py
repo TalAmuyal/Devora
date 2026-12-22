@@ -52,9 +52,11 @@ for n, block in enumerate(b for b in turn["content"] if b["type"] == "tool_use")
         posted = answer["response"]["updatedInput"]
         key = "read_all_comments " + json.dumps({"slug": posted["slug"], "thread": posted["thread"]}, sort_keys=True)
         thread = json.loads(results[key])
-        thread["thread"]["comments"].append({"id": "posted", "author_name": "Tal", "author_access": "owner",
-                                             "text": posted["text"], "created_at": "2026-12-20T10:00:00Z",
-                                             "by_user": True, "author_role": "assistant"})
+        # As the connector shows a reply the user's Claude posted: the user's author id, no by_user.
+        users = [c.get("author_id") for c in thread["thread"]["comments"] if c.get("by_user")]
+        thread["thread"]["comments"].append({"id": "posted", "author_id": (users or ["u"])[0], "author_name": "Tal",
+                                             "author_access": "owner", "text": posted["text"],
+                                             "created_at": "2026-12-20T10:00:00Z", "author_role": "assistant"})
         results[key] = json.dumps(thread)
         with open(os.environ["FAKE_CLI_RESULTS"], "w") as file:
             json.dump(results, file)

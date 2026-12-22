@@ -73,6 +73,12 @@ mod tests {
     fn comment(id: &str, text: &str, by_user: bool, by_claude: bool) -> Comment {
         Comment {
             id: id.into(),
+            author_id: if by_user || by_claude {
+                "u_user"
+            } else {
+                "u_dana"
+            }
+            .into(),
             author: if by_user || by_claude {
                 "Tal Amuyal"
             } else {

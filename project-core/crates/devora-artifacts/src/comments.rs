@@ -10,6 +10,9 @@ use serde_json::Value;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comment {
     pub id: String,
+    /// The connector's opaque id of the account it was written for: a Claude reply carries the id of the person whose
+    /// Claude posted it.
+    pub author_id: String,
     pub author: String,
     /// The author's access to the artifact: owner, editor or commenter.
     pub access: String,
@@ -17,8 +20,9 @@ pub struct Comment {
     pub created_at: String,
     /// Written by the user, and not a reply Claude posted for them (an agent's reply is posted under the user's name).
     pub by_user: bool,
-    /// A reply the user's own Claude posted for them: an agent's reply, among others. Another person's Claude reply is
-    /// someone else's comment, as the connector marks only the user's own comments `by_user`.
+    /// A reply the user's own Claude posted for them: an agent's reply, among others. The connector doesn't mark it
+    /// `by_user` (seen live), so it is told by its author id being the user's, as the user's own comments in the
+    /// thread show it; another person's Claude reply carries theirs, and is someone else's comment.
     pub by_claude: bool,
     /// A reply any Claude posted, the user's or another person's: only for telling whether a reply was already posted,
     /// where a reply the connector marks differently than expected must still count, so it is never posted twice.
@@ -61,23 +65,39 @@ pub fn parse_threads(json: &str) -> Result<Vec<ThreadSummary>, String> {
 /// The comments of one thread, oldest first, from `read_all_comments` with that thread.
 pub fn parse_thread(json: &str) -> Result<Vec<Comment>, String> {
     let answer = crate::json_answer(json)?;
-    answer["thread"]["comments"]
+    let mut comments = answer["thread"]["comments"]
         .as_array()
         .ok_or("the answer has no comments")?
         .iter()
         .map(comment)
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    mark_users_claude(&mut comments);
+    Ok(comments)
+}
+
+/// Marks the Claude replies posted for the user: those whose author id is that of one of the user's own comments.
+fn mark_users_claude(comments: &mut [Comment]) {
+    let users: std::collections::BTreeSet<String> = comments
+        .iter()
+        .filter(|comment| comment.by_user)
+        .map(|comment| comment.author_id.clone())
+        .collect();
+    for comment in comments {
+        comment.by_claude = comment.claude_reply && users.contains(&comment.author_id);
+    }
 }
 
 fn comment(value: &Value) -> Result<Comment, String> {
     Ok(Comment {
         id: field(value, "id")?,
+        author_id: value["author_id"].as_str().unwrap_or_default().to_owned(),
         author: unwrapped(&field(value, "author_name")?),
         access: field(value, "author_access")?,
         text: unwrapped(&field(value, "text")?),
         created_at: field(value, "created_at")?,
         by_user: value["by_user"] == true && value["author_role"] != "assistant",
-        by_claude: value["by_user"] == true && value["author_role"] == "assistant",
+        // Known only beside the user's own comments (`mark_users_claude`).
+        by_claude: false,
         claude_reply: value["author_role"] == "assistant",
     })
 }
@@ -196,13 +216,17 @@ mod tests {
     fn a_reply_claude_posted_for_the_user_is_not_the_users_comment() {
         let thread = parse_thread(
             r#"{"thread":{"id":"t1","comments":[
-            {"id":"c1","author_name":"Tal","author_access":"owner","text":"@Delta go","created_at":"x","by_user":true},
-            {"id":"c2","author_name":"Tal","author_access":"owner","text":"Delta: @Bravo, check this","created_at":"y",
-             "by_user":true,"author_role":"assistant"}]}}"#,
+            {"id":"c1","author_id":"u_tal","author_name":"Tal","author_access":"owner","text":"@Delta go","created_at":"x",
+             "by_user":true},
+            {"id":"c2","author_id":"u_tal","author_name":"Tal","author_access":"owner","text":"Delta: @Bravo, check this",
+             "created_at":"y","author_role":"assistant"}]}}"#,
         )
         .unwrap();
         assert!(thread[0].by_user);
-        assert!(!thread[1].by_user);
+        assert!(
+            !thread[1].by_user && thread[1].by_claude,
+            "the user's Claude reply, as the connector shows it"
+        );
         let agents = ["Bravo".to_owned(), "Delta".to_owned()];
         assert_eq!(replying_agent(&thread[1], &agents), Some(&agents[1]));
         assert_eq!(replying_agent(&thread[0], &agents), None);
@@ -219,11 +243,12 @@ mod tests {
         let agents = ["Bravo".to_owned(), "Delta".to_owned(), "Felix".to_owned()];
         let thread = parse_thread(
             r#"{"thread":{"id":"t1","comments":[
-            {"id":"c1","author_name":"Tal","author_access":"owner","text":"Thoughts?","created_at":"x","by_user":true},
-            {"id":"c2","author_name":"Dana","author_access":"editor","text":"@Bravo @Delta answer me","created_at":"y",
-             "by_user":false},
-            {"id":"c3","author_name":"Claude","author_access":"owner","text":"Felix: @Delta?","created_at":"z",
-             "by_user":true,"author_role":"assistant"}]}}"#,
+            {"id":"c1","author_id":"u_tal","author_name":"Tal","author_access":"owner","text":"Thoughts?","created_at":"x",
+             "by_user":true},
+            {"id":"c2","author_id":"u_dana","author_name":"Dana","author_access":"editor","text":"@Bravo @Delta answer me",
+             "created_at":"y","by_user":false},
+            {"id":"c3","author_id":"u_tal","author_name":"Tal","author_access":"owner","text":"Felix: @Delta?",
+             "created_at":"z","author_role":"assistant"}]}}"#,
         )
         .unwrap();
         assert!(
@@ -259,9 +284,10 @@ mod tests {
     fn another_persons_claude_reply_is_someone_elses_comment() {
         let thread = parse_thread(
             r#"{"thread":{"id":"t1","comments":[
-            {"id":"c1","author_name":"Tal","author_access":"owner","text":"@Delta go","created_at":"x","by_user":true},
-            {"id":"c2","author_name":"Dana","author_access":"editor","text":"Delta: @Bravo, check this","created_at":"y",
-             "by_user":false,"author_role":"assistant"}]}}"#,
+            {"id":"c1","author_id":"u_tal","author_name":"Tal","author_access":"owner","text":"@Delta go","created_at":"x",
+             "by_user":true},
+            {"id":"c2","author_id":"u_dana","author_name":"Dana","author_access":"editor","text":"Delta: @Bravo, check this",
+             "created_at":"y","author_role":"assistant"}]}}"#,
         )
         .unwrap();
         assert!(!thread[1].by_user && !thread[1].by_claude && thread[1].claude_reply);
