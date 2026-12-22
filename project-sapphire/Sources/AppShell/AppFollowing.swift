@@ -1,0 +1,33 @@
+import CoreBindings
+import Store
+
+/// What follows the store at the app's level, from the app's start (`Following`): the appearance setting, the terminals'
+/// palette, and the launch once a startup problem is answered.
+@MainActor
+final class AppFollowing {
+	struct Effects {
+		var applyAppearance: @MainActor (Appearance) -> Void
+		var applyPalette: @MainActor (TerminalPaletteName, AppAppearance.Effective) -> Void
+		var launch: @MainActor () async -> Void
+	}
+
+	private struct Palette: Equatable {
+		var name: TerminalPaletteName
+		var effective: AppAppearance.Effective
+	}
+
+	private var followings: [Following] = []
+
+	/// The appearance setting is already applied (before the window first shows); the palette is applied now, and both
+	/// follow from here. `effective` is the app's effective appearance, which the terminals follow live.
+	init(store: Store, effective: @escaping @MainActor () -> AppAppearance.Effective, effects: Effects) {
+		followings = [
+			Following({ store.appearance }, initial: false, apply: effects.applyAppearance),
+			Following({ Palette(name: store.terminalPalette, effective: effective()) }) { effects.applyPalette($0.name, $0.effective) },
+			// A launch held by a startup problem goes on once it's answered.
+			Following({ store.startupProblem == nil }, initial: false) { answered in
+				if answered { Task { await effects.launch() } }
+			},
+		]
+	}
+}

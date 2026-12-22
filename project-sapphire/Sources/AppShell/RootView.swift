@@ -37,9 +37,10 @@ public enum AppTermination {
 /// The window's content: the active tab's terminal over the tab bar, under the window's surfaces (the Workspace Hub).
 public struct RootView: View {
 	@State private var store: Store
-	@State private var terminals = Terminals()
+	@State private var terminals: Terminals
 	@State private var surfaces: Surfaces
 	@State private var appearance: AppAppearance
+	@State private var following: AppFollowing
 
 	/// Opened once per process; the app can't report anything without it, so it stops if it can't be opened, as Ember does.
 	private static let sessionLog: AppLog = {
@@ -59,8 +60,17 @@ public struct RootView: View {
 		let appearance = AppAppearance()
 		appearance.apply(store.appearance)
 		_appearance = State(initialValue: appearance)
+		let terminals = Terminals()
+		let surfaces = Surfaces(store: store)
 		_store = State(initialValue: store)
-		_surfaces = State(initialValue: Surfaces(store: store))
+		_terminals = State(initialValue: terminals)
+		_surfaces = State(initialValue: surfaces)
+		_following = State(initialValue: AppFollowing(
+			store: store, effective: { appearance.effective },
+			effects: .init(
+				applyAppearance: { appearance.apply($0) },
+				applyPalette: Self.applyTerminalPalette,
+				launch: { await Self.launch(store: store, terminals: terminals, surfaces: surfaces, appearance: appearance) })))
 	}
 
 	public var body: some View {
@@ -113,10 +123,6 @@ public struct RootView: View {
 				}
 			}
 		}
-		.onChange(of: store.appearance) { _, setting in appearance.apply(setting) }
-		// The terminals follow the effective appearance and the chosen palette, live.
-		.onChange(of: appearance.effective, initial: true) { _, _ in applyTerminalPalette() }
-		.onChange(of: store.terminalPalette) { _, _ in applyTerminalPalette() }
 		.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
 			Task { await store.repoUpdatesWoke() }
 		}
@@ -125,27 +131,24 @@ public struct RootView: View {
 		.frame(minWidth: 900, minHeight: 560)
 		.task {
 			if store.startupProblem == nil {
-				await launch()
+				await Self.launch(store: store, terminals: terminals, surfaces: surfaces, appearance: appearance)
 			} else if TestBridge.isEnabled {
 				// Early, so that the harness can see the problem and answer it.
 				TestBridge.start(store: store, terminals: terminals, surfaces: surfaces, appearance: appearance)
 			}
 		}
-		.onChange(of: store.startupProblem) { problem, resolved in
-			if problem != nil, resolved == nil { Task { await launch() } }
-		}
 	}
 
-	private func applyTerminalPalette() {
-		let family = TerminalPalette.Family(store.terminalPalette)
-		TerminalRuntime.shared.apply(light: family.light, dark: family.dark, isDark: appearance.effective == .dark)
+	private static func applyTerminalPalette(_ name: TerminalPaletteName, effective: AppAppearance.Effective) {
+		let family = TerminalPalette.Family(name)
+		TerminalRuntime.shared.apply(light: family.light, dark: family.dark, isDark: effective == .dark)
 	}
 
 	/// Runs once the app state is open: the restored tabs are already in the core, and the Workspace Hub opens when there are none, as Ember's launch always opens it.
 	/// Where copies go: a pasteboard of the test run's own when it is one.
 	private static let pasteboard: any Pasteboard = TestBridge.isEnabled ? TestBridge.pasteboard : SystemPasteboard()
 
-	private func launch() async {
+	private static func launch(store: Store, terminals: Terminals, surfaces: Surfaces, appearance: AppAppearance) async {
 		AppTermination.saveDrafts = { [weak store] in
 			guard let store else { return true }
 			let inbox = store.flushUserInboxDrafts()
