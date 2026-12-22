@@ -105,6 +105,7 @@ private struct AgentInboxLine: View {
 					.accessibilityIdentifier("hub-agent-inbox")
 			}
 		}
+		// Display only, so a view's task: a skipped change leaves the line stale until the hub shows the row again.
 		.task(id: name) { _ = await store.agentInbox(profile: profile, name: name) }
 	}
 }

@@ -2,6 +2,7 @@
 
 - `Packages/TranscriptKit` and `Packages/NeovimKit` are local packages of their own, not targets of the root one, because SwiftPM checks the binary targets (the core's and Ghostty's xcframeworks) of every target of a package: a separate package builds and tests (`mise run test-transcript`, `mise run test-neovim`) without them.
 - Ask before running `mise run ghostty-prereqs` on a developer's Mac: it installs Homebrew packages system-wide, and is meant for CI.
+- App logic never starts from a view's `onChange` or `task(id:)`: it follows the store from the object that owns it (`Following`), because SwiftUI can skip a view's last change, and a handler that only keeps something in step then stays wrong until the value changes again (a held quit that never finished). A view's own handlers adjust only the view: its scroll, its highlight, its own state.
 - `Store(configPath:)` overrides `DEVORA_CONFIG_PATH` for tests, except in terminal specs, whose settings `devora-config` reads through `DEVORA_CONFIG_PATH` alone.
 
 ## Testing
