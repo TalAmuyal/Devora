@@ -25,6 +25,8 @@ struct TabFollowingTests {
 		try await eventually { store.app.window.tabs.count == 2 }
 		let (first, second) = (store.app.window.tabs[0], store.app.window.tabs[1])
 		try await eventually { terminals.sessions.count == 2 && surfaces.tabStacks.count == 2 }
+		// The new tab, active once opened, got the focus: its stack and terminal were there when the focus looked.
+		try await eventually { terminals.session(for: second)?.wantsFocus == true }
 
 		var focused: [String] = []
 		var marker = LayerSpec(name: "marker") { EmptyView() }

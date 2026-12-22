@@ -82,9 +82,10 @@ struct MessageComposer: View {
 	}
 }
 
-/// The text a composer edits, read and written through its owner's state. Not the `Binding` a view holds: read from the
-/// Neovim editor's model (`NeovimComposerModel`), it was never seen to change, so a send left the sent prompt in the
-/// editor; a plain closure reads the owner's state itself.
+/// The text a composer edits, read and written through its owner's state, by closures rather than a `Binding`, which is a
+/// view's tool. When the Neovim editor's model (`NeovimComposerModel`) followed `$text` of this view's `@Binding` (made
+/// by the owner's body with `Binding(get:set:)`), it never applied a change after the first, and a send left the sent
+/// prompt in the editor; why wasn't found (a `Binding(get:set:)` made outside a view is followed fine).
 struct ComposerText {
 	let get: @MainActor () -> String
 	let set: @MainActor (String) -> Void

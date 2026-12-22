@@ -67,6 +67,8 @@ final class Surfaces {
 	@ObservationIgnored var terminate: @MainActor () -> Void = { NSApp.terminate(nil) }
 	/// What follows the store from here (`follow(terminals:)`).
 	@ObservationIgnored private var followings: [Following] = []
+	/// The active tab the focus last went to.
+	@ObservationIgnored private var focusedTab: UInt64?
 
 	init(store: Store) {
 		self.store = store
@@ -266,14 +268,20 @@ final class Surfaces {
 	/// idle agents left: nothing in the running agents changes then).
 	func follow(terminals: Terminals) {
 		followings += [
-			Following({ [store] in store.app.window.tabs }) { [unowned self, store] tabs in
-				sync(with: tabs)
-				terminals.sync(with: tabs, store: store) { tab, session in
+			// One follower, so the order is this code's: a new tab, which is also the active one, has its stack before the
+			// focus looks for it.
+			Following({ [store] in TabsAndActive(tabs: store.app.window.tabs, active: store.app.window.activeTab) }) {
+				[unowned self, store] new in
+				sync(with: new.tabs)
+				terminals.sync(with: new.tabs, store: store) { tab, session in
 					self.pushTerminal(session, tab: tab.id) { store.dispatch(.closeTab(id: tab.id)) }
 				}
-				retireProgressPages(of: tabs)
+				retireProgressPages(of: new.tabs)
+				if new.active != focusedTab {
+					focusedTab = new.active
+					router.focusActiveTab()
+				}
 			},
-			Following({ [store] in store.app.window.activeTab }, initial: false) { [unowned self] _ in router.focusActiveTab() },
 			Following({ [store] in store.app.globalPaused }, initial: false) { [unowned self, store] paused in
 				palette?.updateProfiles(store.profiles, active: store.selectedProfilePath, globalPaused: paused)
 				finishPendingQuit()
@@ -795,3 +803,9 @@ extension ConfirmationDialogModel: ModalDialogModel {}
 extension NewTaskDialogModel: ModalDialogModel {}
 extension AddRepoDialogModel: ModalDialogModel {}
 extension CloneRepoDialogModel: ModalDialogModel {}
+
+/// The window's tabs and its active one, followed together (`Surfaces.follow(terminals:)`).
+private struct TabsAndActive: Equatable {
+	var tabs: [AppTab]
+	var active: UInt64?
+}

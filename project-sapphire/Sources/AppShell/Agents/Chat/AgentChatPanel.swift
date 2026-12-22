@@ -39,12 +39,12 @@ final class AgentPanelModel {
 		preparing = Following({ [chat] in chat.chat.map { $0.phase != .opening } ?? false }) { [weak self] ready in
 			guard ready, let self, !startedPreparing else { return }
 			startedPreparing = true
-			preparing?.cancel()
 			Task {
 				await chat.prepareHistory()
 				self.prepared = true
 			}
 		}
+		if startedPreparing { preparing?.cancel() }
 	}
 
 	/// Opens the sheet that edits the agent's role, intro and prompt sections.

@@ -7,6 +7,9 @@ import Observation
 /// SwiftUI can skip a view's last change (a quit that never finished), and a handler that only keeps something in step
 /// doesn't heal on a later update, since it runs again only when the value changes again. Each call reads the value as
 /// it is then, so the last one applied is always the current one.
+///
+/// Like `onChange`, it acts on the main actor's next turn after a change, not at it, and changes made in between are
+/// applied as one.
 @MainActor
 final class Following {
 	/// Reads the value, observed, and returns what applies it, which runs unobserved; nil once cancelled.
