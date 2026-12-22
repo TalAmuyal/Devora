@@ -10,6 +10,10 @@ import Observation
 ///
 /// Like `onChange`, it acts on the main actor's next turn after a change, not at it, and changes made in between are
 /// applied as one.
+///
+/// Never create one in a view's `init`: SwiftUI may run it more than once, and the first read, made while SwiftUI
+/// evaluates the view, makes the caller depend on what it read (the window's content was built again after each
+/// change of the appearance, and set it back). Create it in an object the view keeps, from its `task` or later.
 @MainActor
 final class Following {
 	/// Reads the value, observed, and returns what applies it, which runs unobserved; nil once cancelled.
