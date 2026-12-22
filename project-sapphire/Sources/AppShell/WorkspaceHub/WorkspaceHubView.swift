@@ -187,7 +187,7 @@ private struct WorkspaceList: View {
 					ForEach(items, id: \.path) { workspace in
 						WorkspaceRow(
 							workspace: workspace, dot: workspace.dot(status: section.status(of: workspace)),
-							isFocused: workspace.path == focusedPath
+							isDeleting: section.isDeleting(workspace), isFocused: workspace.path == focusedPath
 						)
 						.id(workspace.path)
 						.onPress { section.select(workspace) }
@@ -214,15 +214,23 @@ struct HubPlaceholder: View {
 private struct WorkspaceRow: View {
 	let workspace: Workspace
 	let dot: StatusDot
+	let isDeleting: Bool
 	let isFocused: Bool
 
 	var body: some View {
 		HStack(spacing: 8) {
-			StatusDotView(dot: dot)
+			if isDeleting {
+				ProgressView().controlSize(.mini).frame(width: 8, height: 8)
+			} else {
+				StatusDotView(dot: dot)
+			}
 			Text(workspace.hasTask ? workspace.title : "(inactive)")
-				.foregroundStyle(workspace.hasTask ? .primary : .secondary)
+				.foregroundStyle(workspace.hasTask && !isDeleting ? .primary : .secondary)
 				.lineLimit(1)
 			Spacer(minLength: 8)
+			if isDeleting {
+				Text("Deleting…").foregroundStyle(.secondary)
+			}
 			Text(workspace.id)
 				.font(.caption.monospaced())
 				.foregroundStyle(.secondary)
@@ -298,10 +306,14 @@ private struct WorkspaceDetail: View {
 			HStack(spacing: 8) {
 				Button("Open") { section.openWorkspace(workspace) }
 					.buttonStyle(.borderedProminent)
+					.disabled(section.isDeleting(workspace))
 				if workspace.active {
 					Button("Duplicate") { section.newTask(workspace) }
 					Button("Add Repo") { section.addRepo(workspace) }
 					Button("Remove Task") { section.removeTask(workspace) }
+				} else if section.isDeleting(workspace) {
+					ProgressView().controlSize(.small)
+					Text("Deleting…").foregroundStyle(.secondary)
 				} else {
 					Button("Delete") { section.deleteWorkspace(workspace) }
 				}

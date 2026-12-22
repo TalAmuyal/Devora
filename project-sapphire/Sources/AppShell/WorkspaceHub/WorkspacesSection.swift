@@ -16,6 +16,9 @@ final class WorkspacesSection: HubSection {
 	}
 	var cursor = ListCursor()
 	private(set) var loaded = false
+	/// The workspaces being deleted, by path: from the press until the store has listed the workspaces again, since
+	/// removing a workspace's worktrees and files can take a while, and meanwhile its row says so and nothing opens it.
+	private(set) var deleting: Set<String> = []
 
 	@ObservationIgnored var openWorkspace: (Workspace) -> Void = { _ in }
 	/// Opens the New Task dialog; with a workspace, it duplicates that workspace's task.
@@ -59,8 +62,12 @@ final class WorkspacesSection: HubSection {
 		if let index = items.firstIndex(where: { $0.path == workspace.path }) { cursor.select(index) }
 	}
 
+	func isDeleting(_ workspace: Workspace) -> Bool {
+		deleting.contains(workspace.path)
+	}
+
 	func openFocused() {
-		if let focused { openWorkspace(focused) }
+		if let focused, !isDeleting(focused) { openWorkspace(focused) }
 	}
 
 	func create() {
@@ -86,7 +93,9 @@ final class WorkspacesSection: HubSection {
 
 	/// Deletes an inactive or invalid workspace, with no confirmation, as Ember does.
 	func deleteWorkspace(_ workspace: Workspace) {
+		guard deleting.insert(workspace.path).inserted else { return }
 		Task {
+			defer { deleting.remove(workspace.path) }
 			guard await store.deleteWorkspace(workspace) else { return }
 			store.dispatch(.loadWorkspaceStatuses(fresh: false))
 		}
