@@ -1503,6 +1503,58 @@ async fn pinned_cli_answers_a_pause_mid_turn_with_the_turns_error_result_before_
     backend.stop().await;
 }
 
+// Claude Code's `Interrupt` hook reaches the callback Devora registers at initialize, before the result that ends the
+// turn, and Devora's own interrupt reads as a request that doesn't say who sent it: the transcript tells who stopped a
+// turn from it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_reports_who_interrupted_a_turn_before_its_result() {
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    backend
+        .command(json!({"action":"configure", "holdStream":true}))
+        .await;
+    let options = fixture.options(backend.port, Instructions::Append("Interrupt probe".into()));
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    session
+        .handle()
+        .send_turn(turn_id(), "Say something long.".into())
+        .await
+        .unwrap();
+    let (mut asked, mut interruption) = (false, None);
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while let Some(event) = session.next_event().await {
+            match event {
+                SessionEvent::Message(Message::Known(KnownMessage::StreamEvent { .. }))
+                    if !asked =>
+                {
+                    asked = true;
+                    session.handle().interrupt().await.unwrap();
+                }
+                SessionEvent::Interrupted(reported) => interruption = Some(reported),
+                SessionEvent::Message(Message::Known(KnownMessage::Result(result))) => {
+                    assert!(result.is_error, "{result:?}");
+                    break;
+                }
+                SessionEvent::Failed(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the turn's result");
+    assert_eq!(
+        interruption.expect("reported before the result"),
+        devora_agent::session::Interruption {
+            source: "user".into(),
+            reason: "stop".into(),
+            via: Some("client".into()),
+        }
+    );
+    backend.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
 async fn pinned_cli_reopens_after_a_forced_stop_in_the_first_turn() {

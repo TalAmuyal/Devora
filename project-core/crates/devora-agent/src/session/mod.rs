@@ -20,6 +20,7 @@
 //! with the caller.
 
 mod builtin_tools;
+mod interruption;
 mod judging;
 mod launch;
 mod saved;
@@ -33,6 +34,7 @@ use crate::protocol::{
 };
 pub use builtin_tools::ToolGroup;
 use devora_app::log::Log;
+pub use interruption::Interruption;
 pub use launch::{Instructions, Plugin, Resume, SessionOptions};
 pub use saved::{saved_model, saved_turn};
 use serde_json::{Map, Value};
@@ -80,6 +82,8 @@ pub enum SessionEvent {
         tool_use_id: Option<String>,
         verdict: judgess::Verdict,
     },
+    /// Something ended the running turn (Claude Code's `Interrupt` hook), before the result that ends it.
+    Interrupted(Interruption),
     Usage {
         source: UsageSource,
         usage: Value,

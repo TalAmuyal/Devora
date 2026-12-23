@@ -2,7 +2,7 @@ import Foundation
 
 /// Which rows the chat shows: the conversation and what needs the user always, the agent's working (tools, thinking,
 /// the session's own notes, a turn Devora stopped) as system messages, and a turn's plain end never, since the
-/// spinner stopping says it.
+/// spinner stopping says it. A turn something else stopped shows always, though not as an error.
 enum TranscriptVisibility: Equatable {
 	case always
 	case system
@@ -21,7 +21,11 @@ extension TranscriptItem {
 			// a batch of notifications, what the agent's next turn answers, as a user's message would; a refreshed
 			// session's first turn, what the new session starts from.
 			case .modelChanged, .notifications, .unfinishedFirstPrompt, .failure, .warning, .sessionRefresh, .sessionRestarted: return .always
-			case .result: return resultDetail?["stopped"] as? Bool == true ? .system : .never
+			// A turn someone else stopped (a permission check, a hook, another session) is news to the user; one Devora
+			// stopped is the session's own note.
+			case .result:
+				guard resultDetail?["stopped"] as? Bool == true else { return .never }
+				return resultDetail?["interruption"] != nil ? .always : .system
 			case .resume, .compaction, .interruption, .exit, .permissionRequested, .permissionAnswer, .permissionCancelled,
 				.judgement, .restartNotice, .cliText, .protocolDrift:
 				return .system

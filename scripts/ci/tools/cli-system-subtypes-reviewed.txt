@@ -4,7 +4,9 @@
 #
 # Reviewed against Claude Code 2.1.336. Most are marked internal in the CLI's own schema, or belong to cloud workers,
 # the interactive REPL or plugin UIs, none of which reaches Devora's sessions; `api_error` is the REPL's twin of
-# `api_retry`, which Devora decodes. A subtype that may matter to a user isn't here until an item decides it, so the
+# `api_retry`, which Devora decodes. `permission_denied` (2.1.355) repeats, for a refused action, the message its tool's
+# error result already carries, which the tool's row shows; a denial that ends the turn comes as the `Interrupt` hook,
+# which Devora hears. A subtype that may matter to a user isn't here until an item decides it, so the
 # script keeps printing it.
 agents_killed
 api_error
@@ -29,6 +31,7 @@ model_consent_fallback
 notification
 peer_message_hold
 per_turn_effort_changed
+permission_denied
 permission_retry
 plugin_install
 post_turn_summary

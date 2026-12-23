@@ -574,6 +574,82 @@ fn the_same_error_result_without_devoras_interrupt_stays_an_error() {
     );
 }
 
+fn interrupted(source: &str, reason: &str) -> SessionEvent {
+    SessionEvent::Interrupted(crate::session::Interruption {
+        source: source.into(),
+        reason: reason.into(),
+        via: Some("client".into()),
+    })
+}
+
+#[test]
+fn a_stop_devora_didnt_ask_for_names_who_stopped_the_turn() {
+    for (source, reason, text) in [
+        (
+            "system",
+            "permission_denied",
+            "Turn stopped: a permission check denied an action",
+        ),
+        ("system", "other", "Turn stopped by a hook or a service"),
+        ("session", "stop", "Turn stopped by another Claude session"),
+        ("user", "stop", "Turn stopped"),
+    ] {
+        let mut t = Transcript::new(vec![], "s".into());
+        t.event(&interrupted(source, reason));
+        replay_interrupt(&mut t, false);
+        assert_eq!(
+            result_rows(&t),
+            [(text.into(), true), ("Turn completed".into(), false)],
+            "{source}/{reason}: a stop, not an error; the next turn's result is its own"
+        );
+        let detail = t
+            .items()
+            .iter()
+            .find_map(|item| match &item.content {
+                TranscriptContent::System {
+                    kind: SystemKind::Result,
+                    detail_json,
+                    ..
+                } => Some(serde_json::from_str::<Value>(detail_json).unwrap()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            detail["interruption"],
+            json!({"source": source, "reason": reason, "via": "client"})
+        );
+    }
+}
+
+#[test]
+fn devoras_own_stop_stays_turn_stopped_whatever_the_hook_says() {
+    let mut t = Transcript::new(vec![], "s".into());
+    t.event(&interrupted("user", "stop"));
+    replay_interrupt(&mut t, true);
+    assert_eq!(result_rows(&t)[0], ("Turn stopped".into(), true));
+    assert!(
+        !t.items().iter().any(|item| matches!(&item.content,
+            TranscriptContent::System { kind: SystemKind::Result, detail_json, .. } if detail_json.contains("interruption"))),
+        "Devora's own stop isn't marked as someone else's"
+    );
+}
+
+#[test]
+fn an_interruption_ends_with_its_session_when_no_result_came() {
+    let mut t = Transcript::new(vec![], "s".into());
+    t.event(&interrupted("system", "other"));
+    t.event(&SessionEvent::Exited {
+        code: Some(1),
+        restarting: true,
+    });
+    replay_interrupt(&mut t, false);
+    assert_eq!(
+        result_rows(&t)[0],
+        ("Turn ended with an error".into(), false),
+        "the next session's error is its own, not a stop reported in the last"
+    );
+}
+
 #[test]
 fn a_stop_asked_for_is_spent_by_the_next_result_even_one_that_completed() {
     let mut t = Transcript::new(vec![], "s".into());
