@@ -597,6 +597,23 @@ fn with_no_model_tier_set_an_agent_launches_with_none_and_claude_code_picks() {
     }
 }
 
+// What the agent runs, `submit_pr`'s `debi pr submit` included, takes its profile's settings (its task tracker), even when
+// Devora itself was started from another profile's terminal.
+#[test]
+fn an_agent_runs_debi_as_its_own_profile() {
+    let fixture = Fixture::new();
+    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let mut context = fixture.context();
+    context
+        .environment
+        .insert("DEBI_PROFILE_PATH".into(), "/Users/someone/Other".into());
+    let options = space.session_options(&context).unwrap();
+    assert_eq!(
+        Path::new(&options.environment["DEBI_PROFILE_PATH"]),
+        fixture.profile.canonicalize().unwrap()
+    );
+}
+
 #[test]
 fn profile_model_aliases_reach_inline_settings_and_explicit_host_values_win() {
     let fixture = Fixture::new();

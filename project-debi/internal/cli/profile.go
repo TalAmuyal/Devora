@@ -88,14 +88,23 @@ func resolveActiveProfileCore(explicitPath, explicitName string) (string, error)
 	return profile.Name, nil
 }
 
-// findProfileByPath returns the registered profile whose root path matches path (compared after filepath.Clean), or nil when none matches.
+// findProfileByPath returns the registered profile whose root path is path, or nil when none is.
+// The paths are compared resolved, since Devora passes an Agent Space's profile canonical (/private/var for /var, say), and a registered path may name it through a symlink.
 func findProfileByPath(path string) *config.Profile {
-	target := filepath.Clean(path)
+	target := resolvedPath(path)
 	profiles := getProfiles()
 	for i := range profiles {
-		if filepath.Clean(profiles[i].RootPath) == target {
+		if resolvedPath(profiles[i].RootPath) == target {
 			return &profiles[i]
 		}
 	}
 	return nil
+}
+
+// resolvedPath is path with its symlinks followed, or only cleaned when it can't be (it doesn't exist).
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }

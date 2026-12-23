@@ -972,6 +972,15 @@ impl Space {
             settings: behavior,
             environment: {
                 let mut environment = context.environment.clone();
+                // debi finds the profile by the current directory only inside a workspace, so in a space it falls back to
+                // the global config and misses the profile's settings: `submit_pr` then opened no tracker task.
+                environment.insert(
+                    "DEBI_PROFILE_PATH".into(),
+                    self.profile
+                        .to_str()
+                        .ok_or("profile path is not UTF-8")?
+                        .to_owned(),
+                );
                 if self.db.github_identity()?.is_some() {
                     github_identity::launch_as_identity(&mut environment);
                 }
