@@ -3166,3 +3166,68 @@ async fn pinned_cli_lists_the_directorys_commands_and_not_its_own() {
     );
     backend.stop().await;
 }
+
+// A permission check that ends the turn (here a `PermissionRequest` hook that denies with `interrupt`) is reported by
+// the `Interrupt` hook as the system's stop, and the transcript words its result as that stop, not as an error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_reports_a_permission_check_that_ended_the_turn() {
+    use devora_agent::transcript::{SystemKind, Transcript, TranscriptContent};
+    check_pin().await;
+    let fixture = Fixture::new();
+    let mut backend = Backend::start(fixture.root.path()).await;
+    backend
+        .command(json!({"action":"configure", "toolCommand":"touch denied-file"}))
+        .await;
+    let mut options = fixture.options(backend.port, Instructions::Append("Denial probe".into()));
+    // The default mode, so the command needs a permission, which the hook denies before anyone is asked.
+    options.permission_mode = "default".into();
+    let denial = r#"echo '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied by the probe","interrupt":true}}}'"#;
+    options.settings["hooks"] =
+        json!({"PermissionRequest":[{"matcher":"","hooks":[{"type":"command","command":denial}]}]});
+    let mut session = Session::start(options, fixture.log()).await.unwrap();
+    session
+        .handle()
+        .send_turn(turn_id(), "Touch the file.".into())
+        .await
+        .unwrap();
+    let mut transcript = Transcript::new(vec![], session.session_id());
+    let mut interruption = None;
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while let Some(event) = session.next_event().await {
+            transcript.event(&event);
+            match event {
+                SessionEvent::Interrupted(reported) => interruption = Some(reported),
+                SessionEvent::Message(Message::Known(KnownMessage::Result(_))) => break,
+                SessionEvent::Failed(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the turn's result");
+    let interruption = interruption.expect("reported before the result");
+    assert_eq!(
+        (interruption.source.as_str(), interruption.reason.as_str()),
+        ("system", "permission_denied"),
+        "{interruption:?}"
+    );
+    let result = transcript
+        .items()
+        .iter()
+        .find_map(|item| match &item.content {
+            TranscriptContent::System {
+                kind: SystemKind::Result,
+                text,
+                ..
+            } => Some(text.clone()),
+            _ => None,
+        })
+        .expect("a result row");
+    assert_eq!(result, "Turn stopped: a permission check denied an action");
+    assert!(
+        !fixture.work.join("denied-file").exists(),
+        "the denied command didn't run"
+    );
+    backend.stop().await;
+}
