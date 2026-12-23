@@ -236,7 +236,11 @@ struct WorkspaceHubKindTests {
 	@Test func aWorkspaceBeingDeletedSaysSoAndOpensNotUntilItsGone() async throws {
 		let asked = asked
 		model.workspaces.openWorkspace = { asked.opened.append($0.id) }
+		// The Hub offers Delete only on a workspace without a task, and the core refuses one that has one. Without its task a workspace is inactive, so it is listed under All.
+		let task = URL(filePath: home).deletingLastPathComponent().appending(path: "Work/workspaces/ws-2/task.json")
+		try FileManager.default.removeItem(at: task)
 		press("1")
+		press("3")
 		try await eventually { model.workspaces.loaded }
 		let doomed = try #require(model.workspaces.items.first { $0.id == "ws-2" })
 		model.workspaces.select(doomed)
