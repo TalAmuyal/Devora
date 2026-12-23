@@ -14,6 +14,8 @@ private func system(_ kind: SystemKind, detail: String = "{}") -> TranscriptCont
 private let turnCompleted = system(.result, detail: #"{"is_error":false}"#)
 private let turnFailed = system(.result, detail: #"{"is_error":true}"#)
 private let turnStopped = system(.result, detail: #"{"is_error":true,"stopped":true}"#)
+private let turnStoppedByACheck = system(
+	.result, detail: #"{"is_error":true,"stopped":true,"interruption":{"source":"system","reason":"permission_denied"}}"#)
 
 @MainActor
 struct TranscriptVisibilityTests {
@@ -40,10 +42,12 @@ struct TranscriptVisibilityTests {
 			(item(16, system(.interruption)), .system),
 			(item(17, turnCompleted), .never),
 			(item(18, turnStopped), .system),
+			(item(21, turnStoppedByACheck), .always),
 		]
 		for (item, visibility) in cases {
 			#expect(item.visibility == visibility, "#\(item.sequence) \(item.content)")
 		}
+		#expect(!item(21, turnStoppedByACheck).drawnRed, "a stop is shown, but isn't an error")
 	}
 
 	@Test func aRowNeverShownIsNeitherLaidOutNorMeasured() async {

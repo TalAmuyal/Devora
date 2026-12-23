@@ -1,6 +1,6 @@
 use super::tree::{stop_tree, CliProcess};
 use super::{
-    judging, tools, worktrees, Command, Drift, PermissionAnswer, Reply, SessionEvent,
+    interruption, judging, tools, worktrees, Command, Drift, PermissionAnswer, Reply, SessionEvent,
     SessionOptions, StopInfo, ToolGroup, UsageSource,
 };
 use crate::plan::PlanUsage;
@@ -370,6 +370,14 @@ pub(super) async fn run(
                     }],
                 )]
                 .into_iter()
+                .chain([(
+                    "Interrupt".into(),
+                    vec![HookMatcher {
+                        matcher: String::new(),
+                        hook_callback_ids: vec![interruption::INTERRUPT.into()],
+                        extra: Map::new(),
+                    }],
+                )])
                 .chain((!worker.options.may_use(ToolGroup::Worktrees)).then(|| {
                     (
                         "WorktreeCreate".into(),
@@ -932,6 +940,16 @@ impl Worker {
                     });
                     process
                         .send(Message::success(request_id.clone(), output))
+                        .await?;
+                }
+                ControlRequest::HookCallback {
+                    callback_id, input, ..
+                } if callback_id == interruption::INTERRUPT => {
+                    if let Some(interruption) = interruption::Interruption::read(input) {
+                        self.emit(SessionEvent::Interrupted(interruption));
+                    }
+                    process
+                        .send(Message::success(request_id.clone(), json!({})))
                         .await?;
                 }
                 ControlRequest::HookCallback { callback_id, .. }

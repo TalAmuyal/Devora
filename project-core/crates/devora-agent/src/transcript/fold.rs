@@ -3,7 +3,7 @@ use crate::protocol::{
     Content, ContentBlock, ContentDelta, Extensible, KnownMessage, Message, StreamEvent, System,
     Turn,
 };
-use crate::session::SessionEvent;
+use crate::session::{Interruption, SessionEvent};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,6 +35,9 @@ pub struct Transcript {
     /// Devora asked the CLI to interrupt the running turn (the user's Stop, a pause), so the result ending it is a stop,
     /// which Claude Code reports as an error (`error_during_execution`), not a failure. The next result consumes it.
     stop_requested: bool,
+    /// Who ended the running turn, by Claude Code's `Interrupt` hook, which comes before the result; that result spends
+    /// it, and a stop Devora didn't ask for is then a stop by them rather than an error.
+    interruption: Option<Interruption>,
 }
 
 impl Transcript {
@@ -83,6 +86,7 @@ impl Transcript {
             latest_model,
             fallback: None,
             stop_requested: false,
+            interruption: None,
             fallback_note: None,
         }
     }
@@ -174,6 +178,7 @@ impl Transcript {
         self.streams.clear();
         self.fallback = None;
         self.stop_requested = false;
+        self.interruption = None;
     }
 
     fn insert(
@@ -335,6 +340,7 @@ impl Transcript {
     pub fn interrupt(&mut self, fresh_first: bool) -> Vec<TranscriptChange> {
         self.fallback = None;
         self.stop_requested = false;
+        self.interruption = None;
         let mut changes = vec![];
         for item in &mut self.items {
             if item.cli_session == self.session
@@ -353,16 +359,22 @@ impl Transcript {
     }
 
     pub fn event(&mut self, event: &SessionEvent) -> Vec<TranscriptChange> {
-        // A waiting fallback, or a stop asked for, belongs to the turn it was for; a session ending ends that turn.
+        // A waiting fallback, or a stop asked for or reported, belongs to the turn it was for; a session ending ends
+        // that turn.
         if matches!(
             event,
             SessionEvent::Exited { .. } | SessionEvent::Failed(_) | SessionEvent::Stopped(_)
         ) {
             self.fallback = None;
             self.stop_requested = false;
+            self.interruption = None;
         }
         match event {
             SessionEvent::Message(message) => self.message(message),
+            SessionEvent::Interrupted(interruption) => {
+                self.interruption = Some(interruption.clone());
+                vec![]
+            }
             SessionEvent::Ready {
                 session_id,
                 resumed,
@@ -502,16 +514,23 @@ impl Transcript {
             }
             Message::Known(KnownMessage::Result(result)) => {
                 self.fallback = None;
-                let stopped = std::mem::take(&mut self.stop_requested) && result.is_error;
+                let asked = std::mem::take(&mut self.stop_requested);
+                let interruption = self.interruption.take();
                 let mut detail = json!(result);
-                if stopped {
+                let text = match (result.is_error, asked, &interruption) {
+                    (false, ..) => "Turn completed",
+                    (true, true, _) => "Turn stopped",
+                    // Someone else's stop is marked with who it was, which a UI shows as news rather than as the
+                    // session's own note.
+                    (true, false, Some(interruption)) => {
+                        detail["interruption"] = json!(interruption);
+                        interruption.stop_text()
+                    }
+                    (true, false, None) => "Turn ended with an error",
+                };
+                if result.is_error && (asked || interruption.is_some()) {
                     detail["stopped"] = json!(true);
                 }
-                let text = match (stopped, result.is_error) {
-                    (true, _) => "Turn stopped",
-                    (false, true) => "Turn ended with an error",
-                    (false, false) => "Turn completed",
-                };
                 vec![self.system(SystemKind::Result, text, detail)]
             }
             Message::Known(KnownMessage::System(_))
