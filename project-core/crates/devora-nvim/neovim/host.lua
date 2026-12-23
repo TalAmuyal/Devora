@@ -264,6 +264,11 @@ function M.complete_answer(id, items)
 		if id ~= completion.id or not asked then
 			return
 		end
+		-- An item of the open menu is picked (<C-n>, <C-p>), as `ask_completion` checks: showing the answer would rebuild
+		-- the menu with nothing picked, and <C-y> would then accept nothing.
+		if vim.fn.pumvisible() == 1 and vim.fn.complete_info({ "selected" }).selected ~= -1 then
+			return
+		end
 		local now = completion_context()
 		if not now or now.kind ~= asked.kind or now.row ~= asked.row or now.start ~= asked.start then
 			return
