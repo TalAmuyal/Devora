@@ -2,6 +2,8 @@ package cli
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"devora/internal/config"
@@ -273,6 +275,34 @@ func TestResolveActiveProfile_EnvPath_Default_SetsActive(t *testing.T) {
 		},
 	)
 	getProfilePathEnv = func() string { return "/tmp/work" }
+
+	name, err := ResolveActiveProfile("")
+	if err != nil {
+		t.Fatalf("expected no error, got: %s", err.Error())
+	}
+	if name != "work" {
+		t.Fatalf("expected resolved name 'work', got %q", name)
+	}
+}
+
+func TestResolveActiveProfile_EnvPath_MatchesAProfileRegisteredThroughASymlink(t *testing.T) {
+	// Devora passes an Agent Space's profile canonical, which a registered path may spell through a symlink (as /var is /private/var).
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "work")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stubResolveActiveProfileDeps(
+		t,
+		func() (string, error) { t.Fatal("getCWD should not be called when env path matches"); return "", nil },
+		func() []config.Profile { return []config.Profile{{Name: "work", RootPath: link}} },
+		func(cwd string) (*config.Profile, string, error) { return nil, "", nil },
+	)
+	getProfilePathEnv = func() string { return canonical }
 
 	name, err := ResolveActiveProfile("")
 	if err != nil {
