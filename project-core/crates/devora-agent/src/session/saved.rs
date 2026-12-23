@@ -141,4 +141,11 @@ mod tests {
         assert_eq!(saved_model(&options, "s").unwrap(), None);
         assert_eq!(saved_model(&options, "other").unwrap(), None);
     }
+
+    #[test]
+    fn a_saved_file_that_holds_no_conversation_entry_holds_no_turn_or_model() {
+        let (_config, options) = saved(&[json!({"type":"api-request-route","route":"direct"})]);
+        assert!(!saved_turn(&options, "s", "u1").unwrap());
+        assert_eq!(saved_model(&options, "s").unwrap(), None);
+    }
 }

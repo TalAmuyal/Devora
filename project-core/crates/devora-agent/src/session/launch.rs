@@ -133,6 +133,10 @@ impl SessionOptions {
             if resume { "--resume" } else { "--session-id" }.into(),
             session_id.into(),
         ]);
+        if resume {
+            // The saved session may be another login's or launch command's, which `claude -p` otherwise refuses to continue.
+            args.push("--allow-account-switch".into());
+        }
         match &self.instructions {
             Instructions::Append(text) => {
                 args.extend(["--append-system-prompt".into(), text.into()])
