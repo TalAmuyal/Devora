@@ -100,7 +100,7 @@ struct ComposerCompletion: Equatable {
 
 struct NeovimComposer<Fallback: View>: View {
 	/// Where what the user writes goes; what the editor shows comes from the model's inputs.
-	let text: ComposerText
+	let text: Binding<String>
 	let onSend: () -> Void
 	let identifier: String
 	let focus: ComposerFocus
@@ -112,7 +112,7 @@ struct NeovimComposer<Fallback: View>: View {
 	/// `inputs` reads the owner's state, which the composer follows for as long as it's shown: the owner's model, which
 	/// lives as long as the composer, rather than values that are only right for the view that passed them.
 	init(
-		text: ComposerText, inputs: @escaping @MainActor () -> NeovimComposerInputs,
+		text: Binding<String>, inputs: @escaping @MainActor () -> NeovimComposerInputs,
 		onSend: @escaping () -> Void, identifier: String,
 		focus: ComposerFocus, background: NSColor, spec: @MainActor () throws -> NeovimSpawnSpec,
 		@ViewBuilder fallback: @escaping () -> Fallback
@@ -149,9 +149,9 @@ struct NeovimComposer<Fallback: View>: View {
 	/// `onSend` is the first view's, as connected when the editor appears.
 	private func connect(_ editor: NeovimPromptEditor) {
 		model.start()
-		editor.onTextChange = { [text] in text.set($0) }
+		editor.onTextChange = { [text] in text.wrappedValue = $0 }
 		editor.onSend = { [text] sent in
-			text.set(sent)
+			text.wrappedValue = sent
 			onSend()
 		}
 	}

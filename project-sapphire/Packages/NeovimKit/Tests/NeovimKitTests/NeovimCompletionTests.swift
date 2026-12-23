@@ -125,6 +125,44 @@ struct NeovimCompletionTests {
 		await editor.shutdown()
 	}
 
+	/// Each key asks again, so an answer can arrive after Control+N picked an item of the menu an earlier answer opened:
+	/// it must leave the pick alone, since showing it would rebuild the menu with nothing picked, and Control+Y would then
+	/// accept nothing. The keys go one at a time, each waited for, as a batch of keys would ask only once.
+	@Test func anAnswerThatComesAfterAPickLeavesThePick() async throws {
+		let mine = ["mydir/", "mynotes.txt"]
+		// A key can ask more than once (only the latest is shown), so every answer to "my" is held until after the pick.
+		var held: [CheckedContinuation<Void, Never>] = []
+		var released = false
+		var answeredLate = 0
+		let (editor, _) = try await startedEditor(source: { request in
+			guard request.kind == .path else { return [] }
+			if request.typed == "my", !released {
+				await withCheckedContinuation { held.append($0) }
+				answeredLate += 1
+			}
+			// "m" answers other than "", so that the wait for its menu can't be met by the first one.
+			return (mine + ["notes.txt"]).filter { $0.hasPrefix(request.typed) }
+				.map { PromptCompletion(word: $0, description: "", hint: "") }
+		})
+		editor.input("i@")
+		try await eventually { menu(editor) == mine + ["notes.txt"] }
+		editor.input("m")
+		try await eventually { menu(editor) == mine }
+		editor.input("y")
+		try await eventually { !held.isEmpty }
+		editor.input("<C-n>")
+		try await eventually { editor.model.popup?.selected == 0 }
+		let late = held.count
+		released = true
+		held.forEach { $0.resume() }
+		try await eventually { answeredLate == late }
+		// Each answer went out as the source returned, ahead of this request on the same channel.
+		let selected = try await editor.session?.request(
+			"nvim_exec_lua", ["return vim.fn.complete_info({ 'selected' }).selected", []])
+		#expect(selected?.int == 0, "the late answer must leave the picked item picked")
+		await editor.shutdown()
+	}
+
 	@Test func anotherSourceClosesTheMenu() async throws {
 		let (editor, _) = try await startedEditor()
 		editor.input("i/")

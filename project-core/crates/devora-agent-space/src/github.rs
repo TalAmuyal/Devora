@@ -36,6 +36,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 /// Seconds between two polls of a pull request.
 pub(crate) const POLL: u64 = 120;
@@ -98,10 +99,11 @@ pub fn normalized(text: &str) -> String {
 
 /// How the subscriber's own comments and reviews are told apart, from the login it acts as.
 pub(crate) enum Own<'a> {
-    /// An agent's: what carries its `marker`, or what it posted through its `gh` (`Posted`).
+    /// An agent's: what carries its `marker`, or what it posted through its `gh` (`Posted`). The records are the
+    /// live ones, read when a poll sorts what it fetched: one recorded while the poll was fetching is left out too.
     Agent {
         marker: &'a str,
-        posted: &'a [Posted],
+        posted: &'a Mutex<Vec<Posted>>,
     },
     /// The user's, polling as their own `gh` login: what carries no agent's marker. An agent with no GitHub identity of
     /// its own posts as the user too, and the user subscribes to hear what it posts.
@@ -121,6 +123,8 @@ impl Own<'_> {
         let text = normalized(body);
         let id = item["id"].as_u64();
         posted
+            .lock()
+            .unwrap()
             .iter()
             .filter(|posted| posted.repo == repo)
             .any(|posted| match posted.id {
@@ -1087,11 +1091,15 @@ mod tests {
         }
     }
 
-    fn own(posted: &[Posted]) -> Own<'_> {
+    fn own(posted: &Mutex<Vec<Posted>>) -> Own<'_> {
         Own::Agent {
             marker: MARKER,
             posted,
         }
+    }
+
+    fn none() -> Mutex<Vec<Posted>> {
+        Mutex::new(vec![])
     }
 
     const MARKER: &str = "<!-- devora-agent:agent -->";
@@ -1101,7 +1109,7 @@ mod tests {
     }
 
     async fn polled(github: &mut GitHub, cursor: &mut Cursor) -> Polled {
-        poll(github, &pull(), None, &own(&[]), cursor, 1_000)
+        poll(github, &pull(), None, &own(&none()), cursor, 1_000)
             .await
             .unwrap()
     }
@@ -1300,12 +1308,12 @@ mod tests {
             text: text.map(normalized),
             at: 0,
         };
-        let posted = [
+        let posted = Mutex::new(vec![
             posted(by_id, None, "o/r"),
             posted(None, Some("By text.\nTwo lines."), "o/r"),
             posted(None, Some("Reviewed.\n"), "o/r"),
             posted(None, Some("Typed in the browser."), "o/other"),
-        ];
+        ]);
         let found = poll(
             &mut github,
             &pull(),
@@ -1323,6 +1331,61 @@ mod tests {
                 "comment by stranger: By text. Two lines."
             ]
         );
+    }
+
+    // The agent's `gh` posts, and the record of it arrives while a poll is fetching: the poll sorts what it fetched
+    // against the records as they are then, so it leaves the comment out (it reported it once, under load in CI, when the
+    // records were read as the poll began).
+    #[tokio::test]
+    async fn a_record_that_arrives_while_a_poll_fetches_still_leaves_the_comment_out() {
+        struct RecordsMidPoll<'a> {
+            github: GitHub,
+            posted: &'a Mutex<Vec<Posted>>,
+            record: Option<Posted>,
+        }
+        impl Fetch for RecordsMidPoll<'_> {
+            async fn get(&mut self, path: &str, etag: Option<&str>) -> Result<Answer, String> {
+                let answer = self.github.get(path, etag).await;
+                if path.contains("/comments") {
+                    if let Some(record) = self.record.take() {
+                        self.posted.lock().unwrap().push(record);
+                    }
+                }
+                answer
+            }
+            async fn as_token(&mut self, path: &str, token: &str) -> Result<Answer, String> {
+                self.github.as_token(path, token).await
+            }
+            async fn as_app(
+                &mut self,
+                method: &str,
+                path: &str,
+                jwt: &str,
+            ) -> Result<Answer, String> {
+                self.github.as_app(method, path, jwt).await
+            }
+        }
+        let mut github = GitHub::new();
+        let mut cursor = Cursor::default();
+        polled(&mut github, &mut cursor).await;
+        github.comment("agent", "Posted through its gh.", "2026-12-01T09:00:00Z");
+        let id = github.comments.last().unwrap()["id"].as_u64();
+        github.comment("stranger", "From someone else.", "2026-12-01T09:01:00Z");
+        let posted = none();
+        let mut fetch = RecordsMidPoll {
+            github,
+            posted: &posted,
+            record: Some(Posted {
+                repo: "o/r".into(),
+                id,
+                text: None,
+                at: 0,
+            }),
+        };
+        let found = poll(&mut fetch, &pull(), None, &own(&posted), &mut cursor, 1_000)
+            .await
+            .unwrap();
+        assert_eq!(lines(&found), ["comment by stranger: From someone else."]);
     }
 
     // GitHub lists oldest first: what is new is on the last page, which a conditional first page would hide.
@@ -1459,9 +1522,16 @@ mod tests {
             headers: BTreeMap::new(),
             body: json!({"message": "Server Error"}),
         });
-        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 1_000)
-            .await
-            .unwrap_err();
+        let failed = poll(
+            &mut github,
+            &pull(),
+            None,
+            &own(&none()),
+            &mut cursor,
+            1_000,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(
             failed.reason,
             "GitHub answered 502 for repos/o/r/pulls/7: Server Error"
@@ -1500,9 +1570,16 @@ mod tests {
                 .collect(),
             body: json!({"message": "API rate limit exceeded"}),
         });
-        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 1_000)
-            .await
-            .unwrap_err();
+        let failed = poll(
+            &mut github,
+            &pull(),
+            None,
+            &own(&none()),
+            &mut cursor,
+            1_000,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(failed.not_before, Some(1_800_000_000_000));
         assert!(
             failed
@@ -1516,9 +1593,16 @@ mod tests {
             headers: BTreeMap::from([("retry-after".to_owned(), "30".to_owned())]),
             body: Value::Null,
         });
-        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 1_000)
-            .await
-            .unwrap_err();
+        let failed = poll(
+            &mut github,
+            &pull(),
+            None,
+            &own(&none()),
+            &mut cursor,
+            1_000,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(failed.not_before, Some(31_000));
     }
 
@@ -1527,7 +1611,7 @@ mod tests {
         let mut github = GitHub::new();
         github.user = None;
         let mut cursor = Cursor::default();
-        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 0)
+        let failed = poll(&mut github, &pull(), None, &own(&none()), &mut cursor, 0)
             .await
             .unwrap_err();
         assert!(
@@ -1539,7 +1623,7 @@ mod tests {
             &mut github,
             &pull(),
             Some("bot[bot]"),
-            &own(&[]),
+            &own(&none()),
             &mut cursor,
             0,
         )
@@ -1554,7 +1638,7 @@ mod tests {
             &mut github,
             &pull(),
             Some("bot[bot]"),
-            &own(&[]),
+            &own(&none()),
             &mut cursor,
             0,
         )
@@ -1562,7 +1646,7 @@ mod tests {
         .unwrap();
         assert!(found.events.is_empty(), "{found:?}");
         // The identity removed: the bot's login isn't kept for the user, whose `gh` still can't say.
-        let failed = poll(&mut github, &pull(), None, &own(&[]), &mut cursor, 0)
+        let failed = poll(&mut github, &pull(), None, &own(&none()), &mut cursor, 0)
             .await
             .unwrap_err();
         assert!(

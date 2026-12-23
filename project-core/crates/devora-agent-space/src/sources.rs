@@ -594,10 +594,9 @@ impl Task {
             Failed::from("there is no `gh` on the PATH your agent was launched with".to_owned())
         })?;
         let identity = github.identity.read().unwrap().clone();
-        let posted = github.posted.lock().unwrap().clone();
         let own = Own::Agent {
             marker,
-            posted: &posted,
+            posted: &github.posted,
         };
         let mut fetch = Gh {
             program: &gh,

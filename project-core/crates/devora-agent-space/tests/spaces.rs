@@ -5247,13 +5247,16 @@ async fn the_user_removes_a_running_agents_subscription_mid_run_and_the_agent_is
         (Some(3600), false, &SubscriptionHealth::Ok)
     );
 
-    let asked = std::time::Instant::now();
-    running
-        .handle()
-        .remove_subscription(1, Some("it's broken\nfor now".into()))
-        .await
-        .unwrap();
-    assert!(asked.elapsed() < EXPECTED, "{:?}", asked.elapsed());
+    // A removal held up by the subscription's task fails here rather than hanging the test.
+    tokio::time::timeout(
+        EXPECTED,
+        running
+            .handle()
+            .remove_subscription(1, Some("it's broken\nfor now".into())),
+    )
+    .await
+    .expect("the removal waits on the subscription's task")
+    .unwrap();
     gone(&pid, "the command").await;
     let after = running.handle().inbox().await.unwrap();
     assert!(after.subscriptions.is_empty());
@@ -5310,9 +5313,10 @@ async fn removing_a_pull_request_subscription_mid_poll_kills_its_gh() {
     )
     .await;
     let pid = pids(&github.join("pids")).await[0].clone();
-    let asked = std::time::Instant::now();
-    running.handle().remove_subscription(1, None).await.unwrap();
-    assert!(asked.elapsed() < EXPECTED, "{:?}", asked.elapsed());
+    tokio::time::timeout(EXPECTED, running.handle().remove_subscription(1, None))
+        .await
+        .expect("the removal waits on gh")
+        .unwrap();
     gone(&pid, "gh").await;
     let inbox = running.handle().inbox().await.unwrap();
     assert!(inbox.subscriptions.is_empty());

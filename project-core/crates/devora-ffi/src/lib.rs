@@ -661,6 +661,51 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_a_task_claimed_meanwhile_is_not_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (source, ws) = workspace_with_a_worktree(tmp.path());
+        fs::write(ws.join("initialized"), "").unwrap();
+        let core = core_with_config(tmp.path(), "{}");
+
+        let error = core
+            .delete_workspace(ws.to_string_lossy().into_owned())
+            .unwrap_err();
+
+        assert!(error.to_string().contains("has a task now"), "{error}");
+        assert!(ws.join("repo").join("tracked.txt").exists());
+        assert!(git_output(&source, &["worktree", "list"]).contains("ws-1"));
+    }
+
+    /// A deletion cut short (here a worktree git can't remove) leaves the workspace listed, so it can be deleted again.
+    #[test]
+    fn a_deletion_cut_short_leaves_a_workspace_that_can_be_deleted_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, ws) = workspace_with_a_worktree(tmp.path());
+        fs::remove_file(ws.join("task.json")).unwrap();
+        fs::write(ws.join("initialized"), "").unwrap();
+        let profile = ws
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let core = core_with_config(tmp.path(), "{}");
+        fs::write(ws.join("repo").join(".git"), "gitdir: /nonexistent\n").unwrap();
+
+        assert!(core
+            .delete_workspace(ws.to_string_lossy().into_owned())
+            .is_err());
+        assert_eq!(core.list_workspaces(profile.clone()).unwrap().len(), 1);
+
+        fs::remove_dir_all(ws.join("repo")).unwrap();
+        core.delete_workspace(ws.to_string_lossy().into_owned())
+            .unwrap();
+        assert!(!ws.exists());
+        assert!(core.list_workspaces(profile).unwrap().is_empty());
+    }
+
+    #[test]
     fn repurpose_revalidates_before_replacing_the_task() {
         let tmp = tempfile::tempdir().unwrap();
         let (_, ws) = workspace_with_a_worktree(tmp.path());

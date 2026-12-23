@@ -497,15 +497,7 @@ fn select_workspace(
     task_name: &str,
     on_claim: &dyn Fn(&RecoveryDescriptor) -> Result<(), String>,
 ) -> Result<(PathBuf, String, Mode), String> {
-    let lock_path = workspaces_dir.join(".creation-lock");
-    let lock_file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|e| format!("failed to open creation lock: {e}"))?;
-    let _lock = devora_platform::lock::FileLock::exclusive(lock_file)
-        .map_err(|e| format!("failed to acquire creation lock: {e}"))?;
+    let _lock = creation_lock(workspaces_dir)?;
 
     let result = (|| {
         let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
@@ -532,7 +524,22 @@ fn select_workspace(
     result
 }
 
-/// First reusable workspace: `initialized`, no `task.json` (inactive), and whose worktree set exactly matches the requested repos.
+/// The profile's workspaces creation lock, held while a workspace is picked and claimed, or taken out of reuse
+/// (`workspace::delete_workspace`), so that no creation reuses a workspace being deleted.
+pub(crate) fn creation_lock(
+    workspaces_dir: &Path,
+) -> Result<devora_platform::lock::FileLock, String> {
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(workspaces_dir.join(".creation-lock"))
+        .map_err(|e| format!("failed to open creation lock: {e}"))?;
+    devora_platform::lock::FileLock::exclusive(lock_file)
+        .map_err(|e| format!("failed to acquire creation lock: {e}"))
+}
+
+/// First reusable workspace: `initialized`, no `task.json` (inactive), not being deleted, and whose worktree set exactly matches the requested repos.
 /// Picks the lowest `ws-N` for determinism.
 pub(crate) fn find_reusable_workspace(
     workspaces_dir: &Path,
@@ -554,7 +561,7 @@ pub(crate) fn find_reusable_workspace(
         if !path.join("initialized").exists() {
             continue;
         }
-        if path.join("task.json").exists() {
+        if path.join("task.json").exists() || path.join(workspace::DELETING_MARKER).exists() {
             continue;
         }
         let mut got = workspace::list_repo_subdirs(&path);
@@ -1125,6 +1132,20 @@ mod tests {
             .open(common_lock)
             .unwrap();
         file.try_lock_exclusive().unwrap();
+    }
+
+    #[test]
+    fn a_workspace_whose_deletion_is_under_way_is_not_reused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let ws = make_ws(dir, "ws-1", true, false, &["repo-a"]);
+        let wanted = vec!["repo-a".to_string()];
+        assert_eq!(find_reusable_workspace(dir, &wanted), Some(ws.clone()));
+
+        // What a deletion does before its slow removal: a selection from then on passes the workspace by.
+        workspace::take_out_of_reuse(&ws).unwrap();
+
+        assert_eq!(find_reusable_workspace(dir, &wanted), None);
     }
 
     #[test]

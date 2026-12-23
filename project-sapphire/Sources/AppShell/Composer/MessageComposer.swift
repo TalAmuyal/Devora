@@ -18,7 +18,7 @@ struct MessageComposer: View {
 	static let cornerRadius: CGFloat = 10
 	static let inset: CGFloat = 8
 
-	let text: ComposerText
+	@Binding var text: String
 	/// Which draft the text is, whose undo history and cursor the Neovim editor keeps between runs.
 	///
 	/// This, `completion`, `settings` and `text` read the owner's state, which the Neovim editor follows by itself
@@ -65,9 +65,9 @@ struct MessageComposer: View {
 			plain
 		case .neovim:
 			NeovimComposer(
-				text: text,
-				inputs: { [text, draftKey, completion, settings] in
-					NeovimComposerInputs(draftKey: draftKey(), text: text.get(), completion: completion(), spellFile: settings().spellFile)
+				text: $text,
+				inputs: { [text = $text, draftKey, completion, settings] in
+					NeovimComposerInputs(draftKey: draftKey(), text: text.wrappedValue, completion: completion(), spellFile: settings().spellFile)
 				},
 				onSend: onSend,
 				identifier: identifier, focus: focus, background: Self.fill, spec: neovimSpec
@@ -77,18 +77,9 @@ struct MessageComposer: View {
 
 	private var plain: PlainComposer {
 		PlainComposer(
-			text: Binding(get: text.get, set: text.set), completion: completion(), enterSends: settings().enterSends, onSend: onSend, identifier: identifier,
+			text: $text, completion: completion(), enterSends: settings().enterSends, onSend: onSend, identifier: identifier,
 			label: label, focus: focus)
 	}
-}
-
-/// The text a composer edits, read and written through its owner's state, by closures rather than a `Binding`, which is a
-/// view's tool. When the Neovim editor's model (`NeovimComposerModel`) followed `$text` of this view's `@Binding` (made
-/// by the owner's body with `Binding(get:set:)`), it never applied a change after the first, and a send left the sent
-/// prompt in the editor; why wasn't found (a `Binding(get:set:)` made outside a view is followed fine).
-struct ComposerText {
-	let get: @MainActor () -> String
-	let set: @MainActor (String) -> Void
 }
 
 /// AppKit's plain multi-line editor.

@@ -125,8 +125,9 @@ struct WorkspaceHubKeyTests {
 	}
 }
 
-/// The hub's two kinds against the real core: the agents alone never list the workspaces, each kind keeps its cursor,
-/// and switching kinds clears the filter, so that a filter typed for one kind can't empty the other's list unseen.
+/// The hub against the real core: the agents alone never list the workspaces, each kind keeps its cursor, and switching
+/// kinds clears the filter, so that a filter typed for one kind can't empty the other's list unseen; and a workspace's
+/// deletion.
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct WorkspaceHubKindTests {
@@ -228,6 +229,32 @@ struct WorkspaceHubKindTests {
 		press("d")
 		#expect(asked.newAgents == 1 && asked.newTasks == 1)
 		#expect(asked.confirmations.count == 1, "d deletes no workspace")
+	}
+
+	/// Deleting a workspace takes as long as its worktrees and files do, so from the press until it's gone from the list
+	/// its row says so, and Enter doesn't open it.
+	@Test func aWorkspaceBeingDeletedSaysSoAndOpensNotUntilItsGone() async throws {
+		let asked = asked
+		model.workspaces.openWorkspace = { asked.opened.append($0.id) }
+		// The Hub offers Delete only on a workspace without a task, and the core refuses one that has one. Without its task a workspace is inactive, so it is listed under All.
+		let task = URL(filePath: home).deletingLastPathComponent().appending(path: "Work/workspaces/ws-2/task.json")
+		try FileManager.default.removeItem(at: task)
+		press("1")
+		press("3")
+		try await eventually { model.workspaces.loaded }
+		let doomed = try #require(model.workspaces.items.first { $0.id == "ws-2" })
+		model.workspaces.select(doomed)
+
+		model.workspaces.deleteWorkspace(doomed)
+		#expect(model.workspaces.isDeleting(doomed), "at once, before the core has done anything")
+		_ = model.handleKey(KeyPress(keyCode: KeyCode.returnKey, characters: "\r"))
+		#expect(asked.opened.isEmpty)
+
+		// The list is listed again inside the deletion, and the flag clears a suspension after it, so the flag is the one to wait for.
+		try await eventually { !model.workspaces.isDeleting(doomed) }
+		#expect(!model.workspaces.items.contains { $0.id == "ws-2" })
+		#expect(!FileManager.default.fileExists(atPath: doomed.path))
+		#expect(model.workspaces.items.map(\.id) == ["ws-1"])
 	}
 
 	@Test func enterOpensNoInvalidAgent() async throws {
