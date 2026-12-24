@@ -4,14 +4,11 @@ import CoreGraphics
 import Network
 import Store
 
-/// What macOS says of the Mac, for the core's count of an agent's failures and its subscriptions' runs
-/// (`Store.watchSystem`): online while the network path is satisfied (`NWPathMonitor`), awake between `NSWorkspace`'s
-/// wake and sleep (which a dark wake with the lid closed posts neither of), and attended while it's awake, its screens
-/// are awake and its screen isn't locked.
 /// Whether the Mac reaches the network, as it says once a wake has settled: at a wake the path monitor's last word is
-/// from before the sleep, and a real sleep showed it still "satisfied" for an instant after the wake, with the network
-/// not back, so a subscription's first run then failed as if online, and was told. So after a wake it is offline
-/// until the path monitor's first word after it, or `settlesAfter` without one (a network that stayed up says nothing).
+/// from before the sleep, and at a real wake that "satisfied" was reported with the wake, an instant before the path
+/// monitor's own "unsatisfied", with the network not back: a subscription's first run could then fail as if online,
+/// and be told. So after a wake it is offline until the path monitor's first word after it, or `settlesAfter` without one
+/// (a network that stayed up says nothing).
 struct NetworkAfterWake {
 	static let settlesAfter: Duration = .seconds(5)
 	private(set) var pathOnline = true
@@ -29,6 +26,10 @@ struct NetworkAfterWake {
 	mutating func settled() { settling = false }
 }
 
+/// What macOS says of the Mac, for the core's count of an agent's failures and its subscriptions' runs
+/// (`Store.watchSystem`): online while the network path is satisfied (`NWPathMonitor`), awake between `NSWorkspace`'s
+/// wake and sleep (which a dark wake with the lid closed posts neither of), and attended while it's awake, its screens
+/// are awake and its screen isn't locked.
 @MainActor
 final class MacSystemMonitor: SystemMonitor {
 	private let path = NWPathMonitor()
