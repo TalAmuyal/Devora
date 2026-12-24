@@ -89,6 +89,13 @@ final class UserInboxModel {
 		newMessageComposer.onEdge = { [weak self] direction in
 			if direction == .up { self?.subjectFocusRequests += 1 }
 		}
+		// Each only while its editor is the one shown: Neovim's notice may arrive after the user switched.
+		composer.onEscape = { [weak self] in
+			if self?.composing == false { self?.escaped() }
+		}
+		newMessageComposer.onEscape = { [weak self] in
+			if self?.composing == true { self?.escaped() }
+		}
 		follow()
 		Task { await store.readUserInboxDrafts() }
 		Task { await reload() }
@@ -340,14 +347,19 @@ final class UserInboxModel {
 
 	/// Escape: clears the "New" divider, marking the conversation read, then closes the right pane; from the reply bar
 	/// too, since its draft is kept with its conversation. False once there's nothing left to close, or while the reply
-	/// bar keeps Escape (an input method composing in it, or Neovim).
+	/// bar keeps Escape (an input method composing in it, or Neovim, which passes it on from Normal mode: `escaped`).
 	func escape() -> Bool {
+		if (composing ? newMessageComposer : composer).keepsEscape { return false }
+		return escaped()
+	}
+
+	/// Escape's action, once nothing in the editor wants the key.
+	@discardableResult
+	private func escaped() -> Bool {
 		if composing {
-			if newMessageComposer.keepsEscape { return false }
 			cancelCompose()
 			return true
 		}
-		if composer.keepsEscape { return false }
 		if newFrom != nil {
 			newFrom = nil
 			Task { await markRead(true) }

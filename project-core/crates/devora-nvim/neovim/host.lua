@@ -487,6 +487,14 @@ function M.setup_prompt(text, notice, key)
 			move_focus(direction)
 		end, { desc = "Devora: move the focus " .. direction })
 	end
+	-- Escape with nothing left for Vim to cancel (Normal mode, no count) is the host's (`devora_escape`): the inbox marks
+	-- the conversation read, then closes it. A mapping, rather than the host reading the mode, since Neovim takes keys in
+	-- order: `i<Esc>` typed faster than the mode is reported still leaves Insert mode.
+	vim.keymap.set("n", "<Esc>", function()
+		if vim.v.count == 0 then
+			vim.rpcnotify(0, "devora_escape")
+		end
+	end, { desc = "Devora: Escape" })
 
 	-- A nil over RPC arrives as `vim.NIL`, which is true.
 	if notice ~= nil and notice ~= vim.NIL then

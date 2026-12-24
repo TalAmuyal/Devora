@@ -162,6 +162,8 @@ struct PlainComposer: NSViewRepresentable {
 	/// Control+h/j/k/l found no Neovim window that way: the owner moves the focus to its view on that side, if it has
 	/// one. Without a handler the key is spent, silently.
 	var onEdge: ((NeovimDirection) -> Void)?
+	/// Neovim passed Escape on, having nothing left to cancel (Normal mode); without a handler the key is spent.
+	var onEscape: (() -> Void)?
 
 	var isFocused: Bool {
 		guard let editor else { return false }
@@ -202,6 +204,7 @@ struct PlainComposer: NSViewRepresentable {
 		self.editor = editor
 		self.neovim = neovim
 		neovim?.onEdge = { [weak self] in self?.onEdge?($0) }
+		neovim?.onEscape = { [weak self] in self?.onEscape?() }
 		Task { onReady?() }
 	}
 }
