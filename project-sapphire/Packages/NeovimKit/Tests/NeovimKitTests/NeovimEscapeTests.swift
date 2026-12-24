@@ -26,7 +26,8 @@ struct NeovimEscapeTests {
 	}
 
 	/// Notifications arrive in order: an Escape that the keys before this passed on has arrived once the prompt ends with
-	/// `marker`; its own Escape only leaves Insert mode.
+	/// `marker`; its own Escape only leaves Insert mode. Not `<C-c>`: through `nvim_input` it is an interrupt, which drops
+	/// the keys still queued before it.
 	func settle(_ editor: NeovimPromptEditor, _ marker: String) async throws {
 		editor.input("GA\(marker)<Esc>")
 		try await eventually { editor.text.hasSuffix(marker) }
