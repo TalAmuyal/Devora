@@ -14,7 +14,9 @@
 //!   was launched with): each line it prints is an event, and when it exits it is run again after its wait. This
 //!   module decides what a run's end means (`Subscription::after_run`): the first failure is one event and the runs
 //!   that keep failing none, so a broken command isn't a wake-up schedule, and the run that works again is one more;
-//!   the wait doubles while it fails; and one that has failed long enough stops itself, saying so.
+//!   the wait doubles while it fails; and one that has failed long enough stops itself, saying so. A failure while
+//!   the Mac is offline is counted but not told, since it is the Mac's state and not news. Nothing runs while the Mac
+//!   sleeps, and a run its sleep cut short counts for nothing (`crate::sources`).
 //! - **A pull request** on GitHub is polled through `gh`, as the agent's GitHub identity or, without one, as the user
 //!   (`crate::github`, which says what it reports; `crate::github_identity`);
 //!   a poll is a run, one that failed as a command's failed run, and its merge or close ends the subscription.
@@ -85,6 +87,10 @@ pub struct State {
     pub last_failure: Option<String>,
     /// Why Devora stopped it; it runs no more until it is subscribed again.
     pub stopped: Option<String>,
+    /// Whether the agent was told its runs fail, which only a failure while the Mac was online tells: a failure while
+    /// offline is the Mac's state, not news (`Run::offline`), and the run that works again is news only after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub announced: bool,
     /// What a pull request's polls have seen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<Box<github::Cursor>>,
@@ -120,6 +126,9 @@ pub(crate) struct Run {
     pub ended: bool,
     /// The next run waits at least until then (Unix ms), for GitHub's rate limit.
     pub not_before: Option<u64>,
+    /// It failed while the Mac was offline (`crate::inbox::SystemState`), which the agent isn't told: it is counted,
+    /// and its subscription runs again once the Mac is back online.
+    pub offline: bool,
 }
 
 /// What follows a run.
@@ -162,6 +171,7 @@ impl Subscription {
         self.state.last_run = Some(now);
         if run.succeeded {
             let failed = std::mem::take(&mut self.state.failed_runs);
+            let announced = std::mem::take(&mut self.state.announced);
             self.state.failing_since = None;
             self.state.last_failure = None;
             if self.once {
@@ -178,7 +188,7 @@ impl Subscription {
             }
             let printed = run.lines;
             let mut events = vec![];
-            if failed > 0 {
+            if announced {
                 events.push(format!(
                     "{runs} works again, after {failed} failed {}.",
                     if failed == 1 { "run" } else { "runs" }
@@ -205,7 +215,8 @@ impl Subscription {
         self.state.last_failure = Some(run.failure.clone());
         let mut events = vec![];
         // Until a one-off's run succeeds, failing is what it is expected to do.
-        if self.state.failed_runs == 1 && !self.once {
+        if !self.state.announced && !self.once && !run.offline {
+            self.state.announced = true;
             events.push(format!(
                 "{runs} failed ({}). Devora keeps {} and tells you when it works again.",
                 run.failure,
@@ -602,6 +613,7 @@ mod tests {
             failure: String::new(),
             ended: false,
             not_before: None,
+            offline: false,
         }
     }
 
@@ -622,6 +634,7 @@ mod tests {
             failure: "exit code 2: no such host".into(),
             ended: false,
             not_before: None,
+            offline: false,
         }
     }
 
@@ -865,6 +878,7 @@ mod tests {
             1_000,
             Run {
                 not_before: Some(3_600_000),
+                offline: false,
                 ..failed()
             },
         );

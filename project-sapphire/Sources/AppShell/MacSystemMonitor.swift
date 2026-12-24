@@ -4,9 +4,10 @@ import CoreGraphics
 import Network
 import Store
 
-/// What macOS says of the Mac, for the core's count of an agent's failures (`Store.watchSystem`): online while the
-/// network path is satisfied (`NWPathMonitor`), attended while it's awake (`NSWorkspace`'s sleep and wake, and the
-/// screens' sleep and wake) and its screen isn't locked.
+/// What macOS says of the Mac, for the core's count of an agent's failures and its subscriptions' runs
+/// (`Store.watchSystem`): online while the network path is satisfied (`NWPathMonitor`), awake between `NSWorkspace`'s
+/// wake and sleep (which a dark wake with the lid closed posts neither of), and attended while it's awake, its screens
+/// are awake and its screen isn't locked.
 @MainActor
 final class MacSystemMonitor: SystemMonitor {
 	private let path = NWPathMonitor()
@@ -58,7 +59,7 @@ final class MacSystemMonitor: SystemMonitor {
 	}
 
 	private func report() {
-		changed?(SystemState(online: online, attended: awake && screensAwake && unlocked))
+		changed?(SystemState(online: online, attended: awake && screensAwake && unlocked, awake: awake))
 	}
 
 	isolated deinit {

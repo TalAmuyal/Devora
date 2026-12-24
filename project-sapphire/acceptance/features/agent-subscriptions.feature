@@ -46,13 +46,11 @@ Feature: Agent subscriptions
     And the agent transcript contains "The user removed your subscription #1 (Nightly build): not needed any more"
     And the agent's inbox widget is hidden
 
-  Scenario: A command failing while the Mac is online asks for the user, and one that failed offline doesn't
+  Scenario: A command failing while the Mac is offline asks for nothing until it fails online, which it tries at once
     When the Mac goes offline
-    And the agent subscribes to the command "exit 1" about "Offline build"
-    Then the agent's subscription 1 about "Offline build" is "offline"
+    And the agent subscribes to the command "exit 1" about "Broken build"
+    Then the agent's subscription 1 about "Broken build" is "offline"
     When the Mac is back online
-    Then the agent's subscription 1 about "Offline build" is "failing"
-    When the agent subscribes to the command "exit 2" about "Broken build"
-    Then the agent's subscription 2 about "Broken build" is "warning"
+    Then the agent's subscription 1 about "Broken build" is "warning"
     And the agent's inbox widget warns "1 needs attention"
-    And the agent's subscription 1 about "Offline build" is "failing"
+    And the agent transcript contains "The command failed (exit code 1)"

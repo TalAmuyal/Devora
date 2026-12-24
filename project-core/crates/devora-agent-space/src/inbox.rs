@@ -34,11 +34,17 @@ pub fn warn_after(environment: &std::collections::BTreeMap<String, String>) -> u
     }
 }
 
-/// What the host says of the Mac: whether it reaches the network, and whether someone is at it (awake, not locked).
+/// What the host says of the Mac: whether it reaches the network, whether someone is at it (awake, not locked), and
+/// whether it is awake at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemState {
     pub online: bool,
     pub attended: bool,
+    /// Between the Mac's waking and its going to sleep, as macOS tells apps; a dark wake (Power Nap, network
+    /// maintenance), which runs processes for seconds at a time while the lid is closed, isn't. No subscription runs
+    /// while it is false (`crate::sources`), since a run then fails for the sleep, not for what it watches. A locked
+    /// Mac that is awake runs them: agents work on through the night with the screen locked.
+    pub awake: bool,
 }
 
 impl Default for SystemState {
@@ -46,6 +52,7 @@ impl Default for SystemState {
         Self {
             online: true,
             attended: true,
+            awake: true,
         }
     }
 }
@@ -444,6 +451,7 @@ mod tests {
     const ONLINE: SystemState = SystemState {
         online: true,
         attended: true,
+        awake: true,
     };
 
     fn failing(source: Source, failure: &str) -> Subscription {
@@ -482,6 +490,7 @@ mod tests {
             SystemState {
                 online: false,
                 attended: true,
+                awake: true,
             },
             4 * MINUTE,
         );
@@ -490,6 +499,7 @@ mod tests {
             SystemState {
                 online: true,
                 attended: false,
+                awake: true,
             },
             63 * MINUTE,
         );
@@ -529,10 +539,12 @@ mod tests {
             SystemState {
                 online: false,
                 attended: true,
+                awake: true,
             },
             SystemState {
                 online: true,
                 attended: false,
+                awake: true,
             },
         ] {
             mark(&marks, &subscription, false, system, MINUTE);
@@ -545,6 +557,7 @@ mod tests {
         let offline = SystemState {
             online: false,
             attended: true,
+            awake: true,
         };
         assert_eq!(
             seen(&subscription, Some(0), offline, 600 * MINUTE, WARN_AFTER).health,
@@ -583,6 +596,7 @@ mod tests {
         let offline = SystemState {
             online: false,
             attended: false,
+            awake: true,
         };
         assert!(seen(&subscription, None, offline, 0, WARN_AFTER)
             .health

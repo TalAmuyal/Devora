@@ -327,7 +327,7 @@ final class TestBridge {
 			case ("POST", "/test/system-state"):
 				let body = try request.json()
 				guard let online = body["online"] as? Bool else { throw BridgeError(status: 400, "missing online") }
-				try setSystemState(state: SystemState(online: online, attended: body["attended"] as? Bool ?? true))
+				try setSystemState(state: SystemState(online: online, attended: body["attended"] as? Bool ?? true, awake: body["awake"] as? Bool ?? true))
 				return .init(status: 200, body: [:])
 			// A notification for an agent, as a source in the core would queue it; the agent needs no tab.
 			case ("POST", "/test/agent-notify"):

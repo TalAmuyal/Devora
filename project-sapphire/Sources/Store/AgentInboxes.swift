@@ -70,8 +70,8 @@ extension Store {
 	}
 }
 
-/// Where the Mac's state comes from (online; attended: awake and unlocked), which decides whether an agent's failing
-/// subscription asks for the user (`devora-agent-space`'s `inbox`). The app's is macOS's (`MacSystemMonitor`); tests
+/// Where the Mac's state comes from (online; attended: awake and unlocked; awake: not asleep), which decides whether an
+/// agent's failing subscription asks for the user, and whether subscriptions run at all (`devora-agent-space`'s `inbox`). The app's is macOS's (`MacSystemMonitor`); tests
 /// inject their own.
 @MainActor
 public protocol SystemMonitor: AnyObject {
@@ -86,6 +86,8 @@ extension Store {
 		monitor.start { [weak self] state in
 			guard let self, self.systemState != state else { return }
 			self.systemState = state
+			// In the log, since what subscriptions did around a sleep is read from it.
+			self.logInfo("The Mac is \(state.awake ? "awake" : "asleep"), \(state.online ? "online" : "offline"), \(state.attended ? "attended" : "unattended")")
 			do {
 				try setSystemState(state: state)
 			} catch {
