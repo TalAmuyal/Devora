@@ -65,6 +65,7 @@ pub struct AgentInbox {
 pub struct SystemState {
     pub online: bool,
     pub attended: bool,
+    pub awake: bool,
 }
 
 /// What the view shows of an inbox at a time: each subscription's status, in the inbox's order, and when each queued
@@ -116,8 +117,8 @@ pub fn inbox_summary_line(summary: InboxSummary) -> Result<String, CoreError> {
     Ok(inbox::summary_line(&summary_of(summary)))
 }
 
-/// Tells every agent what the Mac's state is now (online; attended: awake and unlocked), which decides whether a
-/// failing subscription asks for the user. Until it is told, the core has the Mac online and attended.
+/// Tells every agent what the Mac's state is now (online; attended: awake and unlocked; awake: not asleep), which
+/// decides whether a failing subscription asks for the user, and whether subscriptions run at all. Until it is told, the core has the Mac online and attended.
 #[uniffi::export]
 pub fn set_system_state(state: SystemState) -> Result<(), CoreError> {
     inbox::set_system_state(state);

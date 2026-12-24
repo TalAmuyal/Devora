@@ -14,7 +14,9 @@
 //!   was launched with): each line it prints is an event, and when it exits it is run again after its wait. This
 //!   module decides what a run's end means (`Subscription::after_run`): the first failure is one event and the runs
 //!   that keep failing none, so a broken command isn't a wake-up schedule, and the run that works again is one more;
-//!   the wait doubles while it fails; and one that has failed long enough stops itself, saying so.
+//!   the wait doubles while it fails; and one that has failed long enough stops itself, saying so. A failure while
+//!   the Mac is offline is counted but not told, since it is the Mac's state and not news. Nothing runs while the Mac
+//!   sleeps, and a run its sleep cut short counts for nothing (`crate::sources`).
 //! - **A pull request** on GitHub is polled through `gh`, as the agent's GitHub identity or, without one, as the user
 //!   (`crate::github`, which says what it reports; `crate::github_identity`);
 //!   a poll is a run, one that failed as a command's failed run, and its merge or close ends the subscription.
@@ -85,9 +87,22 @@ pub struct State {
     pub last_failure: Option<String>,
     /// Why Devora stopped it; it runs no more until it is subscribed again.
     pub stopped: Option<String>,
+    /// The failing runs so far were all while the Mac was offline, which isn't news (`Run::offline`), so the agent
+    /// wasn't told: the run that works again then isn't news either. Absent, in a state saved before it existed, the
+    /// agent was told, as it always was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untold: bool,
+    /// How many of `failed_runs` failed while the Mac was online: only those count toward stopping it, so a day
+    /// offline, with a network that comes and goes, doesn't stop what never failed for itself.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub failed_online: u32,
     /// What a pull request's polls have seen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<Box<github::Cursor>>,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +135,9 @@ pub(crate) struct Run {
     pub ended: bool,
     /// The next run waits at least until then (Unix ms), for GitHub's rate limit.
     pub not_before: Option<u64>,
+    /// It failed while the Mac was offline (`crate::inbox::SystemState`), which the agent isn't told: it is counted,
+    /// and its subscription runs again once the Mac is back online.
+    pub offline: bool,
 }
 
 /// What follows a run.
@@ -162,6 +180,8 @@ impl Subscription {
         self.state.last_run = Some(now);
         if run.succeeded {
             let failed = std::mem::take(&mut self.state.failed_runs);
+            let told = failed > 0 && !std::mem::take(&mut self.state.untold);
+            self.state.failed_online = 0;
             self.state.failing_since = None;
             self.state.last_failure = None;
             if self.once {
@@ -178,7 +198,7 @@ impl Subscription {
             }
             let printed = run.lines;
             let mut events = vec![];
-            if failed > 0 {
+            if told {
                 events.push(format!(
                     "{runs} works again, after {failed} failed {}.",
                     if failed == 1 { "run" } else { "runs" }
@@ -204,8 +224,15 @@ impl Subscription {
         let since = *self.state.failing_since.get_or_insert(now);
         self.state.last_failure = Some(run.failure.clone());
         let mut events = vec![];
+        let first = self.state.failed_runs == 1;
+        if run.offline {
+            self.state.untold |= first;
+        } else {
+            self.state.failed_online += 1;
+        }
         // Until a one-off's run succeeds, failing is what it is expected to do.
-        if self.state.failed_runs == 1 && !self.once {
+        if (first || self.state.untold) && !run.offline && !self.once {
+            self.state.untold = false;
             events.push(format!(
                 "{runs} failed ({}). Devora keeps {} and tells you when it works again.",
                 run.failure,
@@ -216,7 +243,7 @@ impl Subscription {
                 }
             ));
         }
-        if self.state.failed_runs >= STOP_AFTER_RUNS && now.saturating_sub(since) >= STOP_AFTER {
+        if self.state.failed_online >= STOP_AFTER_RUNS && now.saturating_sub(since) >= STOP_AFTER {
             let reason = format!(
                 "it failed {} runs in a row over more than a day",
                 self.state.failed_runs
@@ -602,6 +629,7 @@ mod tests {
             failure: String::new(),
             ended: false,
             not_before: None,
+            offline: false,
         }
     }
 
@@ -622,6 +650,7 @@ mod tests {
             failure: "exit code 2: no such host".into(),
             ended: false,
             not_before: None,
+            offline: false,
         }
     }
 
@@ -704,6 +733,42 @@ mod tests {
         ));
         assert!(busy.state.stopped.is_some());
         assert!(listed(&[busy]).contains("STOPPED: it failed 26 runs"));
+    }
+
+    // A day offline with a network that comes and goes runs a subscription at each return: those failures are the
+    // Mac's, so they neither stop it nor are told, and it stops only for failing while online.
+    #[test]
+    fn failures_while_offline_dont_stop_a_subscription() {
+        let offline = || Run {
+            offline: true,
+            ..failed()
+        };
+        let mut travelling = command(60, false);
+        for run in 0..30 {
+            let next = travelling.after_run(run * HOUR, offline());
+            assert!(next.events.is_empty(), "run {run}: {:?}", next.events);
+            assert!(matches!(next.then, Then::RunAt(_)));
+        }
+        assert_eq!(travelling.state.stopped, None);
+        let back = travelling.after_run(31 * HOUR, failed());
+        assert_eq!(back.events.len(), 1, "the first failure online is told");
+        assert!(back.events[0].starts_with("The command failed"));
+        assert_eq!(travelling.state.stopped, None);
+    }
+
+    // A subscription failing when Devora was updated had its failure told: its recovery is told too.
+    #[test]
+    fn a_failing_state_saved_before_offline_failures_existed_counts_as_told() {
+        let mut subscription = command(60, false);
+        subscription.state = serde_json::from_str(
+            r#"{"last_run":5,"failing_since":1,"failed_runs":3,"last_failure":"x","stopped":null}"#,
+        )
+        .unwrap();
+        assert!(subscription.after_run(10, failed()).events.is_empty());
+        assert_eq!(
+            subscription.after_run(20, ran(&[])).events,
+            ["The command works again, after 4 failed runs."]
+        );
     }
 
     // The times are the agent's numbers and the wall clock's: nothing may wrap into the past, where a command
@@ -865,6 +930,7 @@ mod tests {
             1_000,
             Run {
                 not_before: Some(3_600_000),
+                offline: false,
                 ..failed()
             },
         );

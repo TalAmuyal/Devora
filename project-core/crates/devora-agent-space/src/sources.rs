@@ -14,6 +14,7 @@
 use crate::github::{self, Answer, Failed, Fetch, Own, Polled, Posted, PullRequest};
 use crate::github_identity::{self, GitHubIdentity};
 use crate::inbox::Marks;
+use crate::inbox::SystemState;
 use crate::notifications::Notification;
 use crate::submit::{Submission, Submitted};
 use crate::subscriptions::{
@@ -27,7 +28,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 /// The wall clock, in Unix milliseconds.
@@ -108,6 +109,8 @@ pub struct Runner {
     running: HashMap<i64, JoinHandle<()>>,
     /// Where each failing subscription's failures began to count (`crate::inbox`).
     marks: Marks,
+    /// What the host says of the Mac (`crate::inbox::system_changes`): its tasks run only while it is awake.
+    system: watch::Receiver<SystemState>,
 }
 
 /// The running subscriptions of one agent, and its `submit_pr` calls.
@@ -295,12 +298,19 @@ impl Runner {
             reports,
             running: HashMap::new(),
             marks: Marks::default(),
+            system: crate::inbox::system_changes(),
         };
         (runner, received)
     }
 
     pub fn now(&self) -> u64 {
         self.clock.now()
+    }
+
+    /// Has the tasks started from now on follow `system` in place of the host's.
+    #[cfg(test)]
+    fn watch_system(&mut self, system: watch::Receiver<SystemState>) {
+        self.system = system;
     }
 
     /// Starts `subscription`'s task; one Devora stopped stays stopped.
@@ -319,6 +329,7 @@ impl Runner {
             reports: self.reports.clone(),
             queued: VecDeque::new(),
             marks: self.marks.clone(),
+            system: self.system.clone(),
         };
         if let Some(replaced) = self.running.insert(id, tokio::spawn(task.run())) {
             replaced.abort();
@@ -399,6 +410,26 @@ async fn until(clock: &dyn Clock, at: u64) {
     }
 }
 
+/// Returns once the Mac is awake, at once if it is. A host that stopped saying counts as awake.
+async fn awake(system: &mut watch::Receiver<SystemState>) {
+    let _ = system.wait_for(|state| state.awake).await;
+}
+
+/// `run` once the Mac is awake, or None when the Mac fell asleep before it ended: the run is dropped with what it
+/// started (the command's process group, a poll's `gh`), and neither its failure nor its success counts, since a run
+/// cut short by sleep (or one made in a dark wake, which the host doesn't call awake) says nothing of what it watches.
+/// What it printed before is delivered all the same, as it was printed.
+async fn awake_through<T>(
+    system: &mut watch::Receiver<SystemState>,
+    run: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    awake(system).await;
+    tokio::select! {
+        ended = run => Some(ended),
+        _ = system.wait_for(|state| !state.awake) => None,
+    }
+}
+
 /// A command's process group, killed when its task is stopped during a run. Only while the command itself hasn't
 /// been reaped: until then its ID can't have gone to another group, and after a run that ended by itself the guard
 /// is let go (`ended`) with nothing killed.
@@ -431,6 +462,7 @@ struct Task {
     /// When each of the last hour's events was queued.
     queued: VecDeque<u64>,
     marks: Marks,
+    system: watch::Receiver<SystemState>,
 }
 
 impl Task {
@@ -439,6 +471,8 @@ impl Task {
         match self.subscription.source.clone() {
             Source::Timer { at } => {
                 until(self.clock.as_ref(), at).await;
+                // Due while the Mac slept, it fires at its wake, not in a dark wake between.
+                awake(&mut self.system).await;
                 self.event(&format!(
                     "The timer you set for {} is due.",
                     crate::subscriptions::rfc3339(at)
@@ -446,7 +480,11 @@ impl Task {
                 let _ = self.reports.send(Report::Ended(id));
             }
             Source::Command { command, .. } => loop {
-                let Some(run) = self.once(&command).await else {
+                let mut system = self.system.clone();
+                let Some(run) = awake_through(&mut system, self.once(&command)).await else {
+                    continue;
+                };
+                let Some(run) = run else {
                     return self.over_budget();
                 };
                 if !self.settle(run).await {
@@ -454,7 +492,11 @@ impl Task {
                 }
             },
             Source::PullRequest { pull } => loop {
-                let Some(run) = self.poll(&pull).await else {
+                let mut system = self.system.clone();
+                let Some(run) = awake_through(&mut system, self.poll(&pull)).await else {
+                    continue;
+                };
+                let Some(run) = run else {
                     return self.over_budget();
                 };
                 if !self.settle(run).await {
@@ -479,10 +521,12 @@ impl Task {
     }
 
     /// Folds a run into the subscription and waits for the next; false when there is none.
-    async fn settle(&mut self, run: Run) -> bool {
+    async fn settle(&mut self, mut run: Run) -> bool {
         let id = self.subscription.id;
         let now = self.clock.now();
         let succeeded = run.succeeded;
+        run.offline = !succeeded && !self.system.borrow().online;
+        let offline = run.offline;
         let mut next = self.subscription.after_run(now, run);
         crate::inbox::mark(
             &self.marks,
@@ -507,7 +551,16 @@ impl Task {
                 let _ = self
                     .reports
                     .send(Report::State(id, self.subscription.state.clone()));
-                until(self.clock.as_ref(), at).await;
+                if offline {
+                    // A run that failed offline is tried again as soon as the Mac is back online, without its wait.
+                    let mut system = self.system.clone();
+                    tokio::select! {
+                        _ = until(self.clock.as_ref(), at) => {}
+                        _ = system.wait_for(|state| state.online) => {}
+                    }
+                } else {
+                    until(self.clock.as_ref(), at).await;
+                }
                 true
             }
             Then::Stop => {
@@ -554,6 +607,7 @@ impl Task {
                     failure: String::new(),
                     ended: polled.ended,
                     not_before: polled.not_before,
+                    offline: false,
                 })
             }
             Err(failed) => Some(Run {
@@ -562,6 +616,7 @@ impl Task {
                 failure: failed.reason,
                 ended: false,
                 not_before: failed.not_before,
+                offline: false,
             }),
         }
     }
@@ -700,6 +755,7 @@ impl Task {
                     failure: format!("it couldn't be started: {error}"),
                     ended: false,
                     not_before: None,
+                    offline: false,
                 })
             }
         };
@@ -785,6 +841,7 @@ impl Task {
             },
             ended: false,
             not_before: None,
+            offline: false,
         })
     }
 }
@@ -1042,6 +1099,131 @@ mod tests {
             panic!("the failure is recorded")
         };
         assert_eq!(state.failed_runs, 1);
+    }
+
+    /// The host's state, which the test changes.
+    fn system(sources: &mut Sources) -> watch::Sender<SystemState> {
+        let (system, watched) = watch::channel(SystemState::default());
+        sources.watch_system(watched);
+        system
+    }
+
+    fn command(command: &str) -> Source {
+        Source::Command {
+            command: command.into(),
+            wait: 3600,
+        }
+    }
+
+    // A run the Mac's sleep cut short (or one in a dark wake) says nothing of what it watches: it is stopped, what it
+    // printed before is delivered, and it runs again at the wake, with no failure counted or told.
+    #[tokio::test]
+    async fn a_run_cut_short_by_sleep_counts_for_nothing_and_runs_again_at_the_wake() {
+        let clock = Arc::new(Moved(AtomicU64::new(0)));
+        let (space, mut sources, mut reports) = sources(clock);
+        let system = system(&mut sources);
+        sources.start(subscription(
+            1,
+            command("echo $$ > pid; echo waiting; test -f woke && echo news && exit; sleep 600"),
+            false,
+        ));
+        assert_eq!(line(next(&mut reports).await), "waiting");
+        let pid: i32 = std::fs::read_to_string(space.path().join("pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        system.send_modify(|state| state.awake = false);
+        // The cut run's process is stopped, not left beside the next.
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while unsafe { libc::kill(pid, 0) } == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the run's process is stopped");
+        std::fs::write(space.path().join("woke"), "").unwrap();
+        system.send_modify(|state| state.awake = true);
+        assert_eq!(line(next(&mut reports).await), "waiting");
+        assert_eq!(line(next(&mut reports).await), "news");
+        let Report::State(1, state) = next(&mut reports).await else {
+            panic!("the run at the wake is the first that counts")
+        };
+        assert_eq!(state.failed_runs, 0);
+    }
+
+    // A timer that came due while the Mac slept fires at its wake, once.
+    #[tokio::test(start_paused = true)]
+    async fn a_timer_due_during_sleep_fires_once_at_the_wake() {
+        let clock = Arc::new(Moved(AtomicU64::new(10_000)));
+        let (_space, mut sources, mut reports) = sources(clock);
+        let system = system(&mut sources);
+        system.send_modify(|state| state.awake = false);
+        sources.start(subscription(1, Source::Timer { at: 5_000 }, true));
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(reports.try_recv().is_err());
+        system.send_modify(|state| state.awake = true);
+        assert_eq!(
+            line(next(&mut reports).await),
+            "The timer you set for 1970-01-01T00:00:05Z is due."
+        );
+        assert!(matches!(next(&mut reports).await, Report::Ended(1)));
+    }
+
+    // A one-off that succeeded is over: a sleep and a wake after it don't run it again.
+    #[tokio::test]
+    async fn a_one_off_that_succeeded_before_a_sleep_doesnt_run_at_the_wake() {
+        let clock = Arc::new(Moved(AtomicU64::new(0)));
+        let (_space, mut sources, mut reports) = sources(clock);
+        let system = system(&mut sources);
+        sources.start(subscription(1, command("echo done"), true));
+        assert_eq!(line(next(&mut reports).await), "done");
+        assert!(matches!(next(&mut reports).await, Report::Ended(1)));
+        system.send_modify(|state| state.awake = false);
+        system.send_modify(|state| state.awake = true);
+        let task = sources.runner.running.remove(&1).expect("its task");
+        tokio::time::timeout(Duration::from_secs(20), task)
+            .await
+            .expect("its task is over")
+            .unwrap();
+        assert!(reports.try_recv().is_err());
+    }
+
+    // While the Mac is offline a failure is its state, not news: it is counted, the agent isn't told, and the command
+    // runs again as soon as the Mac is online, without its wait; working then isn't news either.
+    #[tokio::test]
+    async fn a_failure_while_offline_isnt_told_and_runs_again_once_online() {
+        let clock = Arc::new(Moved(AtomicU64::new(0)));
+        let (space, mut sources, mut reports) = sources(clock);
+        let system = system(&mut sources);
+        system.send_modify(|state| state.online = false);
+        sources.start(subscription(1, command("test -f online && echo up"), false));
+        let Report::State(1, state) = next(&mut reports).await else {
+            panic!("the failure is counted, and nothing told")
+        };
+        assert_eq!(state.failed_runs, 1);
+        std::fs::write(space.path().join("online"), "").unwrap();
+        system.send_modify(|state| state.online = true);
+        assert_eq!(line(next(&mut reports).await), "up");
+        let Report::State(1, state) = next(&mut reports).await else {
+            panic!("it works again, which isn't news")
+        };
+        assert_eq!(state.failed_runs, 0);
+    }
+
+    // The night shift works with the screen locked: a Mac that is awake and online runs its subscriptions and tells
+    // their failures, locked or not.
+    #[tokio::test]
+    async fn a_failure_on_a_locked_mac_that_is_awake_is_told() {
+        let clock = Arc::new(Moved(AtomicU64::new(0)));
+        let (_space, mut sources, mut reports) = sources(clock);
+        let system = system(&mut sources);
+        system.send_modify(|state| state.attended = false);
+        sources.start(subscription(1, command("exit 4"), false));
+        assert_eq!(
+            line(next(&mut reports).await),
+            "The command failed (exit code 4). Devora keeps running it and tells you when it works again."
+        );
     }
 
     #[tokio::test]

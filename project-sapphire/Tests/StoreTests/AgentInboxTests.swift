@@ -45,7 +45,7 @@ import TestSupport
 	var changed: (@MainActor (SystemState) -> Void)?
 	func start(_ changed: @escaping @MainActor (SystemState) -> Void) {
 		self.changed = changed
-		changed(SystemState(online: true, attended: true))
+		changed(SystemState(online: true, attended: true, awake: true))
 	}
 }
 
@@ -55,10 +55,10 @@ import TestSupport
 	let store = Store(configPath: fixture.configPath, state: .inMemory, log: try fixture.log())
 	let monitor = FakeMonitor()
 	store.watchSystem(monitor)
-	#expect(store.systemState == SystemState(online: true, attended: true))
-	monitor.changed?(SystemState(online: true, attended: false))
-	#expect(store.systemState == SystemState(online: true, attended: false))
+	#expect(store.systemState == SystemState(online: true, attended: true, awake: true))
+	monitor.changed?(SystemState(online: true, attended: false, awake: true))
+	#expect(store.systemState == SystemState(online: true, attended: false, awake: true))
 	// The core's state is the process's: leave it as every other test expects it.
-	monitor.changed?(SystemState(online: true, attended: true))
-	#expect(store.systemState == SystemState(online: true, attended: true))
+	monitor.changed?(SystemState(online: true, attended: true, awake: true))
+	#expect(store.systemState == SystemState(online: true, attended: true, awake: true))
 }
