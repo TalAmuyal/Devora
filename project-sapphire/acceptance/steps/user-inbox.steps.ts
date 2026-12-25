@@ -46,10 +46,12 @@ When('the agent follows up on {string} with {string}', async function (this: Sap
   await callTool(this, 'message_user', { kind: 'fyi', subject, body, thread });
 });
 
-// Enough of them that the conversation needs scrolling, so that a step can tell where its view is.
+// Enough of them that the conversation needs scrolling, so that a step can tell where its view is. Numbered on from the
+// conversation's earlier ones, so that a body names one message.
 When('the agent follows up on {string} with {int} more messages', async function (this: SapphireWorld, subject: string, count: number) {
-  const { thread } = await conversation(this, subject);
-  for (let n = 1; n <= count; n++) {
+  const { thread, messages } = await conversation(this, subject);
+  const earlier = messages.filter(message => message.body.startsWith('More ')).length;
+  for (let n = earlier + 1; n <= earlier + count; n++) {
     await callTool(this, 'message_user', { kind: 'fyi', subject, body: `More ${n}`, thread });
   }
 });
@@ -155,16 +157,65 @@ Then('the open conversation shows {string} and what follows under the New divide
   });
 });
 
-// Each check wants a scroll the view made since the last one checked: one equal to the last isn't a new scroll. And the
-// divider on screen: a scroll made isn't one that took effect.
-Then('the open conversation scrolls to the divider above {string}', async function (this: SapphireWorld, body: string) {
-  const seen = this.inboxScrolls;
-  const tab = await inboxTab(this, `a scroll to the divider above "${body}", with the divider on screen`, tab => {
+// Each check wants a scroll the view made since the last one checked: one equal to the last isn't a new scroll. And where
+// the view ended up, as it measured: a scroll made isn't one that took effect.
+async function opened(world: SapphireWorld, what: string, landed: (tab: Tab, message: number | null) => boolean) {
+  const seen = world.inboxScrolls;
+  const tab = await inboxTab(world, what, tab => {
     const scrolled = tab.scrolled;
-    return scrolled !== null && scrolled.count > seen && scrolled.top
-      && scrolled.message !== null && tab.messages[scrolled.message]?.body === body && tab.dividerVisible === true;
+    return scrolled !== null && scrolled.count > seen && scrolled.top && landed(tab, scrolled.message);
   });
-  this.inboxScrolls = tab.scrolled!.count;
+  world.inboxScrolls = tab.scrolled!.count;
+}
+
+// The message's top at the view's top, give or take a point; or as near as the view goes, when what follows the message
+// is shorter than the view and it stops at its end.
+function atTop(tab: Tab, message: number | null, body: string): boolean {
+  return message !== null && tab.messages[message]?.body === body && tab.scrolledMessageTop !== null
+    && (Math.abs(tab.scrolledMessageTop) <= 1 || (tab.atEnd === true && tab.scrolledMessageTop > 0));
+}
+
+Then('the open conversation opens with {string} at the top', async function (this: SapphireWorld, body: string) {
+  await opened(this, `the conversation opened with "${body}" at the top of the view`, (tab, message) => atTop(tab, message, body));
+});
+
+Then('the open conversation opens with {string} at the top and the New divider under it', async function (this: SapphireWorld, body: string) {
+  await opened(this, `the conversation opened with "${body}" at the top of the view and the divider on screen`,
+    (tab, message) => atTop(tab, message, body) && tab.dividerVisible === true);
+});
+
+Then('the open conversation opens at its end, on {string}', async function (this: SapphireWorld, body: string) {
+  await opened(this, `the conversation opened on "${body}", at its end`, (tab, message) =>
+    message !== null && tab.messages[message]?.body === body && tab.atEnd === true);
+});
+
+// Many times, each from the conversation closed: a scroll that races the layout lands only now and then.
+Then('the conversation {string} opens at its end {int} times in a row', { timeout: 60_000 }, async function (this: SapphireWorld, subject: string, times: number) {
+  const { thread } = await conversation(this, subject);
+  for (let n = 1; n <= times; n++) {
+    await this.bridge.userInboxAction({ action: 'select', thread: null });
+    await this.bridge.userInboxAction({ action: 'select', thread });
+    await opened(this, `opening ${n} of ${times} at the end of "${subject}"`, (tab, message) =>
+      message === tab.messages.length - 1 && tab.atStart === false
+      && (tab.atEnd === true || (tab.scrolledMessageTop !== null && Math.abs(tab.scrolledMessageTop) <= 1)));
+  }
+});
+
+Then('the open conversation opens at its start', async function (this: SapphireWorld) {
+  await opened(this, 'the conversation opened at its start', (tab, message) => message === null && tab.atStart === true);
+});
+
+When('the agent follows up on {string} with {int} long messages', async function (this: SapphireWorld, subject: string, count: number) {
+  const { thread } = await conversation(this, subject);
+  const paragraph = 'A sentence long enough to wrap in the conversation, with `code` in it. '.repeat(6);
+  for (let n = 1; n <= count; n++) {
+    const body = `## Update ${n}\n\n${Array(5).fill(paragraph).join('\n\n')}\n\n\`\`\`\none\ntwo\n\`\`\``;
+    await callTool(this, 'message_user', { kind: 'fyi', subject, body, thread });
+  }
+});
+
+When('the window fills the screen', async function (this: SapphireWorld) {
+  await this.bridge.userInboxAction({ action: 'fillScreen' });
 });
 
 When('the user closes the open conversation', async function (this: SapphireWorld) {

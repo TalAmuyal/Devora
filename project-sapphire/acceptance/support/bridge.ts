@@ -522,10 +522,15 @@ export interface UserInboxView {
     selected: number | null;
     messages: { sender: string; fromUser: boolean; body: string; new: boolean }[];
     newDivider: boolean;
-    /** The last scroll the open conversation's view made: to which message (its index), its top or bottom, and how many it has made. */
+    /** The last scroll the open conversation's view made: to which message (its index; null for the conversation's start), its top or bottom, and how many it has made. */
     scrolled: { message: number | null; top: boolean; count: number } | null;
     /** Whether any of the New divider is on screen in the open conversation, as its view last measured; null without one. */
     dividerVisible: boolean | null;
+    /** Whether the open conversation's view is at its start, at its end; null before it measured. */
+    atStart: boolean | null;
+    atEnd: boolean | null;
+    /** How far below the view's visible top the last scroll's message is, in points (negative above it). */
+    scrolledMessageTop: number | null;
     replyTo: string | null;
     draft: string;
     replyRefusal: string | null;
@@ -568,7 +573,7 @@ export type UserInboxAction =
   | { action: 'open' }
   | { action: 'select'; thread: number | null }
   | { action: 'markNewFrom'; message: number }
-  | { action: 'escape' | 'archive' | 'unarchive' | 'markUnread' | 'delete' | 'deleteArchived' | 'confirm' | 'send' }
+  | { action: 'escape' | 'fillScreen' | 'archive' | 'unarchive' | 'markUnread' | 'delete' | 'deleteArchived' | 'confirm' | 'send' }
   | { action: 'filter'; filter: 'inbox' | 'all' | 'archived' }
   | { action: 'profile'; profile: string | null }
   | { action: 'type'; text: string }

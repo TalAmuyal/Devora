@@ -225,6 +225,21 @@ struct UserInboxNewConversationTests {
 		#expect(UserInboxModel.agent(of: report) == nil, "so the conversation has no reply bar")
 	}
 
+	@Test func aConversationOpensOnTheLaterOfTheUsersLastMessageAndTheLastTheyRead() {
+		func message(_ id: Int64, user: Bool = false, read: Bool) -> UserInboxMessage {
+			UserInboxMessage(
+				id: id, profile: "/p", thread: 1, senderKind: user ? .user : .agent, sender: user ? "You" : "Bravo", kind: .fyi,
+				subject: "Plan", body: "\(id)", createdAtMs: 0, read: read, archived: false, recipient: nil)
+		}
+		#expect(UserInboxModel.lastKnown([message(1, read: true), message(2, read: true), message(3, read: false)]) == 2)
+		#expect(UserInboxModel.lastKnown([message(1, read: true), message(2, user: true, read: true), message(3, read: false)]) == 2)
+		#expect(
+			UserInboxModel.lastKnown([message(1, read: false), message(2, user: true, read: false), message(3, read: false)]) == 2,
+			"the user's own message is known, whatever its mark")
+		#expect(UserInboxModel.lastKnown([message(1, read: true), message(2, read: true)]) == 2, "all read: the last one")
+		#expect(UserInboxModel.lastKnown([message(1, read: false), message(2, read: false)]) == nil, "nothing known: the start")
+	}
+
 	@Test func aNewMessageIsEmptyUntilSomethingIsWritten() {
 		#expect(UserInboxNewMessage(to: " ", subject: "\n", body: "").isEmpty)
 		#expect(!UserInboxNewMessage(to: "Bra").isEmpty)
