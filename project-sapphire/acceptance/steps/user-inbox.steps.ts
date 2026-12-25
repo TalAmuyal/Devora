@@ -46,10 +46,12 @@ When('the agent follows up on {string} with {string}', async function (this: Sap
   await callTool(this, 'message_user', { kind: 'fyi', subject, body, thread });
 });
 
-// Enough of them that the conversation needs scrolling, so that a step can tell where its view is.
+// Enough of them that the conversation needs scrolling, so that a step can tell where its view is. Numbered on from the
+// conversation's earlier ones, so that a body names one message.
 When('the agent follows up on {string} with {int} more messages', async function (this: SapphireWorld, subject: string, count: number) {
-  const { thread } = await conversation(this, subject);
-  for (let n = 1; n <= count; n++) {
+  const { thread, messages } = await conversation(this, subject);
+  const earlier = messages.filter(message => message.body.startsWith('More ')).length;
+  for (let n = earlier + 1; n <= earlier + count; n++) {
     await callTool(this, 'message_user', { kind: 'fyi', subject, body: `More ${n}`, thread });
   }
 });

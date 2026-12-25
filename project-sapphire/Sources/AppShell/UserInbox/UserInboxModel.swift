@@ -256,6 +256,7 @@ final class UserInboxModel {
 		newFrom = nil
 		replyRefusal = nil
 		messages = []
+		(atStart, atEnd, scrolledMessageTop) = (nil, nil, nil)
 		await selectionChanged()
 		// The reply completes for the conversation's agent, found among the agents (`replyCompletion`), read afresh as
 		// the new message reads them.
@@ -324,8 +325,9 @@ final class UserInboxModel {
 	/// Where a conversation opens, as a chat app opens one: on the last message the user knows, the later of their own
 	/// last message and the last they had read (by the read marks as they stood before this open), whose top is put at
 	/// the view's top with what they haven't read under it. With nothing unread that is the last message, and the view
-	/// stops at its end. Nil, the conversation's start, when the user knows none of it. A bookmark needs no rule of its
-	/// own: what follows it is unread, so its divider comes right under the message chosen.
+	/// stops at its end. Nil, the conversation's start, when the user knows none of it. A bookmark has no rule of its
+	/// own: what follows it is unread, so its divider comes right under the message chosen, unless the user replied below
+	/// it.
 	static func lastKnown(_ messages: [UserInboxMessage]) -> Int64? {
 		messages.last { $0.senderKind == .user || $0.read }?.id
 	}
