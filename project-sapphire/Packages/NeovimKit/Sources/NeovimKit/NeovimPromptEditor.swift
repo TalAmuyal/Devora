@@ -24,6 +24,8 @@ public final class NeovimPromptEditor {
 	/// Control+h/j/k/l found no Neovim window that way: the focus may leave the editor for the host's view on that side.
 	/// Without one the key is spent, silently.
 	public var onEdge: ((NeovimDirection) -> Void)?
+	/// Escape in Normal mode with no count, so nothing was left for Vim to cancel: the key is the host's.
+	public var onEscape: (() -> Void)?
 	/// Neovim couldn't start, or kept ending: the editor is unusable.
 	public var onFailure: ((Error) -> Void)?
 	public var pid: Int32? { session?.pid }
@@ -257,6 +259,8 @@ public final class NeovimPromptEditor {
 			complete(params)
 		case "devora_edge":
 			if let direction = params.first?.string.flatMap(NeovimDirection.init(rawValue:)) { onEdge?(direction) }
+		case "devora_escape":
+			onEscape?()
 		default:
 			break
 		}

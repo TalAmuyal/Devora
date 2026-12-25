@@ -114,6 +114,53 @@ final class NeovimComposerUITests: XCTestCase {
 		XCTAssertTrue(output.waitToDisappear(timeout: 10), "Minimising the window hides the output panel")
 	}
 
+	/// Escape in the inbox's editors: Neovim's while it leaves Insert mode, then the inbox's, which closes the conversation
+	/// from the reply bar and cancels a new message from its body (asking first, as Cancel does).
+	@MainActor
+	func testEscapeInNormalModeIsTheInboxs() throws {
+		let (app, editor) = try launchWithNeovim()
+		// The fake CLI calls Devora's `message_user` tool with a question (`fake_cli.py`'s `SHORTHANDS`).
+		editor.typeText("iask-user")
+		editor.typeKey(.escape, modifierFlags: [])
+		waitUntil("The agent must be ready for its first turn", timeout: 15) { app.buttons["Send"].isEnabled }
+		editor.typeKey(.return, modifierFlags: .command)
+
+		let button = app.buttons["user-inbox-button"].firstMatch
+		waitUntil("The inbox button must count the question", timeout: 15) { button.exists && button.label == "Inbox, 1 unread" }
+		button.click()
+		let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'user-inbox-row-'")).firstMatch
+		XCTAssertTrue(row.waitToExist(timeout: 10), "The inbox must list the question")
+		row.click()
+		let reply = app.descendants(matching: .any)["user-inbox-reply"].firstMatch
+		XCTAssertTrue(reply.waitToExist(timeout: 10), "Opening the conversation must show the reply bar")
+		XCTAssertFalse(
+			app.staticTexts["user-inbox-reply-neovim-failure"].exists, "Neovim must start: \(app.debugDescription)")
+		reply.click()
+		app.typeText("ihi")
+		app.typeKey(.escape, modifierFlags: [])
+		// `x` in Normal mode: the conversation is still open, its editor still has the keys, and Insert mode was left.
+		app.typeText("x")
+		waitUntil("Escape from Insert mode only leaves it", timeout: 10) { reply.value as? String == "h" }
+		app.typeKey(.escape, modifierFlags: [])
+		XCTAssertTrue(reply.waitToDisappear(timeout: 10), "Escape in Normal mode closes the conversation")
+
+		let newMessage = app.buttons["user-inbox-new-message"].firstMatch
+		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "The empty pane must offer New Message…")
+		newMessage.click()
+		let body = app.descendants(matching: .any)["user-inbox-new-message-body"].firstMatch
+		XCTAssertTrue(body.waitToExist(timeout: 10), "The new message must have its editor. \(app.debugDescription)")
+		body.click()
+		app.typeText("ihi")
+		app.typeKey(.escape, modifierFlags: [])
+		waitUntil("Typing reaches the message", timeout: 10) { body.value as? String == "hi" }
+		app.typeKey(.escape, modifierFlags: [])
+		// The alert's, not the Touch Bar's copy of its default button.
+		let keep = app.sheets.buttons["Keep as Draft"].firstMatch
+		XCTAssertTrue(keep.waitToExist(timeout: 10), "Escape in Normal mode cancels the new message, which asks first")
+		keep.click()
+		XCTAssertTrue(newMessage.waitToExist(timeout: 10), "Keeping the draft closes the new message")
+	}
+
 	/// Control+h/j/k/l at the editor's edge: in the agent's chat nothing is on the other side, so the key is spent and the
 	/// focus stays; in a new message, Control+k goes up to Subject and Control+j comes back down.
 	@MainActor
