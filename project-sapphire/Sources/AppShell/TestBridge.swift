@@ -1282,6 +1282,8 @@ final class TestBridge {
 				] as [String: Any]
 			} ?? NSNull(),
 			"dividerVisible": model.dividerVisible ?? NSNull(),
+			"atStart": model.atStart ?? NSNull(), "atEnd": model.atEnd ?? NSNull(),
+			"scrolledMessageTop": model.scrolledMessageTop.map { Double($0) } ?? NSNull(),
 			"replyTo": model.replyTo ?? NSNull(),
 			"draft": model.draft,
 			"replyRefusal": model.replyRefusal ?? NSNull(),
@@ -1344,6 +1346,11 @@ final class TestBridge {
 		switch action {
 		case "select": await model.select((body["thread"] as? Int).map(Int64.init))
 		case "escape": _ = model.escape()
+		// As large as the window gets here: a large conversation view is laid out late enough to lose a scroll made too soon.
+		case "fillScreen":
+			for window in NSApp.windows where window.isVisible && window.styleMask.contains(.titled) {
+				if let screen = window.screen { window.setFrame(screen.visibleFrame, display: true) }
+			}
 		case "filter":
 			switch body["filter"] as? String {
 			case "inbox": model.filter = .inbox

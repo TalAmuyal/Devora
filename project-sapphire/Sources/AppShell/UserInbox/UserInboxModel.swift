@@ -33,13 +33,19 @@ final class UserInboxModel {
 	/// The first message under the "New" divider, the conversation's bookmark: where the user marked it (Mark "New" from
 	/// Here), or the first that came while it was open; nil without one.
 	private(set) var newFrom: Int64?
-	/// Where the open conversation is to scroll: to the divider when it opens on one, else to its last message.
+	/// Where the open conversation is to scroll: on opening, to the last message the user knows (`lastKnown`); then to
+	/// its last message as messages arrive or the user's reply is sent.
 	private(set) var scrollRequest: UserInboxScrollRequest?
 	/// The last scroll the conversation's view made, and how many it has made, for the bridge.
 	@ObservationIgnored private(set) var scrolled: (request: UserInboxScrollRequest, count: Int)?
 	/// Whether any of the "New" divider is in the conversation view's visible part, as the view last measured it; nil
 	/// while no divider is shown. For the bridge: `scrolled` says a scroll was made, this says where the view ended up.
 	@ObservationIgnored var dividerVisible: Bool?
+	/// Where the conversation's view is, as it last measured, for the bridge: whether it's scrolled to its start or its
+	/// end, and how far below the visible top the last scroll's message is (negative above it); nil before a measure.
+	@ObservationIgnored var atStart: Bool?
+	@ObservationIgnored var atEnd: Bool?
+	@ObservationIgnored var scrolledMessageTop: CGFloat?
 
 	/// The view scrolled as `request` asked.
 	func didScroll(_ request: UserInboxScrollRequest) {
@@ -307,18 +313,27 @@ final class UserInboxModel {
 		let lastShown = messages.last?.id
 		messages = read
 		guard let last = read.last?.id else { return true }
-		if reading == .opening, let newFrom {
-			requestScroll(to: newFrom, top: true)
+		if reading == .opening {
+			requestScroll(to: Self.lastKnown(read), top: true)
 		} else if !arriving || last != lastShown {
 			requestScroll(to: last, top: false)
 		}
 		return true
 	}
 
+	/// Where a conversation opens, as a chat app opens one: on the last message the user knows, the later of their own
+	/// last message and the last they had read (by the read marks as they stood before this open), whose top is put at
+	/// the view's top with what they haven't read under it. With nothing unread that is the last message, and the view
+	/// stops at its end. Nil, the conversation's start, when the user knows none of it. A bookmark needs no rule of its
+	/// own: what follows it is unread, so its divider comes right under the message chosen.
+	static func lastKnown(_ messages: [UserInboxMessage]) -> Int64? {
+		messages.last { $0.senderKind == .user || $0.read }?.id
+	}
+
 	/// Each request is new, even to the same place: the conversation's view is made again each time it opens, and
 	/// scrolls on a change of request, or on appearing to one it hasn't made (`didScroll`), since the request may come
 	/// first.
-	private func requestScroll(to id: Int64, top: Bool) {
+	private func requestScroll(to id: Int64?, top: Bool) {
 		scrollRequest = UserInboxScrollRequest(id: id, top: top, serial: (scrollRequest?.serial ?? 0) + 1)
 	}
 
@@ -557,9 +572,10 @@ enum UserInboxRows {
 	}
 }
 
-/// A scroll the open conversation asks for: to a message's top (the divider above it) or to the bottom of the last.
+/// A scroll the open conversation asks for: to a message's top or to the bottom of the last; to the conversation's start
+/// when `id` is nil.
 struct UserInboxScrollRequest: Equatable {
-	let id: Int64
+	let id: Int64?
 	let top: Bool
 	let serial: Int
 }

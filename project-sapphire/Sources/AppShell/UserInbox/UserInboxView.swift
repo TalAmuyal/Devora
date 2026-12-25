@@ -308,6 +308,10 @@ struct UserInboxRow: View {
 
 private struct UserInboxConversationView: View {
 	@Bindable var model: UserInboxModel
+	/// Not a `ScrollViewReader`: a conversation is opened by a scroll asked for in the same update that brings its messages,
+	/// and `scrollTo` there acts on the scroll view before it has grown to hold them, so in a tall window it was mostly
+	/// lost and the conversation stayed at its start. This is state, which the scroll view applies once laid out.
+	@State private var position = ScrollPosition(idType: Int64.self)
 
 	var body: some View {
 		VStack(spacing: 0) {
@@ -324,35 +328,49 @@ private struct UserInboxConversationView: View {
 			}
 			.padding(.horizontal, 10).frame(height: 40)
 			Divider()
-			ScrollViewReader { scroll in
-				ScrollView {
-					VStack(alignment: .leading, spacing: 10) {
-						header
-						Divider()
-						ForEach(model.messages, id: \.id) { message in
-							if message.id == model.newFrom {
-								NewDivider()
-									.onGeometryChange(for: Bool.self) { proxy in
-										proxy.bounds(of: .scrollView)?.intersects(CGRect(origin: .zero, size: proxy.size)) ?? false
-									} action: { model.dividerVisible = $0 }
-									.onDisappear { model.dividerVisible = nil }
-							}
-							UserInboxMessageView(
-								message: message,
-								markNew: model.canMarkNew(from: message.id) ? { Task { await model.markNew(from: message.id) } } : nil
-							).id(message.id)
+			ScrollView {
+				VStack(alignment: .leading, spacing: 10) {
+					header
+					Divider()
+					ForEach(model.messages, id: \.id) { message in
+						if message.id == model.newFrom {
+							NewDivider()
+								.onGeometryChange(for: Bool.self) { proxy in
+									proxy.bounds(of: .scrollView)?.intersects(CGRect(origin: .zero, size: proxy.size)) ?? false
+								} action: { model.dividerVisible = $0 }
+								.onDisappear { model.dividerVisible = nil }
 						}
+						UserInboxMessageView(
+							message: message,
+							markNew: model.canMarkNew(from: message.id) ? { Task { await model.markNew(from: message.id) } } : nil
+						)
+						.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { top in
+							if message.id == model.scrollRequest?.id { model.scrolledMessageTop = top }
+						}
+						.id(message.id)
 					}
-					.padding(20)
-					.frame(maxWidth: .infinity, alignment: .leading)
 				}
-				// Initial too: the open's request can come before this view does, when the core answers before SwiftUI
-				// builds it, and a change alone would never see it. One already made (an earlier open's) isn't made again.
-				.onChange(of: model.scrollRequest, initial: true) { _, request in
-					guard let request, model.scrolled?.request != request else { return }
-					scroll.scrollTo(request.id, anchor: request.top ? .top : .bottom)
-					model.didScroll(request)
+				.scrollTargetLayout()
+				.padding(20)
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.scrollPosition($position)
+			.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 1 - $0.contentInsets.top } action: { _, atStart in
+				model.atStart = atStart
+			}
+			.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 1 } action: {
+				_, atEnd in model.atEnd = atEnd
+			}
+			// Initial too: the open's request can come before this view does, when the core answers before SwiftUI
+			// builds it, and a change alone would never see it. One already made (an earlier open's) isn't made again.
+			.onChange(of: model.scrollRequest, initial: true) { _, request in
+				guard let request, model.scrolled?.request != request else { return }
+				if let id = request.id {
+					position.scrollTo(id: id, anchor: request.top ? .top : .bottom)
+				} else {
+					position.scrollTo(edge: .top)
 				}
+				model.didScroll(request)
 			}
 			if let refusal = model.replyRefusal {
 				Text(refusal).font(.callout).foregroundStyle(.red)

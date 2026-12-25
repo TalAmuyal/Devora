@@ -72,11 +72,11 @@ Feature: User inbox
     When the user closes the open conversation
     And the user opens the conversation "The plan"
     Then the open conversation shows "Part 2" and what follows under the New divider
-    And the open conversation scrolls to the divider above "Part 2"
+    And the open conversation opens with "More 20" at the top and the New divider under it
     And the inbox button says "Inbox, 1 unread"
     When the user closes the open conversation
     And the user opens the conversation "The plan"
-    Then the open conversation scrolls to the divider above "Part 2"
+    Then the open conversation opens with "More 20" at the top and the New divider under it
     When Sapphire is quit and relaunched
     Then the inbox button says "Inbox, 1 unread"
     When the user opens the inbox
@@ -109,3 +109,36 @@ Feature: User inbox
     Given the user inbox's file can't be opened
     Then the recorded errors should include "the user inbox at"
     And the inbox button is disabled, saying "couldn't be opened"
+
+  Scenario: A conversation opens on the last message the user knows, with what they haven't read under it
+    When the agent messages the user "Long talk" asking "Part 1"
+    And the agent follows up on "Long talk" with 20 more messages
+    And the user opens the inbox
+    And the user opens the conversation "Long talk"
+    Then the open conversation opens at its start
+    When the user closes the open conversation
+    And the user opens the conversation "Long talk"
+    Then the open conversation opens at its end, on "More 20"
+    When the user closes the open conversation
+    And the user goes back to the chat for "Echo"
+    And the agent follows up on "Long talk" with "News"
+    And the agent follows up on "Long talk" with 20 more messages
+    And the user opens the inbox
+    And the user opens the conversation "Long talk"
+    Then the open conversation opens with "More 20" at the top
+    When the user replies "My answer" in the inbox
+    And the user closes the open conversation
+    And the user goes back to the chat for "Echo"
+    And the agent follows up on "Long talk" with 20 more messages
+    And the user opens the inbox
+    And the user opens the conversation "Long talk"
+    Then the open conversation opens with "My answer" at the top
+
+  Scenario: A long conversation opens at its end in a window that fills the screen
+    When the agent messages the user "Long talk" asking "Part 1"
+    And the agent follows up on "Long talk" with 20 long messages
+    And the user opens the inbox
+    And the window fills the screen
+    And the user opens the conversation "Long talk"
+    Then the open conversation opens at its start
+    And the conversation "Long talk" opens at its end 12 times in a row
