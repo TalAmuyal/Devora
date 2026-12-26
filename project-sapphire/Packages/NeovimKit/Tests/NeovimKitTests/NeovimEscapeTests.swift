@@ -45,11 +45,16 @@ struct NeovimEscapeTests {
 		#expect(escapes.count == 0, "Escape leaving Visual mode, or dropping a count or a pending command, is Vim's")
 		#expect(editor.text == "hello!12", "the pending `d` was cancelled, not applied")
 
+		// Another buffer's window (`:help`, say) keeps Escape: only the prompt's is the host's.
+		editor.input(":new<CR><Esc>:quit!<CR>")
+		try await settle(editor, "3")
+		#expect(escapes.count == 0, "Escape outside the prompt's buffer is Vim's")
+
 		editor.input("<Esc>")
 		try await eventually { escapes.count == 1 }
 		editor.input("A?<Esc><Esc>")
 		try await eventually { escapes.count == 2 }
-		#expect(editor.text == "hello!12?")
+		#expect(editor.text == "hello!123?")
 		await editor.shutdown()
 	}
 }
