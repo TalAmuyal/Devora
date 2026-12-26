@@ -227,7 +227,6 @@ fn a_reply_goes_into_its_thread_takes_its_subject_and_is_read() {
         (messages[1].sender_kind, messages[1].kind, messages[1].read),
         (SenderKind::User, None, true)
     );
-    assert!(!messages[0].read);
 }
 
 #[test]
@@ -310,7 +309,8 @@ fn the_list_has_a_row_per_conversation_as_its_latest_message_shows_it() {
         Some(MessageKind::Question),
         "a reply has no kind: the conversation keeps its first's"
     );
-    assert!(row.unread, "unread while any message is");
+    assert!(!row.unread, "the reply read it");
+    assert!(rows[1].unread);
 }
 
 #[test]
@@ -634,7 +634,7 @@ fn a_subscriber_hears_the_counts_at_once_then_after_every_change_and_never_after
         block_on(events.next_batch(20)),
         [
             unread(1),
-            unread(1),
+            unread(0),
             unread(0),
             unread(1),
             unread(0),
@@ -1441,7 +1441,7 @@ fn a_mark_on_the_users_own_message_starts_at_the_next_one_not_theirs() {
 }
 
 #[test]
-fn a_bookmark_stays_through_new_messages_and_mark_as_unread_and_goes_when_read() {
+fn a_bookmark_stays_through_the_agents_messages_and_mark_as_unread_and_goes_when_read() {
     let inbox = UserInbox::in_memory().unwrap();
     let (thread, [_, _, _, b, _]) = bookmarkable(&inbox);
     inbox.mark_new_from(thread, b).unwrap();
@@ -1449,7 +1449,6 @@ fn a_bookmark_stays_through_new_messages_and_mark_as_unread_and_goes_when_read()
     inbox
         .post(answer(DEVORA, thread, "Bravo", "Part 4"))
         .unwrap();
-    inbox.post(reply(DEVORA, thread, "Thanks.")).unwrap();
     assert_eq!(inbox.bookmark(thread).unwrap(), Some(b));
     inbox.mark_unread(thread).unwrap();
     assert_eq!(inbox.bookmark(thread).unwrap(), Some(b));
@@ -1459,6 +1458,36 @@ fn a_bookmark_stays_through_new_messages_and_mark_as_unread_and_goes_when_read()
     // Unread again by Mark as Unread alone, it isn't bookmarked.
     inbox.mark_unread(thread).unwrap();
     assert_eq!(inbox.bookmark(thread).unwrap(), None);
+}
+
+#[test]
+fn a_reply_marks_its_conversation_read_bookmark_included_and_what_follows_it_is_unread() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let (thread, [_, _, _, b, _]) = bookmarkable(&inbox);
+    let (other, [_, _, a, ..]) = bookmarkable(&inbox);
+    inbox.mark_new_from(thread, b).unwrap();
+    inbox.mark_new_from(other, a).unwrap();
+
+    // A refused reply reads nothing.
+    invalid(inbox.post(reply(DEVORA, thread, " ")));
+    assert_eq!(inbox.bookmark(thread).unwrap(), Some(b));
+
+    inbox.post(reply(DEVORA, thread, "Thanks.")).unwrap();
+    assert!(read_flags(&inbox, thread).iter().all(|read| *read));
+    assert_eq!(inbox.bookmark(thread).unwrap(), None);
+    assert_eq!(inbox.bookmark(other).unwrap(), Some(a));
+
+    inbox
+        .post(answer(DEVORA, thread, "Bravo", "Part 4"))
+        .unwrap();
+    assert_eq!(
+        read_flags(&inbox, thread),
+        [true, true, true, true, true, true, false]
+    );
+
+    // Unread without a bookmark, as Mark as Unread leaves it.
+    inbox.post(reply(DEVORA, thread, "Good.")).unwrap();
+    assert!(read_flags(&inbox, thread).iter().all(|read| *read));
 }
 
 #[test]

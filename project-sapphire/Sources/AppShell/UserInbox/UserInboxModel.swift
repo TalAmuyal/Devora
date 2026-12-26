@@ -324,6 +324,8 @@ final class UserInboxModel {
 			guard let bookmark = await store.userInboxBookmark(thread), thread == selected else { return false }
 			newFrom = bookmark
 		}
+		// The reply took the bookmark with it, in the core.
+		if reading == .sent { newFrom = nil }
 		let shown = Set(messages.map(\.id))
 		if arriving, newFrom == nil, let first = read.first(where: { !shown.contains($0.id) && $0.senderKind != .user }) {
 			newFrom = first.id
@@ -348,8 +350,8 @@ final class UserInboxModel {
 	/// last message and the last they had read (by the read marks as they stood before this open), whose top is put at
 	/// the view's top with what they haven't read under it. With nothing unread that is the last message, and the view
 	/// stops at its end. Nil, the conversation's start, when the user knows none of it. A bookmark has no rule of its
-	/// own: what follows it is unread, so its divider comes right under the message chosen, unless the user replied below
-	/// it.
+	/// own: what follows it is unread, so its divider comes right under the message chosen, unless the user marked it
+	/// above a message of their own.
 	static func lastKnown(_ messages: [UserInboxMessage]) -> Int64? {
 		messages.last { $0.senderKind == .user || $0.read }?.id
 	}

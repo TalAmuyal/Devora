@@ -175,3 +175,28 @@ Feature: User inbox
     When the user opens the inbox
     And the user replies "My answer" in the inbox
     Then the open conversation follows to its end, on "My answer"
+
+  Scenario: A reply marks the conversation read, wherever the user goes next
+    When the agent messages the user "The plan" asking "Part 1"
+    And the agent follows up on "The plan" with 20 more messages
+    And the agent messages the user "Other" asking "Which one?"
+    And the user opens the inbox
+    And the user opens the conversation "Other"
+    And the user opens the conversation "The plan"
+    And the user goes back to the chat for "Echo"
+    And the agent follows up on "The plan" with "Part 2"
+    And the user opens the inbox
+    Then the open conversation shows "Part 2" under the New divider
+    And the inbox button says "Inbox, 1 unread"
+    When the user replies "Go ahead" in the inbox
+    Then the open conversation has no New divider
+    When the user opens the conversation "Other"
+    Then the inbox lists "The plan" as read
+    And the inbox button says "Inbox"
+    When the user opens the conversation "The plan"
+    Then the open conversation has no New divider
+    And the open conversation opens at its end, on "Go ahead"
+    When the user marks "New" from "Part 2"
+    And the user replies "Done" in the inbox
+    Then the open conversation has no New divider
+    And the inbox button says "Inbox"

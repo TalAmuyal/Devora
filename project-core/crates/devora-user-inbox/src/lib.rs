@@ -14,6 +14,8 @@
 //! - **The user can bookmark a conversation** at one of its messages ("New" from there): that message and every later
 //!   one are unread, the earlier ones read, and the bookmark keeps them so when the conversation is opened, until it is
 //!   marked read. Only that it is bookmarked is stored: the read flags say where.
+//! - **The user's reply marks its conversation read,** bookmark included, in the same write: whoever replies has dealt
+//!   with what came before, and what comes after the reply is unread.
 //! - **Deletion is permanent,** and messages are kept until the user deletes them, a removed profile's included.
 //! - **What the user is writing is kept** across a relaunch: a reply's draft per conversation, which goes with it, and the
 //!   new message, as typed. Their limits are only to bound a row; sending is what checks a message's.
