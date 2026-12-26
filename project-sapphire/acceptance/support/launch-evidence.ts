@@ -1,4 +1,4 @@
-/** What a failed launch leaves for whoever reads the run: the app's output, the end of its log and where it was stuck. */
+/** What a failed launch or quit leaves for whoever reads the run: the app's output, the end of its log and where it was stuck. */
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -44,14 +44,14 @@ function waitsOnWindowServer(sample: string): boolean {
 }
 
 /**
- * Writes a failed launch's evidence to `FAILURE_CAPTURE_DIR`, says on stderr at once which launch failed and where its
+ * Writes a failed launch's or quit's evidence to `FAILURE_CAPTURE_DIR`, says on stderr at once what failed and where its
  * evidence is (a whole line, so a CI log shows it as it happens), and returns the file, and whether the app waited on
  * WindowServer all along (a runner whose WindowServer stopped answering, `waits-on-windowserver.sh`). `pid` is the app's
- * while it still runs, to sample where it's stuck; `launches` says how the run's launches went until then.
+ * while it still runs, to sample where it's stuck; `context` is a section on what only the caller knows.
  */
-export function captureLaunchFailure(label: string, failure: Error, stderr: string, pid: number | undefined, launches: string): { file: string; waitedOnWindowServer: boolean } {
+export function captureAppFailure(kind: 'launch' | 'quit', label: string, failure: Error, stderr: string, pid: number | undefined, context: { title: string; text: string }): { file: string; waitedOnWindowServer: boolean } {
   fs.mkdirSync(FAILURE_CAPTURE_DIR, { recursive: true });
-  const file = path.join(FAILURE_CAPTURE_DIR, `${Date.now()}-${label.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 120)}.launch.txt`);
+  const file = path.join(FAILURE_CAPTURE_DIR, `${Date.now()}-${label.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 120)}.${kind}.txt`);
   const log = logPath(stderr);
   let logText: string;
   try {
@@ -63,7 +63,7 @@ export function captureLaunchFailure(label: string, failure: Error, stderr: stri
   const waitedOnWindowServer = pid !== undefined && waitsOnWindowServer(threads);
   fs.writeFileSync(file, [
     `# ${failure.message.split('\n')[0]}`,
-    `## The run's launches\n${launches}`,
+    `## ${context.title}\n${context.text}`,
     `## The app's stderr\n${stderr}`,
     `## ${log ?? 'The app\'s log'} (its end)\n${logText}`,
     `## The app's threads (sample, 3 s)${waitedOnWindowServer ? ': its main thread waited on WindowServer in every sample' : ''}\n${threads}`,

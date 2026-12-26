@@ -31,3 +31,7 @@ Feature: Launches that fail
   @windowserver
   Scenario: Stand-in waiting on WindowServer, never reached either
     When the stand-in app is launched
+
+  @stuck-quit
+  Scenario: Stand-in that never quits
+    When the stand-in app is shut down

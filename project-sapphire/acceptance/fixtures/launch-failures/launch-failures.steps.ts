@@ -1,7 +1,9 @@
 import { Before, When } from '@cucumber/cucumber';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { launch, LAUNCH_TIMEOUT_MS } from '../../support/app';
+import { spawn } from 'node:child_process';
+import type { Bridge } from '../../support/bridge';
+import { labelOf, launch, LAUNCH_TIMEOUT_MS, shutdown, stderrOf } from '../../support/app';
 // As support/hooks.ts does: a stopped run skips the scenarios left, and waits for the watchdog's evidence.
 import '../../support/stopped-run';
 
@@ -21,4 +23,17 @@ When('the stand-in app is launched', { timeout: LAUNCH_TIMEOUT_MS }, async funct
     settle: true,
     label: scenario,
   });
+});
+
+// The quit fails: the app's bridge takes it, and the app goes on, with a process of its own still running.
+When('the stand-in app is shut down', { timeout: 45_000 }, async function () {
+  const app = spawn(path.join(import.meta.dirname, 'stand-in-app.sh'), [], {
+    env: { ...process.env, STAND_IN_MODE: mode },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  const stderr: string[] = [];
+  stderrOf.set(app, stderr);
+  labelOf.set(app, scenario);
+  await new Promise<void>(resolve => app.stderr.on('data', (data: Buffer) => { stderr.push(data.toString()); resolve(); }));
+  await shutdown({ app, bridge: { quit: async () => {} } as unknown as Bridge });
 });
