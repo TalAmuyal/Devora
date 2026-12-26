@@ -94,10 +94,10 @@ render_markdown.setup({
 		checked = { icon = "☑ " },
 		custom = { todo = { raw = "[-]", rendered = "◐ ", highlight = "RenderMarkdownTodo" } },
 	},
-	-- Two spaces in the icon's place: render-markdown lays a callout's label over its `[!NOTE]` at the default's width,
-	-- and a shorter label leaves part of the raw text showing ("NoteE").
+	-- Three spaces in the icon's place, which make a callout's label as wide as the `[!NOTE]` render-markdown lays it
+	-- over: a shorter one leaves the end of the raw text showing, if only until Neovim's highlighter conceals the `]`.
 	callout = vim.tbl_map(function(callout)
-		return { rendered = (callout.rendered:match("^%S+ (.+)$") or callout.rendered) .. "  " }
+		return { rendered = (callout.rendered:match("^%S+ (.+)$") or callout.rendered) .. "   " }
 	end, render_markdown.default.callout),
 	link = {
 		footnote = { icon = "" },
