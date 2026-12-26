@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { hangWatchdog } from '../../../acceptance/hang-watchdog';
 import { Bridge, type AppState } from './bridge';
-import { captureLaunchFailure } from './launch-evidence';
+import { captureAppFailure } from './launch-evidence';
 
 const PROJECT_DIR = path.resolve(import.meta.dirname, '../..');
 export const APP_BINARY = path.join(path.resolve(PROJECT_DIR, process.env.SAPPHIRE_APP!), 'Contents/MacOS/Devora Sapphire');
@@ -18,6 +18,8 @@ const FAKE_CLAUDE_FIXTURES = path.resolve(PROJECT_DIR, '../project-core/crates/d
 
 /** The app's stderr, per process, for failure captures. */
 export const stderrOf = new WeakMap<ChildProcess, string[]>();
+/** What each process was launched for, its scenario's name, to name a failed quit's evidence. */
+export const labelOf = new WeakMap<ChildProcess, string>();
 
 /**
  * How long one launch may take in all, from spawning the app until it has settled (`settle`); a normal launch takes 1 to
@@ -60,7 +62,7 @@ export interface LaunchedApp {
  *
  * The bridge comes up once the launch is done, or early when the app state couldn't be opened, so that the scenario can answer the startup problem.
  *
- * A launch that fails, for its budget or anything else, leaves its evidence (`captureLaunchFailure`, under `label`) and
+ * A launch that fails, for its budget or anything else, leaves its evidence (`captureAppFailure`, under `label`) and
  * stops the app it started, so that no app outlives its scenario; `LAUNCH_FAILURES_TO_STOP` in a row stop the run, as
  * does one that waited on WindowServer all along.
  */
@@ -107,6 +109,7 @@ export async function launch(configPath: string, stateDir: string | undefined, o
   });
   const stderr: string[] = [];
   stderrOf.set(app, stderr);
+  labelOf.set(app, options.label ?? 'launch');
 
   const deadline = Date.now() + LAUNCH_BUDGET_MS;
   let waitingFor = "its test bridge's port on stderr";
@@ -148,7 +151,7 @@ export async function launch(configPath: string, stateDir: string | undefined, o
     );
     const label = options.label ?? 'launch';
     const history = `This was the run's launch ${launches}; ${lastLaunchedAt === undefined ? 'none before it succeeded' : `the last that succeeded did ${Math.round((Date.now() - lastLaunchedAt) / 1000)} s ago`}.`;
-    const evidence = captureLaunchFailure(label, failure, stderr.join(''), hasExited(app) ? undefined : app.pid, history);
+    const evidence = captureAppFailure('launch', label, failure, stderr.join(''), hasExited(app) ? undefined : app.pid, { title: "The run's launches", text: history });
     failure.message += `\nIts stderr, log and threads: ${evidence.file}\nIts stderr's end:\n${stderr.join('').slice(-2000)}`;
     launchFailuresInARow += 1;
     if (evidence.waitedOnWindowServer) {
@@ -204,9 +207,30 @@ export function exited(app: ChildProcess, timeoutMs = 10_000): Promise<number | 
   });
 }
 
-/** Quits the app as the app menu's Quit does (or "Interrupt and quit", with `interrupt`), and waits for it to exit. */
+/** The processes the app started that still run, as `ps` lists them: what a quit may be waiting for. */
+function childrenOf(pid: number): string {
+  const [header, ...rows] = execFileSync('ps', ['-wwaxo', 'ppid,pid,stat,etime,command'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n');
+  const children = rows.filter(row => Number(row.trim().split(/\s+/)[0]) === pid);
+  return children.length > 0 ? [header, ...children].join('\n') : '(none)';
+}
+
+/**
+ * Quits the app as the app menu's Quit does (or "Interrupt and quit", with `interrupt`), and waits for it to exit. One
+ * that doesn't leaves its evidence (`captureAppFailure`): the teardown kills it next, and no step's capture covers that.
+ */
 export async function quit(app: LaunchedApp, interrupt = false): Promise<void> {
-  const [, result] = await Promise.all([app.bridge.quit(interrupt), exited(app.app)]);
+  let result: number | NodeJS.Signals;
+  try {
+    [, result] = await Promise.all([app.bridge.quit(interrupt), exited(app.app)]);
+  } catch (error) {
+    const pid = app.app.pid;
+    if (error instanceof Error && pid !== undefined && !hasExited(app.app)) {
+      const children = { title: 'The processes it started that still run', text: childrenOf(pid) };
+      const evidence = captureAppFailure('quit', labelOf.get(app.app) ?? 'quit', error, (stderrOf.get(app.app) ?? []).join(''), pid, children);
+      error.message += `\nIts stderr, log and threads: ${evidence.file}`;
+    }
+    throw error;
+  }
   if (result !== 0) throw new Error(`The app exited with ${result} on quit:\n${(stderrOf.get(app.app) ?? []).join('')}`);
 }
 

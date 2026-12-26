@@ -4,6 +4,7 @@
 # whether its budget ran out or something threw; its evidence is written and announced at once; its app is stopped, even
 # one that ignores SIGTERM; the progress lists the failure; three in a row stop the run, and one whose app waited on
 # WindowServer all along stops it at once, for the runner; a stopped run skips the scenarios left, and keeps its verdict.
+# And with a teardown's quit that never ends: its evidence is written and announced, and its app stopped.
 # Stand-ins on PATH (fixtures/launch-failures/stand-ins): `screencapture`, so the stop's evidence never captures the
 # screen, and `sample`, which gives a CI runner's sample of a launch waiting on WindowServer for the "windowserver" run.
 # Usage: run from project-sapphire, with its node modules installed (`mise run test-hang-watchdog`).
@@ -13,7 +14,7 @@ scratch=$(mktemp -d)
 failures_dir=test-results/failures
 cleanup() {
 	rm -rf "$scratch"
-	find "$failures_dir" -name '*Stand-in_*.launch.txt' -delete 2>/dev/null
+	find "$failures_dir" \( -name '*Stand-in_*.launch.txt' -o -name '*Stand-in_*.quit.txt' \) -delete 2>/dev/null
 }
 trap cleanup EXIT
 cleanup
@@ -113,6 +114,22 @@ fi
 launched=$(wc -l <"$scratch/windowserver.pids" | tr -d ' ')
 [ "$launched" -eq 1 ] || fail "windowserver: $launched stand-ins were launched, not 1"
 stopped windowserver
+
+# A teardown's quit that the app takes and never finishes: it fails with its evidence, and the app is stopped.
+if run stuck-quit; then
+	fail "stuck-quit: the shutdown passed"
+fi
+grep -qF "acceptance: Stand-in that never quits: The app did not exit within 10000ms; its evidence:" "$scratch/stuck-quit.out" ||
+	fail "stuck-quit: no line at once names the scenario and the wait: $(cat "$scratch/stuck-quit.out")"
+evidence=$(find "$failures_dir" -name '*Stand-in_that_never_quits.quit.txt' | head -1)
+if [ -z "$evidence" ]; then
+	fail "stuck-quit: no evidence file"
+else
+	grep -qxF "the stand-in's last log line" "$evidence" || fail "stuck-quit: the evidence lacks the end of the app's log: $(cat "$evidence")"
+	grep -qE "^ *$(cat "$scratch/stuck-quit.pids") .*sleep 1$" "$evidence" || fail "stuck-quit: the evidence lacks the app's child process: $(cat "$evidence")"
+	grep -qF "Analysis of sampling" "$evidence" || fail "stuck-quit: the evidence lacks the app's threads: $(cat "$evidence")"
+fi
+stopped stuck-quit
 
 # scripts/bundle-smoke.ts launches through support/app.ts outside Cucumber, where registering a hook throws.
 node --import tsx -e "await import('./acceptance/support/app.ts')" >"$scratch/import.out" 2>&1 ||

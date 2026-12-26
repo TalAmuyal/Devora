@@ -48,8 +48,11 @@ AfterStep(async function (this: SapphireWorld, { result, pickle, pickleStep }) {
   await captureFailure(this, `${pickle.name}--${pickleStep.text}`);
 });
 
+/** Above what a quit that never ends takes: its wait, its evidence, then the signals (`quit`, `shutdown`). */
+const TEARDOWN_TIMEOUT_MS = 45_000;
+
 /** As Ember's: an error no step expected fails the scenario; steps that expect one scrape it ("the recorded errors should include"). */
-After(async function (this: SapphireWorld) {
+After({ timeout: TEARDOWN_TIMEOUT_MS }, async function (this: SapphireWorld) {
   // Skipped before the launching hook ran (a stopped run, `stopped-run.ts`): nothing to check or clean up.
   if (this.scenarioDir === undefined) return;
   try {
