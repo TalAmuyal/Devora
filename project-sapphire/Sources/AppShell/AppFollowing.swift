@@ -29,9 +29,8 @@ final class AppFollowing {
 	}
 
 	/// The appearance setting is already applied (before the window first shows); the palette is applied now, and both
-	/// follow from here. Called by the view SwiftUI shows, never from an `init` SwiftUI runs: it may build a view's
-	/// value more than once, and reads made while it does make the caller depend on them, so each change of what was
-	/// read built the window's content again, with a fresh store, whose launch set the appearance back.
+	/// follow from here. Called by the view SwiftUI shows, never from an `init` SwiftUI runs: reads made there make the
+	/// caller depend on them, so each change of what was read would build the window's content again.
 	func start() {
 		guard followings.isEmpty else { return }
 		let (store, effective, effects) = (store, effective, effects)
