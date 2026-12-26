@@ -2,7 +2,8 @@
 # cli-system-subtypes.sh doesn't print them again. One per line. To use one instead, add it to `System` in
 # project-core's protocol (and remove it here).
 #
-# Reviewed against Claude Code 2.1.336. Most are marked internal in the CLI's own schema, or belong to cloud workers,
+# Reviewed against Claude Code 2.1.355 for the documented ones, and 2.1.336 for the rest, which the script no longer sees
+# (they stay here in case one gets documented). Most are marked internal in the CLI's own schema, or belong to cloud workers,
 # the interactive REPL or plugin UIs, none of which reaches Devora's sessions; `api_error` is the REPL's twin of
 # `api_retry`, which Devora decodes. `permission_denied` (2.1.355) repeats, for a refused action, the message its tool's
 # error result already carries, which the tool's row shows; a denial that ends the turn comes as the `Interrupt` hook,
