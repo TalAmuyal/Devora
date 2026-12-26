@@ -240,6 +240,24 @@ struct UserInboxNewConversationTests {
 		#expect(UserInboxModel.lastKnown([message(1, read: false), message(2, read: false)]) == nil, "nothing known: the start")
 	}
 
+	@Test func onlyAScrollTakesTheUserFromTheConversationsEnd() {
+		func at(_ offset: CGFloat, content: CGFloat = 1000, view: CGFloat = 300) -> UserInboxScrollGeometry {
+			UserInboxScrollGeometry(offset: offset, content: content, view: view)
+		}
+		func after(_ was: Bool, _ old: UserInboxScrollGeometry, _ new: UserInboxScrollGeometry) -> Bool {
+			UserInboxScrollGeometry.userAtEnd(was: was, from: old, to: new)
+		}
+		let end = at(700)
+		#expect(!after(true, end, at(600)), "scrolled up")
+		#expect(after(true, end, at(680)), "a nudge is still at the end")
+		#expect(after(false, at(600), end), "scrolled back down")
+		#expect(after(true, end, at(700, content: 1100)), "a message arrived")
+		#expect(after(true, end, at(700, view: 200)), "the reply bar grew")
+		#expect(after(true, end, at(710, content: 1200, view: 250)), "laid out again, the offset with it")
+		#expect(!after(false, at(400), at(400, content: 1100)), "reading above the end, a message arrived")
+		#expect(after(false, at(0), at(0, content: 280)), "it all fits")
+	}
+
 	@Test func aNewMessageIsEmptyUntilSomethingIsWritten() {
 		#expect(UserInboxNewMessage(to: " ", subject: "\n", body: "").isEmpty)
 		#expect(!UserInboxNewMessage(to: "Bra").isEmpty)

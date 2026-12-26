@@ -142,3 +142,36 @@ Feature: User inbox
     And the user opens the conversation "Long talk"
     Then the open conversation opens at its start
     And the conversation "Long talk" opens at its end 12 times in a row
+
+  Scenario: A message that arrives while the user is at the conversation's end is followed
+    When the agent messages the user "Long talk" asking "Part 1"
+    And the agent follows up on "Long talk" with 20 more messages
+    And the user opens the inbox
+    And the user opens the conversation "Long talk"
+    And the user closes the open conversation
+    And the user opens the conversation "Long talk"
+    Then the open conversation opens at its end, on "More 20"
+    When the user goes back to the chat for "Echo"
+    And the agent follows up on "Long talk" with "First"
+    Then the open conversation follows to its end, on "First"
+    When the agent follows up on "Long talk" with "Second"
+    Then the open conversation follows to its end, on "Second"
+
+  Scenario: A message that arrives while the user reads above the conversation's end leaves it in place
+    When the agent messages the user "Long talk" asking "Part 1"
+    And the agent follows up on "Long talk" with 20 more messages
+    And the user opens the inbox
+    And the user opens the conversation "Long talk"
+    And the user closes the open conversation
+    And the user goes back to the chat for "Echo"
+    And the agent follows up on "Long talk" with 20 more messages
+    And the user opens the inbox
+    And the user opens the conversation "Long talk"
+    Then the open conversation opens with "More 20" at the top
+    When the user goes back to the chat for "Echo"
+    And the agent follows up on "Long talk" with "Arrived"
+    Then the open conversation shows "Arrived" under the New divider
+    And the open conversation still has "More 20" at the top
+    When the user opens the inbox
+    And the user replies "My answer" in the inbox
+    Then the open conversation follows to its end, on "My answer"
