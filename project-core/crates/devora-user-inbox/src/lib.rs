@@ -128,7 +128,7 @@ pub struct Conversation {
     pub latest: i64,
     pub sender_kind: SenderKind,
     pub sender: String,
-    /// The latest message's kind, or, when that's the user's reply, the first message's.
+    /// The kind of the latest message that has one: a user's reply has none, and leaves it as it was.
     pub kind: Option<MessageKind>,
     /// The start of the latest message's body, at most `PREVIEW_CHARS` characters.
     pub preview: String,

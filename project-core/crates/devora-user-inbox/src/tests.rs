@@ -308,9 +308,30 @@ fn the_list_has_a_row_per_conversation_as_its_latest_message_shows_it() {
     assert_eq!(
         row.kind,
         Some(MessageKind::Question),
-        "a reply has no kind: the conversation keeps its first's"
+        "a reply has no kind: the conversation keeps the question's"
     );
     assert!(row.unread, "unread while any message is");
+}
+
+#[test]
+fn a_reply_leaves_the_kind_the_agents_latest_message_gave_the_conversation() {
+    let inbox = UserInbox::in_memory().unwrap();
+    let thread = inbox
+        .post(from_agent(
+            DEVORA,
+            "Vitus",
+            "What next?",
+            MessageKind::Question,
+        ))
+        .unwrap();
+    inbox
+        .post(answer(DEVORA, thread, "Vitus", "Never mind, found it."))
+        .unwrap();
+    inbox.post(reply(DEVORA, thread, "Good.")).unwrap();
+
+    let rows = inbox.list(&page(Filter::Inbox)).unwrap();
+
+    assert_eq!(rows[0].kind, Some(MessageKind::Fyi));
 }
 
 #[test]

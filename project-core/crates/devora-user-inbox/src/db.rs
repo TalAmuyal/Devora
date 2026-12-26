@@ -347,7 +347,8 @@ pub(crate) fn list(conn: &Connection, list: &List) -> Result<Vec<Conversation>, 
     };
     let sql = format!(
         "SELECT latest.thread, latest.profile, first.subject, latest.id, latest.sender_kind, latest.sender,
-                COALESCE(latest.kind, first.kind), substr(latest.body, 1, {PREVIEW_CHARS}), latest.created_at,
+                (SELECT m.kind FROM messages m WHERE m.thread = latest.thread AND m.kind IS NOT NULL
+                 ORDER BY m.id DESC LIMIT 1), substr(latest.body, 1, {PREVIEW_CHARS}), latest.created_at,
                 (SELECT COUNT(*) FROM messages m WHERE m.thread = latest.thread),
                 EXISTS (SELECT 1 FROM messages m WHERE m.thread = latest.thread AND m.read = 0),
                 latest.archived, first.recipient
