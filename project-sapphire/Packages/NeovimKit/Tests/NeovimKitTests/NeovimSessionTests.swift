@@ -80,6 +80,30 @@ struct NeovimSessionTests {
 		#expect(Foundation.kill(pid, 0) == -1 && errno == ESRCH, "nvim \(pid) is still running")
 	}
 
+	/// The end of its input is all a Neovim gets when Devora is killed: nothing is left to kill it after a grace.
+	@Test func aNeovimThatCannotWriteItsStateStillExitsByItself() async throws {
+		let session = try makeSession()
+		try await session.start(cols: 40, rows: 10)
+		let shada = home.appending(path: "XDG_STATE_HOME/nvim/shada")
+		try FileManager.default.createDirectory(at: shada, withIntermediateDirectories: true)
+		try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: shada.path)
+		let grace = Duration.seconds(20)
+		let taken = await ContinuousClock().measure { await session.shutdown(grace: grace) }
+		#expect(taken < grace, "it had to be killed")
+	}
+
+	@Test func theCommandHistoryOutlivesNeovim() async throws {
+		let first = try makeSession()
+		try await first.start(cols: 40, rows: 10)
+		first.input(":let g:kept = 1<CR>")
+		try await eventually { (try? await first.request("nvim_eval", ["get(g:, 'kept')"]))?.int == 1 }
+		await first.shutdown()
+		let second = try makeSession()
+		try await second.start(cols: 40, rows: 10)
+		#expect(try await second.request("nvim_eval", ["histget(':')"]).string == "let g:kept = 1")
+		await second.shutdown()
+	}
+
 	@Test func aNeovimThatDiesIsReportedAndAnswersNoMoreRequests() async throws {
 		let session = try makeSession()
 		var exit: NeovimExit?

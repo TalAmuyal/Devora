@@ -11,6 +11,23 @@ vim.api.nvim_create_autocmd("VimEnter", {
 	end,
 })
 
+local function log(message)
+	vim.rpcnotify(0, "devora_log", message)
+end
+
+-- Neovim writes its ShaDa file (registers, histories, marks) as it exits, after every VimLeavePre, and an error then
+-- makes it wait for a key: one whose host is gone waits forever, deaf to SIGTERM. So it's written here, where an error
+-- is caught, and the exit is left with none to write.
+vim.api.nvim_create_autocmd("VimLeavePre", {
+	callback = function()
+		local ok, error = pcall(vim.cmd, "wshada")
+		if not ok then
+			log("couldn't write Neovim's ShaDa file: " .. tostring(error))
+		end
+		vim.o.shada = ""
+	end,
+})
+
 -- The prompt's buffer, once `setup_prompt` has made it.
 local prompt
 
@@ -66,10 +83,6 @@ local draft_timer
 -- insert, is rare, and loses that draft's history only, never its text.
 local TYPING_QUIET_MS = 2000
 local typing_timer
-
-local function log(message)
-	vim.rpcnotify(0, "devora_log", message)
-end
 
 -- Writes the cursor, and the history if the text changed since it was last written: `:wundo` rewrites the whole
 -- history, which a cursor move alone doesn't need. In insert or replace mode, the history only when `close_typing`
