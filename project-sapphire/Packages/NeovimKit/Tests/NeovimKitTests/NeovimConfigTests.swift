@@ -128,7 +128,9 @@ struct NeovimConfigTests {
 		func shown(_ symbol: String, _ text: String) -> Bool { grid().contains { $0.contains(symbol) && $0.contains(text) } }
 		try await eventually { shown("☐", "to do") && shown("☑", "done") }
 		#expect(grid().contains { $0.contains("# Title") })
-		// A callout's label, its icon dropped, covers all of its `[!IMPORTANT]`.
+		// A callout's label, its icon dropped, covers all of its `[!IMPORTANT]`, also while Neovim's highlighter, which
+		// conceals the brackets, hasn't parsed the text yet: stopped, it conceals nothing.
+		_ = try await lua(editor, "vim.treesitter.stop() vim.cmd.redraw()")
 		let callout = try #require(grid().first { $0.contains("Important") })
 		#expect(callout.trimmingCharacters(in: .whitespaces).hasSuffix("▋ Important"), "not \(callout)")
 		#expect(!grid().joined().unicodeScalars.contains(where: Self.isPrivateUse))
