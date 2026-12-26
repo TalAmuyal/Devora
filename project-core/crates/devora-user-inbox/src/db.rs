@@ -329,13 +329,20 @@ fn insert(tx: &Connection, message: &NewMessage, now_ms: i64) -> Result<i64, Err
     )?;
     let id = tx.last_insert_rowid();
     match message.thread {
-        // A new message brings an archived conversation back.
-        Some(thread) => tx.execute(
-            "UPDATE messages SET archived = 0 WHERE thread = ?1",
-            [thread],
-        )?,
-        None => tx.execute("UPDATE messages SET thread = id WHERE id = ?1", [id])?,
-    };
+        Some(thread) => {
+            // A new message brings an archived conversation back.
+            tx.execute(
+                "UPDATE messages SET archived = 0 WHERE thread = ?1",
+                [thread],
+            )?;
+            if message.sender_kind == SenderKind::User {
+                set_read(tx, thread)?;
+            }
+        }
+        None => {
+            tx.execute("UPDATE messages SET thread = id WHERE id = ?1", [id])?;
+        }
+    }
     Ok(id)
 }
 
@@ -451,12 +458,18 @@ fn on_thread(conn: &mut Connection, thread: i64, sql: &str) -> Result<(), Error>
 
 pub(crate) fn mark_read(conn: &mut Connection, thread: i64) -> Result<(), Error> {
     let tx = conn.transaction()?;
-    if tx.execute("UPDATE messages SET read = 1 WHERE thread = ?1", [thread])? == 0 {
+    if set_read(&tx, thread)? == 0 {
         return Err(Error::NoThread(thread));
     }
-    tx.execute("DELETE FROM bookmarks WHERE thread = ?1", [thread])?;
     tx.commit()?;
     Ok(())
+}
+
+/// Marks the conversation read, its bookmark gone, in the caller's transaction; returns how many messages it has.
+fn set_read(tx: &Connection, thread: i64) -> Result<usize, Error> {
+    let messages = tx.execute("UPDATE messages SET read = 1 WHERE thread = ?1", [thread])?;
+    tx.execute("DELETE FROM bookmarks WHERE thread = ?1", [thread])?;
+    Ok(messages)
 }
 
 pub(crate) fn mark_new_from(conn: &mut Connection, thread: i64, message: i64) -> Result<(), Error> {
