@@ -163,7 +163,7 @@ async function opened(world: SapphireWorld, what: string, landed: (tab: Tab, mes
   const seen = world.inboxScrolls;
   const tab = await inboxTab(world, what, tab => {
     const scrolled = tab.scrolled;
-    return scrolled !== null && scrolled.count > seen && scrolled.top && landed(tab, scrolled.message);
+    return scrolled !== null && scrolled.count > seen && !scrolled.toEnd && landed(tab, scrolled.message);
   });
   world.inboxScrolls = tab.scrolled!.count;
 }
@@ -187,6 +187,21 @@ Then('the open conversation opens with {string} at the top and the New divider u
 Then('the open conversation opens at its end, on {string}', async function (this: SapphireWorld, body: string) {
   await opened(this, `the conversation opened on "${body}", at its end`, (tab, message) =>
     message !== null && tab.messages[message]?.body === body && tab.atEnd === true);
+});
+
+Then('the open conversation follows to its end, on {string}', async function (this: SapphireWorld, body: string) {
+  const seen = this.inboxScrolls;
+  const tab = await inboxTab(this, `the conversation followed to its end, on "${body}"`, tab =>
+    tab.scrolled !== null && tab.scrolled.count > seen && tab.scrolled.toEnd && tab.messages.at(-1)?.body === body && tab.atEnd === true);
+  this.inboxScrolls = tab.scrolled!.count;
+});
+
+// Checked once the divider that came with the message is drawn: before, the view hasn't had anything to move for.
+Then('the open conversation still has {string} at the top', async function (this: SapphireWorld, body: string) {
+  const tab = await inboxTab(this, 'the New divider drawn', tab => tab.dividerVisible !== null);
+  assert.equal(tab.scrolled!.count, this.inboxScrolls, 'the conversation scrolled');
+  assert.equal(tab.messages[tab.scrolled!.message!]?.body, body);
+  assert.ok(Math.abs(tab.scrolledMessageTop!) <= 1, `"${body}" is ${tab.scrolledMessageTop} pt from the top`);
 });
 
 // Many times, each from the conversation closed: a scroll that races the layout lands only now and then.

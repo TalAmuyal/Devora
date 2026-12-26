@@ -522,11 +522,11 @@ export interface UserInboxView {
     selected: number | null;
     messages: { sender: string; fromUser: boolean; body: string; new: boolean }[];
     newDivider: boolean;
-    /** The last scroll the open conversation's view made: to which message (its index; null for the conversation's start), its top or bottom, and how many it has made. */
-    scrolled: { message: number | null; top: boolean; count: number } | null;
+    /** The last scroll the open conversation's view made: to which message (its index; null for the conversation's start or end), whether to its end, and how many it has made. */
+    scrolled: { message: number | null; toEnd: boolean; count: number } | null;
     /** Whether any of the New divider is on screen in the open conversation, as its view last measured; null without one. */
     dividerVisible: boolean | null;
-    /** Whether the open conversation's view is at its start, at its end; null before it measured. */
+    /** Whether the open conversation's view is at its start, at its end (the last message all in view); null before it measured. */
     atStart: boolean | null;
     atEnd: boolean | null;
     /** How far below the view's visible top the last scroll's message is, in points (negative above it). */

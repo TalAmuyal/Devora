@@ -345,7 +345,7 @@ private struct UserInboxConversationView: View {
 							markNew: model.canMarkNew(from: message.id) ? { Task { await model.markNew(from: message.id) } } : nil
 						)
 						.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { top in
-							if message.id == model.scrollRequest?.id { model.scrolledMessageTop = top }
+							if message.id == model.scrollRequest?.message { model.scrolledMessageTop = top }
 						}
 						.id(message.id)
 					}
@@ -355,20 +355,19 @@ private struct UserInboxConversationView: View {
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.scrollPosition($position)
-			.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 1 - $0.contentInsets.top } action: { _, atStart in
-				model.atStart = atStart
-			}
-			.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height >= $0.contentSize.height - 1 } action: {
-				_, atEnd in model.atEnd = atEnd
+			.onScrollGeometryChange(for: UserInboxScrollGeometry.self) {
+				UserInboxScrollGeometry(offset: $0.contentOffset.y, content: $0.contentSize.height, view: $0.containerSize.height)
+			} action: { old, new in
+				model.scrollGeometryChanged(from: old, to: new)
 			}
 			// Initial too: the open's request can come before this view does, when the core answers before SwiftUI
 			// builds it, and a change alone would never see it. One already made (an earlier open's) isn't made again.
 			.onChange(of: model.scrollRequest, initial: true) { _, request in
 				guard let request, model.scrolled?.request != request else { return }
-				if let id = request.id {
-					position.scrollTo(id: id, anchor: request.top ? .top : .bottom)
-				} else {
-					position.scrollTo(edge: .top)
+				switch request.place {
+				case .start: position.scrollTo(edge: .top)
+				case .end: position.scrollTo(edge: .bottom)
+				case .message(let id): position.scrollTo(id: id, anchor: .top)
 				}
 				model.didScroll(request)
 			}
