@@ -1273,16 +1273,19 @@ final class TestBridge {
 				["sender": $0.sender, "fromUser": $0.senderKind == .user, "body": $0.body, "new": $0.id >= (model.newFrom ?? .max)] as [String: Any]
 			},
 			"newDivider": model.newFrom != nil,
-			// The last scroll the open conversation's view made: to which message (its index), to its top or bottom, and
-			// how many scrolls it has made.
+			// The last scroll the open conversation's view made: to which message (its index), or to the conversation's end,
+			// and how many scrolls it has made.
 			"scrolled": model.scrolled.map { scrolled in
 				[
-					"message": model.messages.firstIndex { $0.id == scrolled.request.id } ?? NSNull(),
-					"top": scrolled.request.top, "count": scrolled.count,
+					"message": model.messages.firstIndex { $0.id == scrolled.request.message } ?? NSNull(),
+					"toEnd": scrolled.request.place == .end, "count": scrolled.count,
 				] as [String: Any]
 			} ?? NSNull(),
 			"dividerVisible": model.dividerVisible ?? NSNull(),
-			"atStart": model.atStart ?? NSNull(), "atEnd": model.atEnd ?? NSNull(),
+			"atStart": model.scrollGeometry.map { $0.offset <= 1 } ?? NSNull(),
+			// All of the last message in view, give or take the padding under it: a message can settle a couple of points
+			// taller just after it's scrolled to.
+			"atEnd": model.scrollGeometry.map { $0.isAtEnd(within: 20) } ?? NSNull(),
 			"scrolledMessageTop": model.scrolledMessageTop.map { Double($0) } ?? NSNull(),
 			"replyTo": model.replyTo ?? NSNull(),
 			"draft": model.draft,

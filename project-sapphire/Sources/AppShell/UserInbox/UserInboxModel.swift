@@ -34,18 +34,28 @@ final class UserInboxModel {
 	/// Here), or the first that came while it was open; nil without one.
 	private(set) var newFrom: Int64?
 	/// Where the open conversation is to scroll: on opening, to the last message the user knows (`lastKnown`); then to
-	/// its last message as messages arrive or the user's reply is sent.
+	/// its end when the user's reply is sent, or a message arrives while they are there (`userAtEnd`).
 	private(set) var scrollRequest: UserInboxScrollRequest?
 	/// The last scroll the conversation's view made, and how many it has made, for the bridge.
 	@ObservationIgnored private(set) var scrolled: (request: UserInboxScrollRequest, count: Int)?
 	/// Whether any of the "New" divider is in the conversation view's visible part, as the view last measured it; nil
 	/// while no divider is shown. For the bridge: `scrolled` says a scroll was made, this says where the view ended up.
 	@ObservationIgnored var dividerVisible: Bool?
-	/// Where the conversation's view is, as it last measured, for the bridge: whether it's scrolled to its start or its
-	/// end, and how far below the visible top the last scroll's message is (negative above it); nil before a measure.
-	@ObservationIgnored var atStart: Bool?
-	@ObservationIgnored var atEnd: Bool?
+	/// Whether the user is at the open conversation's end, where a message that arrives is followed; above it, they are
+	/// reading, and the view stays where it is.
+	@ObservationIgnored private var userAtEnd = false
+	/// For the bridge, as the conversation's view last measured, nil before it did: its scroll geometry, and how far below
+	/// the visible top the last scroll's message is (negative above it).
+	@ObservationIgnored private(set) var scrollGeometry: UserInboxScrollGeometry?
 	@ObservationIgnored var scrolledMessageTop: CGFloat?
+
+	/// The conversation's view scrolled, or was laid out in another size.
+	func scrollGeometryChanged(from old: UserInboxScrollGeometry, to new: UserInboxScrollGeometry) {
+		scrollGeometry = new
+		// Drawn before its messages are read, the view is empty, which measures as at its end.
+		guard !messages.isEmpty else { return }
+		userAtEnd = UserInboxScrollGeometry.userAtEnd(was: userAtEnd, from: old, to: new)
+	}
 
 	/// The view scrolled as `request` asked.
 	func didScroll(_ request: UserInboxScrollRequest) {
@@ -263,7 +273,7 @@ final class UserInboxModel {
 		newFrom = nil
 		replyRefusal = nil
 		messages = []
-		(atStart, atEnd, scrolledMessageTop) = (nil, nil, nil)
+		(scrollGeometry, scrolledMessageTop) = (nil, nil)
 		await selectionChanged()
 		// The reply completes for the conversation's agent, found among the agents (`replyCompletion`), read afresh as
 		// the new message reads them.
@@ -281,6 +291,7 @@ final class UserInboxModel {
 		opening = selected
 		arrivedWhileOpening = false
 		let opened = await readThread(.opening)
+		let openedAtEnd = userAtEnd
 		// Another conversation was opened meanwhile: that open goes on.
 		guard opening == selected, self.selected == selected else { return }
 		opening = nil
@@ -289,7 +300,8 @@ final class UserInboxModel {
 		if opened, newFrom == nil { await markRead(true) }
 		if arrivedWhileOpening {
 			arrivedWhileOpening = false
-			await readThread(.arriving)
+			// The view may not have made the open's scroll yet, so where it is says nothing.
+			await readThread(.arriving, following: openedAtEnd)
 		}
 	}
 
@@ -304,9 +316,10 @@ final class UserInboxModel {
 
 	/// Reads the selected conversation, opening on its bookmark's divider if it has one; messages arriving while it's
 	/// open go under the divider, which becomes its bookmark, and leave it unread until the user has seen them (Escape).
+	/// The view follows them when the user is at the conversation's end, or as `following` says.
 	/// False when the conversation or its bookmark couldn't be read (a banner says why), or another was selected meanwhile.
 	@discardableResult
-	private func readThread(_ reading: Reading) async -> Bool {
+	private func readThread(_ reading: Reading, following: Bool? = nil) async -> Bool {
 		guard let thread = selected, let read = await store.userInboxThread(thread), thread == selected else { return false }
 		let arriving = reading == .arriving
 		if reading == .opening {
@@ -321,10 +334,13 @@ final class UserInboxModel {
 		let lastShown = messages.last?.id
 		messages = read
 		guard let last = read.last?.id else { return true }
-		if reading == .opening {
-			requestScroll(to: Self.lastKnown(read), top: true)
-		} else if !arriving || last != lastShown {
-			requestScroll(to: last, top: false)
+		switch reading {
+		case .opening:
+			let known = Self.lastKnown(read)
+			userAtEnd = known == last
+			requestScroll(to: known.map { .message($0) } ?? .start)
+		case .arriving where last == lastShown || !(following ?? userAtEnd): break
+		case .arriving, .sent: requestScroll(to: .end)
 		}
 		return true
 	}
@@ -342,8 +358,8 @@ final class UserInboxModel {
 	/// Each request is new, even to the same place: the conversation's view is made again each time it opens, and
 	/// scrolls on a change of request, or on appearing to one it hasn't made (`didScroll`), since the request may come
 	/// first.
-	private func requestScroll(to id: Int64?, top: Bool) {
-		scrollRequest = UserInboxScrollRequest(id: id, top: top, serial: (scrollRequest?.serial ?? 0) + 1)
+	private func requestScroll(to place: UserInboxScrollRequest.Place) {
+		scrollRequest = UserInboxScrollRequest(place: place, serial: (scrollRequest?.serial ?? 0) + 1)
 	}
 
 	/// Whether Mark "New" from Here has anything to mark from `message` on: a message not the user's.
@@ -586,10 +602,39 @@ enum UserInboxRows {
 	}
 }
 
-/// A scroll the open conversation asks for: to a message's top or to the bottom of the last; to the conversation's start
-/// when `id` is nil.
+/// A scroll the open conversation asks for.
 struct UserInboxScrollRequest: Equatable {
-	let id: Int64?
-	let top: Bool
+	/// Not the end by its last message: the New divider above a message shares its row's id, and a scroll to that id stops
+	/// at the divider's bottom, with the message below the view.
+	enum Place: Equatable {
+		case start, end
+		/// The message's top at the view's top.
+		case message(Int64)
+	}
+
+	let place: Place
 	let serial: Int
+
+	var message: Int64? { if case .message(let id) = place { id } else { nil } }
+}
+
+/// Where a conversation's scroll view is, in points.
+struct UserInboxScrollGeometry: Equatable {
+	/// How close to the end counts as at it: as in the agents' chats (`TranscriptScrollView.followSlack`).
+	static let endSlack: CGFloat = 24
+
+	let offset: CGFloat
+	let content: CGFloat
+	let view: CGFloat
+
+	func isAtEnd(within slack: CGFloat) -> Bool { offset + view >= content - slack }
+
+	/// Whether the user is at the end after a change, given whether they were. Only a scroll takes them away from it: a
+	/// message that arrives, a taller reply bar or a smaller window moves the end, not them. A scroll is told by the
+	/// offset changing alone, not by its phases, which a click in the scroller's track doesn't have.
+	static func userAtEnd(was: Bool, from old: Self, to new: Self) -> Bool {
+		if new.isAtEnd(within: endSlack) { return true }
+		let scrolled = new.offset != old.offset && new.content == old.content && new.view == old.view
+		return was && !scrolled
+	}
 }
