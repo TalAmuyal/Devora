@@ -291,7 +291,6 @@ final class UserInboxModel {
 		opening = selected
 		arrivedWhileOpening = false
 		let opened = await readThread(.opening)
-		let openedAtEnd = userAtEnd
 		// Another conversation was opened meanwhile: that open goes on.
 		guard opening == selected, self.selected == selected else { return }
 		opening = nil
@@ -300,8 +299,7 @@ final class UserInboxModel {
 		if opened, newFrom == nil { await markRead(true) }
 		if arrivedWhileOpening {
 			arrivedWhileOpening = false
-			// The view may not have made the open's scroll yet, so where it is says nothing.
-			await readThread(.arriving, following: openedAtEnd)
+			await readThread(.arriving)
 		}
 	}
 
@@ -316,10 +314,10 @@ final class UserInboxModel {
 
 	/// Reads the selected conversation, opening on its bookmark's divider if it has one; messages arriving while it's
 	/// open go under the divider, which becomes its bookmark, and leave it unread until the user has seen them (Escape).
-	/// The view follows them when the user is at the conversation's end, or as `following` says.
+	/// The view follows them when the user is at the conversation's end.
 	/// False when the conversation or its bookmark couldn't be read (a banner says why), or another was selected meanwhile.
 	@discardableResult
-	private func readThread(_ reading: Reading, following: Bool? = nil) async -> Bool {
+	private func readThread(_ reading: Reading) async -> Bool {
 		guard let thread = selected, let read = await store.userInboxThread(thread), thread == selected else { return false }
 		let arriving = reading == .arriving
 		if reading == .opening {
@@ -337,9 +335,10 @@ final class UserInboxModel {
 		switch reading {
 		case .opening:
 			let known = Self.lastKnown(read)
+			// By the choice, until the view has made this scroll and measures where the user is.
 			userAtEnd = known == last
 			requestScroll(to: known.map { .message($0) } ?? .start)
-		case .arriving where last == lastShown || !(following ?? userAtEnd): break
+		case .arriving where last == lastShown || !userAtEnd: break
 		case .arriving, .sent: requestScroll(to: .end)
 		}
 		return true

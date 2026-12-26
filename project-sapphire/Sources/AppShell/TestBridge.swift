@@ -1283,8 +1283,8 @@ final class TestBridge {
 			} ?? NSNull(),
 			"dividerVisible": model.dividerVisible ?? NSNull(),
 			"atStart": model.scrollGeometry.map { $0.offset <= 1 } ?? NSNull(),
-			// All of the last message in view, give or take the padding under it: a message can settle a couple of points
-			// taller just after it's scrolled to.
+			// All of the last message in view, give or take the padding under it: the header's kind tag, which makes it
+			// 2 pt taller, can come back just after the user's reply is scrolled to.
 			"atEnd": model.scrollGeometry.map { $0.isAtEnd(within: 20) } ?? NSNull(),
 			"scrolledMessageTop": model.scrolledMessageTop.map { Double($0) } ?? NSNull(),
 			"replyTo": model.replyTo ?? NSNull(),
