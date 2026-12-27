@@ -1,9 +1,9 @@
 import XCTest
 
 final class AgentSettingsUITests: XCTestCase {
+	/// The app on the "Work" profile's Agent system prompt section, and that profile's config file.
 	@MainActor
-	func testMultilineSaveAndTheTemplatesListSetsTheDefault() throws {
-		continueAfterFailure = false
+	private func openAgentSystemPrompt() throws -> (app: XCUIApplication, profileConfig: URL) {
 		let scratch = FileManager.default.temporaryDirectory.appending(path: "sapphire-agent-settings-\(UUID().uuidString)")
 		try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
 		let config = try writeConfigWithAProfile(in: scratch)
@@ -23,6 +23,13 @@ final class AgentSettingsUITests: XCTestCase {
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The initial hub must load")
 		app.openSettingsFromHub()
 		app.openSettingsSection("Agent system prompt")
+		return (app, profileConfig)
+	}
+
+	@MainActor
+	func testAMultilineInputIsSavedVerbatim() throws {
+		continueAfterFailure = false
+		let (app, profileConfig) = try openAgentSystemPrompt()
 		let roleMode = app.descendants(matching: .any)["agent-mode-role"].firstMatch
 		XCTAssertTrue(roleMode.waitToExist(timeout: 10), "The profile's Variables card must load")
 		let preview = app.descendants(matching: .any)["agent-settings-preview-text"].firstMatch
@@ -49,14 +56,19 @@ final class AgentSettingsUITests: XCTestCase {
 		waitUntil("Save writes multiline text verbatim", timeout: 10) {
 			(try? self.agentConfig(profileConfig)["role"] as? String) == expected
 		}
+	}
 
-		// The default template: made so in the templates list, and left to the User Defaults again there.
+	@MainActor
+	func testTheTemplatesListSetsAndResetsTheDefault() throws {
+		continueAfterFailure = false
+		let (app, profileConfig) = try openAgentSystemPrompt()
 		let mine = app.descendants(matching: .any)["prompt-template-Mine"].firstMatch
-		XCTAssertTrue(mine.waitToExist(timeout: 5), "The list has the profile's template")
+		XCTAssertTrue(mine.waitToExist(timeout: 10), "The list has the profile's template")
 		app.scrollSettingsDetail(to: mine)
 		mine.click()
 		let makeDefault = app.buttons["prompt-templates-make-default"].firstMatch
 		waitUntil("A template that isn't the default can become it", timeout: 5) { makeDefault.exists && makeDefault.isEnabled }
+		app.scrollSettingsDetail(to: makeDefault)
 		makeDefault.click()
 		waitUntil("Make default writes the default template", timeout: 10) {
 			(try? self.agentConfig(profileConfig)["template"] as? String) == "profile/Mine"
@@ -66,11 +78,13 @@ final class AgentSettingsUITests: XCTestCase {
 		app.scrollSettingsDetail(to: builtin)
 		builtin.click()
 		waitUntil("The User Defaults' default can be made this profile's own", timeout: 5) { makeDefault.isEnabled }
+		app.scrollSettingsDetail(to: makeDefault)
 		makeDefault.click()
 		waitUntil("Which stores it, though it's the same as the User Defaults'", timeout: 10) {
 			(try? self.agentConfig(profileConfig)["template"] as? String) == "built-in/Devora"
 		}
 		let reset = app.buttons["prompt-templates-reset-default"].firstMatch
+		app.scrollSettingsDetail(to: reset)
 		reset.click()
 		waitUntil("Reset has the profile follow the User Defaults again", timeout: 10) {
 			(try? self.agentConfig(profileConfig))?["template"] == nil
