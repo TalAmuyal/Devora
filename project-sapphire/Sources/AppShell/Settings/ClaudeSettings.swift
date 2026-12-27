@@ -10,7 +10,6 @@ enum ClaudeMode: String, CaseIterable {
 	var label: String { rawValue.capitalized }
 }
 
-/// One scope's Claude card, using the same draft/commit contract as the generic cards.
 @MainActor
 @Observable
 final class ClaudeSettingsModel {

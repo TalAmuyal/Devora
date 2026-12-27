@@ -49,7 +49,7 @@ Each workspace belongs to the profile it lives in.
 A session opened on a workspace uses that profile's settings (Claude models and effort, default app, git shortcuts, and the profile `debi` commands run with), whichever profile is selected at the time.
 
 You can have multiple profiles.
-To select a profile (or manage them) go to the **Settings Hub**.
+To manage them go to the **Settings Hub**.
 That can be done from the Workspace Hub's "Settings" item in the top-right corner.
 In addition, you can open it through the Command Palette (rapid shift-shift) by selecting the "Settings / Manage Profiles" command.
 
@@ -207,7 +207,7 @@ debi completion zsh > ~/.zsh/completions/_debi
 
 ## Prompt editor
 
-The Agent card's **Prompt editor** setting (`agent.prompt-editor`, global and per profile) chooses where you write to agents and in the User Inbox: the plain editor (the default), or Neovim.
+The **Prompt editor** setting (`agent.prompt-editor`, global and per profile) chooses where you write to agents and in the User Inbox: the plain editor (the default), or Neovim.
 The Neovim editor ships with Devora and runs a config of Devora's own, never yours.
 Its colours are the system's, light or dark with the app's appearance, with your accent colour for the cursor.
 
@@ -226,7 +226,7 @@ In Neovim:
 - Control+H, Control+J, Control+K and Control+L move to the window on that side, then out of the editor at its edge, to what is on that side. Today only a new message has something there: Control+K at its top goes up to the subject, and Control+J in the subject comes back down. Elsewhere a key at the edge does nothing. These four keys are Devora's in Normal and Visual mode, so no config can change them there; in Insert mode they stay Vim's, and `h`, `j`, `k`, `l` and `Control+W` stay as they are in Vim.
 - The prompt's Markdown is drawn in place: headings on a band, checkboxes as ☐ and ☑, code on a fill. The line the cursor is on shows as typed.
 - Yank, delete and put use the system clipboard, so `dd` or `x` in a prompt replaces what you last copied, in Devora and elsewhere.
-- Spelling is checked in US English. `zg` adds a word to Devora's own word list, kept in `~/Library/Application Support/Devora Sapphire/neovim/config/nvim/spell/en.utf-8.add`; the Agent card's **Spell file** setting (`agent.prompt-editor-spell-file`) names another, such as your own Neovim's (its name must end in `.utf-8.add`, and Neovim refuses a path with a comma, a parenthesis, a bracket and some other punctuation; Settings says when it does).
+- Spelling is checked in US English. `zg` adds a word to Devora's own word list, kept in `~/Library/Application Support/Devora Sapphire/neovim/config/nvim/spell/en.utf-8.add`; the **Spell file** setting (`agent.prompt-editor-spell-file`) names another, such as your own Neovim's (its name must end in `.utf-8.add`, and Neovim refuses a path with a comma, a parenthesis, a bracket and some other punctuation; Settings says when it does).
 - Line numbers are relative to the cursor's line. Control+C leaves Insert mode, and the arrow keys in Normal mode only say which letter to use. `:TrimTrailingWhitespace` removes the spaces at the ends of lines.
 - The config adds [vim-surround](https://github.com/tpope/vim-surround) (`ys`, `cs`, `ds`), [targets.vim](https://github.com/wellle/targets.vim) (more text objects, such as `ci,`) and [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim).
 
@@ -253,15 +253,14 @@ A section goes into the instructions as written, so start it with its own `##` h
 Its placeholders take the agent's values (`{{agent.name}}`, `{{space.path}}`).
 A placeholder Devora doesn't know leaves the agent with the instructions it already had, and Devora tells you so in your inbox, once; braces that aren't a placeholder, such as a snippet quoted from another tool, stay as written.
 
-Manage both in the Settings Hub's **Agent Prompt** section, of User Defaults (the global ones) or of a profile, which the Command Palette's "Prompt Sections" opens on the active profile.
+Manage both in the Settings Hub's **Agent system prompt** section.
 The sections list shows their sizes, and the selected one shows the agents that use it and the templates that list it; a section over 8 KB is marked, as a budget, not a limit.
-Under it, **Prompt Templates** lists the global templates, the profile's and the built-in ones, each with the agents that use it.
 A template either **extends** another, and follows it: its base's sections come first, greyed, and a later change to the base reaches it; then its own sections, which you add, reorder and remove. Or it's a list of its own, as a **copy** is: a later change to the template it was copied from doesn't reach it.
 The + menu makes a new template, a copy of the selected one, or one that extends it, in the profile or globally; a global template can't name a profile's section.
 Renaming a section or a template renames it in every template, setting and agent that names it.
 A section a template lists, and a template an agent uses, another extends or a setting names as its default, can't be removed.
 
-The Agent card's **Default template** (`agent.template`) is the template the New Agent dialog starts with; pick another there, where its sections are listed, or later with **Instructions…** in the ⋯ menu of an agent's widget bar.
+The default template (`agent.template`) is the one the New Agent dialog starts with; pick another there, where its sections are listed, or later with **Instructions…** in the ⋯ menu of an agent's widget bar.
 An edit to a section, a template or a linked file reaches every agent whose template lists it, through every template that extends it, as any change to its instructions does: the agent is asked to refresh its session.
 A section that can't be read (removed, its file missing, too large or not text) leaves the agent with the text it last had, and its chat says so above the prompt.
 
@@ -290,7 +289,7 @@ If Claude Code refuses it, the widget and the popover say so; the agent keeps it
 Claude Code can be set up to offer models under other IDs: another provider's models, or Claude's under a provider's own IDs.
 Devora shows such an ID as it is, lists it after Claude's models, and marks every reply as a mismatch when the provider answers under another name.
 Describe the model once and Devora shows it by your name, places it where you say, and matches its replies.
-The Settings Hub's **Models** card does it, on User Defaults and on each profile: Add, Edit… (or a double click) and Remove, with a sheet for a model's fields. The sheet refuses what Devora couldn't read back, under the field at fault, and its Model ID field suggests the IDs Claude Code lists that aren't described yet. On a profile's page, each row says where it is written; editing a User Defaults entry there makes the profile's own, which replaces it, and removing that one brings the User Defaults entry back. Removing doesn't ask first.
+The Settings Hub's **Custom models** card does it, on User Defaults and on each profile: Add, Edit… (or a double click) and Remove, with a sheet for a model's fields. The sheet refuses what Devora couldn't read back, under the field at fault, and its Model ID field suggests the IDs Claude Code lists that aren't described yet. On a profile's page, each row says where it is written; editing a User Defaults entry there makes the profile's own, which replaces it, and removing that one brings the User Defaults entry back. Removing doesn't ask first.
 The card writes `claude.models` in `~/.config/devora/config.json`, or in a profile's `config.json`, which can also be edited by hand:
 
 ```json
@@ -310,7 +309,7 @@ The card writes `claude.models` in `~/.config/devora/config.json`, or in a profi
 
 A profile's entry replaces the User Defaults' entry with the same `id` whole.
 An edit needs no restart: it shows the next time Devora reads the models (a model field opening, an agent's next reply from another model).
-A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: the Models card shows what is wrong, naming the file and the entry, in place of its list, and the log has it too.
+A hand-edited entry with no `id`, `name`, `family` or `version`, a `version` that isn't one, or an `id` listed twice in a file is refused, and no model is listed until it's fixed: the card shows what is wrong, naming the file and the entry, in place of its list, and the log has it too.
 
 ## Agent notifications
 
@@ -377,7 +376,6 @@ Each suffixed installation keeps its own hold.
 
 Devora can update clean, detached parent clones in every profile's `repos/` directory shortly after launch and once per hour.
 Periodic updates are on by default.
-User Defaults has a Repository Updates card with an on/off setting and an interval in minutes.
 The Run Repo Updates palette command requests a round even when periodic updates are off.
 Global Pause lets the current repo finish and holds the next one until resume.
 Dirty repos, attached branches, active Git operations and leftover Git lock files are skipped, with the reason in the app log.
@@ -397,15 +395,7 @@ A command never run shows 0, and every Switch Profile counts as one command.
 ## Settings
 
 Devora's behavior is configured from the **[Settings Hub](#profiles)** (the Workspace Hub, or the Command Palette).
-Each setting is edited at the **User Defaults** (global) scope and per-profile: a profile setting overrides the User Default, and leaving a setting on **Default** inherits it (profile → User Defaults → Devora's built-in).
-Pick the scope in the left bar, and under it the section: **General** (shown when the Hub opens), or **Agent Prompt**, which has the [prompt sections and templates](#prompt-sections) and the Agent card.
-
-General manages:
-
-- **Claude Launch Settings** — the Claude Code command, the default model, the model for each tier, the effort level, and the permission mode (see [The `ccc` Command](#the-ccc-command) below)
-- **Terminal & Session** — the per-session app launched instead of a bare shell (e.g. `nvim`), whether Devora exposes Debi's [git shortcuts](#git-shortcuts), and the prepare command run after each worktree is created
-- **Pull Requests** — auto-merge, the PR title prefix (prepended verbatim, so include any trailing space), and the feature-branch prefix used by `debi pr submit`
-- **Task Tracker** — the provider and, for Asana, the workspace/project/tag/section IDs plus the API token (stored in your OS keychain, shared with `debi`)
+Most settings are edited at the **User Defaults** (global) scope and per-profile: a profile setting overrides the User Default, and leaving a setting on **Default** inherits it (profile → User Defaults → Devora's built-in).
 
 ## The `ccc` Command
 
@@ -416,7 +406,7 @@ What it does:
 
 - **Default model**: Sets the default model to `opusplan` by default (Opus while planning, Sonnet during execution) -- toggle it off to let Claude Code pick its own model
 - **Model tiers**: Claude Code picks the model behind each tier (Opus, Sonnet, Haiku) unless you set one
-	- Set a tier's model in the Claude Launch Settings, globally or per profile, to pin it (for example, Fable as Opus, and Opus as Sonnet)
+	- Set a tier's model in Settings, globally or per profile, to pin it (for example, Fable as Opus, and Opus as Sonnet)
 	- A tier's Custom field suggests every model Claude Code offers your login by its version, newest major version first, then by tier, and narrows them as you type ("opus", "5-5"); any other model ID still works
 	- To list them, Devora starts Claude Code briefly in the background (no session, none of your hooks or MCP servers) and keeps the list for a day
 	- A model you already set there stays as it is
@@ -424,7 +414,7 @@ What it does:
 - **Effort level**: Sets the effort level to `medium` by default; a value in `config.json` that isn't an effort level is ignored, as if it weren't set
 - **Plan mode**: Claude Code starts in plan permission mode by default, which requires explicit approval before making changes -- the permission mode is configurable
 - **Plugins**: Auto-loads Devora plugins (including Judgess -- see below)
-- **Claude Code command**: Runs `claude` unless you set another command in the Claude Launch Settings, globally or per profile -- for example a wrapper script of yours that starts Claude Code through a gateway
+- **Claude Code command**: Runs `claude` unless you set another command in Settings, globally or per profile -- for example a wrapper script of yours that starts Claude Code through a gateway
 	- It is a command name on your login shell's `PATH`, or a full path (`/…` or `~/…`); the whole value is the program, so it takes no arguments
 	- The wrapper must run Claude Code with the arguments it is given and pass its input and output through, `--version` included
 	- `ccc` uses it from its next run, `ccc --update` included

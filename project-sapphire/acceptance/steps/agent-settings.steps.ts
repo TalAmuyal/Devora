@@ -111,7 +111,7 @@ Then('the Agent prompt preview error should include {string}', async function (t
 });
 
 Then('the Agent prompt preview should not be shown', async function (this: SapphireWorld) {
-  await this.bridge.waitFor('the global Agent card without a preview', () => this.bridge.state(), state =>
+  await this.bridge.waitFor('the User Defaults without a preview', () => this.bridge.state(), state =>
     state.settings?.scope?.agent?.canPreview === false);
 });
 

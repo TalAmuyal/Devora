@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// A label over a field.
 struct FieldCaption: View {
 	let text: String
 
@@ -11,7 +10,6 @@ struct FieldCaption: View {
 	}
 }
 
-/// A row of the prompt sections' or the templates' list.
 struct PromptListRow<Trailing: View>: View {
 	let name: String
 	let detail: String
@@ -66,7 +64,6 @@ struct PromptSaveBar: View {
 	}
 }
 
-/// The agents a rename couldn't reach.
 struct UnreachedAgents: View {
 	let agents: [String]
 

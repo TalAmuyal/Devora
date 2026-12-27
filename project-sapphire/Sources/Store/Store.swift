@@ -457,7 +457,7 @@ public final class Store {
 	}
 
 	/// The models the scope's config describes, each with where it is written; or why the list can't be read, which
-	/// the Models card shows in the list's place, so there's no banner.
+	/// the caller shows, so there's no banner.
 	public func modelEntries(profilePath: String?) async -> Result<[ModelEntry], ModelEntriesFailure> {
 		guard let core else { return .failure(ModelEntriesFailure(message: "the core isn't running")) }
 		return await Task.detached {

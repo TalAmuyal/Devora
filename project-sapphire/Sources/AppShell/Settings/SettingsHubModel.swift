@@ -21,17 +21,11 @@ enum SettingsRow: Equatable {
 
 /// A section of the settings a scope has, listed under the profiles in the master list: the cards the detail shows.
 enum SettingsSection: String, CaseIterable, Identifiable {
-	/// What no other section holds.
 	case general = "General"
-	/// The profile's repos and knowledge bases, and how the repos are kept up to date.
 	case repos = "Repos"
-	/// Which Claude Code runs, with which models and effort.
 	case models = "Models"
-	/// What an agent's instructions are made of: its sections, and its templates.
 	case agentPrompt = "Agent system prompt"
-	/// Which of Claude Code's tools agents have, and what they hear of artifacts.
 	case agentTools = "Agent tools"
-	/// The app's colors, one setting for every profile, which each shows and edits.
 	case lookAndFeel = "Look & feel"
 	/// A profile's alone (`SettingsHubModel.sections`).
 	case deleteProfile = "Delete profile"
@@ -84,13 +78,11 @@ final class SettingsHubModel {
 	private(set) var repos: [String: [RepoInfo]] = [:]
 	/// The focused row's settings, for the User Defaults or a profile.
 	private(set) var scope: ConfigSettingsModel?
-	/// The app's settings, which every row shows alike (`scope(for:)`).
 	let appScope: ConfigSettingsModel
 	/// The New Profile row's form, while that row is focused.
 	private(set) var form: ProfileFormModel?
 	/// The sections editor of the selected row's scope, which the Agent system prompt section shows; loaded when first shown.
 	private(set) var promptSections: PromptSectionsModel?
-	/// The scope's prompt templates, shown under its sections in Agent system prompt.
 	private(set) var promptTemplates: PromptTemplatesModel?
 	/// The row `scope` and `form` were made for.
 	@ObservationIgnored private var detailRow: String?
@@ -124,7 +116,6 @@ final class SettingsHubModel {
 		return rows[cursor.position(in: rows.count) ?? 0]
 	}
 
-	/// The settings a card shows: the focused row's, or the app's.
 	func scope(for card: ConfigCard) -> ConfigSettingsModel? { card.isAppWide ? appScope : scope }
 
 	/// The sections the list offers: only a profile can be deleted.
@@ -359,7 +350,6 @@ final class SettingsHubModel {
 		focusChanged()
 	}
 
-	/// After a clone: the repo counts and the profile's repos are stale.
 	private func refreshAfterClone(_ path: String) async {
 		repos[path] = nil
 		await store.listProfiles()

@@ -179,8 +179,7 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
     })
 }
 
-/// The on/off settings of the Agent chat and Claude Code tools cards: generic config fields (`agent.<key>`), listed here too so
-/// that the cards show each with its source.
+/// On/off settings that are generic config fields (`agent.<key>`), listed here too for their source.
 const SWITCHES: [&str; 7] = [
     "enter-sends",
     "worktree-tools",

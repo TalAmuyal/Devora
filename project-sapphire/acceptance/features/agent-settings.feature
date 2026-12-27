@@ -1,5 +1,4 @@
 Feature: Agent settings at global and profile scopes
-  The Agent card edits saved configuration and shows each effective value's source.
 
   Background:
     Given a profile "Work" with 1 active workspaces

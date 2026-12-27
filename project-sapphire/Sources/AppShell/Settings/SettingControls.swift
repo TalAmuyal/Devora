@@ -17,7 +17,6 @@ struct SettingsCard<Content: View>: View {
 	}
 }
 
-/// A setting's row in a card: its label, with a muted hint under it, beside its control and what is said of it.
 struct SettingRow<Label: View, Content: View>: View {
 	@ViewBuilder let label: Label
 	@ViewBuilder let content: Content
@@ -61,7 +60,6 @@ struct SettingSegments<Value: Hashable>: View {
 	}
 }
 
-/// Saves the text field it's beside.
 struct SettingSaveButton: View {
 	let save: () -> Void
 

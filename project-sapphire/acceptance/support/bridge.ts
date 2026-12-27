@@ -171,7 +171,7 @@ export interface SettingState {
   showsSave?: boolean;
   /** The inherited value shown beside Default; null for a setting that doesn't show it. */
   hint: string | null;
-  /** What the Agent card's threshold field says under it (its range, or what a stored value is used as); null otherwise. */
+  /** What the compaction threshold's field says under it; null otherwise. */
   note?: string | null;
 }
 
@@ -187,7 +187,6 @@ export interface SettingsState {
     profilePath: string | null; loaded: boolean; fields?: SettingState[];
     claude?: { loaded: boolean; effort: string; effortLevels: string[]; defaultModelOn: boolean; fields: { key: string; segment: string; hint: string; input: string | null; showsSave: boolean; suggestions: string[]; modelSuggestions: ModelSuggestionRow[] }[] };
     asana?: { isSet: boolean | null; canSave: boolean; hasDraft: boolean };
-    /** The Models card: its list (or why it can't be read), the selected row, and the sheet that adds or edits an entry. */
     models?: {
       listing: 'loading' | 'entries' | 'unreadable'; message?: string; selected: string | null; canRemove: boolean;
       entries?: { id: string; name: string; family: string; version: string; answersAs: string[]; from: string }[];

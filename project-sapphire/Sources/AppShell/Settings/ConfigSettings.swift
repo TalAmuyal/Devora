@@ -54,7 +54,6 @@ enum Whitespace {
 /// A card of settings in the Settings Hub, at either scope.
 struct ConfigCard {
 	var title: String
-	/// The section of the settings that shows it.
 	var section = SettingsSection.general
 	/// The app's, not a profile's (the core's `user_defaults_only`): every profile shows and edits the User Defaults' own.
 	var isAppWide = false
@@ -97,7 +96,6 @@ struct ConfigCard {
 			showsInherited: false),
 	])
 
-	/// The user's side of an agent's chat.
 	static let agentChat = ConfigCard(title: "Agent chat", fields: [
 		ConfigField(key: "agent.enter-sends", label: "Enter sends", hint: "Shift+Enter always inserts a newline", kind: .bool),
 		ConfigField(

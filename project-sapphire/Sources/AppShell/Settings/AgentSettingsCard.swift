@@ -2,8 +2,6 @@ import CoreBindings
 import Store
 import SwiftUI
 
-/// A scope's agent settings: the variables its agents' instructions are filled with, or only the compaction threshold,
-/// for the Claude Code card.
 struct AgentSettingsFields: View {
 	enum Part { case variables, compactThreshold }
 
@@ -136,7 +134,6 @@ struct AgentSettingsFields: View {
 	}
 }
 
-/// The instructions a new agent of the profile would get, from the saved settings.
 struct AgentPromptPreview: View {
 	let model: AgentSettingsModel
 

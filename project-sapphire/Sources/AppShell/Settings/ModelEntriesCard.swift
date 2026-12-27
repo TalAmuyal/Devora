@@ -2,7 +2,6 @@ import CoreBindings
 import Store
 import SwiftUI
 
-/// The Custom models card of a scope: the described models as a table, with the sheet that adds or edits one.
 struct ModelEntriesCard: View {
 	@Bindable var model: ModelEntriesModel
 
@@ -77,7 +76,6 @@ struct ModelEntriesCard: View {
 	}
 }
 
-/// The sheet that adds or edits one described model: its five fields, each with its hint and its refusal under it.
 struct ModelEntrySheet: View {
 	@Bindable var model: ModelEntriesModel
 	@FocusState private var focus: String?
@@ -152,7 +150,6 @@ struct ModelEntrySheet: View {
 			.accessibilityIdentifier("model-entry-\(key)")
 	}
 
-	/// A field's refusal, in red, then its hint, directly under it.
 	@ViewBuilder
 	private func under(_ field: ModelEntryField, hint: String?) -> some View {
 		if let refusal = model.refusal(field) {

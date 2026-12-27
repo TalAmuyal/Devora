@@ -709,7 +709,7 @@ final class TestBridge {
 		surfaces.settings?.form ?? surfaces.hub?.welcome
 	}
 
-	/// Clicks what the open Settings Hub draws: a master row (`selectRow` by its label), a section (`selectSection` by its name), a button of the selected profile's detail (`profileButton` by its label: "Set Active", "Clone Repo" or "Delete", shown in General), or a settings card's control on the focused row's scope:
+	/// Clicks what the open Settings Hub draws: a master row (`selectRow` by its label), a section (`selectSection` by its name), a profile's button (`profileButton` by its label, in the section that shows it), or a settings card's control:
 	/// a segment (`selectSegment` with a `key` and the segment's `label`), typing into a revealed input (`type` with a `key` and a `value`), Enter in it (`commit`), or its Save button (`save`, a 409 while it is hidden).
 	private func settingsAction(_ body: [String: Any]) throws {
 		guard let settings = surfaces.settings else { throw BridgeError(status: 409, "the Settings Hub isn't open") }
@@ -884,10 +884,9 @@ final class TestBridge {
 		}
 	}
 
-	/// A click or typing in the Models card or its sheet (`do`), each refused where the control isn't there or is disabled.
 	private func modelEntryAction(_ body: [String: Any], scope: ConfigSettingsModel) throws {
 		guard let models = scope.models, case .entries = models.listing else {
-			throw BridgeError(status: 409, "the Models card has no list to edit")
+			throw BridgeError(status: 409, "the custom models have no list to edit")
 		}
 		let value = body["value"] as? String ?? ""
 		let step = body["do"] as? String
@@ -1005,7 +1004,6 @@ final class TestBridge {
 		return state
 	}
 
-	/// The Models card as it's drawn: its list or why it can't be read, the selected row, and the open sheet.
 	private func modelEntriesState(_ models: ModelEntriesModel) -> [String: Any] {
 		var state: [String: Any] = ["selected": models.selectedID ?? NSNull(), "canRemove": models.canRemove, "editor": NSNull()]
 		switch models.listing {

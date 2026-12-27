@@ -2,7 +2,6 @@ import AppKit
 import CoreBindings
 import SwiftUI
 
-/// A profile's Knowledge Bases card: the bases as a table, with the sheet that adds or edits one.
 struct KnowledgeBasesCard: View {
 	@Bindable var model: KnowledgeBasesModel
 
@@ -61,7 +60,6 @@ struct KnowledgeBasesCard: View {
 	}
 }
 
-/// The sheet that adds or edits one knowledge base: where it is, its purpose and how to contribute.
 struct KnowledgeBaseSheet: View {
 	@Bindable var model: KnowledgeBasesModel
 	@FocusState private var focus: KnowledgeBaseField?
@@ -128,7 +126,6 @@ struct KnowledgeBaseSheet: View {
 			.accessibilityIdentifier("knowledge-base-\(field == .purpose ? "purpose" : "contribute")")
 	}
 
-	/// A field's refusal, in red, directly under it.
 	@ViewBuilder
 	private func under(_ field: KnowledgeBaseField) -> some View {
 		if let refusal = model.refusal(field) {

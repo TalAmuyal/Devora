@@ -167,7 +167,6 @@ private struct DetailPanel: View {
 	}
 }
 
-/// The sections editor in the Agent system prompt section, as the Prompt Sections page has it.
 private struct AgentPromptDetail: View {
 	let model: SettingsHubModel
 
@@ -224,7 +223,6 @@ private struct SectionRow: View {
 	}
 }
 
-/// A profile's repos.
 private struct ReposCard: View {
 	let profile: Profile
 	let repos: [RepoInfo]?
@@ -244,7 +242,6 @@ private struct ReposCard: View {
 	}
 }
 
-/// The one way to delete a profile, which asks first.
 private struct DeleteProfileCard: View {
 	let profile: Profile
 	let delete: () -> Void
@@ -282,8 +279,6 @@ private struct RepoGrid: View {
 	}
 }
 
-/// The settings cards of the shown section: the focused row's, and the app's, which every row shows alike. The cards of
-/// each share its settings and the focus of its inputs.
 private struct ScopeCards: View {
 	let model: SettingsHubModel
 	let scope: ConfigSettingsModel

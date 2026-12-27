@@ -1,11 +1,9 @@
 import CoreBindings
 import SwiftUI
 
-/// Claude's settings, in two cards: the model of each tier, and how Claude Code runs otherwise. One view, so that the
-/// two share the focus of their inputs.
+/// One view for both cards, so that they share the focus of their inputs.
 struct ClaudeSettingsCards: View {
 	let model: ClaudeSettingsModel
-	/// The scope's agent settings, whose compaction threshold the Claude Code card shows.
 	let agent: AgentSettingsModel?
 	@FocusState private var focus: String?
 

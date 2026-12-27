@@ -9,8 +9,6 @@ struct AgentSettingsField: Identifiable {
 	var id: String { key }
 	var multiline: Bool { !["compact-threshold", "template-file"].contains(key) }
 
-	/// The template file of the first version shows only while a config still sets one (the template migration
-	/// replaces it with `template`, which the templates list sets: `AgentSettingsModel.defaultTemplate`).
 	static let variables: [Self] = [
 		.init(key: "template-file", label: "Template file"),
 		.init(key: "role", label: "Role"),
@@ -24,7 +22,6 @@ struct AgentInputDraft: Equatable {
 	var value: String
 }
 
-/// One Agent card, sharing the scope's serialized write/reload queue.
 @MainActor
 @Observable
 final class AgentSettingsModel {
@@ -84,15 +81,12 @@ final class AgentSettingsModel {
 		field.key != "template-file" || entry(field.key)?.resolved != nil
 	}
 
-	// MARK: The default template
-
 	/// Whether new agents of this scope start with `template`; none does while a config still sets a template file.
 	func isDefault(_ template: PromptTemplateRef) -> Bool {
 		guard entry("template-file")?.resolved == nil, case .text(let name)? = entry("template")?.resolved else { return false }
 		return name.lowercased() == Self.written(template).lowercased()
 	}
 
-	/// Whether this scope sets its default template itself.
 	var setsDefaultTemplate: Bool { entry("template")?.stored != nil }
 
 	func setDefaultTemplate(_ template: PromptTemplateRef) { persist("template", Self.written(template)) }
@@ -100,7 +94,6 @@ final class AgentSettingsModel {
 	/// Removes the scope's own default, so it follows the User Defaults' again.
 	func resetDefaultTemplate() { persist("template", nil) }
 
-	/// A template as a config names it ("built-in/Devora").
 	private static func written(_ template: PromptTemplateRef) -> String {
 		let scope = switch template.scope {
 		case .builtIn: "built-in"
