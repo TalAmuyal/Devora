@@ -6,7 +6,6 @@ Feature: Agent settings at global and profile scopes
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub
     Then the Settings Hub should be visible
-    And the user opens the "Agent system prompt" settings section
 
   Scenario: A typed percentage inherits and returns to its global value
     When the user opens the "User Defaults" settings detail

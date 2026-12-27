@@ -344,7 +344,7 @@ struct PromptSectionsView: View {
 			.accessibilityIdentifier("prompt-sections-list")
 			Divider()
 			HStack(spacing: 8) {
-				addMenu(model.profilePath ?? nil, label: Image(systemName: "plus"))
+				addMenu
 				Button { model.removeSelected() } label: { Image(systemName: "minus") }
 					.buttonStyle(.borderless).disabled(model.selected == nil || model.selected?.builtin == true)
 					.help("Remove the selected section")
@@ -389,7 +389,7 @@ struct PromptSectionsView: View {
 		.accessibilityElement(children: .combine)
 	}
 
-	private func addMenu(_ scope: String?, label: some View) -> some View {
+	private var addMenu: some View {
 		Menu {
 			Section("Global") {
 				Button("Write a Section…") { model.add(.write, in: nil) }
@@ -401,7 +401,7 @@ struct PromptSectionsView: View {
 					Button("Link a File…") { model.add(.link, in: profilePath) }
 				}
 			}
-		} label: { label }
+		} label: { Image(systemName: "plus") }
 			.menuStyle(.borderlessButton).fixedSize()
 			.accessibilityIdentifier("prompt-sections-add")
 	}

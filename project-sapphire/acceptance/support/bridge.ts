@@ -175,19 +175,13 @@ export interface SettingState {
   note?: string | null;
 }
 
-/** The open Settings Hub; `detail` is the focused profile's, null on the User Defaults and the New Profile rows. */
+/** The open Settings Hub. */
 export interface SettingsState {
   loaded: boolean;
   /** The section the detail shows. */
   section: SettingsSectionName;
-  rows: { kind: 'userDefaults' | 'profile' | 'newProfile'; label: string; focused: boolean; active?: boolean }[];
+  rows: { kind: 'userDefaults' | 'profile' | 'newProfile'; label: string; focused: boolean }[];
   focused: string;
-  detail: {
-    name: string;
-    path: string;
-    active: boolean;
-    repos: { name: string; source: string; path: string }[] | null;
-  } | null;
   /** The focused row's settings, for the User Defaults (`profilePath` null) or a profile; `fields` are the ones shown. */
   scope: {
     profilePath: string | null; loaded: boolean; fields?: SettingState[];

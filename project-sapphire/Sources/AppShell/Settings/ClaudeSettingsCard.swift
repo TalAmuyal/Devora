@@ -54,9 +54,9 @@ struct ClaudeSettingsCards: View {
 		.accessibilityIdentifier(id)
 	}
 
-	/// The core's levels, and a level a config names that the core doesn't offer, so the menu can show it.
+	/// The core's levels from the highest, and a level a config names that the core doesn't offer, so the menu can show it.
 	private var effortLabels: [String] {
-		let labels = ClaudeSegments.effortLabels(model.choices)
+		let labels = ["Default"] + (model.choices?.effortLevels ?? []).reversed() + ["None"]
 		return labels.contains(model.effort) ? labels : labels + [model.effort]
 	}
 
@@ -136,11 +136,6 @@ struct ClaudeSegments: View {
 	let labels: [String]
 	let selected: String
 	let select: (String) -> Void
-
-	/// "Default", the core's effort levels from the highest, then "None"; the same in every scope.
-	static func effortLabels(_ choices: ClaudeSettingChoices?) -> [String] {
-		["Default"] + Array((choices?.effortLevels ?? []).reversed()) + ["None"]
-	}
 
 	var body: some View {
 		Picker(key, selection: Binding(get: { selected }, set: { if $0 != selected { select($0) } })) {

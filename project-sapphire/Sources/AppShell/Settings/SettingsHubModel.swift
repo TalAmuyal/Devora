@@ -85,7 +85,7 @@ final class SettingsHubModel {
 	/// The focused row's settings, for the User Defaults or a profile.
 	private(set) var scope: ConfigSettingsModel?
 	/// The app's settings, which every row shows alike (`scope(for:)`).
-	private(set) var appScope: ConfigSettingsModel?
+	let appScope: ConfigSettingsModel
 	/// The New Profile row's form, while that row is focused.
 	private(set) var form: ProfileFormModel?
 	/// The sections editor of the selected row's scope, which the Agent system prompt section shows; loaded when first shown.
@@ -109,6 +109,7 @@ final class SettingsHubModel {
 
 	init(store: Store, opening: Opening, isEditingText: @escaping () -> Bool, clearFocus: @escaping () -> Void) {
 		self.store = store
+		appScope = .app(store: store)
 		self.opening = opening
 		self.isEditingText = isEditingText
 		self.clearFocus = clearFocus
@@ -241,7 +242,7 @@ final class SettingsHubModel {
 		if isEditingText() {
 			guard key.keyCode == KeyCode.escape else { return false }
 			scope?.focusedKey = nil
-			appScope?.focusedKey = nil
+			appScope.focusedKey = nil
 			clearFocus()
 			return true
 		}
@@ -282,7 +283,7 @@ final class SettingsHubModel {
 		detailRow = row.id
 		form = nil
 		scope = nil
-		appScope = nil
+		appScope.focusedKey = nil
 		promptSections = nil
 		promptTemplates = nil
 		clearFocus()
@@ -307,10 +308,8 @@ final class SettingsHubModel {
 	private func showScope(profilePath: String?) {
 		let scope = ConfigSettingsModel(store: store, profilePath: profilePath)
 		self.scope = scope
-		let appScope = ConfigSettingsModel.app(store: store)
-		self.appScope = appScope
 		Task { await scope.reload() }
-		Task { await appScope.reload() }
+		Task { [appScope] in await appScope.reload() }
 		let sections = PromptSectionsModel(
 			store: store, profilePath: profilePath,
 			profileName: profilePath.flatMap { path in store.profiles.first { $0.path == path }?.name })
@@ -319,13 +318,7 @@ final class SettingsHubModel {
 		promptSections = sections
 		let templates = PromptTemplatesModel(store: store, profilePath: profilePath, profileName: sections.profileName)
 		templates.confirm = { [weak self] confirmation, action in self?.confirm(confirmation, action) }
-		linkPromptCards(sections: sections, templates: templates)
-		// A rename also renames the default template in the config.
-		let relist = templates.changed
-		templates.changed = { [weak scope] in
-			relist()
-			Task { await scope?.agent?.reload() }
-		}
+		linkPromptCards(sections: sections, templates: templates, agent: scope.agent)
 		promptTemplates = templates
 		promptSectionsLoaded = false
 		loadPromptSectionsIfShown()

@@ -386,7 +386,7 @@ final class TestBridge {
 				// check that follows could otherwise pass before the write had even run.
 				if !["selectRow", "type"].contains(body["action"] as? String ?? ""), let settings = surfaces.settings {
 					await settings.scope?.settled()
-					await settings.appScope?.settled()
+					await settings.appScope.settled()
 				}
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/layers/clear"):
@@ -1042,15 +1042,6 @@ final class TestBridge {
 	private func settingsState() -> Any {
 		guard let settings = surfaces.settings else { return NSNull() }
 		let focused = settings.focusedRow
-		var detail: Any = NSNull()
-		if case .profile(let profile) = focused {
-			detail = [
-				"name": profile.name,
-				"path": profile.path,
-				"active": settings.isActive(profile),
-				"repos": settings.repos[profile.path].map { $0.map { ["name": $0.name, "source": $0.source, "path": $0.path] } } ?? NSNull(),
-			] as [String: Any]
-		}
 		return [
 			"loaded": settings.loaded,
 			"section": settings.section.rawValue,
@@ -1059,14 +1050,11 @@ final class TestBridge {
 				switch row {
 				case .userDefaults: state["kind"] = "userDefaults"
 				case .newProfile: state["kind"] = "newProfile"
-				case .profile(let profile):
-					state["kind"] = "profile"
-					state["active"] = settings.isActive(profile)
+				case .profile: state["kind"] = "profile"
 				}
 				return state
 			},
 			"focused": Self.label(of: focused),
-			"detail": detail,
 			"scope": settings.scope.map { scopeState($0, in: settings) } ?? NSNull(),
 		] as [String: Any]
 	}

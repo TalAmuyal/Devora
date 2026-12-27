@@ -417,12 +417,6 @@ public final class Store {
 		setActiveProfile(path)
 	}
 
-	/// The workspaces of any profile, for the Settings Hub's counts; nil when the call failed.
-	public func workspaces(inProfile profile: String) async -> [Workspace]? {
-		guard let core else { return nil }
-		return try? await call("list_workspaces") { try core.listWorkspaces(profilePath: profile) }
-	}
-
 	/// The config settings of a profile, or of the User Defaults without one (`get_config_settings`); nil when the call failed.
 	public func configSettings(profilePath: String?) async -> ConfigSettings? {
 		guard let core else { return nil }

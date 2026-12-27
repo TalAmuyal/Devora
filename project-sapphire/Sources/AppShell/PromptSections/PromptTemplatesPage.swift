@@ -286,15 +286,18 @@ final class PromptTemplatesModel {
 }
 
 /// Makes each of the Agent system prompt page's two cards show what the other writes: the sections a template can add, and the
-/// templates that list a section.
-@MainActor func linkPromptCards(sections: PromptSectionsModel, templates: PromptTemplatesModel) {
+/// templates that list a section. `agent` holds the default template, whose name a template's rename changes too.
+@MainActor func linkPromptCards(sections: PromptSectionsModel, templates: PromptTemplatesModel, agent: AgentSettingsModel? = nil) {
 	sections.changed = { [weak templates] renamed in
 		Task {
 			await templates?.sectionsChanged(
 				renamed: renamed.map { (scope: $0.profilePath == nil ? .global : .profile, from: $0.from, to: $0.to) })
 		}
 	}
-	templates.changed = { [weak sections] in Task { await sections?.reload() } }
+	templates.changed = { [weak sections, weak agent] in
+		Task { await sections?.reload() }
+		Task { await agent?.reload() }
+	}
 }
 
 /// How a template names its scope in the editor.

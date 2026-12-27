@@ -151,9 +151,7 @@ private struct DetailPanel: View {
 					switch model.focusedRow {
 					case .userDefaults, .profile:
 						AgentPromptDetail(model: model)
-						if let scope = model.scope, let appScope = model.appScope {
-							ScopeCards(model: model, scope: scope, appScope: appScope)
-						}
+						if let scope = model.scope { ScopeCards(model: model, scope: scope) }
 					case .newProfile:
 						if let form = model.form { ProfileFormView(model: form) }
 					}
@@ -173,29 +171,31 @@ private struct DetailPanel: View {
 private struct AgentPromptDetail: View {
 	let model: SettingsHubModel
 
-	/// The height of each editor, whose list shows ten rows without scrolling, under two groups' titles and over the
-	/// list's buttons: constant, whatever the window's size. The heights are measured, as `List` doesn't tell them.
-	private static let editorHeight: CGFloat = {
-		let row: CGFloat = 38, groupTitle: CGFloat = 30, buttons: CGFloat = 31
-		return 10 * row + 2 * groupTitle + buttons
-	}()
+	private struct EditorFrame: ViewModifier {
+		/// Its list shows ten rows without scrolling, under two groups' titles and over the list's buttons. Measured, as
+		/// `List` doesn't tell its heights.
+		static let height: CGFloat = 10 * 38 + 2 * 30 + 31
+
+		func body(content: Content) -> some View {
+			content
+				.frame(height: Self.height)
+				.background(.background)
+				.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
+		}
+	}
 
 	var body: some View {
 		if model.section == .agentPrompt, let sections = model.promptSections {
 			Text("Prompt sections").font(.headline)
 			PromptSectionsView(model: sections, embedded: true)
-				.frame(height: Self.editorHeight)
-				.background(.background)
-				.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
+				.modifier(EditorFrame())
 				.accessibilityIdentifier("settings-agent-prompt-editor")
 			if let templates = model.promptTemplates {
 				Text("Prompt templates").font(.headline).padding(.top, 10)
 				Text("What a template is made of: the sections an agent's instructions list, in order. An agent uses one template, and a new one starts with the default.")
 					.font(.callout).foregroundStyle(.secondary)
 				PromptTemplatesView(model: templates, agent: model.scope?.agent)
-					.frame(height: Self.editorHeight)
-					.background(.background)
-					.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
+					.modifier(EditorFrame())
 					.accessibilityIdentifier("settings-agent-prompt-templates")
 			}
 		}
@@ -329,7 +329,6 @@ extension SettingRow where Label == TupleView<(Text, Text?)> {
 private struct ScopeCards: View {
 	let model: SettingsHubModel
 	let scope: ConfigSettingsModel
-	let appScope: ConfigSettingsModel
 	@FocusState private var focus: String?
 	@FocusState private var appFocus: String?
 
@@ -360,12 +359,12 @@ private struct ScopeCards: View {
 			}
 		}
 		.syncedFocus(Bindable(scope).focusedKey, $focus)
-		.syncedFocus(Bindable(appScope).focusedKey, $appFocus)
+		.syncedFocus(Bindable(model.appScope).focusedKey, $appFocus)
 	}
 
 	private var configCards: some View {
 		ForEach(ConfigCard.all.filter { $0.section == model.section }, id: \.title) { card in
-			let scope = card.isAppWide ? appScope : scope
+			let scope = model.scope(for: card) ?? scope
 			SettingsCard(title: card.title) {
 				if card.isAppWide {
 					Text("The same in every profile.").font(.caption).foregroundStyle(.secondary)

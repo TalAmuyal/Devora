@@ -61,12 +61,8 @@ struct AgentSettingsFields: View {
 	@ViewBuilder private func fieldEditor(_ field: AgentSettingsField) -> some View {
 		let text = Binding(get: { model.input(field.key) }, set: { model.edit(field.key, $0) })
 		if field.multiline {
-			if field.key == "intro" {
-				Text(AgentFieldLabel.introHint).font(.caption).foregroundStyle(.secondary)
-					.fixedSize(horizontal: false, vertical: true)
-			}
 			TextEditor(text: text)
-				.font(.body).frame(height: field.key == "intro" ? 170 : 85).border(.separator)
+				.font(.body).frame(height: 85).border(.separator)
 				.focused($focus, equals: field.key)
 				.accessibilityIdentifier("agent-input-\(field.key)")
 		} else {
