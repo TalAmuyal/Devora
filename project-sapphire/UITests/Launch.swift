@@ -97,7 +97,7 @@ extension XCUIApplication {
 		settings.click()
 	}
 
-	/// Clicks a section of the open Settings Hub's list ("General", "Agent Prompt") and waits for the detail to show it.
+	/// Clicks a section of the open Settings Hub's list ("General", "Agent system prompt") and waits for the detail to show it.
 	func openSettingsSection(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
 		let section = descendants(matching: .any)["settings-section-\(name)"].firstMatch
 		XCTAssertTrue(section.waitToExist(timeout: 5), "the Settings Hub lists its \(name) section", file: file, line: line)
@@ -173,7 +173,8 @@ extension XCUIApplication {
 	func scrollSettingsDetail(to control: XCUIElement) {
 		let detail = scrollViews["settings-detail-scroll"].firstMatch
 		for _ in 0..<30 {
-			let visible = detail.frame.insetBy(dx: 0, dy: 40)
+			// Less than the 34 points under a page's last control (the detail's padding and its card's), which can't scroll further.
+			let visible = detail.frame.insetBy(dx: 0, dy: 30)
 			if visible.contains(control.frame) { return }
 			let delta: CGFloat = control.frame.midY > visible.midY ? -200 : 200
 			detail.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))

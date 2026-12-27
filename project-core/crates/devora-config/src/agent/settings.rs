@@ -1,5 +1,6 @@
 //! Agent settings at one editable scope, resolved by the creation resolver.
 //! Input names are literal map keys, including dots, rather than config paths.
+use super::templates::{self, Ref};
 use super::{
     drop_legacy_intro, intro, resolve, sections, Scope, COMPACT_THRESHOLD_RANGE,
     COMPACT_THRESHOLD_REFUSED, DEFAULT_COMPACT_THRESHOLD, NAMED,
@@ -91,10 +92,11 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
                 .template_file
                 .as_ref()
                 .map(|file| Value::from(file.to_string_lossy().into_owned())),
-            "template" => config
-                .template
-                .as_ref()
-                .map(|(name, _)| Value::from(name.clone())),
+            "template" => Some(Value::from(match &config.template {
+                Some((name, _)) => name.clone(),
+                None => Ref::new(templates::Scope::BuiltIn, templates::DEFAULT)
+                    .written(templates::Scope::Profile),
+            })),
             _ => {
                 let placeholder = NAMED
                     .iter()
@@ -173,7 +175,7 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
     })
 }
 
-/// The on/off settings of the Agent and Claude Code Tools cards: generic config fields (`agent.<key>`), listed here too so
+/// The on/off settings of the Agent chat and Claude Code tools cards: generic config fields (`agent.<key>`), listed here too so
 /// that the cards show each with its source.
 const SWITCHES: [&str; 7] = [
     "enter-sends",
@@ -217,7 +219,7 @@ pub fn write_setting(
         }
         ("template", Some(raw)) => {
             // As a template names one ("built-in/Devora", "global/Team", or bare for the profile's).
-            let (named, problems) = super::templates::parse(raw, super::templates::Scope::Profile);
+            let (named, problems) = templates::parse(raw, templates::Scope::Profile);
             if let Some(problem) = problems.into_iter().next() {
                 return Err(problem);
             }

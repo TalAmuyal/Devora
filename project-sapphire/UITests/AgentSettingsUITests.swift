@@ -2,7 +2,7 @@ import XCTest
 
 final class AgentSettingsUITests: XCTestCase {
 	@MainActor
-	func testMultilineSaveAndDefaultTemplatePicker() throws {
+	func testMultilineSaveAndTheTemplatesListSetsTheDefault() throws {
 		continueAfterFailure = false
 		let scratch = FileManager.default.temporaryDirectory.appending(path: "sapphire-agent-settings-\(UUID().uuidString)")
 		try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -22,11 +22,11 @@ final class AgentSettingsUITests: XCTestCase {
 		}
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "The initial hub must load")
 		app.openSettingsFromHub()
-		app.openSettingsSection("Agent Prompt")
+		app.openSettingsSection("Agent system prompt")
 		let roleMode = app.descendants(matching: .any)["agent-mode-role"].firstMatch
-		XCTAssertTrue(roleMode.waitToExist(timeout: 10), "The profile Agent card must load")
+		XCTAssertTrue(roleMode.waitToExist(timeout: 10), "The profile's Variables card must load")
 		let preview = app.descendants(matching: .any)["agent-settings-preview-text"].firstMatch
-		XCTAssertTrue(preview.waitToExist(timeout: 10), "The profile card draws its saved prompt preview")
+		XCTAssertTrue(preview.waitToExist(timeout: 10), "The profile draws its saved prompt preview")
 		XCTAssertTrue((preview.value as? String ?? preview.label).contains("/Work/agent-spaces/<name>"), "The preview uses this profile's space path")
 		app.scrollSettingsDetail(to: roleMode)
 		roleMode.radioButtons["Set"].click()
@@ -50,19 +50,30 @@ final class AgentSettingsUITests: XCTestCase {
 			(try? self.agentConfig(profileConfig)["role"] as? String) == expected
 		}
 
-		// The default template: a pick from the profile's templates, saved as it's picked.
-		let templateMode = app.descendants(matching: .any)["agent-mode-template"].firstMatch
-		app.scrollSettingsDetail(to: templateMode)
-		templateMode.radioButtons["Set"].click()
-		let picker = app.popUpButtons["agent-input-template"].firstMatch
-		XCTAssertTrue(picker.waitToExist(timeout: 5), "Set reveals the template picker")
-		app.scrollSettingsDetail(to: picker)
-		picker.click()
-		let mine = app.menuItems["profile/Mine"].firstMatch
-		XCTAssertTrue(mine.waitToExist(timeout: 5), "The picker lists the profile's templates")
+		// The default template: made so in the templates list, and left to the User Defaults again there.
+		let mine = app.descendants(matching: .any)["prompt-template-Mine"].firstMatch
+		XCTAssertTrue(mine.waitToExist(timeout: 5), "The list has the profile's template")
+		app.scrollSettingsDetail(to: mine)
 		mine.click()
-		waitUntil("Picking writes the default template", timeout: 10) {
+		let makeDefault = app.buttons["prompt-templates-make-default"].firstMatch
+		waitUntil("A template that isn't the default can become it", timeout: 5) { makeDefault.exists && makeDefault.isEnabled }
+		makeDefault.click()
+		waitUntil("Make default writes the default template", timeout: 10) {
 			(try? self.agentConfig(profileConfig)["template"] as? String) == "profile/Mine"
+		}
+		waitUntil("The default can't be made so again", timeout: 5) { !makeDefault.isEnabled }
+		let builtin = app.descendants(matching: .any)["prompt-template-builtin-Devora"].firstMatch
+		app.scrollSettingsDetail(to: builtin)
+		builtin.click()
+		waitUntil("The User Defaults' default can be made this profile's own", timeout: 5) { makeDefault.isEnabled }
+		makeDefault.click()
+		waitUntil("Which stores it, though it's the same as the User Defaults'", timeout: 10) {
+			(try? self.agentConfig(profileConfig)["template"] as? String) == "built-in/Devora"
+		}
+		let reset = app.buttons["prompt-templates-reset-default"].firstMatch
+		reset.click()
+		waitUntil("Reset has the profile follow the User Defaults again", timeout: 10) {
+			(try? self.agentConfig(profileConfig))?["template"] == nil
 		}
 		XCTAssertFalse(app.descendants(matching: .any)["agent-mode-template-file"].firstMatch.exists, "A template file shows only while one is set")
 	}

@@ -24,7 +24,7 @@ Feature: Terminals follow the appearance
       | dark  | Dark  | light  | Light  |
       | light | Light | dark   | Dark   |
 
-  Scenario: The terminal colors are chosen in User Defaults and apply at once
+  Scenario: The terminal colors are the app's, set from any profile, and apply at once
     Given a profile "Work" with 1 active workspaces
     And the Workspace Hub is open
     When the user opens Settings from the Workspace Hub
@@ -39,7 +39,9 @@ Feature: Terminals follow the appearance
     When the user switches "terminal.palette" to "Selenized"
     Then the global config should not have "terminal.palette"
     When the user opens the "Work" settings detail
-    Then the setting "terminal.palette" should not be shown
+    And the user switches "terminal.palette" to "Gruvbox"
+    Then the global config should have "terminal.palette" set to "gruvbox"
+    And the profile "Work" config should not have "terminal.palette"
 
   # A new terminal keeps what Sapphire gives it (Devora's environment, its Default app, its workspace's directory)
   # whatever the scheme when it's made: in Dark, libghostty once dropped the environment and the command.

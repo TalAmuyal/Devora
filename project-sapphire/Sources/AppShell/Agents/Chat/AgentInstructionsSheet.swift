@@ -138,7 +138,7 @@ struct AgentInstructionsSheet: View {
 				.accessibilityIdentifier("agent-instructions-preview")
 			}
 			Text(model.usesTemplate
-				? "Saving tells \(model.name) of the change at once; its next session starts on the new instructions. Templates and their sections are made in Settings, under Agent Prompt."
+				? "Saving tells \(model.name) of the change at once; its next session starts on the new instructions. Templates and their sections are made in Settings, under Agent system prompt."
 				: "Saving tells \(model.name) of the change at once; its next session starts on the new instructions. Sections are added on the Prompt Sections page, from Settings.")
 				.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 			HStack {

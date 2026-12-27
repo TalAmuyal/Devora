@@ -384,8 +384,9 @@ final class TestBridge {
 				try settingsAction(body)
 				// A write the action queued has landed, and its scope has read its settings again, before the step goes on: a
 				// check that follows could otherwise pass before the write had even run.
-				if !["selectRow", "type"].contains(body["action"] as? String ?? ""), let scope = surfaces.settings?.scope {
-					await scope.settled()
+				if !["selectRow", "type"].contains(body["action"] as? String ?? ""), let settings = surfaces.settings {
+					await settings.scope?.settled()
+					await settings.appScope?.settled()
 				}
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/layers/clear"):
@@ -722,21 +723,18 @@ final class TestBridge {
 			settings.select(row)
 			return
 		case "selectSection":
-			guard let section = SettingsSection(rawValue: body["label"] as? String ?? "") else {
+			guard let section = SettingsSection(rawValue: body["label"] as? String ?? ""), settings.sections.contains(section) else {
 				throw BridgeError(status: 404, "no section \(body["label"] ?? "nil") in the Settings Hub")
 			}
 			settings.select(section)
 			return
 		case "profileButton":
-			guard case .profile(let profile) = settings.focusedRow, settings.section == .general else {
+			guard case .profile(let profile) = settings.focusedRow else {
 				throw BridgeError(status: 409, "no profile's buttons are shown")
 			}
 			switch body["label"] as? String {
-			case "Set Active":
-				guard !settings.isActive(profile) else { throw BridgeError(status: 409, "Set Active is disabled for the active profile") }
-				settings.setActive(profile)
-			case "Clone Repo": settings.cloneRepo(into: profile)
-			case "Delete": settings.delete(profile)
+			case "Clone Repo" where settings.section == .repos: settings.cloneRepo(into: profile)
+			case "Delete" where settings.section == .deleteProfile: settings.delete(profile)
 			default: throw BridgeError(status: 404, "no profile button \(body["label"] ?? "nil")")
 			}
 			return
@@ -845,7 +843,10 @@ final class TestBridge {
 			}
 			return
 		}
-		guard let field = ConfigCard.all.flatMap(\.fields).first(where: { $0.key == key }), scope.isVisible(field) else {
+		guard let card = ConfigCard.all.first(where: { $0.fields.contains { $0.key == key } }),
+			let field = card.fields.first(where: { $0.key == key }),
+			let scope = settings.scope(for: card), scope.settings != nil, scope.isVisible(field)
+		else {
 			throw BridgeError(status: 404, "no setting \(key ?? "nil") is shown")
 		}
 		let label = body["label"] as? String
@@ -1043,14 +1044,11 @@ final class TestBridge {
 		let focused = settings.focusedRow
 		var detail: Any = NSNull()
 		if case .profile(let profile) = focused {
-			let loaded = settings.details[profile.path]
 			detail = [
 				"name": profile.name,
 				"path": profile.path,
 				"active": settings.isActive(profile),
-				"workspaceCount": loaded?.workspaceCount ?? NSNull(),
-				"activeTaskCount": loaded?.activeTaskCount ?? NSNull(),
-				"repos": loaded.map { $0.repos.map { ["name": $0.name, "source": $0.source, "path": $0.path] } } ?? NSNull(),
+				"repos": settings.repos[profile.path].map { $0.map { ["name": $0.name, "source": $0.source, "path": $0.path] } } ?? NSNull(),
 			] as [String: Any]
 		}
 		return [
@@ -1064,21 +1062,24 @@ final class TestBridge {
 				case .profile(let profile):
 					state["kind"] = "profile"
 					state["active"] = settings.isActive(profile)
-					state["repoCount"] = profile.repoCount
 				}
 				return state
 			},
 			"focused": Self.label(of: focused),
 			"detail": detail,
-			"scope": settings.scope.map(scopeState) ?? NSNull(),
+			"scope": settings.scope.map { scopeState($0, in: settings) } ?? NSNull(),
 		] as [String: Any]
 	}
 
 	/// The settings of a scope as the cards show them: each shown field's segment, its input while revealed, its Save button and its inherited hint.
-	private func scopeState(_ scope: ConfigSettingsModel) -> Any {
+	private func scopeState(_ scope: ConfigSettingsModel, in settings: SettingsHubModel) -> Any {
 		var state: [String: Any] = ["profilePath": scope.profilePath ?? NSNull(), "loaded": scope.settings != nil]
 		guard scope.settings != nil else { return state }
-		state["fields"] = ConfigCard.all.flatMap(\.fields).filter(scope.isVisible).map { field -> [String: Any] in
+		let shownFields = ConfigCard.all.flatMap { card -> [(ConfigSettingsModel, ConfigField)] in
+			guard let scope = settings.scope(for: card), scope.settings != nil else { return [] }
+			return card.fields.filter(scope.isVisible).map { (scope, $0) }
+		}
+		state["fields"] = shownFields.map { scope, field -> [String: Any] in
 			var shown: [String: Any] = ["key": field.key, "hint": scope.inheritedHint(field) ?? NSNull()]
 			switch field.kind {
 			case .text(_, let whitespace):
@@ -1502,7 +1503,7 @@ final class TestBridge {
 		}
 	}
 
-	/// The sections editor on screen: the Prompt Sections page's (over the New Agent dialog), or else the Settings Hub's Agent Prompt section's.
+	/// The sections editor on screen: the Prompt Sections page's (over the New Agent dialog), or else the Settings Hub's Agent system prompt section's.
 	private var shownPromptSections: PromptSectionsModel? {
 		if let page = surfaces.promptSections { return page }
 		guard let settings = surfaces.settings, settings.section == .agentPrompt else { return nil }

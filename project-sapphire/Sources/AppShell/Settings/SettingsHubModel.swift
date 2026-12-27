@@ -21,26 +21,34 @@ enum SettingsRow: Equatable {
 
 /// A section of the settings a scope has, listed under the profiles in the master list: the cards the detail shows.
 enum SettingsSection: String, CaseIterable, Identifiable {
-	/// Everything of a scope that isn't about what an agent is told.
+	/// What no other section holds.
 	case general = "General"
+	/// The profile's repos and knowledge bases, and how the repos are kept up to date.
+	case repos = "Repos"
+	/// Which Claude Code runs, with which models and effort.
+	case models = "Models"
 	/// What an agent's instructions are made of: its sections, and its templates.
-	case agentPrompt = "Agent Prompt"
+	case agentPrompt = "Agent system prompt"
+	/// Which of Claude Code's tools agents have, and what they hear of artifacts.
+	case agentTools = "Agent tools"
+	/// The app's colors, one setting for every profile, which each shows and edits.
+	case lookAndFeel = "Look & feel"
+	/// A profile's alone (`SettingsHubModel.sections`).
+	case deleteProfile = "Delete profile"
 
 	var id: String { rawValue }
 
 	var symbol: String {
 		switch self {
 		case .general: "gearshape"
+		case .repos: "folder"
+		case .models: "cpu"
 		case .agentPrompt: "text.bubble"
+		case .agentTools: "wrench.and.screwdriver"
+		case .lookAndFeel: "paintpalette"
+		case .deleteProfile: "trash"
 		}
 	}
-}
-
-/// The counts and repos of a profile's detail, loaded when its row is first focused.
-struct ProfileDetail: Equatable {
-	var repos: [RepoInfo]
-	var workspaceCount: Int
-	var activeTaskCount: Int
 }
 
 /// One opening of the Settings Hub, Ember's `SettingsHub`: the profiles beside the focused row's detail, on a page layer over the Workspace Hub (`Surfaces.openSettingsHub`).
@@ -56,7 +64,7 @@ final class SettingsHubModel {
 	enum Opening {
 		case list
 		case newProfile
-		/// The active profile's row, on the Agent Prompt section (the Command Palette's "Prompt Sections").
+		/// The active profile's row, on the Agent system prompt section (the Command Palette's "Prompt Sections").
 		case agentPrompt
 	}
 
@@ -72,15 +80,17 @@ final class SettingsHubModel {
 
 	/// The footer's key hints. The list has no keys of its own: it is used with the pointer.
 	let keyHints: [(String, String)] = [("q/Esc", "close")]
-	/// The loaded details, by profile path.
-	private(set) var details: [String: ProfileDetail] = [:]
+	/// The profiles' repos, by profile path, loaded when a profile's row is first focused.
+	private(set) var repos: [String: [RepoInfo]] = [:]
 	/// The focused row's settings, for the User Defaults or a profile.
 	private(set) var scope: ConfigSettingsModel?
+	/// The app's settings, which every row shows alike (`scope(for:)`).
+	private(set) var appScope: ConfigSettingsModel?
 	/// The New Profile row's form, while that row is focused.
 	private(set) var form: ProfileFormModel?
-	/// The sections editor of the selected row's scope, which the Agent Prompt section shows; loaded when first shown.
+	/// The sections editor of the selected row's scope, which the Agent system prompt section shows; loaded when first shown.
 	private(set) var promptSections: PromptSectionsModel?
-	/// The scope's prompt templates, shown under its sections in Agent Prompt.
+	/// The scope's prompt templates, shown under its sections in Agent system prompt.
 	private(set) var promptTemplates: PromptTemplatesModel?
 	/// The row `scope` and `form` were made for.
 	@ObservationIgnored private var detailRow: String?
@@ -94,7 +104,7 @@ final class SettingsHubModel {
 	@ObservationIgnored private let opening: Opening
 	@ObservationIgnored private let isEditingText: () -> Bool
 	@ObservationIgnored private let clearFocus: () -> Void
-	@ObservationIgnored private var detailLoads: Set<String> = []
+	@ObservationIgnored private var repoLoads: Set<String> = []
 	@ObservationIgnored private var promptSectionsLoaded = false
 
 	init(store: Store, opening: Opening, isEditingText: @escaping () -> Bool, clearFocus: @escaping () -> Void) {
@@ -111,6 +121,16 @@ final class SettingsHubModel {
 	var focusedRow: SettingsRow {
 		let rows = rows
 		return rows[cursor.position(in: rows.count) ?? 0]
+	}
+
+	/// The settings a card shows: the focused row's, or the app's.
+	func scope(for card: ConfigCard) -> ConfigSettingsModel? { card.isAppWide ? appScope : scope }
+
+	/// The sections the list offers: only a profile can be deleted.
+	var sections: [SettingsSection] {
+		var row = focusedRow
+		if row == .newProfile { row = lastScopeRow }
+		return SettingsSection.allCases.filter { $0 != .deleteProfile || row != .userDefaults }
 	}
 
 	func isActive(_ profile: Profile) -> Bool { profile.path == store.selectedProfilePath }
@@ -167,7 +187,7 @@ final class SettingsHubModel {
 		leavingPromptSections { [weak self] in self?.close() }
 	}
 
-	/// Runs `then`, asking first while the Agent Prompt section shows a section's unsaved draft.
+	/// Runs `then`, asking first while the Agent system prompt section shows a section's unsaved draft.
 	private func leavingPromptSections(_ then: @escaping () -> Void) {
 		guard section == .agentPrompt, let promptSections else { return then() }
 		promptSections.discardingChanges { [weak self] in
@@ -181,12 +201,6 @@ final class SettingsHubModel {
 		promptSectionsLoaded = true
 		Task { await promptSections.reload() }
 		if let promptTemplates { Task { await promptTemplates.reload() } }
-	}
-
-	/// Makes the profile the active one and closes, as Ember's Set Active does; the Workspace Hub then lists its workspaces.
-	func setActive(_ profile: Profile) {
-		store.activateProfile(profile.path)
-		close()
 	}
 
 	/// Deletes a profile from the registry after a confirmation, or, while open tabs use it, says so in a notice instead.
@@ -227,6 +241,7 @@ final class SettingsHubModel {
 		if isEditingText() {
 			guard key.keyCode == KeyCode.escape else { return false }
 			scope?.focusedKey = nil
+			appScope?.focusedKey = nil
 			clearFocus()
 			return true
 		}
@@ -258,14 +273,16 @@ final class SettingsHubModel {
 		form?.focus = .name
 	}
 
-	/// Makes the focused row's detail when the row changed, and loads a profile's counts the first time its row is focused.
+	/// Makes the focused row's detail when the row changed, and loads a profile's repos the first time its row is focused.
 	private func focusChanged() {
 		let row = focusedRow
 		if case .newProfile = row {} else { lastScopeRow = row }
+		if section == .deleteProfile, row == .userDefaults { section = .general }
 		guard row.id != detailRow else { return }
 		detailRow = row.id
 		form = nil
 		scope = nil
+		appScope = nil
 		promptSections = nil
 		promptTemplates = nil
 		clearFocus()
@@ -274,7 +291,7 @@ final class SettingsHubModel {
 			showScope(profilePath: nil)
 		case .profile(let profile):
 			showScope(profilePath: profile.path)
-			loadDetail(of: profile.path)
+			loadRepos(of: profile.path)
 		case .newProfile:
 			form = ProfileFormModel(
 				store: store, hasCancel: true,
@@ -290,7 +307,10 @@ final class SettingsHubModel {
 	private func showScope(profilePath: String?) {
 		let scope = ConfigSettingsModel(store: store, profilePath: profilePath)
 		self.scope = scope
+		let appScope = ConfigSettingsModel.app(store: store)
+		self.appScope = appScope
 		Task { await scope.reload() }
+		Task { await appScope.reload() }
 		let sections = PromptSectionsModel(
 			store: store, profilePath: profilePath,
 			profileName: profilePath.flatMap { path in store.profiles.first { $0.path == path }?.name })
@@ -300,6 +320,12 @@ final class SettingsHubModel {
 		let templates = PromptTemplatesModel(store: store, profilePath: profilePath, profileName: sections.profileName)
 		templates.confirm = { [weak self] confirmation, action in self?.confirm(confirmation, action) }
 		linkPromptCards(sections: sections, templates: templates)
+		// A rename also renames the default template in the config.
+		let relist = templates.changed
+		templates.changed = { [weak scope] in
+			relist()
+			Task { await scope?.agent?.reload() }
+		}
 		promptTemplates = templates
 		promptSectionsLoaded = false
 		loadPromptSectionsIfShown()
@@ -316,23 +342,22 @@ final class SettingsHubModel {
 		store.profiles.firstIndex { $0.path == store.selectedProfilePath }.map { $0 + 1 } ?? 0
 	}
 
-	private func loadDetail(of path: String) {
-		guard details[path] == nil, !detailLoads.contains(path) else { return }
-		detailLoads.insert(path)
+	private func loadRepos(of path: String) {
+		guard repos[path] == nil, !repoLoads.contains(path) else { return }
+		repoLoads.insert(path)
 		Task {
-			defer { detailLoads.remove(path) }
-			async let repos = store.registeredRepos(inProfile: path)
-			async let workspaces = store.workspaces(inProfile: path)
-			// A failed call has its banner; the detail stays loading, as Ember's does.
-			guard let repos = await repos, let workspaces = await workspaces else { return }
-			details[path] = ProfileDetail(
-				repos: repos, workspaceCount: workspaces.count, activeTaskCount: workspaces.filter(\.active).count)
+			defer { repoLoads.remove(path) }
+			// A failed call has its banner; the card stays loading, as Ember's does.
+			guard let loaded = await store.registeredRepos(inProfile: path) else { return }
+			repos[path] = loaded
 		}
 	}
 
 	private func performDelete(_ profile: Profile) async {
 		guard await store.unregisterProfile(path: profile.path) else { return }
-		details[profile.path] = nil
+		repos[profile.path] = nil
+		// Not on the next profile's Delete, where the pointer still is.
+		section = .general
 		if store.profiles.isEmpty {
 			// Back to the Workspace Hub, which shows the first-run welcome.
 			close()
@@ -343,8 +368,8 @@ final class SettingsHubModel {
 
 	/// After a clone: the repo counts and the profile's repos are stale.
 	private func refreshAfterClone(_ path: String) async {
-		details[path] = nil
+		repos[path] = nil
 		await store.listProfiles()
-		loadDetail(of: path)
+		loadRepos(of: path)
 	}
 }

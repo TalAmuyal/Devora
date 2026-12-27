@@ -531,7 +531,7 @@ struct NewAgentDialogView: View {
 	}
 
 	/// The template the agent's instructions are made of, and its sections. Nothing here changes a template or its
-	/// sections: they're made in Settings' Agent Prompt.
+	/// sections: they're made in Settings' Agent system prompt.
 	private var templateRow: some View {
 		VStack(alignment: .leading, spacing: 4) {
 			label("Template")

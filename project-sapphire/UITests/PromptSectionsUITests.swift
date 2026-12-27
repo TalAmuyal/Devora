@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-/// The sections editor, in the Settings Hub's Agent Prompt section, with real input: keys typed into its name field and
+/// The sections editor, in the Settings Hub's Agent system prompt section, with real input: keys typed into its name field and
 /// its editor stay text there, and leaving asks before discarding what isn't saved, none of which the test bridge can drive.
 final class PromptSectionsUITests: XCTestCase {
 	private var scratch: URL!
@@ -31,7 +31,6 @@ final class PromptSectionsUITests: XCTestCase {
 		openAgentPrompt()
 		let add = element("prompt-sections-add")
 		XCTAssertTrue(add.waitToExist(timeout: 5), "the profile's sections editor loads")
-		// The editor is laid out to the window's height, which can land a turn after the button exists.
 		app.scrollSettingsDetail(to: add)
 		waitUntil("Add can be clicked", timeout: 5) { add.isHittable }
 		add.click()
@@ -42,11 +41,13 @@ final class PromptSectionsUITests: XCTestCase {
 
 		let name = element("prompt-section-name")
 		XCTAssertTrue(name.waitToExist(timeout: 5), "Add opens the page on a new section")
+		app.scrollSettingsDetail(to: name)
 		name.click()
 		waitUntil("the name field has the focus", timeout: 5) { name.matches("hasKeyboardFocus == true") }
 		app.typeText("Style")
 		let content = element("prompt-section-content")
-		content.click()
+		// Its top, just under the name: the whole of it may not fit a small window.
+		content.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).click()
 		waitUntil("the editor has the focus", timeout: 5) { content.matches("hasKeyboardFocus == true") }
 		// j and d are a list's keys elsewhere; here they're text.
 		app.typeText("Be brief. jd")
@@ -63,7 +64,9 @@ final class PromptSectionsUITests: XCTestCase {
 		XCTAssertTrue(dialog.waitToDisappear(timeout: 5), "a second Escape closes the question, keeping the section")
 		XCTAssertTrue(content.matches("value == 'Be brief. jd'"), "keeping it keeps what was typed")
 
-		element("prompt-section-save").click()
+		let save = element("prompt-section-save")
+		app.scrollSettingsDetail(to: save)
+		save.click()
 		let file = scratch.appending(path: "Work/sections/Style.md")
 		waitUntil("Save writes the section into the profile's inventory", timeout: 5) {
 			(try? String(contentsOf: file, encoding: .utf8)) == "Be brief. jd"
@@ -98,12 +101,12 @@ final class PromptSectionsUITests: XCTestCase {
 		XCTAssertFalse(element("prompt-sections-remove").isEnabled, "and nothing to remove it with")
 	}
 
-	/// Opens Settings from the hub's Settings button, on the active profile's row, and its Agent Prompt section.
+	/// Opens Settings from the hub's Settings button, on the active profile's row, and its Agent system prompt section.
 	@MainActor
 	private func openAgentPrompt() {
 		app.openSettingsFromHub()
-		app.openSettingsSection("Agent Prompt")
-		XCTAssertTrue(element("settings-agent-prompt-editor").waitToExist(timeout: 5), "Agent Prompt shows the sections editor")
+		app.openSettingsSection("Agent system prompt")
+		XCTAssertTrue(element("settings-agent-prompt-editor").waitToExist(timeout: 5), "Agent system prompt shows the sections editor")
 	}
 
 	private func element(_ identifier: String) -> XCUIElement {

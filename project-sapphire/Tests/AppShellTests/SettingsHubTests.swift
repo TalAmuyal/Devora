@@ -189,21 +189,12 @@ struct ConfigDisplayTests {
 		#expect(!model.isVisible(projectID))
 	}
 
-	/// The app's settings (Appearance, Terminal colors, Repository Updates) are the User Defaults'; Automatic removes the key and says nothing inherited.
-	@Test func appearanceIsChosenInTheUserDefaultsOnly() async {
+	/// Automatic removes the key and says nothing inherited.
+	@Test func automaticIsNoStoredAppearance() async {
 		let field = ConfigCard.appearance.fields[0]
 		guard case .choice(let options) = field.kind else { Issue.record("Appearance is a choice"); return }
-		let interval = ConfigCard.repoUpdates.fields[1]
-		let palette = ConfigCard.terminal.fields.first { $0.key == "terminal.palette" }!
-		#expect(!scope.model().isVisible(field))
-		#expect(!scope.model().isVisible(interval))
-		#expect(!scope.model().isVisible(palette))
-
 		let model = scope.model(profilePath: nil)
 		await model.reload()
-		#expect(model.isVisible(field))
-		#expect(model.isVisible(interval))
-		#expect(model.isVisible(palette))
 		#expect(model.chosenOption(options, for: field.key)?.label == "Automatic")
 		#expect(model.inheritedHint(field) == nil)
 
@@ -280,7 +271,7 @@ struct SettingsHubKeyTests {
 		#expect(model.section == .general)
 	}
 
-	/// The Command Palette's "Prompt Sections" opens on Agent Prompt, on the active profile's row, whose editor has the
+	/// The Command Palette's "Prompt Sections" opens on Agent system prompt, on the active profile's row, whose editor has the
 	/// profile's sections beside the global ones.
 	@Test func theAgentPromptOpeningShowsTheActiveProfilesSectionsEditor() async throws {
 		let directory = FileManager.default.temporaryDirectory.appending(path: "settings-agent-prompt-\(UUID())")
@@ -300,9 +291,15 @@ struct SettingsHubKeyTests {
 		#expect(model.section == .agentPrompt)
 		#expect(model.focusedRow == .profile(try #require(store.profiles.first)), "the active profile's row")
 		#expect(model.promptSections?.profilePath == work.path, "its editor has the profile's sections")
+
+		#expect(model.sections.last == .deleteProfile)
+		model.select(.deleteProfile)
+		model.select(.userDefaults)
+		#expect(model.section == .general, "the User Defaults have no profile to delete")
+		#expect(!model.sections.contains(.deleteProfile))
 	}
 
-	/// Leaving Agent Prompt's editor with a section's unsaved draft asks first, and stays until the user discards it.
+	/// Leaving Agent system prompt's editor with a section's unsaved draft asks first, and stays until the user discards it.
 	@Test func leavingAnUnsavedSectionAsksBeforeDiscardingIt() async throws {
 		let model = try await hub(Focus())
 		var asked: [() -> Void] = []

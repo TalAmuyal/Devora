@@ -2,12 +2,12 @@ import CoreBindings
 import Store
 import SwiftUI
 
-/// The Models card of a scope: the described models as a table, with the sheet that adds or edits one.
+/// The Custom models card of a scope: the described models as a table, with the sheet that adds or edits one.
 struct ModelEntriesCard: View {
 	@Bindable var model: ModelEntriesModel
 
 	var body: some View {
-		SettingsCard(title: "Models") {
+		SettingsCard(title: "Custom models") {
 			Text("Models Claude Code offers under IDs Devora doesn't know: the name to show, where to list it, and the names its replies carry.")
 				.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 			switch model.listing {

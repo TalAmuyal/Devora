@@ -1,47 +1,70 @@
 import CoreBindings
 import SwiftUI
 
-/// Claude's seven settings use the core's metadata for all suggestion/effort choices.
+/// Claude's settings, in two cards: the model of each tier, and how Claude Code runs otherwise. The core's metadata has all the suggestions and effort choices.
 struct ClaudeSettingsCard: View {
+	enum Part: String {
+		case tiers = "Tiers"
+		case claudeCode = "Claude Code"
+	}
+
 	let model: ClaudeSettingsModel
+	let part: Part
+	/// The scope's agent settings, whose compaction threshold the Claude Code card shows.
+	var agent: AgentSettingsModel?
 	@FocusState private var focus: String?
 
 	var body: some View {
-		SettingsCard(title: "Claude Launch Settings") {
+		SettingsCard(title: part.rawValue) {
 			if model.settings == nil || model.choices == nil {
 				Text("Loading…").foregroundStyle(.secondary)
 			} else {
-				// The program itself: always a value, so no None.
-				combo("command", "Claude Code command", "a command name or a path", modes: [.custom, .default])
-				combo("opus-model", "Opus tier", "ANTHROPIC_DEFAULT_OPUS_MODEL", modes: ClaudeMode.allCases)
-				combo("sonnet-model", "Sonnet tier", "ANTHROPIC_DEFAULT_SONNET_MODEL", modes: ClaudeMode.allCases)
-				combo("haiku-model", "Haiku tier", "ANTHROPIC_DEFAULT_HAIKU_MODEL", modes: ClaudeMode.allCases)
-				row("Effort", "--effort") {
-					segments("effort", ClaudeSegments.effortLabels(model.choices), selected: model.effort) {
-						model.selectEffort($0)
-					}
-					if model.effort == "Default" { hint("effort") }
-					if model.effort == "None" { Text("No override — Claude Code decides").foregroundStyle(.secondary) }
-					if !(["Default", "None"] + (model.choices?.effortLevels ?? [])).contains(model.effort) {
-						Text("→ \(model.effort)").foregroundStyle(.secondary)
-					}
-				}
-				row("Default model", "ANTHROPIC_MODEL") {
-					segments("default-model", ["On", "Off"], selected: model.defaultModelOn ? "On" : "Off") {
-						model.setDefaultModel($0 == "On")
-					}
-					Text(model.defaultModelOn ? "→ opusplan" : "→ not set").foregroundStyle(.secondary)
-				}
-				combo("permission-mode", "Permission mode", "--permission-mode", modes: ClaudeMode.allCases)
+				fields
 			}
 		}
 		.accessibilityElement(children: .contain)
-		.accessibilityIdentifier("claude-settings-card")
+		.accessibilityIdentifier(part == .tiers ? "claude-tiers-card" : "claude-settings-card")
 		.syncedFocus(Bindable(model).focusedKey, $focus)
 	}
 
+	@ViewBuilder private var fields: some View {
+		switch part {
+		case .tiers:
+			combo("opus-model", "Opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", modes: ClaudeMode.allCases)
+			combo("sonnet-model", "Sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", modes: ClaudeMode.allCases)
+			combo("haiku-model", "Haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", modes: ClaudeMode.allCases)
+		case .claudeCode:
+			// The program itself: always a value, so no None.
+			combo("command", "Claude Code command", "a command name or a path", modes: [.custom, .default])
+			SettingRow("Effort", hint: "--effort") {
+				// A menu: beside its label, a segment per level wouldn't fit the window at its narrowest.
+				Picker("Effort", selection: Binding(get: { model.effort }, set: { if $0 != model.effort { model.selectEffort($0) } })) {
+					ForEach(effortLabels, id: \.self) { Text($0).tag($0) }
+				}
+				.labelsHidden().fixedSize()
+				.accessibilityIdentifier("claude-picker-effort")
+				if model.effort == "Default" { hint("effort") }
+				if model.effort == "None" { Text("No override — Claude Code decides").foregroundStyle(.secondary) }
+			}
+			combo("permission-mode", "Permission mode", "--permission-mode", modes: ClaudeMode.allCases)
+			if let agent { AgentSettingsFields(model: agent, part: .compactThreshold) }
+			SettingRow("Default model", hint: "ANTHROPIC_MODEL") {
+				segments("default-model", ["On", "Off"], selected: model.defaultModelOn ? "On" : "Off") {
+					model.setDefaultModel($0 == "On")
+				}
+				Text(model.defaultModelOn ? "→ opusplan" : "→ not set").foregroundStyle(.secondary)
+			}
+		}
+	}
+
+	/// The core's levels, and a level a config names that the core doesn't offer, so the menu can show it.
+	private var effortLabels: [String] {
+		let labels = ClaudeSegments.effortLabels(model.choices)
+		return labels.contains(model.effort) ? labels : labels + [model.effort]
+	}
+
 	private func combo(_ key: String, _ label: String, _ detail: String, modes: [ClaudeMode]) -> some View {
-		row(label, detail) {
+		SettingRow(label, hint: detail) {
 			let mode = model.mode(key)
 			segments(key, modes.map(\.label), selected: mode.label) { label in
 				if let mode = ClaudeMode.allCases.first(where: { $0.label == label }) { model.select(mode, key: key) }
@@ -102,17 +125,6 @@ struct ClaudeSettingsCard: View {
 		Text(model.inheritedHint(key)).foregroundStyle(.secondary).accessibilityIdentifier("claude-hint-\(key)")
 	}
 
-	private func row<Content: View>(_ label: String, _ detail: String, @ViewBuilder content: () -> Content) -> some View {
-		VStack(alignment: .leading, spacing: 6) {
-			VStack(alignment: .leading, spacing: 2) {
-				Text(label)
-				Text(detail).font(.caption).foregroundStyle(.secondary)
-			}
-			VStack(alignment: .leading, spacing: 6, content: content)
-		}
-		.frame(maxWidth: .infinity, alignment: .leading)
-	}
-
 	private func segments(_ key: String, _ labels: [String], selected: String, select: @escaping (String) -> Void) -> some View {
 		ClaudeSegments(key: key, labels: labels, selected: selected, select: select)
 			.accessibilityIdentifier("claude-segments-\(key)")
@@ -146,28 +158,24 @@ struct AsanaTokenRow: View {
 	@Bindable var model: AsanaTokenModel
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 6) {
-			VStack(alignment: .leading, spacing: 2) {
-				Text("Asana API token")
-				Text(model.isSet.map { $0 ? "Set" : "Not set" } ?? "Loading…")
-					.font(.caption).foregroundStyle(.secondary)
-					.accessibilityIdentifier("asana-token-status")
+		SettingRow {
+			Text("Asana API token")
+			Text(model.isSet.map { $0 ? "Set" : "Not set" } ?? "Loading…")
+				.font(.caption).foregroundStyle(.secondary)
+				.accessibilityIdentifier("asana-token-status")
+		} content: {
+			HStack {
+				SecureField("API token", text: $model.draft)
+					.textFieldStyle(.roundedBorder).frame(maxWidth: 340)
+					.onSubmit { model.saveToken() }
+					.accessibilityIdentifier("asana-token-input")
+				Button("Save") { model.saveToken() }.disabled(!model.canSave)
+					.accessibilityIdentifier("asana-token-save")
+				Button("Clear") { model.clearToken() }.disabled(model.isSet != true)
+					.accessibilityIdentifier("asana-token-clear")
 			}
-			VStack(alignment: .leading, spacing: 6) {
-				HStack {
-					SecureField("API token", text: $model.draft)
-						.textFieldStyle(.roundedBorder).frame(maxWidth: 340)
-						.onSubmit { model.saveToken() }
-						.accessibilityIdentifier("asana-token-input")
-					Button("Save") { model.saveToken() }.disabled(!model.canSave)
-						.accessibilityIdentifier("asana-token-save")
-					Button("Clear") { model.clearToken() }.disabled(model.isSet != true)
-						.accessibilityIdentifier("asana-token-clear")
-				}
-				Text("Stored in your macOS keychain and shared with Debi.").font(.caption).foregroundStyle(.secondary)
-			}
+			Text("Stored in your macOS keychain and shared with Debi.").font(.caption).foregroundStyle(.secondary)
 		}
-		.frame(maxWidth: .infinity, alignment: .leading)
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("asana-token-row")
 	}

@@ -268,7 +268,7 @@ final class PromptTemplatesModel {
 	}
 }
 
-/// Makes each of the Agent Prompt page's two cards show what the other writes: the sections a template can add, and the
+/// Makes each of the Agent system prompt page's two cards show what the other writes: the sections a template can add, and the
 /// templates that list a section.
 @MainActor func linkPromptCards(sections: PromptSectionsModel, templates: PromptTemplatesModel) {
 	sections.changed = { [weak templates] renamed in
@@ -291,6 +291,8 @@ func templateScopeName(_ scope: PromptTemplateScope, profile: String?) -> String
 
 struct PromptTemplatesView: View {
 	@Bindable var model: PromptTemplatesModel
+	/// The scope's agent settings, which hold its default template; the list marks it, and sets it.
+	let agent: AgentSettingsModel?
 
 	var body: some View {
 		HStack(spacing: 0) {
@@ -309,7 +311,7 @@ struct PromptTemplatesView: View {
 				if model.profilePath != nil { group(.profile) }
 				Section("Built-in") {
 					ForEach(model.builtin, id: \.self) { name in
-						row(name, detail: "Built into Devora")
+						row(PromptTemplateRef(scope: .builtIn, name: name), detail: "Built into Devora")
 							.accessibilityIdentifier("prompt-template-builtin-\(name)")
 							.tag(PromptTemplatesModel.Key(scope: .builtIn, name: name))
 					}
@@ -327,6 +329,7 @@ struct PromptTemplatesView: View {
 					.help("Remove the selected template")
 					.accessibilityIdentifier("prompt-templates-remove")
 				Spacer()
+				defaultButtons.controlSize(.small)
 			}
 			.padding(8)
 		}
@@ -337,7 +340,7 @@ struct PromptTemplatesView: View {
 		if let templates = model.templates(scope), !templates.isEmpty {
 			Section(templateScopeName(scope, profile: model.profileName)) {
 				ForEach(templates, id: \.name) { template in
-					row(template.name, detail: usage(template), problem: template.problem != nil)
+					row(PromptTemplateRef(scope: scope, name: template.name), detail: usage(template), problem: template.problem != nil)
 						.accessibilityIdentifier("prompt-template-\(template.name)")
 						.tag(PromptTemplatesModel.Key(scope: scope, name: template.name))
 				}
@@ -351,12 +354,36 @@ struct PromptTemplatesView: View {
 		return count == 0 ? "Used by no agent" : count == 1 ? "Used by \(template.usedBy[0])" : "Used by \(count) agents"
 	}
 
-	private func row(_ name: String, detail: String, problem: Bool = false) -> some View {
-		VStack(alignment: .leading, spacing: 1) {
-			Text(name)
-			Text(detail).font(.caption).foregroundStyle(problem ? .red : .secondary)
+	private func row(_ template: PromptTemplateRef, detail: String, problem: Bool = false) -> some View {
+		HStack {
+			VStack(alignment: .leading, spacing: 1) {
+				Text(template.name)
+				Text(detail).font(.caption).foregroundStyle(problem ? .red : .secondary)
+			}
+			Spacer()
+			if agent?.isDefault(template) == true {
+				Text("Default")
+					.font(.caption.weight(.medium))
+					.padding(.horizontal, 6).padding(.vertical, 2)
+					.background(.quaternary, in: .capsule)
+			}
 		}
 		.accessibilityElement(children: .combine)
+	}
+
+	@ViewBuilder private var defaultButtons: some View {
+		if let agent, agent.settings != nil {
+			let selected = model.selected?.ref
+			if model.profilePath != nil, agent.setsDefaultTemplate {
+				Button("Reset") { agent.resetDefaultTemplate() }
+					.help("Drop this profile's own default, and follow User Defaults")
+					.accessibilityIdentifier("prompt-templates-reset-default")
+			}
+			Button("Make default") { if let selected { agent.setDefaultTemplate(selected) } }
+				.disabled(selected.map { agent.isDefault($0) } ?? true)
+				.help("New agents start with the default template, unless you pick another")
+				.accessibilityIdentifier("prompt-templates-make-default")
+		}
 	}
 
 	private var addMenu: some View {
@@ -382,12 +409,10 @@ struct PromptTemplatesView: View {
 	@ViewBuilder private var detail: some View {
 		if let draft = Binding($model.draft) {
 			VStack(spacing: 0) {
-				// Grows with its sections rather than scrolling inside the card (the Settings page scrolls instead), so every
-				// row of a long template shows at once.
-				PromptTemplateEditor(model: model, draft: draft).padding(20)
-					.fixedSize(horizontal: false, vertical: true)
-					.frame(maxWidth: .infinity, alignment: .topLeading)
-				Spacer(minLength: 0)
+				ScrollView {
+					PromptTemplateEditor(model: model, draft: draft).padding(20)
+						.frame(maxWidth: .infinity, alignment: .topLeading)
+				}
 				if !draft.wrappedValue.readOnly {
 					Divider()
 					HStack {

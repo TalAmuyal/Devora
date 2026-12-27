@@ -70,7 +70,7 @@ struct PromptTemplatesPageTests {
 		#expect(model.selected == .init(scope: .builtIn, name: "Devora"))
 	}
 
-	/// The two cards on the Agent Prompt page, linked as Settings links them.
+	/// The two cards on the Agent system prompt page, linked as Settings links them.
 	private func cards() throws -> (sections: PromptSectionsModel, templates: PromptTemplatesModel, root: URL) {
 		let (templates, root) = try page()
 		let sections = PromptSectionsModel(store: templates.store, profilePath: nil, profileName: nil)

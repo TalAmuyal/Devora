@@ -54,7 +54,7 @@ Feature: Settings Hub settings cards
     Then the profile "Work" config should have "task-tracker.provider" set to ""
     And the setting "task-tracker.asana.project-id" should not be shown
 
-  Scenario: Appearance is the User Defaults' and applies at once
+  Scenario: Appearance is the app's, set from any profile, and applies at once
     When the user opens the "User Defaults" settings detail
     Then the app should appear as the system does
     When the user switches "appearance" to "Dark"
@@ -67,4 +67,7 @@ Feature: Settings Hub settings cards
     Then the global config should not have "appearance"
     And the app should appear as the system does
     When the user opens the "Work" settings detail
-    Then the setting "appearance" should not be shown
+    And the user switches "appearance" to "Dark"
+    Then the global config should have "appearance" set to "dark"
+    And the profile "Work" config should not have "appearance"
+    And the app should appear "dark"
