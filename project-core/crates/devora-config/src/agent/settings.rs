@@ -93,9 +93,13 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
                 .as_ref()
                 .map(|file| Value::from(file.to_string_lossy().into_owned())),
             "template" => Some(Value::from(match &config.template {
-                Some((name, _)) => name.clone(),
-                None => Ref::new(templates::Scope::BuiltIn, templates::DEFAULT)
-                    .written(templates::Scope::Profile),
+                // A config may name a profile's template bare, as a rename writes it.
+                Some((name, _)) => templates::parse(name, templates::Scope::Profile)
+                    .0
+                    .sections
+                    .first()
+                    .map_or_else(|| name.clone(), Ref::describe),
+                None => Ref::new(templates::Scope::BuiltIn, templates::DEFAULT).describe(),
             })),
             _ => {
                 let placeholder = NAMED
@@ -389,6 +393,24 @@ mod tests {
             entry(&settings.fields, "compact-threshold").resolved,
             Some(json!(90))
         );
+    }
+
+    #[test]
+    fn the_default_template_resolves_with_its_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let global = tmp.path().join("global.json");
+        for (agent, resolved) in [
+            (json!({}), "built-in/Devora"),
+            (json!({"template": "global/Team"}), "global/Team"),
+            (json!({"template": "Mine"}), "profile/Mine"),
+        ] {
+            fs::write(&global, json!({"agent": agent}).to_string()).unwrap();
+            let settings = read(&global, None).unwrap();
+            assert_eq!(
+                entry(&settings.fields, "template").resolved,
+                Some(json!(resolved))
+            );
+        }
     }
 
     #[test]

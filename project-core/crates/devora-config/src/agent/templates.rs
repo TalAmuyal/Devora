@@ -144,7 +144,8 @@ impl Ref {
         }
     }
 
-    fn describe(&self) -> String {
+    /// With its scope, whatever the file it is written in.
+    pub(crate) fn describe(&self) -> String {
         format!("{}/{}", self.scope.prefix(), self.name)
     }
 }
