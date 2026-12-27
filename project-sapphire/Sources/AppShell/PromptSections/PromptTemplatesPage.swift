@@ -337,9 +337,7 @@ struct PromptTemplatesView: View {
 					}
 				}
 			}
-			.listStyle(.sidebar)
-			.scrollContentBackground(.hidden)
-			.background(.background.secondary)
+			.promptSidebarList(embedded: true)
 			.accessibilityIdentifier("prompt-templates-list")
 			Divider()
 			HStack(spacing: 8) {
@@ -375,12 +373,7 @@ struct PromptTemplatesView: View {
 	}
 
 	private func row(_ template: PromptTemplateRef, detail: String, problem: Bool = false) -> some View {
-		HStack {
-			VStack(alignment: .leading, spacing: 1) {
-				Text(template.name)
-				Text(detail).font(.caption).foregroundStyle(problem ? .red : .secondary)
-			}
-			Spacer()
+		PromptListRow(name: template.name, detail: detail, isProblem: problem) {
 			if agent?.isDefault(template) == true {
 				Text("Default")
 					.font(.caption.weight(.medium))
@@ -388,7 +381,6 @@ struct PromptTemplatesView: View {
 					.background(.quaternary, in: .capsule)
 			}
 		}
-		.accessibilityElement(children: .combine)
 	}
 
 	@ViewBuilder private var defaultButtons: some View {
@@ -434,20 +426,11 @@ struct PromptTemplatesView: View {
 						.frame(maxWidth: .infinity, alignment: .topLeading)
 				}
 				if !draft.wrappedValue.readOnly {
-					Divider()
-					HStack {
-						if let refusal = model.refusal {
-							Text(refusal).font(.callout).foregroundStyle(.red).accessibilityIdentifier("prompt-template-refusal")
-						}
-						Spacer()
-						Button(draft.wrappedValue.original == nil ? "Add" : "Save") { model.save() }
-							.buttonStyle(.borderedProminent)
-							.disabled(
-							!model.isDirty || model.nameRefusal != nil
-								|| draft.wrappedValue.name.trimmingCharacters(in: .whitespaces).isEmpty)
-							.accessibilityIdentifier("prompt-template-save")
-					}
-					.padding(.horizontal, 20).padding(.vertical, 12)
+					PromptSaveBar(
+						id: "prompt-template", isNew: draft.wrappedValue.original == nil,
+						canSave: model.isDirty && model.nameRefusal == nil
+							&& !draft.wrappedValue.name.trimmingCharacters(in: .whitespaces).isEmpty,
+						refusal: model.refusal, save: model.save)
 				}
 			}
 		} else {
@@ -467,7 +450,7 @@ private struct PromptTemplateEditor: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 10) {
 			Text(templateScopeName(draft.scope, profile: model.profileName)).font(.caption).foregroundStyle(.secondary)
-			caption("Name")
+			FieldCaption("Name")
 			if draft.readOnly {
 				Text(draft.name)
 				if let problem = draft.problem {
@@ -486,7 +469,7 @@ private struct PromptTemplateEditor: View {
 				}
 			}
 			if !draft.readOnly || draft.base != nil {
-				caption("Extends")
+				FieldCaption("Extends")
 				if draft.readOnly {
 					Text(draft.base.map(\.name) ?? "Nothing")
 				} else {
@@ -506,7 +489,7 @@ private struct PromptTemplateEditor: View {
 						.font(.caption).foregroundStyle(.secondary)
 				}
 			}
-			caption("Sections, in order")
+			FieldCaption("Sections, in order")
 			VStack(alignment: .leading, spacing: 0) {
 				ForEach(Array(model.baseSections.enumerated()), id: \.offset) { _, section in
 					sectionRow(section, inherited: true)
@@ -532,10 +515,7 @@ private struct PromptTemplateEditor: View {
 			}
 			Text("A change reaches the agents that use it, and those using a template that extends it.")
 				.font(.caption).foregroundStyle(.secondary)
-			if !model.unreached.isEmpty {
-				Text("These agents couldn't follow the rename, so they show it missing: \(model.unreached.joined(separator: ", ")).")
-					.font(.callout).foregroundStyle(.orange)
-			}
+			UnreachedAgents(agents: model.unreached)
 		}
 	}
 
@@ -572,9 +552,5 @@ private struct PromptTemplateEditor: View {
 		}
 		.fixedSize()
 		.accessibilityIdentifier("prompt-template-add-section")
-	}
-
-	private func caption(_ text: String) -> some View {
-		Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
 	}
 }

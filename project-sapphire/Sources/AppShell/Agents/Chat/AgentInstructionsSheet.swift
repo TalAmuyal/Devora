@@ -116,7 +116,7 @@ struct AgentInstructionsSheet: View {
 			HStack(alignment: .top, spacing: 20) {
 				ScrollView {
 					VStack(alignment: .leading, spacing: 10) {
-						caption("Role")
+						FieldCaption("Role")
 						TextField("The profile's role", text: $model.role)
 							.textFieldStyle(.roundedBorder)
 							.accessibilityIdentifier("agent-instructions-role")
@@ -131,7 +131,7 @@ struct AgentInstructionsSheet: View {
 				}
 				.frame(width: 340)
 				VStack(alignment: .leading, spacing: 6) {
-					caption("Preview")
+					FieldCaption("Preview")
 					InstructionsPreview(preview: model.preview)
 				}
 				.frame(width: 440)
@@ -158,13 +158,13 @@ struct AgentInstructionsSheet: View {
 	}
 
 	@ViewBuilder private var templateFields: some View {
-		caption("Intro")
+		FieldCaption("Intro")
 		TextField("A line or two for this agent alone", text: $model.intro, axis: .vertical)
 			.textFieldStyle(.roundedBorder)
 			.lineLimit(1...4)
 			.accessibilityIdentifier("agent-instructions-intro")
 			.onChange(of: model.intro) { model.refreshPreview() }
-		caption("Template")
+		FieldCaption("Template")
 		Picker("Template", selection: $model.template) {
 			ForEach(model.templates, id: \.self) { template in
 				Text("\(template.name) (\(templateScopeName(template.scope, profile: nil)))").tag(PromptTemplateRef?.some(template))
@@ -184,9 +184,5 @@ struct AgentInstructionsSheet: View {
 	private var previewText: String? {
 		if case .text(let text) = model.preview { return text }
 		return nil
-	}
-
-	private func caption(_ text: String) -> some View {
-		Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
 	}
 }

@@ -394,7 +394,7 @@ struct NewAgentDialogView: View {
 
 	@ViewBuilder private var form: some View {
 		VStack(alignment: .leading, spacing: 10) {
-			label("Name")
+			FieldCaption("Name")
 			TextField("e.g. Bravo", text: $model.name)
 				.textFieldStyle(.roundedBorder)
 				.focused($field, equals: .name)
@@ -419,7 +419,7 @@ struct NewAgentDialogView: View {
 		}
 		ForEach(model.derivedFields, id: \.key) { agentField in
 			HStack(alignment: .firstTextBaseline) {
-				label(AgentFieldLabel.text(for: agentField.key))
+				FieldCaption(AgentFieldLabel.text(for: agentField.key))
 				Text(agentField.value ?? "from the name")
 					.font(.callout.monospaced())
 					.foregroundStyle(.secondary)
@@ -428,12 +428,12 @@ struct NewAgentDialogView: View {
 			}
 		}
 		if model.picker.repos.isEmpty {
-			label("Initial repositories")
+			FieldCaption("Initial repositories")
 			Text("No repos in this profile yet.").font(.callout).foregroundStyle(.secondary)
 		} else {
 			// The list goes with the filter, since ↑ and ↓ move its cursor from there.
 			VStack(alignment: .leading, spacing: 10) {
-				label("Initial repositories")
+				FieldCaption("Initial repositories")
 				TextField("Filter repos…", text: $model.picker.filter)
 					.textFieldStyle(.roundedBorder)
 					.focused($field, equals: .filter)
@@ -451,7 +451,7 @@ struct NewAgentDialogView: View {
 			.id(NewAgentDialogModel.Focus.filter)
 		}
 		VStack(alignment: .leading, spacing: 10) {
-			label("Model")
+			FieldCaption("Model")
 			TextField("e.g. opus, sonnet or a full model name", text: $model.model)
 				.textFieldStyle(.roundedBorder)
 				.focused($field, equals: .model)
@@ -483,7 +483,7 @@ struct NewAgentDialogView: View {
 	/// The instructions as creation would render them, beside the form.
 	private var preview: some View {
 		VStack(alignment: .leading, spacing: 6) {
-			label("Preview")
+			FieldCaption("Preview")
 			InstructionsPreview(preview: model.preview)
 		}
 		.accessibilityElement(children: .contain)
@@ -494,7 +494,7 @@ struct NewAgentDialogView: View {
 	/// keychain item takes it.
 	private var githubIdentityRow: some View {
 		HStack(alignment: .firstTextBaseline) {
-			label("GitHub identity")
+			FieldCaption("GitHub identity")
 			Spacer()
 			Text(GitHubIdentitySummary.text(model.githubIdentity))
 				.font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -516,7 +516,7 @@ struct NewAgentDialogView: View {
 			})
 		return VStack(alignment: .leading, spacing: 2) {
 			HStack {
-				label("Effort")
+				FieldCaption("Effort")
 				Spacer()
 				Text(model.effort ?? "Claude Code default")
 					.font(.caption)
@@ -534,7 +534,7 @@ struct NewAgentDialogView: View {
 	/// sections: they're made in Settings' Agent system prompt.
 	private var templateRow: some View {
 		VStack(alignment: .leading, spacing: 4) {
-			label("Template")
+			FieldCaption("Template")
 			Picker("Template", selection: $model.template) {
 				ForEach(model.templates, id: \.self) { template in
 					Text("\(template.name) (\(templateScopeName(template.scope, profile: nil)))")
@@ -557,7 +557,7 @@ struct NewAgentDialogView: View {
 	private func fieldRow(_ agentField: AgentField) -> some View {
 		VStack(alignment: .leading, spacing: 4) {
 			HStack {
-				label(AgentFieldLabel.text(for: agentField.key))
+				FieldCaption(AgentFieldLabel.text(for: agentField.key))
 				Spacer()
 				Button(saveLabel(agentField)) { model.save(agentField) }
 					.buttonStyle(.borderless)
@@ -591,10 +591,6 @@ struct NewAgentDialogView: View {
 		case .profile: "from profile config"
 		case .derived: ""
 		}
-	}
-
-	private func label(_ text: String) -> some View {
-		Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
 	}
 }
 

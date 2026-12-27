@@ -68,7 +68,7 @@ final class ProfileFormModel {
 		initialPath: String = "", hasCancel: Bool,
 		validate: @escaping (String) async -> ProfilePathValidation?,
 		register: @escaping (_ path: String, _ name: String) async -> Bool,
-		browseForFolder: @escaping () async -> String? = FolderPicker.choose,
+		browseForFolder: @escaping () async -> String? = FilePicker.folder,
 		onCancel: @escaping () -> Void = {},
 		clearFocus: @escaping () -> Void,
 		validationDelay: Duration = ProfileFormModel.validationDelay
@@ -195,25 +195,6 @@ final class ProfileFormModel {
 		guard !Task.isCancelled else { return }
 		status = result.map(Status.init)
 		validating = false
-	}
-}
-
-/// The system's folder panel, as Ember's "Browse…" opens the dialog plugin's.
-enum FolderPicker {
-	@MainActor
-	static func choose() async -> String? {
-		let panel = NSOpenPanel()
-		panel.canChooseDirectories = true
-		panel.canChooseFiles = false
-		panel.canCreateDirectories = true
-		panel.allowsMultipleSelection = false
-		panel.prompt = "Choose"
-		let response = if let window = NSApp.keyWindow {
-			await panel.beginSheetModal(for: window)
-		} else {
-			panel.runModal()
-		}
-		return response == .OK ? panel.url?.path : nil
 	}
 }
 

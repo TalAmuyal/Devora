@@ -282,48 +282,6 @@ private struct RepoGrid: View {
 	}
 }
 
-/// A titled card of the detail panel, as Ember's `SettingsCard`.
-struct SettingsCard<Content: View>: View {
-	let title: String
-	@ViewBuilder let content: Content
-
-	var body: some View {
-		VStack(alignment: .leading, spacing: 12) {
-			Text(title).font(.headline)
-			content
-		}
-		.padding(14)
-		.frame(maxWidth: .infinity, alignment: .leading)
-		.background(.background.secondary, in: .rect(cornerRadius: 10))
-		.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
-	}
-}
-
-/// A setting's row in a card: its label, with a muted hint under it, beside its control and what is said of it.
-struct SettingRow<Label: View, Content: View>: View {
-	@ViewBuilder let label: Label
-	@ViewBuilder let content: Content
-
-	var body: some View {
-		HStack(alignment: .top, spacing: 12) {
-			// As wide as the longest hint, the name of a tier's environment variable.
-			VStack(alignment: .leading, spacing: 2) { label }.frame(width: 200, alignment: .leading)
-			VStack(alignment: .leading, spacing: 6) { content }
-			Spacer(minLength: 0)
-		}
-	}
-}
-
-extension SettingRow where Label == TupleView<(Text, Text?)> {
-	init(_ label: String, hint: String? = nil, @ViewBuilder content: () -> Content) {
-		self.init(
-			label: {
-				Text(label)
-				hint.map { Text($0).font(.caption).foregroundStyle(.secondary) }
-			}, content: content)
-	}
-}
-
 /// The settings cards of the shown section: the focused row's, and the app's, which every row shows alike. The cards of
 /// each share its settings and the focus of its inputs.
 private struct ScopeCards: View {
@@ -436,12 +394,8 @@ private struct ConfigRow: View {
 						.onSubmit { scope.commit(key, whitespace: whitespace) }
 						.accessibilityIdentifier("config-input-\(key)")
 					if scope.showsSave(key, whitespace: whitespace) {
-						Button { scope.commit(key, whitespace: whitespace) } label: {
-							Image(systemName: "square.and.arrow.down")
-						}
-						.help("Save")
-						.accessibilityLabel("Save")
-						.accessibilityIdentifier("config-save-\(key)")
+						SettingSaveButton { scope.commit(key, whitespace: whitespace) }
+							.accessibilityIdentifier("config-save-\(key)")
 					}
 				}
 			} else {
@@ -470,12 +424,7 @@ private struct ConfigRow: View {
 	private func segments<Segment: Hashable>(
 		_ all: [Segment], selection: Segment, label: KeyPath<Segment, String>, select: @escaping (Segment) -> Void
 	) -> some View {
-		Picker(field.label, selection: Binding(get: { selection }, set: { if $0 != selection { select($0) } })) {
-			ForEach(all, id: \.self) { Text($0[keyPath: label]).tag($0) }
-		}
-		.pickerStyle(.segmented)
-		.labelsHidden()
-		.fixedSize()
-		.accessibilityIdentifier("config-segments-\(field.key)")
+		SettingSegments(label: field.label, values: all, selected: selection, title: { $0[keyPath: label] }, select: select)
+			.accessibilityIdentifier("config-segments-\(field.key)")
 	}
 }

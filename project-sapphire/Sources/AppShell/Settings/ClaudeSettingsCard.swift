@@ -76,9 +76,7 @@ struct ClaudeSettingsCards: View {
 						.onSubmit { model.commit(key) }
 						.accessibilityIdentifier("claude-input-\(key)")
 					if model.showsSave(key) {
-						Button { model.commit(key); focus = key } label: { Image(systemName: "square.and.arrow.down") }
-							.help("Save")
-							.accessibilityLabel("Save")
+						SettingSaveButton { model.commit(key); focus = key }
 							.accessibilityIdentifier("claude-save-\(key)")
 					}
 				}
@@ -123,26 +121,8 @@ struct ClaudeSettingsCards: View {
 	}
 
 	private func segments(_ key: String, _ labels: [String], selected: String, select: @escaping (String) -> Void) -> some View {
-		ClaudeSegments(key: key, labels: labels, selected: selected, select: select)
+		SettingSegments(label: key, values: labels, selected: selected, title: { $0 }, select: select)
 			.accessibilityIdentifier("claude-segments-\(key)")
-	}
-}
-
-/// A Claude setting's choices as a segmented control, always at its natural width: squeezed on the first layout, a
-/// segmented control holds its natural width on later ones, so the detail's minimum would change with any change in the
-/// card; at its natural width it's the same on every layout, and it's what the Settings Hub's divider stops at.
-struct ClaudeSegments: View {
-	let key: String
-	let labels: [String]
-	let selected: String
-	let select: (String) -> Void
-
-	var body: some View {
-		Picker(key, selection: Binding(get: { selected }, set: { if $0 != selected { select($0) } })) {
-			ForEach(labels, id: \.self) { Text($0).tag($0) }
-		}
-		.pickerStyle(.segmented).labelsHidden()
-		.fixedSize()
 	}
 }
 

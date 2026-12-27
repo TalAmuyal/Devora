@@ -1,4 +1,3 @@
-import AppKit
 import CoreBindings
 import Store
 import SwiftUI
@@ -38,11 +37,9 @@ struct AgentSettingsFields: View {
 	}
 
 	@ViewBuilder private func control(_ field: AgentSettingsField) -> some View {
-		Picker(field.label, selection: Binding(
-			get: { model.mode(field.key) }, set: { model.select($0, key: field.key) })) {
-			ForEach(TextMode.allCases, id: \.self) { mode in Text(mode.label).tag(mode) }
+		SettingSegments(label: field.label, values: TextMode.allCases, selected: model.mode(field.key), title: \.label) {
+			model.select($0, key: field.key)
 		}
-		.pickerStyle(.segmented).labelsHidden().fixedSize()
 		.accessibilityIdentifier("agent-mode-\(field.key)")
 		if model.mode(field.key) == .set {
 			fieldEditor(field)
@@ -74,7 +71,7 @@ struct AgentSettingsFields: View {
 				if field.key == "template-file" {
 					Button("Browse…") {
 						Task {
-							if let path = await AgentTemplatePicker.choose() { model.edit(field.key, path) }
+							if let path = await FilePicker.file(prompt: "Choose Template") { model.edit(field.key, path) }
 						}
 					}
 					.accessibilityIdentifier("agent-template-browse")
@@ -152,22 +149,5 @@ struct AgentPromptPreview: View {
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("agent-settings-preview")
-	}
-}
-
-enum AgentTemplatePicker {
-	@MainActor
-	static func choose() async -> String? {
-		let panel = NSOpenPanel()
-		panel.canChooseDirectories = false
-		panel.canChooseFiles = true
-		panel.allowsMultipleSelection = false
-		panel.prompt = "Choose Template"
-		let response = if let window = NSApp.keyWindow {
-			await panel.beginSheetModal(for: window)
-		} else {
-			panel.runModal()
-		}
-		return response == .OK ? panel.url?.path : nil
 	}
 }

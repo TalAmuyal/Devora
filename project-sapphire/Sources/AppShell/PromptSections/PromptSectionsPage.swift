@@ -337,10 +337,7 @@ struct PromptSectionsView: View {
 					}
 				}
 			}
-			.listStyle(.sidebar)
-			// Inside Settings' card the sidebar's material would show the desktop through it, which no other card does.
-			.scrollContentBackground(embedded ? .hidden : .automatic)
-			.background(embedded ? AnyShapeStyle(.background.secondary) : AnyShapeStyle(.clear))
+			.promptSidebarList(embedded: embedded)
 			.accessibilityIdentifier("prompt-sections-list")
 			Divider()
 			HStack(spacing: 8) {
@@ -378,15 +375,7 @@ struct PromptSectionsView: View {
 
 	/// A section's row; a built-in one says where it comes from, and can only be read.
 	private func row(_ name: String, detail: String, size: UInt64?, problem: Bool = false) -> some View {
-		HStack {
-			VStack(alignment: .leading, spacing: 1) {
-				Text(name)
-				Text(detail).font(.caption).foregroundStyle(problem ? .red : .secondary)
-			}
-			Spacer()
-			SectionSizeLabel(size: size, budget: model.budget)
-		}
-		.accessibilityElement(children: .combine)
+		PromptListRow(name: name, detail: detail, isProblem: problem) { SectionSizeLabel(size: size, budget: model.budget) }
 	}
 
 	private var addMenu: some View {
@@ -428,16 +417,9 @@ struct PromptSectionsView: View {
 				ScrollView {
 					PromptSectionEditor(model: model, draft: draft).padding(20)
 				}
-				Divider()
-				// Under the editor, not in it, so it's in view however long the content is.
-				HStack {
-					Spacer()
-					Button(draft.wrappedValue.original == nil ? "Add" : "Save") { model.save() }
-						.buttonStyle(.borderedProminent)
-						.disabled(!model.isDirty || model.nameRefusal != nil)
-						.accessibilityIdentifier("prompt-section-save")
-				}
-				.padding(.horizontal, 20).padding(.vertical, 12)
+				PromptSaveBar(
+					id: "prompt-section", isNew: draft.wrappedValue.original == nil, canSave: model.isDirty && model.nameRefusal == nil,
+					save: model.save)
 			}
 		} else {
 			Text(model.global == nil ? "Loading…" : "Select a section, or add one with +.")
@@ -455,14 +437,14 @@ private struct PromptSectionEditor: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 10) {
 			Text(draft.profilePath == nil ? "Global" : "This profile").font(.caption).foregroundStyle(.secondary)
-			caption("Name")
+			FieldCaption("Name")
 			TextField("e.g. How I review code", text: $draft.name)
 				.textFieldStyle(.roundedBorder)
 				.accessibilityIdentifier("prompt-section-name")
 			if let refusal = model.nameRefusal, !draft.name.isEmpty {
 				Text(refusal).font(.caption).foregroundStyle(.red)
 			}
-			caption("Content")
+			FieldCaption("Content")
 			if let file = draft.linkedFile {
 				HStack {
 					Text(file).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -518,14 +500,7 @@ private struct PromptSectionEditor: View {
 			if let refusal = model.refusal {
 				Text(refusal).font(.callout).foregroundStyle(.red).accessibilityIdentifier("prompt-section-refusal")
 			}
-			if !model.unreached.isEmpty {
-				Text("These agents couldn't follow the rename, so they show it missing: \(model.unreached.joined(separator: ", ")).")
-					.font(.callout).foregroundStyle(.orange)
-			}
+			UnreachedAgents(agents: model.unreached)
 		}
-	}
-
-	private func caption(_ text: String) -> some View {
-		Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
 	}
 }
