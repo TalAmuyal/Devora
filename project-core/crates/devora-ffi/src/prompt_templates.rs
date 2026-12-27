@@ -267,13 +267,7 @@ impl DevoraCore {
         let Some((written, _)) = config.template else {
             return Ok(Some(builtin));
         };
-        let (template, problems) = templates::parse(&written, templates::Scope::Profile);
-        Ok(Some(
-            match (template.sections.into_iter().next(), problems.is_empty()) {
-                (Some(named), true) => named.into(),
-                _ => builtin,
-            },
-        ))
+        Ok(Some(templates::named(&written).map_or(builtin, Into::into)))
     }
 
     /// The template an agent uses; none for one from before templates, not migrated yet.

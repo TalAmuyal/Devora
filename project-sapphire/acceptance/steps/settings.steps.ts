@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import { When, Then } from '@cucumber/cucumber';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { SettingState, SettingsState } from '../support/bridge';
+import type { SettingState, SettingsSectionName, SettingsState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 
 // The phrases are Ember's (`project-ember/tests/steps/profile-management.steps.ts`, `claude-config.steps.ts`), with Sapphire's own for the settings cards; a click is the bridge's `settings` or `dialog` route, which runs what the control runs.
@@ -40,7 +40,7 @@ When('the user opens the {string} settings detail', async function (this: Sapphi
   );
 });
 
-When('the user opens the {string} settings section', async function (this: SapphireWorld, label: 'General' | 'Agent Prompt') {
+When('the user opens the {string} settings section', async function (this: SapphireWorld, label: SettingsSectionName) {
   await waitForSettings(this, 'the Settings Hub', (settings) => settings.loaded);
   await this.bridge.settings({ action: 'selectSection', label });
   await waitForSettings(this, `the ${label} section`, (settings) => settings.section === label);
@@ -52,7 +52,9 @@ When('the user opens the New Profile form', async function (this: SapphireWorld)
   await this.bridge.waitFor('the New Profile form', () => this.bridge.state(), (s) => s.profileForm !== null);
 });
 
-When("the user clicks the profile's {string} button", async function (this: SapphireWorld, label: string) {
+// Each button is in a section of its own in Sapphire.
+When("the user clicks the profile's {string} button", async function (this: SapphireWorld, label: 'Clone Repo' | 'Delete') {
+  await this.bridge.settings({ action: 'selectSection', label: label === 'Delete' ? 'Delete profile' : 'Repos' });
   await this.bridge.settings({ action: 'profileButton', label });
 });
 

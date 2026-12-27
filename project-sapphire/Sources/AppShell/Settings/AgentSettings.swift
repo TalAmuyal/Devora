@@ -7,16 +7,14 @@ struct AgentSettingsField: Identifiable {
 	let key: String
 	let label: String
 	var id: String { key }
-	var multiline: Bool { !["compact-threshold", "template-file", "template"].contains(key) }
+	var multiline: Bool { !["compact-threshold", "template-file"].contains(key) }
 
-	/// The template file of the first version shows only while a config still sets one (the template migration
-	/// replaces it with `template`).
-	static let all: [Self] = [
-		.init(key: "compact-threshold", label: "Compact threshold (%)"),
-		.init(key: "template", label: "Default template"),
+	static let variables: [Self] = [
 		.init(key: "template-file", label: "Template file"),
 		.init(key: "role", label: "Role"),
 	]
+	static let compactThreshold = Self(key: "compact-threshold", label: "Compaction threshold (%)")
+	static let all = [compactThreshold] + variables
 }
 
 struct AgentInputDraft: Equatable {
@@ -24,7 +22,6 @@ struct AgentInputDraft: Equatable {
 	var value: String
 }
 
-/// One Agent card, sharing the scope's serialized write/reload queue.
 @MainActor
 @Observable
 final class AgentSettingsModel {
@@ -42,9 +39,6 @@ final class AgentSettingsModel {
 	@ObservationIgnored private let writeInput: (String?, String, String?) async -> Bool
 	@ObservationIgnored private let reloadScope: () async -> Void
 	@ObservationIgnored private let readPreview: (() async -> AgentPreview?)?
-	/// The templates the Default template can name, as a template names one ("built-in/Devora").
-	private(set) var templates: [String] = []
-	@ObservationIgnored private let listTemplates: () async -> [String]
 	@ObservationIgnored private var reloadVersion: UInt64 = 0
 	var canPreview: Bool { readPreview != nil }
 
@@ -53,10 +47,8 @@ final class AgentSettingsModel {
 		write: @escaping (String, String?) async -> Bool,
 		writeInput: @escaping (String?, String, String?) async -> Bool,
 		reloadScope: @escaping () async -> Void,
-		readPreview: (() async -> AgentPreview?)? = nil,
-		listTemplates: @escaping () async -> [String] = { [] }
+		readPreview: (() async -> AgentPreview?)? = nil
 	) {
-		self.listTemplates = listTemplates
 		self.writes = writes
 		self.read = read
 		self.write = write
@@ -75,7 +67,6 @@ final class AgentSettingsModel {
 			return
 		}
 		settings = value
-		templates = await listTemplates()
 		guard let readPreview else { return }
 		preview = nil
 		let rendered = await readPreview()
@@ -88,6 +79,28 @@ final class AgentSettingsModel {
 	/// Whether the card shows the field: the template file only while a config sets one.
 	func shows(_ field: AgentSettingsField) -> Bool {
 		field.key != "template-file" || entry(field.key)?.resolved != nil
+	}
+
+	/// Whether new agents of this scope start with `template`; none does while a config still sets a template file.
+	func isDefault(_ template: PromptTemplateRef) -> Bool {
+		guard entry("template-file")?.resolved == nil, case .text(let name)? = entry("template")?.resolved else { return false }
+		return name.lowercased() == Self.written(template).lowercased()
+	}
+
+	var setsDefaultTemplate: Bool { entry("template")?.stored != nil }
+
+	func setDefaultTemplate(_ template: PromptTemplateRef) { persist("template", Self.written(template)) }
+
+	/// Removes the scope's own default, so it follows the User Defaults' again.
+	func resetDefaultTemplate() { persist("template", nil) }
+
+	private static func written(_ template: PromptTemplateRef) -> String {
+		let scope = switch template.scope {
+		case .builtIn: "built-in"
+		case .global: "global"
+		case .profile: "profile"
+		}
+		return "\(scope)/\(template.name)"
 	}
 
 	func mode(_ key: String) -> TextMode {

@@ -160,7 +160,7 @@ struct SectionPickerView: View {
 		VStack(alignment: .leading, spacing: 10) {
 			introRow
 			HStack {
-				label("Sections, in order")
+				FieldCaption("Sections, in order")
 				Spacer()
 				if let manage {
 					Button("Manage…", action: manage).buttonStyle(.borderless).font(.caption)
@@ -187,7 +187,7 @@ struct SectionPickerView: View {
 
 	@ViewBuilder private var introRow: some View {
 		HStack {
-			label("Intro")
+			FieldCaption("Intro")
 			Spacer()
 			Menu(introTitle) {
 				Button("None") { model.intro = .none }
@@ -354,9 +354,5 @@ struct SectionPickerView: View {
 				}
 			}
 		}
-	}
-
-	private func label(_ text: String) -> some View {
-		Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
 	}
 }

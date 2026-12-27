@@ -417,12 +417,6 @@ public final class Store {
 		setActiveProfile(path)
 	}
 
-	/// The workspaces of any profile, for the Settings Hub's counts; nil when the call failed.
-	public func workspaces(inProfile profile: String) async -> [Workspace]? {
-		guard let core else { return nil }
-		return try? await call("list_workspaces") { try core.listWorkspaces(profilePath: profile) }
-	}
-
 	/// The config settings of a profile, or of the User Defaults without one (`get_config_settings`); nil when the call failed.
 	public func configSettings(profilePath: String?) async -> ConfigSettings? {
 		guard let core else { return nil }
@@ -463,7 +457,7 @@ public final class Store {
 	}
 
 	/// The models the scope's config describes, each with where it is written; or why the list can't be read, which
-	/// the Models card shows in the list's place, so there's no banner.
+	/// the caller shows, so there's no banner.
 	public func modelEntries(profilePath: String?) async -> Result<[ModelEntry], ModelEntriesFailure> {
 		guard let core else { return .failure(ModelEntriesFailure(message: "the core isn't running")) }
 		return await Task.detached {

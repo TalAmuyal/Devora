@@ -32,8 +32,6 @@ struct ConfigField {
 	var problem: (@Sendable (String) -> String?)?
 	/// Shown only while the task tracker resolves to Asana, which a profile may inherit.
 	var needsAsana = false
-	/// The app's, not a profile's (the core's `user_defaults_only`): shown only in the User Defaults.
-	var userDefaultsOnly = false
 
 	static func text(_ key: String, _ label: String, hint: String? = nil, placeholder: String = "") -> ConfigField {
 		ConfigField(key: key, label: label, hint: hint, kind: .text(placeholder: placeholder, whitespace: .trim))
@@ -56,19 +54,18 @@ enum Whitespace {
 /// A card of settings in the Settings Hub, at either scope.
 struct ConfigCard {
 	var title: String
+	var section = SettingsSection.general
+	/// The app's, not a profile's (the core's `user_defaults_only`): every profile shows and edits the User Defaults' own.
+	var isAppWide = false
 	var fields: [ConfigField]
 
-	static let terminal = ConfigCard(title: "Terminal & Session", fields: [
+	static let terminal = ConfigCard(title: "Terminal & session", fields: [
 		.text("terminal.default-app", "Default app", hint: "launched per session", placeholder: "e.g. nvim (blank = bare shell)"),
 		ConfigField(key: "terminal.git-shortcuts", label: "Git shortcuts", hint: "gst, gd, gri…", kind: .bool),
-		ConfigField(
-			key: "terminal.palette", label: "Terminal colors", hint: "light and dark follow Appearance",
-			kind: .choice([.init(label: "Selenized", value: nil), .init(label: "Catppuccin", value: "catppuccin"), .init(label: "Gruvbox", value: "gruvbox")]),
-			showsInherited: false, userDefaultsOnly: true),
 		.text("prepare-command", "Prepare command", hint: "runs after worktree add", placeholder: "e.g. mise install"),
 	])
 
-	static let pullRequests = ConfigCard(title: "Pull Requests", fields: [
+	static let pullRequests = ConfigCard(title: "Pull requests", fields: [
 		ConfigField(
 			key: "pr.auto-merge", label: "Auto-merge", hint: "debi pr submit", kind: .bool, showsInherited: false,
 			note: "Per-repo overrides via `debi pr auto-merge` still apply."),
@@ -78,7 +75,7 @@ struct ConfigCard {
 		.text("feature.branch-prefix", "Branch prefix", hint: "feature-branch name", placeholder: "feature"),
 	])
 
-	static let taskTracker = ConfigCard(title: "Task Tracker", fields: [
+	static let taskTracker = ConfigCard(title: "Task tracker", fields: [
 		ConfigField(key: "task-tracker.provider", label: "Provider", kind: .choice([
 			.init(label: "Inherit", value: nil), .init(label: "None", value: ""), .init(label: "Asana", value: "asana"),
 		])),
@@ -88,14 +85,18 @@ struct ConfigCard {
 		asana(.text("task-tracker.asana.section-id", "Section ID", hint: "optional")),
 	])
 
-	static let appearance = ConfigCard(title: "Appearance", fields: [
+	static let appearance = ConfigCard(title: "Appearance", section: .lookAndFeel, isAppWide: true, fields: [
 		ConfigField(
 			key: "appearance", label: "Appearance", hint: "Automatic follows the system",
 			kind: .choice([.init(label: "Automatic", value: nil), .init(label: "Light", value: "light"), .init(label: "Dark", value: "dark")]),
-			showsInherited: false, userDefaultsOnly: true),
+			showsInherited: false),
+		ConfigField(
+			key: "terminal.palette", label: "Terminal colors", hint: "light and dark follow Appearance",
+			kind: .choice([.init(label: "Selenized", value: nil), .init(label: "Catppuccin", value: "catppuccin"), .init(label: "Gruvbox", value: "gruvbox")]),
+			showsInherited: false),
 	])
 
-	static let agent = ConfigCard(title: "Agent", fields: [
+	static let agentChat = ConfigCard(title: "Agent chat", fields: [
 		ConfigField(key: "agent.enter-sends", label: "Enter sends", hint: "Shift+Enter always inserts a newline", kind: .bool),
 		ConfigField(
 			key: "agent.prompt-editor", label: "Prompt editor", hint: "Plain unless set",
@@ -110,7 +111,7 @@ struct ConfigCard {
 			problem: { (try? promptEditorSpellFile(setting: $0))?.problem.map { "\($0) The editor uses Devora's own list." } }),
 	])
 
-	static let claudeTools = ConfigCard(title: "Claude Code Tools", fields: [
+	static let claudeTools = ConfigCard(title: "Claude Code tools", section: .agentTools, fields: [
 		ConfigField(
 			key: "agent.worktree-tools", label: "Worktree tools", hint: "helpers in their own git worktrees", kind: .bool,
 			note: "The worktrees go in the repo's .claude/worktrees, and Devora doesn't remove them. Applies from an agent's next session."),
@@ -131,26 +132,18 @@ struct ConfigCard {
 			note: "Devora doesn't show the findings."),
 	])
 
-	static let repoUpdates = ConfigCard(title: "Repository Updates", fields: [
+	static let repoUpdates = ConfigCard(title: "Repository updates", section: .repos, isAppWide: true, fields: [
 		ConfigField(
-			key: "repo-update.enabled", label: "Periodic updates", hint: "clean, detached parent clones in every profile", kind: .bool,
-			userDefaultsOnly: true),
-		userDefaultsOnly(.text("repo-update.interval-minutes", "Interval", hint: "positive number of minutes", placeholder: "60")),
+			key: "repo-update.enabled", label: "Periodic updates", hint: "clean, detached parent clones in every profile", kind: .bool),
+		.text("repo-update.interval-minutes", "Interval", hint: "positive number of minutes", placeholder: "60"),
 	])
 
-	static let artifactComments = ConfigCard(title: "Artifact Comments", fields: [
+	static let artifacts = ConfigCard(title: "Artifacts", section: .agentTools, isAppWide: true, fields: [
 		ConfigField(
-			key: "artifact-watch.enabled", label: "Watch artifacts", hint: "tell agents of claude.ai comments that mention them", kind: .bool,
-			userDefaultsOnly: true),
+			key: "artifact-watch.enabled", label: "Watch artifacts", hint: "tell agents of claude.ai comments that mention them", kind: .bool),
 	])
 
-	static let all = [appearance, agent, claudeTools, terminal, pullRequests, taskTracker, repoUpdates, artifactComments]
-
-	private static func userDefaultsOnly(_ field: ConfigField) -> ConfigField {
-		var field = field
-		field.userDefaultsOnly = true
-		return field
-	}
+	static let all = [agentChat, claudeTools, terminal, pullRequests, taskTracker, repoUpdates, artifacts, appearance]
 
 	private static func asana(_ field: ConfigField) -> ConfigField {
 		var field = field
@@ -253,9 +246,7 @@ final class ConfigSettingsModel {
 
 	var usesAsana: Bool { resolved("task-tracker.provider") == .text(value: "asana") }
 
-	func isVisible(_ field: ConfigField) -> Bool {
-		(profilePath == nil || !field.userDefaultsOnly) && (!field.needsAsana || usesAsana)
-	}
+	func isVisible(_ field: ConfigField) -> Bool { !field.needsAsana || usesAsana }
 
 	// MARK: Text settings
 
@@ -393,12 +384,14 @@ extension ConfigSettingsModel {
 							introEntry: nil, sections: [], template: template),
 						profilePath: profile)
 				}
-			},
-			listTemplates: {
-				var names = (store.builtinPromptTemplates() ?? []).map { "built-in/\($0)" }
-				names += (await store.promptTemplates(profilePath: nil) ?? []).map { "global/\($0.name)" }
-				if let profilePath { names += (await store.promptTemplates(profilePath: profilePath) ?? []).map { "profile/\($0.name)" } }
-				return names
 			})
+	}
+
+	/// The app's own settings (`ConfigCard.isAppWide`): only what a config card needs, without the scope's other cards.
+	static func app(store: Store) -> ConfigSettingsModel {
+		ConfigSettingsModel(
+			profilePath: nil,
+			read: { await store.configSettings(profilePath: nil) },
+			write: { key, value in await store.setConfigSetting(profilePath: nil, key: key, value: value) })
 	}
 }

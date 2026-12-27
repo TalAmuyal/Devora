@@ -144,7 +144,8 @@ impl Ref {
         }
     }
 
-    fn describe(&self) -> String {
+    /// With its scope, whatever the file it is written in.
+    pub(crate) fn describe(&self) -> String {
         format!("{}/{}", self.scope.prefix(), self.name)
     }
 }
@@ -237,6 +238,11 @@ pub fn renamed_in(text: &str, own: Scope, named: Named, from: &Ref, to: &str) ->
         })
         .collect();
     changed.then_some(lines)
+}
+
+/// The template a config's `agent.template` names; one without a scope, as a rename writes it, is the profile's.
+pub fn named(written: &str) -> Result<Ref, String> {
+    name_ref(written.trim(), Scope::Profile, check_name)
 }
 
 fn name_ref(written: &str, own: Scope, check: CheckName) -> Result<Ref, String> {

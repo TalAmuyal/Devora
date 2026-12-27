@@ -384,8 +384,9 @@ final class TestBridge {
 				try settingsAction(body)
 				// A write the action queued has landed, and its scope has read its settings again, before the step goes on: a
 				// check that follows could otherwise pass before the write had even run.
-				if !["selectRow", "type"].contains(body["action"] as? String ?? ""), let scope = surfaces.settings?.scope {
-					await scope.settled()
+				if !["selectRow", "type"].contains(body["action"] as? String ?? ""), let settings = surfaces.settings {
+					await settings.scope?.settled()
+					await settings.appScope.settled()
 				}
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/layers/clear"):
@@ -708,7 +709,7 @@ final class TestBridge {
 		surfaces.settings?.form ?? surfaces.hub?.welcome
 	}
 
-	/// Clicks what the open Settings Hub draws: a master row (`selectRow` by its label), a section (`selectSection` by its name), a button of the selected profile's detail (`profileButton` by its label: "Set Active", "Clone Repo" or "Delete", shown in General), or a settings card's control on the focused row's scope:
+	/// Clicks what the open Settings Hub draws: a master row (`selectRow` by its label), a section (`selectSection` by its name), a profile's button (`profileButton` by its label, in the section that shows it), or a settings card's control:
 	/// a segment (`selectSegment` with a `key` and the segment's `label`), typing into a revealed input (`type` with a `key` and a `value`), Enter in it (`commit`), or its Save button (`save`, a 409 while it is hidden).
 	private func settingsAction(_ body: [String: Any]) throws {
 		guard let settings = surfaces.settings else { throw BridgeError(status: 409, "the Settings Hub isn't open") }
@@ -722,21 +723,18 @@ final class TestBridge {
 			settings.select(row)
 			return
 		case "selectSection":
-			guard let section = SettingsSection(rawValue: body["label"] as? String ?? "") else {
+			guard let section = SettingsSection(rawValue: body["label"] as? String ?? ""), settings.sections.contains(section) else {
 				throw BridgeError(status: 404, "no section \(body["label"] ?? "nil") in the Settings Hub")
 			}
 			settings.select(section)
 			return
 		case "profileButton":
-			guard case .profile(let profile) = settings.focusedRow, settings.section == .general else {
+			guard case .profile(let profile) = settings.focusedRow else {
 				throw BridgeError(status: 409, "no profile's buttons are shown")
 			}
 			switch body["label"] as? String {
-			case "Set Active":
-				guard !settings.isActive(profile) else { throw BridgeError(status: 409, "Set Active is disabled for the active profile") }
-				settings.setActive(profile)
-			case "Clone Repo": settings.cloneRepo(into: profile)
-			case "Delete": settings.delete(profile)
+			case "Clone Repo" where settings.section == .repos: settings.cloneRepo(into: profile)
+			case "Delete" where settings.section == .deleteProfile: settings.delete(profile)
 			default: throw BridgeError(status: 404, "no profile button \(body["label"] ?? "nil")")
 			}
 			return
@@ -845,7 +843,10 @@ final class TestBridge {
 			}
 			return
 		}
-		guard let field = ConfigCard.all.flatMap(\.fields).first(where: { $0.key == key }), scope.isVisible(field) else {
+		guard let card = ConfigCard.all.first(where: { $0.fields.contains { $0.key == key } }),
+			let field = card.fields.first(where: { $0.key == key }),
+			let scope = settings.scope(for: card), scope.settings != nil, scope.isVisible(field)
+		else {
 			throw BridgeError(status: 404, "no setting \(key ?? "nil") is shown")
 		}
 		let label = body["label"] as? String
@@ -883,10 +884,9 @@ final class TestBridge {
 		}
 	}
 
-	/// A click or typing in the Models card or its sheet (`do`), each refused where the control isn't there or is disabled.
 	private func modelEntryAction(_ body: [String: Any], scope: ConfigSettingsModel) throws {
 		guard let models = scope.models, case .entries = models.listing else {
-			throw BridgeError(status: 409, "the Models card has no list to edit")
+			throw BridgeError(status: 409, "the custom models have no list to edit")
 		}
 		let value = body["value"] as? String ?? ""
 		let step = body["do"] as? String
@@ -1004,7 +1004,6 @@ final class TestBridge {
 		return state
 	}
 
-	/// The Models card as it's drawn: its list or why it can't be read, the selected row, and the open sheet.
 	private func modelEntriesState(_ models: ModelEntriesModel) -> [String: Any] {
 		var state: [String: Any] = ["selected": models.selectedID ?? NSNull(), "canRemove": models.canRemove, "editor": NSNull()]
 		switch models.listing {
@@ -1041,18 +1040,6 @@ final class TestBridge {
 	private func settingsState() -> Any {
 		guard let settings = surfaces.settings else { return NSNull() }
 		let focused = settings.focusedRow
-		var detail: Any = NSNull()
-		if case .profile(let profile) = focused {
-			let loaded = settings.details[profile.path]
-			detail = [
-				"name": profile.name,
-				"path": profile.path,
-				"active": settings.isActive(profile),
-				"workspaceCount": loaded?.workspaceCount ?? NSNull(),
-				"activeTaskCount": loaded?.activeTaskCount ?? NSNull(),
-				"repos": loaded.map { $0.repos.map { ["name": $0.name, "source": $0.source, "path": $0.path] } } ?? NSNull(),
-			] as [String: Any]
-		}
 		return [
 			"loaded": settings.loaded,
 			"section": settings.section.rawValue,
@@ -1061,24 +1048,24 @@ final class TestBridge {
 				switch row {
 				case .userDefaults: state["kind"] = "userDefaults"
 				case .newProfile: state["kind"] = "newProfile"
-				case .profile(let profile):
-					state["kind"] = "profile"
-					state["active"] = settings.isActive(profile)
-					state["repoCount"] = profile.repoCount
+				case .profile: state["kind"] = "profile"
 				}
 				return state
 			},
 			"focused": Self.label(of: focused),
-			"detail": detail,
-			"scope": settings.scope.map(scopeState) ?? NSNull(),
+			"scope": settings.scope.map { scopeState($0, in: settings) } ?? NSNull(),
 		] as [String: Any]
 	}
 
 	/// The settings of a scope as the cards show them: each shown field's segment, its input while revealed, its Save button and its inherited hint.
-	private func scopeState(_ scope: ConfigSettingsModel) -> Any {
+	private func scopeState(_ scope: ConfigSettingsModel, in settings: SettingsHubModel) -> Any {
 		var state: [String: Any] = ["profilePath": scope.profilePath ?? NSNull(), "loaded": scope.settings != nil]
 		guard scope.settings != nil else { return state }
-		state["fields"] = ConfigCard.all.flatMap(\.fields).filter(scope.isVisible).map { field -> [String: Any] in
+		let shownFields = ConfigCard.all.flatMap { card -> [(ConfigSettingsModel, ConfigField)] in
+			guard let scope = settings.scope(for: card), scope.settings != nil else { return [] }
+			return card.fields.filter(scope.isVisible).map { (scope, $0) }
+		}
+		state["fields"] = shownFields.map { scope, field -> [String: Any] in
 			var shown: [String: Any] = ["key": field.key, "hint": scope.inheritedHint(field) ?? NSNull()]
 			switch field.kind {
 			case .text(_, let whitespace):
@@ -1502,7 +1489,7 @@ final class TestBridge {
 		}
 	}
 
-	/// The sections editor on screen: the Prompt Sections page's (over the New Agent dialog), or else the Settings Hub's Agent Prompt section's.
+	/// The sections editor on screen: the Prompt Sections page's (over the New Agent dialog), or else the Settings Hub's Agent system prompt section's.
 	private var shownPromptSections: PromptSectionsModel? {
 		if let page = surfaces.promptSections { return page }
 		guard let settings = surfaces.settings, settings.section == .agentPrompt else { return nil }

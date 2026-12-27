@@ -171,31 +171,22 @@ export interface SettingState {
   showsSave?: boolean;
   /** The inherited value shown beside Default; null for a setting that doesn't show it. */
   hint: string | null;
-  /** What the Agent card's threshold field says under it (its range, or what a stored value is used as); null otherwise. */
+  /** What the compaction threshold's field says under it; null otherwise. */
   note?: string | null;
 }
 
-/** The open Settings Hub; `detail` is the focused profile's, null on the User Defaults and the New Profile rows. */
+/** The open Settings Hub. */
 export interface SettingsState {
   loaded: boolean;
   /** The section the detail shows. */
-  section: 'General' | 'Agent Prompt';
-  rows: { kind: 'userDefaults' | 'profile' | 'newProfile'; label: string; focused: boolean; active?: boolean; repoCount?: number }[];
+  section: SettingsSectionName;
+  rows: { kind: 'userDefaults' | 'profile' | 'newProfile'; label: string; focused: boolean }[];
   focused: string;
-  detail: {
-    name: string;
-    path: string;
-    active: boolean;
-    workspaceCount: number | null;
-    activeTaskCount: number | null;
-    repos: { name: string; source: string; path: string }[] | null;
-  } | null;
   /** The focused row's settings, for the User Defaults (`profilePath` null) or a profile; `fields` are the ones shown. */
   scope: {
     profilePath: string | null; loaded: boolean; fields?: SettingState[];
     claude?: { loaded: boolean; effort: string; effortLevels: string[]; defaultModelOn: boolean; fields: { key: string; segment: string; hint: string; input: string | null; showsSave: boolean; suggestions: string[]; modelSuggestions: ModelSuggestionRow[] }[] };
     asana?: { isSet: boolean | null; canSave: boolean; hasDraft: boolean };
-    /** The Models card: its list (or why it can't be read), the selected row, and the sheet that adds or edits an entry. */
     models?: {
       listing: 'loading' | 'entries' | 'unreadable'; message?: string; selected: string | null; canRemove: boolean;
       entries?: { id: string; name: string; family: string; version: string; answersAs: string[]; from: string }[];
@@ -208,6 +199,8 @@ export interface SettingsState {
   } | null;
 }
 
+export type SettingsSectionName = 'General' | 'Repos' | 'Models' | 'Agent system prompt' | 'Agent tools' | 'Look & feel' | 'Delete profile';
+
 export type ModelEntryFieldName = 'id' | 'name' | 'family' | 'version';
 
 /** A click on what the open Settings Hub draws: a master row, a section, a profile's button, or a settings card's control. */
@@ -219,8 +212,8 @@ export type SettingsAction =
   | { action: 'knowledgeBase'; do: 'add' | 'save' | 'cancel' | 'remove' }
   | { action: 'knowledgeBase'; do: 'select' | 'edit' | 'kind' | 'repo' | 'folder' | 'purpose' | 'contribute'; value: string }
   | { action: 'selectRow'; label: string }
-  | { action: 'selectSection'; label: 'General' | 'Agent Prompt' }
-  | { action: 'profileButton'; label: 'Set Active' | 'Clone Repo' | 'Delete' }
+  | { action: 'selectSection'; label: SettingsSectionName }
+  | { action: 'profileButton'; label: 'Clone Repo' | 'Delete' }
   | { action: 'selectSegment'; key: string; label: string }
   | { action: 'type'; key: string; value: string }
   | { action: 'commit'; key: string }

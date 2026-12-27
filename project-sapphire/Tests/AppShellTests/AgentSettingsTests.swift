@@ -194,4 +194,17 @@ struct AgentSettingsTests {
 		await initial.value
 		#expect(model.preview == .failure("missing template value: team"))
 	}
+
+	@Test func makingATemplateTheDefaultStoresItAndResetRemovesIt() async {
+		let queue = SettingsWriteQueue()
+		var saved: [String?] = []
+		let model = AgentSettingsModel(
+			writes: queue, read: { settings() }, write: { _, value in saved.append(value); return true },
+			writeInput: { _, _, _ in true }, reloadScope: {})
+		model.setDefaultTemplate(.init(scope: .profile, name: "Mine"))
+		model.setDefaultTemplate(.init(scope: .builtIn, name: "Devora"))
+		model.resetDefaultTemplate()
+		await queue.settled()
+		#expect(saved == ["profile/Mine", "built-in/Devora", nil])
+	}
 }

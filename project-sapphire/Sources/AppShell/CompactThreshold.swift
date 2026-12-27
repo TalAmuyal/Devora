@@ -1,7 +1,7 @@
 import CoreBindings
 
 /// The compaction threshold's range, the core's (`compact_threshold_range`), and what the controls that set it say about
-/// a value outside it: the Agent card's field and the Context popover's slider.
+/// a value outside it.
 enum CompactThreshold {
 	static let range: ClosedRange<UInt8> = {
 		// A constant of the core's, so it can't fail; there's no range to fall back to that isn't a copy of it.

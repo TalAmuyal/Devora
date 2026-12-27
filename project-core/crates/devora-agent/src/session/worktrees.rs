@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 pub(super) const WORKTREE_CREATE: &str = "devora-worktree-create";
 
 const REFUSED: &str = "Worktree isolation is off for Devora's agents: run the agent without `isolation`. \
-     The user can turn it on in Devora's Settings › Claude Code Tools › Worktree tools (`agent.worktree-tools`).";
+     The user can turn it on in Devora's Settings › Claude Code tools › Worktree tools (`agent.worktree-tools`).";
 
 /// The PreToolUse hook's refusal of an `Agent` call that asks for worktree isolation; None for any other call.
 pub(super) fn refusal(input: &Value) -> Option<Value> {

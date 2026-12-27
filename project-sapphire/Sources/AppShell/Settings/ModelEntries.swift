@@ -3,9 +3,6 @@ import Foundation
 import Observation
 import Store
 
-/// One scope's Models card: the models its config describes (`claude.models`), each with where it is written, and
-/// the sheet that adds or edits one.
-///
 /// The core owns the rules: a draft is checked by `check` as it changes, and saved only when nothing is wrong with it,
 /// so the card can't write an entry the config's read would refuse. Its writes share the scope's queue, and the scope
 /// is read again after each, since the names in every model list changed.

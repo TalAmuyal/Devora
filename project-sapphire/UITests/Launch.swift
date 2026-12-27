@@ -97,7 +97,7 @@ extension XCUIApplication {
 		settings.click()
 	}
 
-	/// Clicks a section of the open Settings Hub's list ("General", "Agent Prompt") and waits for the detail to show it.
+	/// Clicks a section of the open Settings Hub's list ("General", "Agent system prompt") and waits for the detail to show it.
 	func openSettingsSection(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
 		let section = descendants(matching: .any)["settings-section-\(name)"].firstMatch
 		XCTAssertTrue(section.waitToExist(timeout: 5), "the Settings Hub lists its \(name) section", file: file, line: line)
@@ -125,6 +125,23 @@ extension XCUIApplication {
 	}
 }
 
+extension XCTestCase {
+	/// Clicks a control that opens a menu, and waits for the menu's `item`.
+	/// On a busy machine the click's release can come so long after its press that macOS takes it for the end of a
+	/// press-and-hold, and closes the menu (measured: 0.5 s keeps it open, 1 s closes it), so without a menu it clicks once more.
+	/// The retry is attached to the test itself: the test outcomes don't count an attachment added inside an activity.
+	@MainActor
+	func openMenu(of control: XCUIElement, showing item: XCUIElement, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+		control.click()
+		if item.waitToExist(timeout: 5) { return }
+		let attachment = XCTAttachment(string: message)
+		attachment.name = "Menu retry: \(message)"
+		attachment.lifetime = .keepAlways
+		add(attachment)
+		control.click()
+		XCTAssertTrue(item.waitToExist(timeout: 5), message, file: file, line: line)
+	}
+}
 
 /// Wheel scrolls that go where they're aimed. XCUITest posts a scroll's events at the pointer's position, and its move to
 /// the target can land after the first of them, or after all of them on a busy machine, which then go to wherever the
@@ -173,7 +190,8 @@ extension XCUIApplication {
 	func scrollSettingsDetail(to control: XCUIElement) {
 		let detail = scrollViews["settings-detail-scroll"].firstMatch
 		for _ in 0..<30 {
-			let visible = detail.frame.insetBy(dx: 0, dy: 40)
+			// Less than the 34 points under a page's last control (the detail's padding and its card's), which can't scroll further.
+			let visible = detail.frame.insetBy(dx: 0, dy: 30)
 			if visible.contains(control.frame) { return }
 			let delta: CGFloat = control.frame.midY > visible.midY ? -200 : 200
 			detail.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))

@@ -11,7 +11,10 @@ struct SettingsHubView: View {
 		VStack(spacing: 0) {
 			HStack(spacing: 0) {
 				Text("Devora").font(.title2.weight(.semibold))
-				Text(" › Settings").font(.title2).foregroundStyle(.secondary)
+				Text(" › Settings › ").font(.title2).foregroundStyle(.secondary)
+				Text(model.focusedRow == .newProfile ? "New profile" : model.section.rawValue)
+					.font(.title2).foregroundStyle(.secondary)
+					.accessibilityIdentifier("settings-section-title")
 				Spacer()
 			}
 			.padding(.horizontal, 16)
@@ -42,15 +45,11 @@ private struct MasterList: View {
 	static let inset: CGFloat = 6
 
 	/// The list's set width: `nameRoomInCharacters` of the body font's en ("n"), the typographic average character, plus
-	/// a profile row's fixed parts (`MasterRow`'s metrics and a two-digit repo count), measured from the fonts, so it
-	/// follows the text on any machine.
+	/// a profile row's fixed parts (`MasterRow`'s metrics), measured from the fonts, so it follows the text on any machine.
 	static let width: CGFloat = {
-		func width(of text: String, _ style: NSFont.TextStyle) -> CGFloat {
-			(text as NSString).size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: style)]).width
-		}
-		let name = width(of: String(repeating: "n", count: nameRoomInCharacters), .body)
-		let count = width(of: "99 repos", .caption1)
-		return (2 * inset + MasterRow.fixedWidth(name: name, count: count)).rounded(.up)
+		let name = (String(repeating: "n", count: nameRoomInCharacters) as NSString)
+			.size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: .body)]).width
+		return (2 * inset + MasterRow.width(name: name)).rounded(.up)
 	}()
 
 	let model: SettingsHubModel
@@ -73,14 +72,13 @@ private struct MasterList: View {
 						}
 						.buttonStyle(.plain)
 						.accessibilityAddTraits(index == focused ? .isSelected : [])
-						// By what the row is, not by its text, which the detail's heading repeats.
 						.accessibilityIdentifier(MasterRow.identifier(row))
 					}
 					// The settings sections of the focused row's scope, as the macOS Settings' list.
 					Divider().padding(.horizontal, MasterRow.padding).padding(.vertical, 6)
 					// No section is marked for the New Profile form, which has none of a scope's settings.
 					let shown: SettingsSection? = model.focusedRow == .newProfile ? nil : model.section
-					ForEach(SettingsSection.allCases) { section in
+					ForEach(model.sections) { section in
 						Button { model.select(section) } label: {
 							SectionRow(section: section, isSelected: shown == section)
 						}
@@ -104,11 +102,9 @@ private struct MasterRow: View {
 	static let iconWidth: CGFloat = 12
 	static let spacing: CGFloat = 8
 
-	/// A profile's row with a name and a repo count this wide: the padding on each side, the dot, and the spacing between
-	/// its four parts (dot, name, spacer, count) and as the spacer's minimum.
-	static func fixedWidth(name: CGFloat, count: CGFloat) -> CGFloat {
-		2 * padding + iconWidth + name + count + 4 * spacing
-	}
+	/// A row with a name this wide: the padding on each side, the icon, and the spacing between its three parts (icon,
+	/// name, spacer).
+	static func width(name: CGFloat) -> CGFloat { 2 * padding + iconWidth + name + 2 * spacing }
 
 	let row: SettingsRow
 	let isActive: Bool
@@ -124,17 +120,11 @@ private struct MasterRow: View {
 				StatusDotView(dot: isActive ? .clean : .pending)
 					.frame(width: Self.iconWidth)
 				Text(profile.name).lineLimit(1).truncationMode(.tail)
-				Spacer(minLength: Self.spacing)
-				Text(plural(Int(profile.repoCount), "repo"))
-					.font(.caption)
-					.foregroundStyle(.secondary)
-					.fixedSize()
 			case .newProfile:
 				Image(systemName: "plus").frame(width: Self.iconWidth)
 				Text("New Profile…").foregroundStyle(.secondary)
 			}
-			// A profile's repo count sits at the row's end; the other rows' content starts at its beginning.
-			if case .profile = row {} else { Spacer(minLength: 0) }
+			Spacer(minLength: 0)
 		}
 		.padding(.horizontal, Self.padding)
 		.padding(.vertical, 7)
@@ -159,79 +149,56 @@ private struct DetailPanel: View {
 			ScrollView {
 				VStack(alignment: .leading, spacing: 14) {
 					switch model.focusedRow {
-					case .userDefaults:
-						Text("User Defaults").font(.title2.weight(.semibold))
-						if model.section == .general {
-							Text("Applied to every profile unless a profile overrides a setting.").foregroundStyle(.secondary)
-						}
-						SectionHeading(section: model.section)
+					case .userDefaults, .profile:
 						AgentPromptDetail(model: model)
-						if let scope = model.scope { ScopeCards(scope: scope, section: model.section) }
-					case .profile(let profile):
-						if model.section == .general {
-							ProfileDetailView(profile: profile, model: model)
-						} else {
-							Text(profile.name).font(.title2.weight(.semibold))
-						}
-						SectionHeading(section: model.section)
-						AgentPromptDetail(model: model)
-						if let scope = model.scope { ScopeCards(scope: scope, section: model.section) }
+						if let scope = model.scope { ScopeCards(model: model, scope: scope) }
 					case .newProfile:
-						Text("New Profile").font(.title2.weight(.semibold))
 						if let form = model.form { ProfileFormView(model: form) }
 					}
 				}
 				.padding(20)
-				.frame(maxWidth: model.section == .general ? 760 : .infinity, alignment: .leading)
+				.frame(maxWidth: model.section == .agentPrompt ? .infinity : 760, alignment: .leading)
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.accessibilityIdentifier("settings-detail-scroll")
+			// A scroll view of its own for each section, so each opens at its top.
+			.id(model.section)
 		} else {
 			Color.clear
 		}
 	}
 }
 
-/// The sections editor in the Agent Prompt section, as the Prompt Sections page has it.
 private struct AgentPromptDetail: View {
 	let model: SettingsHubModel
 
-	var body: some View {
-		if model.section == .agentPrompt, let sections = model.promptSections {
-			Text("Prompt Sections").font(.headline).padding(.top, 4)
-			PromptSectionsView(model: sections, embedded: true)
-				// Short of the detail's visible height by 230 points: about 130 for the headings above it (the scope's name,
-				// the section's and its line) and 100 for the next card's heading, which shows under it as a hint that the
-				// section has more. A heading added above the editor adds to the 130. The editor's own lists scroll, and the
-				// floor keeps it usable in a short window, where the next heading is a scroll away.
-				.containerRelativeFrame(.vertical) { height, _ in max(420, height - 230) }
+	private struct EditorFrame: ViewModifier {
+		/// Its list shows ten rows without scrolling, under two groups' titles and over the list's buttons. Measured, as
+		/// `List` doesn't tell its heights.
+		static let height: CGFloat = 10 * 38 + 2 * 30 + 31
+
+		func body(content: Content) -> some View {
+			content
+				.frame(height: Self.height)
 				.background(.background)
 				.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
-				.accessibilityIdentifier("settings-agent-prompt-editor")
-			if let templates = model.promptTemplates {
-				Text("Prompt Templates").font(.headline).padding(.top, 10)
-				Text("What a template is made of: the sections an agent's instructions list, in order. An agent uses one template.")
-					.font(.callout).foregroundStyle(.secondary)
-				// As tall as its editor, whose section list grows with its rows, and never shorter than a usable list.
-				PromptTemplatesView(model: templates)
-					.frame(minHeight: 420)
-					.background(.background)
-					.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
-					.accessibilityIdentifier("settings-agent-prompt-templates")
-			}
 		}
 	}
-}
-
-/// The section's name at the top of the detail, with a line on what it holds.
-private struct SectionHeading: View {
-	let section: SettingsSection
 
 	var body: some View {
-		Text(section.rawValue).font(.title3.weight(.semibold)).accessibilityIdentifier("settings-section-title")
-		if section == .agentPrompt {
-			Text("What an agent's instructions are made of.")
-				.font(.callout).foregroundStyle(.secondary)
+		if model.section == .agentPrompt, let sections = model.promptSections {
+			Text("Prompt sections").font(.headline)
+			PromptSectionsView(model: sections, embedded: true)
+				.modifier(EditorFrame())
+				.accessibilityIdentifier("settings-agent-prompt-editor")
+			if let templates = model.promptTemplates {
+				Text("Prompt templates").font(.headline).padding(.top, 10)
+				Text("What a template is made of: the sections an agent's instructions list, in order. An agent uses one template, and a new one starts with the default.")
+					.font(.callout).foregroundStyle(.secondary)
+				PromptTemplatesView(model: templates, agent: model.scope?.agent)
+					.modifier(EditorFrame())
+					.accessibilityIdentifier("settings-agent-prompt-templates")
+			}
 		}
 	}
 }
@@ -252,42 +219,23 @@ private struct SectionRow: View {
 		.padding(.vertical, 7)
 		// The section shown is marked in the accent color, where a profile's focused row is marked in the sidebar's grey:
 		// two choices, two looks.
-		.foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+		.foregroundStyle(isSelected ? AnyShapeStyle(.white) : section == .deleteProfile ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
 		.background(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
 		.contentShape(.rect)
 	}
 }
 
-private struct ProfileDetailView: View {
+private struct ReposCard: View {
 	let profile: Profile
-	let model: SettingsHubModel
+	let repos: [RepoInfo]?
 
 	var body: some View {
-		let detail = model.details[profile.path]
-		let isActive = model.isActive(profile)
-		Text(profile.name).font(.title2.weight(.semibold))
-		Text(profile.path).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-		HStack(spacing: 6) {
-			if isActive { Badge(text: "active", color: .green) }
-			Badge(text: plural(Int(profile.repoCount), "repo"), color: .secondary)
-			if let detail {
-				Badge(text: plural(detail.workspaceCount, "workspace"), color: .secondary)
-				Badge(text: plural(detail.activeTaskCount, "active task"), color: .blue)
-			}
-		}
-		HStack(spacing: 8) {
-			Button("Set Active") { model.setActive(profile) }
-				.buttonStyle(.borderedProminent)
-				.disabled(isActive)
-			Button("Clone Repo") { model.cloneRepo(into: profile) }
-			Button("Delete", role: .destructive) { model.delete(profile) }
-		}
 		SettingsCard(title: "Repos") {
-			if let detail {
-				if detail.repos.isEmpty {
+			if let repos {
+				if repos.isEmpty {
 					Text("No repos yet — clone one into \(profile.path)/repos/").foregroundStyle(.secondary)
 				} else {
-					RepoGrid(repos: detail.repos)
+					RepoGrid(repos: repos)
 				}
 			} else {
 				Text("Loading...").foregroundStyle(.secondary)
@@ -296,8 +244,17 @@ private struct ProfileDetailView: View {
 	}
 }
 
-private func plural(_ count: Int, _ noun: String) -> String {
-	count == 1 ? "1 \(noun)" : "\(count) \(noun)s"
+private struct DeleteProfileCard: View {
+	let profile: Profile
+	let delete: () -> Void
+
+	var body: some View {
+		SettingsCard(title: "Delete \u{201C}\(profile.name)\u{201D}") {
+			Text("Devora forgets the profile. Its directory, \(profile.path), and everything in it remain on disk.")
+				.foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+			Button("Delete", role: .destructive, action: delete)
+		}
+	}
 }
 
 private struct RepoGrid: View {
@@ -324,57 +281,54 @@ private struct RepoGrid: View {
 	}
 }
 
-/// A titled card of the detail panel, as Ember's `SettingsCard`.
-struct SettingsCard<Content: View>: View {
-	let title: String
-	@ViewBuilder let content: Content
-
-	var body: some View {
-		VStack(alignment: .leading, spacing: 12) {
-			Text(title).font(.headline)
-			content
-		}
-		.padding(14)
-		.frame(maxWidth: .infinity, alignment: .leading)
-		.background(.background.secondary, in: .rect(cornerRadius: 10))
-		.overlay(RoundedRectangle(cornerRadius: 10).stroke(.separator))
-	}
-}
-
-/// The settings cards of one scope and section, which share its settings and the focus of its inputs.
 private struct ScopeCards: View {
+	let model: SettingsHubModel
 	let scope: ConfigSettingsModel
-	let section: SettingsSection
 	@FocusState private var focus: String?
+	@FocusState private var appFocus: String?
 
-	/// The config cards of the section: the Agent card alone in Agent Prompt, every other one in General.
-	private var configCards: [ConfigCard] {
-		ConfigCard.all.filter { card in
-			(card.title == ConfigCard.agent.title) == (section == .agentPrompt)
-				&& card.fields.contains(where: scope.isVisible)
-		}
+	private var profile: Profile? {
+		if case .profile(let profile) = model.focusedRow { profile } else { nil }
 	}
 
 	var body: some View {
-		if section == .general {
-			if let bases = scope.bases { KnowledgeBasesCard(model: bases) }
-			if let claude = scope.claude { ClaudeSettingsCard(model: claude) }
-			if let models = scope.models { ModelEntriesCard(model: models) }
+		Group {
+			switch model.section {
+			case .general, .agentTools, .lookAndFeel:
+				configCards
+			case .repos:
+				if let profile { Button("Clone Repo") { model.cloneRepo(into: profile) } }
+				configCards
+				if let profile { ReposCard(profile: profile, repos: model.repos[profile.path]) }
+				if let bases = scope.bases { KnowledgeBasesCard(model: bases) }
+			case .models:
+				if let claude = scope.claude { ClaudeSettingsCards(model: claude, agent: scope.agent) }
+				if let models = scope.models { ModelEntriesCard(model: models) }
+			case .agentPrompt:
+				if let agent = scope.agent {
+					SettingsCard(title: "Variables") { AgentSettingsFields(model: agent, part: .variables) }
+					if agent.canPreview { AgentPromptPreview(model: agent) }
+				}
+			case .deleteProfile:
+				if let profile { DeleteProfileCard(profile: profile) { model.delete(profile) } }
+			}
 		}
-		ForEach(configCards, id: \.title) { card in
+		.syncedFocus(Bindable(scope).focusedKey, $focus)
+		.syncedFocus(Bindable(model.appScope).focusedKey, $appFocus)
+	}
+
+	private var configCards: some View {
+		ForEach(ConfigCard.all.filter { $0.section == model.section }, id: \.title) { card in
+			let scope = model.scope(for: card) ?? scope
 			SettingsCard(title: card.title) {
+				if card.isAppWide {
+					Text("The same in every profile.").font(.caption).foregroundStyle(.secondary)
+				}
 				if scope.settings == nil {
 					Text("Loading...").foregroundStyle(.secondary)
 				} else {
 					ForEach(card.fields.filter(scope.isVisible), id: \.key) { field in
-						ConfigRow(field: field, scope: scope, focus: $focus)
-					}
-					if card.title == ConfigCard.agent.title, let agent = scope.agent {
-						AgentSettingsFields(model: agent)
-						if scope.profilePath == nil {
-							Text("The prompt preview is on each profile's Agent card.")
-								.font(.caption).foregroundStyle(.secondary)
-						}
+						ConfigRow(field: field, scope: scope, focus: card.isAppWide ? $appFocus : $focus)
 					}
 					if card.title == ConfigCard.taskTracker.title, scope.usesAsana, let token = scope.asana {
 						AsanaTokenRow(model: token)
@@ -382,7 +336,6 @@ private struct ScopeCards: View {
 				}
 			}
 		}
-		.syncedFocus(Bindable(scope).focusedKey, $focus)
 	}
 }
 
@@ -392,25 +345,15 @@ private struct ConfigRow: View {
 	var focus: FocusState<String?>.Binding
 
 	var body: some View {
-		HStack(alignment: .top, spacing: 12) {
-			VStack(alignment: .leading, spacing: 2) {
-				Text(field.label)
-				if let hint = field.hint {
-					Text(hint).font(.caption).foregroundStyle(.secondary)
-				}
+		SettingRow(field.label, hint: field.hint) {
+			control
+			if let problem {
+				Text(problem).font(.caption).foregroundStyle(.red)
+					.accessibilityIdentifier("config-problem-\(field.key)")
 			}
-			.frame(width: 150, alignment: .leading)
-			VStack(alignment: .leading, spacing: 6) {
-				control
-				if let problem {
-					Text(problem).font(.caption).foregroundStyle(.red)
-						.accessibilityIdentifier("config-problem-\(field.key)")
-				}
-				if let note = field.note {
-					Text(note).font(.caption).foregroundStyle(.secondary)
-				}
+			if let note = field.note {
+				Text(note).font(.caption).foregroundStyle(.secondary)
 			}
-			Spacer(minLength: 0)
 		}
 		.accessibilityElement(children: .contain)
 		.accessibilityIdentifier("config-row-\(field.key)")
@@ -448,12 +391,8 @@ private struct ConfigRow: View {
 						.onSubmit { scope.commit(key, whitespace: whitespace) }
 						.accessibilityIdentifier("config-input-\(key)")
 					if scope.showsSave(key, whitespace: whitespace) {
-						Button { scope.commit(key, whitespace: whitespace) } label: {
-							Image(systemName: "square.and.arrow.down")
-						}
-						.help("Save")
-						.accessibilityLabel("Save")
-						.accessibilityIdentifier("config-save-\(key)")
+						SettingSaveButton { scope.commit(key, whitespace: whitespace) }
+							.accessibilityIdentifier("config-save-\(key)")
 					}
 				}
 			} else {
@@ -482,12 +421,7 @@ private struct ConfigRow: View {
 	private func segments<Segment: Hashable>(
 		_ all: [Segment], selection: Segment, label: KeyPath<Segment, String>, select: @escaping (Segment) -> Void
 	) -> some View {
-		Picker(field.label, selection: Binding(get: { selection }, set: { if $0 != selection { select($0) } })) {
-			ForEach(all, id: \.self) { Text($0[keyPath: label]).tag($0) }
-		}
-		.pickerStyle(.segmented)
-		.labelsHidden()
-		.fixedSize()
-		.accessibilityIdentifier("config-segments-\(field.key)")
+		SettingSegments(label: field.label, values: all, selected: selection, title: { $0[keyPath: label] }, select: select)
+			.accessibilityIdentifier("config-segments-\(field.key)")
 	}
 }

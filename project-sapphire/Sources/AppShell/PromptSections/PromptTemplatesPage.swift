@@ -206,7 +206,8 @@ final class PromptTemplatesModel {
 
 	private func loadBase() async {
 		guard let base = draft?.base else { baseSections = []; return }
-		baseSections = await store.promptTemplateContent(profilePath: profilePath, template: base)?.resolved ?? []
+		let sections = await store.promptTemplateContent(profilePath: profilePath, template: base)?.resolved ?? []
+		if draft?.base == base { baseSections = sections }
 	}
 
 	func save() {
@@ -263,21 +264,40 @@ final class PromptTemplatesModel {
 	func discardingChanges(_ then: @escaping () -> Void) {
 		guard isDirty else { return then() }
 		confirm(Confirmation(title: "Discard the changes to this template?", intro: "They aren't saved.", confirmLabel: "Discard")) {
+			[weak self] in
+			self?.discardDraft()
 			then()
 		}
 	}
+
+	/// Back to the template as it is stored, or, for a new one, to none.
+	private func discardDraft() {
+		refusal = nil
+		if let saved = draft?.saved {
+			draft?.name = saved.name
+			draft?.base = saved.base
+			draft?.sections = saved.sections
+		} else {
+			draft = nil
+			selected = nil
+		}
+		Task { await loadBase() }
+	}
 }
 
-/// Makes each of the Agent Prompt page's two cards show what the other writes: the sections a template can add, and the
-/// templates that list a section.
-@MainActor func linkPromptCards(sections: PromptSectionsModel, templates: PromptTemplatesModel) {
+/// Makes each of the Agent system prompt page's two cards show what the other writes: the sections a template can add, and the
+/// templates that list a section. `agent` holds the default template, whose name a template's rename changes too.
+@MainActor func linkPromptCards(sections: PromptSectionsModel, templates: PromptTemplatesModel, agent: AgentSettingsModel? = nil) {
 	sections.changed = { [weak templates] renamed in
 		Task {
 			await templates?.sectionsChanged(
 				renamed: renamed.map { (scope: $0.profilePath == nil ? .global : .profile, from: $0.from, to: $0.to) })
 		}
 	}
-	templates.changed = { [weak sections] in Task { await sections?.reload() } }
+	templates.changed = { [weak sections, weak agent] in
+		Task { await sections?.reload() }
+		Task { await agent?.reload() }
+	}
 }
 
 /// How a template names its scope in the editor.
@@ -291,6 +311,8 @@ func templateScopeName(_ scope: PromptTemplateScope, profile: String?) -> String
 
 struct PromptTemplatesView: View {
 	@Bindable var model: PromptTemplatesModel
+	/// The scope's agent settings, which hold its default template; the list marks it, and sets it.
+	let agent: AgentSettingsModel?
 
 	var body: some View {
 		HStack(spacing: 0) {
@@ -309,15 +331,13 @@ struct PromptTemplatesView: View {
 				if model.profilePath != nil { group(.profile) }
 				Section("Built-in") {
 					ForEach(model.builtin, id: \.self) { name in
-						row(name, detail: "Built into Devora")
+						row(PromptTemplateRef(scope: .builtIn, name: name), detail: "Built into Devora")
 							.accessibilityIdentifier("prompt-template-builtin-\(name)")
 							.tag(PromptTemplatesModel.Key(scope: .builtIn, name: name))
 					}
 				}
 			}
-			.listStyle(.sidebar)
-			.scrollContentBackground(.hidden)
-			.background(.background.secondary)
+			.promptSidebarList(embedded: true)
 			.accessibilityIdentifier("prompt-templates-list")
 			Divider()
 			HStack(spacing: 8) {
@@ -327,6 +347,7 @@ struct PromptTemplatesView: View {
 					.help("Remove the selected template")
 					.accessibilityIdentifier("prompt-templates-remove")
 				Spacer()
+				defaultButtons.controlSize(.small)
 			}
 			.padding(8)
 		}
@@ -337,7 +358,7 @@ struct PromptTemplatesView: View {
 		if let templates = model.templates(scope), !templates.isEmpty {
 			Section(templateScopeName(scope, profile: model.profileName)) {
 				ForEach(templates, id: \.name) { template in
-					row(template.name, detail: usage(template), problem: template.problem != nil)
+					row(PromptTemplateRef(scope: scope, name: template.name), detail: usage(template), problem: template.problem != nil)
 						.accessibilityIdentifier("prompt-template-\(template.name)")
 						.tag(PromptTemplatesModel.Key(scope: scope, name: template.name))
 				}
@@ -351,12 +372,30 @@ struct PromptTemplatesView: View {
 		return count == 0 ? "Used by no agent" : count == 1 ? "Used by \(template.usedBy[0])" : "Used by \(count) agents"
 	}
 
-	private func row(_ name: String, detail: String, problem: Bool = false) -> some View {
-		VStack(alignment: .leading, spacing: 1) {
-			Text(name)
-			Text(detail).font(.caption).foregroundStyle(problem ? .red : .secondary)
+	private func row(_ template: PromptTemplateRef, detail: String, problem: Bool = false) -> some View {
+		PromptListRow(name: template.name, detail: detail, isProblem: problem) {
+			if agent?.isDefault(template) == true {
+				Text("Default")
+					.font(.caption.weight(.medium))
+					.padding(.horizontal, 6).padding(.vertical, 2)
+					.background(.quaternary, in: .capsule)
+			}
 		}
-		.accessibilityElement(children: .combine)
+	}
+
+	@ViewBuilder private var defaultButtons: some View {
+		if let agent, agent.settings != nil {
+			let selected = model.selected?.ref
+			if model.profilePath != nil, agent.setsDefaultTemplate {
+				Button("Reset") { agent.resetDefaultTemplate() }
+					.help("Drop this profile's own default, and follow User Defaults")
+					.accessibilityIdentifier("prompt-templates-reset-default")
+			}
+			Button("Make default") { if let selected { agent.setDefaultTemplate(selected) } }
+				.disabled(selected.map { agent.isDefault($0) } ?? true)
+				.help("New agents start with the default template, unless you pick another")
+				.accessibilityIdentifier("prompt-templates-make-default")
+		}
 	}
 
 	private var addMenu: some View {
@@ -382,27 +421,16 @@ struct PromptTemplatesView: View {
 	@ViewBuilder private var detail: some View {
 		if let draft = Binding($model.draft) {
 			VStack(spacing: 0) {
-				// Grows with its sections rather than scrolling inside the card (the Settings page scrolls instead), so every
-				// row of a long template shows at once.
-				PromptTemplateEditor(model: model, draft: draft).padding(20)
-					.fixedSize(horizontal: false, vertical: true)
-					.frame(maxWidth: .infinity, alignment: .topLeading)
-				Spacer(minLength: 0)
+				ScrollView {
+					PromptTemplateEditor(model: model, draft: draft).padding(20)
+						.frame(maxWidth: .infinity, alignment: .topLeading)
+				}
 				if !draft.wrappedValue.readOnly {
-					Divider()
-					HStack {
-						if let refusal = model.refusal {
-							Text(refusal).font(.callout).foregroundStyle(.red).accessibilityIdentifier("prompt-template-refusal")
-						}
-						Spacer()
-						Button(draft.wrappedValue.original == nil ? "Add" : "Save") { model.save() }
-							.buttonStyle(.borderedProminent)
-							.disabled(
-							!model.isDirty || model.nameRefusal != nil
-								|| draft.wrappedValue.name.trimmingCharacters(in: .whitespaces).isEmpty)
-							.accessibilityIdentifier("prompt-template-save")
-					}
-					.padding(.horizontal, 20).padding(.vertical, 12)
+					PromptSaveBar(
+						id: "prompt-template", isNew: draft.wrappedValue.original == nil,
+						canSave: model.isDirty && model.nameRefusal == nil
+							&& !draft.wrappedValue.name.trimmingCharacters(in: .whitespaces).isEmpty,
+						refusal: model.refusal, save: model.save)
 				}
 			}
 		} else {
@@ -422,7 +450,7 @@ private struct PromptTemplateEditor: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 10) {
 			Text(templateScopeName(draft.scope, profile: model.profileName)).font(.caption).foregroundStyle(.secondary)
-			caption("Name")
+			FieldCaption("Name")
 			if draft.readOnly {
 				Text(draft.name)
 				if let problem = draft.problem {
@@ -441,7 +469,7 @@ private struct PromptTemplateEditor: View {
 				}
 			}
 			if !draft.readOnly || draft.base != nil {
-				caption("Extends")
+				FieldCaption("Extends")
 				if draft.readOnly {
 					Text(draft.base.map(\.name) ?? "Nothing")
 				} else {
@@ -461,7 +489,7 @@ private struct PromptTemplateEditor: View {
 						.font(.caption).foregroundStyle(.secondary)
 				}
 			}
-			caption("Sections, in order")
+			FieldCaption("Sections, in order")
 			VStack(alignment: .leading, spacing: 0) {
 				ForEach(Array(model.baseSections.enumerated()), id: \.offset) { _, section in
 					sectionRow(section, inherited: true)
@@ -487,10 +515,7 @@ private struct PromptTemplateEditor: View {
 			}
 			Text("A change reaches the agents that use it, and those using a template that extends it.")
 				.font(.caption).foregroundStyle(.secondary)
-			if !model.unreached.isEmpty {
-				Text("These agents couldn't follow the rename, so they show it missing: \(model.unreached.joined(separator: ", ")).")
-					.font(.callout).foregroundStyle(.orange)
-			}
+			UnreachedAgents(agents: model.unreached)
 		}
 	}
 
@@ -527,9 +552,5 @@ private struct PromptTemplateEditor: View {
 		}
 		.fixedSize()
 		.accessibilityIdentifier("prompt-template-add-section")
-	}
-
-	private func caption(_ text: String) -> some View {
-		Text(text).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
 	}
 }

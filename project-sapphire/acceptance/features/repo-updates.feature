@@ -1,5 +1,5 @@
 Feature: Parent clone updates
-  User Defaults controls the periodic worker, and a manual round respects Global Pause.
+  One app-wide setting controls the periodic worker, and a manual round respects Global Pause.
 
   Background:
     Given an origin-backed profile "Work" with repo "api"
@@ -16,8 +16,9 @@ Feature: Parent clone updates
     And the user sets "repo-update.interval-minutes" to "15"
     Then the updater config stores interval 15 and enabled false
     When the user opens the "Work" settings detail
-    Then the setting "repo-update.enabled" should not be shown
-    And the setting "repo-update.interval-minutes" should not be shown
+    And the user sets "repo-update.interval-minutes" to "20"
+    Then the updater config stores interval 20 and enabled false
+    And the profile "Work" config should not have "repo-update"
 
   Scenario: A manual round runs while periodic updates are off and waits for Global Pause
     When the user opens the "User Defaults" settings detail

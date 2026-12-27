@@ -69,9 +69,8 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 
 		app.openSettingsFromHub()
-		app.openSettingsSection("Agent Prompt")
 		let segments = element("config-segments-agent.prompt-editor-spell-file")
-		XCTAssertTrue(segments.waitToExist(timeout: 5), "the Agent card has the Spell file row")
+		XCTAssertTrue(segments.waitToExist(timeout: 5), "the Agent chat card has the Spell file row")
 		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Set"].click()
 		let input = element("config-input-agent.prompt-editor-spell-file")
@@ -97,9 +96,9 @@ final class SettingsHubUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 		app.openSettingsFromHub()
+		app.openSettingsSection("Models")
 		let segments = element("claude-segments-opus-model")
 		XCTAssertTrue(segments.waitToExist(timeout: 5), app.debugDescription)
-		// The Claude card is below the Knowledge Bases card: brought into view first.
 		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Custom"].click()
 		let input = element("claude-input-opus-model")
@@ -117,12 +116,48 @@ final class SettingsHubUITests: XCTestCase {
 		}
 		waitUntil("The input keeps the custom model", timeout: 5) { input.matches("value == 'custom-jdk-model'") }
 		XCTAssertFalse(element("confirmation-dialog").exists, "j and d typed into the model id stay in the field")
+
+		let command = element("claude-segments-command")
+		app.scrollSettingsDetail(to: command)
+		command.radioButtons["Custom"].click()
+		let commandInput = element("claude-input-command")
+		waitUntil("the other card's field gets the focus", timeout: 5) { commandInput.matches("hasKeyboardFocus == true") }
+		app.scrollSettingsDetail(to: input)
+		input.click()
+		waitUntil("a click takes it back", timeout: 5) { input.matches("hasKeyboardFocus == true") }
+		app.scrollSettingsDetail(to: commandInput)
+		commandInput.click()
+		waitUntil("and across again", timeout: 5) { commandInput.matches("hasKeyboardFocus == true") }
+		app.typeText("jd")
+		waitUntil("The focus stays for typing", timeout: 5) { (commandInput.value as? String)?.contains("jd") == true }
 		let user = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
 		XCTAssertNil(user?["claude"], "editing a profile leaves User Defaults alone")
 		let screenshot = XCTAttachment(screenshot: app.screenshot())
-		screenshot.name = "Claude Launch Settings — custom model"
+		screenshot.name = "Tiers — custom model"
 		screenshot.lifetime = .keepAlways
 		add(screenshot)
+	}
+
+	@MainActor
+	func testASectionOpensAtItsTop() throws {
+		let config = try writeConfigWithAProfile(in: scratch)
+		app = XCUIApplication.underTest()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		try app.useTheFakeClaude(reportingIn: scratch)
+		app.launch()
+		addTeardownBlock { @MainActor [app] in app?.terminate() }
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
+		app.openSettingsFromHub()
+		app.openSettingsSection("Models")
+		let tiers = element("claude-tiers-card")
+		XCTAssertTrue(tiers.waitToExist(timeout: 5), "the Tiers card is Models' first")
+		let top = tiers.frame.minY
+		app.scrollSettingsDetail(to: element("model-entry-add"))
+		XCTAssertLessThan(tiers.frame.minY, top, "Models is scrolled")
+		app.openSettingsSection("Repos")
+		app.openSettingsSection("Models")
+		waitUntil("Models opens at its top again", timeout: 5) { tiers.exists && tiers.frame.minY == top }
 	}
 
 	/// At the window's default size, its narrowest, the list starts at its set width and the detail takes the rest, as
@@ -138,14 +173,15 @@ final class SettingsHubUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 		app.openSettingsFromHub()
+		app.openSettingsSection("Models")
 		let segments = element("claude-segments-opus-model")
-		XCTAssertTrue(segments.waitToExist(timeout: 5) && element("claude-segments-effort").exists, "the active profile's Claude card loads")
+		XCTAssertTrue(segments.waitToExist(timeout: 5) && element("claude-picker-effort").exists, "the active profile's Claude cards load")
 		let detail = element("settings-detail-scroll")
 		let window = app.windows.firstMatch.frame
 		let opened = detail.frame
 		XCTAssertTrue(window.contains(opened), "The detail \(opened) must be inside the window \(window)")
 		XCTAssertGreaterThanOrEqual(
-			opened.width, element("claude-settings-card").frame.width, "The Claude card must fit its detail, Effort included")
+			opened.width, element("claude-tiers-card").frame.width, "The Tiers card must fit its detail")
 
 		app.scrollSettingsDetail(to: segments)
 		segments.radioButtons["Custom"].click()
@@ -201,9 +237,10 @@ final class SettingsHubUITests: XCTestCase {
 		XCTAssertTrue(window.contains(opened), "The detail \(opened) must be inside the window \(window)")
 
 		element("settings-row-profile-Work").click()
-		XCTAssertTrue(element("claude-segments-effort").waitToExist(timeout: 5), "the profile's row shows its Claude card")
+		app.openSettingsSection("Models")
+		XCTAssertTrue(element("claude-picker-effort").waitToExist(timeout: 5), "the profile shows its Claude cards")
 		XCTAssertEqual(detail.frame, opened, "The profile's page must keep the split New Profile opened with")
-		XCTAssertGreaterThanOrEqual(opened.width, element("claude-settings-card").frame.width, "The Claude card must fit it")
+		XCTAssertGreaterThanOrEqual(opened.width, element("claude-tiers-card").frame.width, "The Claude card must fit it")
 	}
 
 	/// The list starts at its set width, which is its minimum; the divider widens it only as far as the detail's content
@@ -220,7 +257,8 @@ final class SettingsHubUITests: XCTestCase {
 		addTeardownBlock { @MainActor [app] in app?.terminate() }
 		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
 		app.openSettingsFromHub()
-		XCTAssertTrue(element("claude-segments-effort").waitToExist(timeout: 5), "the active profile's Claude card loads")
+		app.openSettingsSection("Models")
+		XCTAssertTrue(element("claude-picker-effort").waitToExist(timeout: 5), "the active profile's Claude card loads")
 		let window = app.windows.firstMatch
 		let detail = element("settings-detail-scroll")
 		let divider = app.splitters.allElementsBoundByIndex.first { abs($0.frame.maxX - detail.frame.minX) < 3 }
@@ -239,7 +277,7 @@ final class SettingsHubUITests: XCTestCase {
 		let widened = list()
 		XCTAssertTrue(window.frame.contains(detail.frame), "The detail \(detail.frame) stays inside the window \(window.frame)")
 		XCTAssertLessThanOrEqual(
-			element("claude-settings-card").frame.maxX, detail.frame.maxX, "And so does its Claude card, at the divider's limit")
+			element("claude-tiers-card").frame.maxX, detail.frame.maxX, "And so does its Claude card, at the divider's limit")
 
 		// The window's edge is grabbed just outside it, so it must stay on the screen: a CI runner's screen leaves little
 		// room beside the window.
@@ -276,7 +314,7 @@ final class SettingsHubUITests: XCTestCase {
 		return config
 	}
 
-	/// The Models card's sheet is the Settings Hub's first: a window of its own, so the hub's keys (`j`, `k`, `d`, `n`,
+	/// The Custom models card's sheet is the Settings Hub's first: a window of its own, so the hub's keys (`j`, `k`, `d`, `n`,
 	/// `q`) typed into its fields are text, Return saves it, and Escape closes the sheet and not the hub.
 	@MainActor
 	func testTheModelSheetKeepsTheHubsKeysAndReturnSavesAndEscapeClosesOnlyTheSheet() throws {
@@ -292,8 +330,9 @@ final class SettingsHubUITests: XCTestCase {
 		app.openSettingsFromHub()
 		let settings = element("settings-hub")
 		XCTAssertTrue(settings.waitToExist(timeout: 5), "the hub's Settings button opens the Settings Hub")
+		app.openSettingsSection("Models")
 		let add = element("model-entry-add")
-		XCTAssertTrue(add.waitToExist(timeout: 5), "the active profile's Models card loads")
+		XCTAssertTrue(add.waitToExist(timeout: 5), "the active profile's Custom models card loads")
 		app.scrollSettingsDetail(to: add)
 		add.click()
 

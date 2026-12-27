@@ -1,5 +1,6 @@
 //! Agent settings at one editable scope, resolved by the creation resolver.
 //! Input names are literal map keys, including dots, rather than config paths.
+use super::templates::{self, Ref};
 use super::{
     drop_legacy_intro, intro, resolve, sections, Scope, COMPACT_THRESHOLD_RANGE,
     COMPACT_THRESHOLD_REFUSED, DEFAULT_COMPACT_THRESHOLD, NAMED,
@@ -91,10 +92,12 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
                 .template_file
                 .as_ref()
                 .map(|file| Value::from(file.to_string_lossy().into_owned())),
-            "template" => config
-                .template
-                .as_ref()
-                .map(|(name, _)| Value::from(name.clone())),
+            "template" => Some(Value::from(match &config.template {
+                Some((name, _)) => {
+                    templates::named(name).map_or_else(|_| name.clone(), |named| named.describe())
+                }
+                None => Ref::new(templates::Scope::BuiltIn, templates::DEFAULT).describe(),
+            })),
             _ => {
                 let placeholder = NAMED
                     .iter()
@@ -173,8 +176,7 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
     })
 }
 
-/// The on/off settings of the Agent and Claude Code Tools cards: generic config fields (`agent.<key>`), listed here too so
-/// that the cards show each with its source.
+/// On/off settings that are generic config fields (`agent.<key>`), listed here too for their source.
 const SWITCHES: [&str; 7] = [
     "enter-sends",
     "worktree-tools",
@@ -217,7 +219,7 @@ pub fn write_setting(
         }
         ("template", Some(raw)) => {
             // As a template names one ("built-in/Devora", "global/Team", or bare for the profile's).
-            let (named, problems) = super::templates::parse(raw, super::templates::Scope::Profile);
+            let (named, problems) = templates::parse(raw, templates::Scope::Profile);
             if let Some(problem) = problems.into_iter().next() {
                 return Err(problem);
             }
@@ -387,6 +389,24 @@ mod tests {
             entry(&settings.fields, "compact-threshold").resolved,
             Some(json!(90))
         );
+    }
+
+    #[test]
+    fn the_default_template_resolves_with_its_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let global = tmp.path().join("global.json");
+        for (agent, resolved) in [
+            (json!({}), "built-in/Devora"),
+            (json!({"template": "global/Team"}), "global/Team"),
+            (json!({"template": "Mine"}), "profile/Mine"),
+        ] {
+            fs::write(&global, json!({"agent": agent}).to_string()).unwrap();
+            let settings = read(&global, None).unwrap();
+            assert_eq!(
+                entry(&settings.fields, "template").resolved,
+                Some(json!(resolved))
+            );
+        }
     }
 
     #[test]

@@ -51,6 +51,8 @@ Feature: Settings Hub profiles
     Then the profile dropdown should be labeled "Legacy"
     And the global config should list 2 profiles
 
+  # Sapphire switches profiles in the Workspace Hub alone.
+  @ember-only
   Scenario: Switching the active profile from the Settings Hub
     Given a profile "Work" with 2 active workspaces with worktrees
     And a profile "Personal" with 1 active workspace with worktrees
