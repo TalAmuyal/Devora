@@ -27,8 +27,9 @@ WATCHED='["sapphire-acceptance", "sapphire-ui"]'
 FOLLOWERS='["sapphire"]'
 # The job the other macOS jobs need: re-run first, since they wait for it.
 FIRST=sapphire-build
-# How many times a job left without a runner is re-run.
-RETRIES=3
+# How many times a job left without a runner is re-run. Not fewer: over 460 runs a third re-run got a machine about half
+# the time, and the few fourth and fifth ones tried did no worse; a futile one costs only time in the queue.
+RETRIES=6
 NO_RUNNER='not acquired by Runner'
 
 decide() {

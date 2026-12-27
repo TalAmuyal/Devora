@@ -106,12 +106,12 @@ starved sapphire-rest=1
 check "the next pass re-runs the job left without a runner, on a later attempt" "job sapphire-rest 3" 2 2
 
 jobs test=success sapphire-build=cancelled sapphire=failure sapphire-ui=skipped sapphire-acceptance=skipped
-starved sapphire-build=3
-check "a job without a runner a third time is re-run a third time" "job sapphire-build 2" 3 3
+starved sapphire-build=6
+check "a job without a runner a sixth time is re-run a sixth time" "job sapphire-build 2" 6 6
 
 jobs test=success sapphire-build=cancelled sapphire=failure sapphire-ui=skipped sapphire-acceptance=skipped
-starved sapphire-build=4
-check "a job without a runner a fourth time is given up" "none  -" 4 4
+starved sapphire-build=7
+check "a job without a runner a seventh time is given up" "none  -" 7 7
 
 jobs test=success sapphire-build=cancelled sapphire-rest=cancelled sapphire=cancelled
 check "a cancelled job without GitHub's no-runner word (a superseded run) is not re-run" "none  -"
