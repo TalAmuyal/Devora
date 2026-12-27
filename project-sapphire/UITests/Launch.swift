@@ -125,6 +125,24 @@ extension XCUIApplication {
 	}
 }
 
+extension XCUIElement {
+	/// Clicks a control that opens a menu, and waits for the menu's `item`.
+	/// On a busy machine the click's release can come so long after its press that macOS takes it for the end of a
+	/// press-and-hold, and closes the menu (measured: 0.5 s keeps it open, 1 s closes it), so without a menu it clicks once more.
+	@MainActor
+	func openMenu(showing item: XCUIElement, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+		click()
+		if item.waitToExist(timeout: 5) { return }
+		XCTContext.runActivity(named: "Click again to open the menu") { activity in
+			let attachment = XCTAttachment(string: message)
+			attachment.name = "Menu retry: \(message)"
+			attachment.lifetime = .keepAlways
+			activity.add(attachment)
+			click()
+		}
+		XCTAssertTrue(item.waitToExist(timeout: 5), message, file: file, line: line)
+	}
+}
 
 /// Wheel scrolls that go where they're aimed. XCUITest posts a scroll's events at the pointer's position, and its move to
 /// the target can land after the first of them, or after all of them on a busy machine, which then go to wherever the

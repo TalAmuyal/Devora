@@ -240,6 +240,11 @@ pub fn renamed_in(text: &str, own: Scope, named: Named, from: &Ref, to: &str) ->
     changed.then_some(lines)
 }
 
+/// The template a config's `agent.template` names; one without a scope, as a rename writes it, is the profile's.
+pub fn named(written: &str) -> Result<Ref, String> {
+    name_ref(written.trim(), Scope::Profile, check_name)
+}
+
 fn name_ref(written: &str, own: Scope, check: CheckName) -> Result<Ref, String> {
     let (scope, name) = match written.split_once('/') {
         Some(("built-in", name)) => (Scope::BuiltIn, name),

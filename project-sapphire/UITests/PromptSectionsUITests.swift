@@ -33,18 +33,9 @@ final class PromptSectionsUITests: XCTestCase {
 		XCTAssertTrue(add.waitToExist(timeout: 5), "the profile's sections editor loads")
 		app.scrollSettingsDetail(to: add)
 		waitUntil("Add can be clicked", timeout: 5) { add.isHittable }
-		add.click()
 		// The menu's second "Write a Section…" is the profile's, under the global inventory's.
 		let write = app.menuItems.matching(NSPredicate(format: "title == %@", "Write a Section…")).element(boundBy: 1)
-		if !write.waitToExist(timeout: 5) {
-			// The one retry, for a measured case: on a busy machine the click's release can come so long after its press that macOS takes it for the end of a press-and-hold, and closes the menu.
-			let attachment = XCTAttachment(string: "Clicked Add again: its menu wasn't open 5 seconds after the first click")
-			attachment.name = "Menu retry: Add"
-			attachment.lifetime = .keepAlways
-			self.add(attachment)
-			add.click()
-		}
-		XCTAssertTrue(write.waitToExist(timeout: 5), "Add offers to write a section in the profile")
+		add.openMenu(showing: write, "Add offers to write a section in the profile")
 		write.click()
 
 		let name = element("prompt-section-name")

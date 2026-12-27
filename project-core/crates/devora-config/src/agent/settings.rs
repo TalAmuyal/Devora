@@ -93,12 +93,9 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
                 .as_ref()
                 .map(|file| Value::from(file.to_string_lossy().into_owned())),
             "template" => Some(Value::from(match &config.template {
-                // A config may name a profile's template bare, as a rename writes it.
-                Some((name, _)) => templates::parse(name, templates::Scope::Profile)
-                    .0
-                    .sections
-                    .first()
-                    .map_or_else(|| name.clone(), Ref::describe),
+                Some((name, _)) => {
+                    templates::named(name).map_or_else(|_| name.clone(), |named| named.describe())
+                }
                 None => Ref::new(templates::Scope::BuiltIn, templates::DEFAULT).describe(),
             })),
             _ => {
