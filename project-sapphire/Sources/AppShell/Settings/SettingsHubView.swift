@@ -161,6 +161,8 @@ private struct DetailPanel: View {
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.accessibilityIdentifier("settings-detail-scroll")
+			// A scroll view of its own for each section, so each opens at its top.
+			.id(model.section)
 		} else {
 			Color.clear
 		}

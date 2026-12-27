@@ -35,7 +35,7 @@ final class PromptSectionsUITests: XCTestCase {
 		waitUntil("Add can be clicked", timeout: 5) { add.isHittable }
 		// The menu's second "Write a Section…" is the profile's, under the global inventory's.
 		let write = app.menuItems.matching(NSPredicate(format: "title == %@", "Write a Section…")).element(boundBy: 1)
-		add.openMenu(showing: write, "Add offers to write a section in the profile")
+		openMenu(of: add, showing: write, "Add offers to write a section in the profile")
 		write.click()
 
 		let name = element("prompt-section-name")

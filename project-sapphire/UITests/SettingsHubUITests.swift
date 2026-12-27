@@ -138,6 +138,28 @@ final class SettingsHubUITests: XCTestCase {
 		add(screenshot)
 	}
 
+	@MainActor
+	func testASectionOpensAtItsTop() throws {
+		let config = try writeConfigWithAProfile(in: scratch)
+		app = XCUIApplication.underTest()
+		app.launchEnvironment["DEVORA_CONFIG_PATH"] = config.path
+		app.launchEnvironment["DEVORA_STATE_DIR"] = scratch.appending(path: "state").path
+		try app.useTheFakeClaude(reportingIn: scratch)
+		app.launch()
+		addTeardownBlock { @MainActor [app] in app?.terminate() }
+		XCTAssertTrue(app.hubHeader.waitToExist(timeout: 10), "the Workspace Hub shows at launch")
+		app.openSettingsFromHub()
+		app.openSettingsSection("Models")
+		let tiers = element("claude-tiers-card")
+		XCTAssertTrue(tiers.waitToExist(timeout: 5), "the Tiers card is Models' first")
+		let top = tiers.frame.minY
+		app.scrollSettingsDetail(to: element("model-entry-add"))
+		XCTAssertLessThan(tiers.frame.minY, top, "Models is scrolled")
+		app.openSettingsSection("Repos")
+		app.openSettingsSection("Models")
+		waitUntil("Models opens at its top again", timeout: 5) { tiers.exists && tiers.frame.minY == top }
+	}
+
 	/// At the window's default size, its narrowest, the list starts at its set width and the detail takes the rest, as
 	/// wide as its widest control needs: neither the card nor a page change moves the split.
 	@MainActor

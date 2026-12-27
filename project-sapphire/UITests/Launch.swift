@@ -125,21 +125,20 @@ extension XCUIApplication {
 	}
 }
 
-extension XCUIElement {
+extension XCTestCase {
 	/// Clicks a control that opens a menu, and waits for the menu's `item`.
 	/// On a busy machine the click's release can come so long after its press that macOS takes it for the end of a
 	/// press-and-hold, and closes the menu (measured: 0.5 s keeps it open, 1 s closes it), so without a menu it clicks once more.
+	/// The retry is attached to the test itself: the test outcomes don't count an attachment added inside an activity.
 	@MainActor
-	func openMenu(showing item: XCUIElement, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-		click()
+	func openMenu(of control: XCUIElement, showing item: XCUIElement, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+		control.click()
 		if item.waitToExist(timeout: 5) { return }
-		XCTContext.runActivity(named: "Click again to open the menu") { activity in
-			let attachment = XCTAttachment(string: message)
-			attachment.name = "Menu retry: \(message)"
-			attachment.lifetime = .keepAlways
-			activity.add(attachment)
-			click()
-		}
+		let attachment = XCTAttachment(string: message)
+		attachment.name = "Menu retry: \(message)"
+		attachment.lifetime = .keepAlways
+		add(attachment)
+		control.click()
 		XCTAssertTrue(item.waitToExist(timeout: 5), message, file: file, line: line)
 	}
 }
