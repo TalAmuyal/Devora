@@ -2,7 +2,7 @@ name: Re-run runner stalls
 
 # A CI job that failed for its runner, not for a test, is re-run here so that nobody has to judge and re-run it by hand:
 # one whose runner's WindowServer froze (its hang watchdog's `runner` verdict), once, and one GitHub found no machine
-# for, up to three times, one job per pass. The decision is scripts/ci/rerun-runner-stalls.sh's. Run it by hand on a
+# for, up to six times, one job per pass. The decision is scripts/ci/rerun-runner-stalls.sh's. Run it by hand on a
 # past run (dry run by default) to see what it would decide.
 on:
   workflow_run:
@@ -29,8 +29,8 @@ jobs:
     # Each attempt, since the next pass for a job left without a runner is the completion of the previous re-run, and
     # a cancelled one too: an attempt that re-ran one job and copied another still unrun concludes `cancelled`. A
     # superseded run concludes `cancelled` as well, and the script refuses it. The bound is a backstop: the script stops
-    # at three re-runs of a job.
-    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt <= 10)
+    # at six re-runs of a job, and four jobs of a run can each need some.
+    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt <= 20)
     runs-on: ubuntu-latest
     permissions:
       contents: read
