@@ -348,10 +348,7 @@ private struct ScopeCards: View {
 				if let profile { ReposCard(profile: profile, repos: model.repos[profile.path]) }
 				if let bases = scope.bases { KnowledgeBasesCard(model: bases) }
 			case .models:
-				if let claude = scope.claude {
-					ClaudeSettingsCard(model: claude, part: .tiers)
-					ClaudeSettingsCard(model: claude, part: .claudeCode, agent: scope.agent)
-				}
+				if let claude = scope.claude { ClaudeSettingsCards(model: claude, agent: scope.agent) }
 				if let models = scope.models { ModelEntriesCard(model: models) }
 			case .agentPrompt:
 				if let agent = scope.agent {

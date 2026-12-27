@@ -116,6 +116,20 @@ final class SettingsHubUITests: XCTestCase {
 		}
 		waitUntil("The input keeps the custom model", timeout: 5) { input.matches("value == 'custom-jdk-model'") }
 		XCTAssertFalse(element("confirmation-dialog").exists, "j and d typed into the model id stay in the field")
+
+		let command = element("claude-segments-command")
+		app.scrollSettingsDetail(to: command)
+		command.radioButtons["Custom"].click()
+		let commandInput = element("claude-input-command")
+		waitUntil("the other card's field gets the focus", timeout: 5) { commandInput.matches("hasKeyboardFocus == true") }
+		app.scrollSettingsDetail(to: input)
+		input.click()
+		waitUntil("a click takes it back", timeout: 5) { input.matches("hasKeyboardFocus == true") }
+		app.scrollSettingsDetail(to: commandInput)
+		commandInput.click()
+		waitUntil("and across again", timeout: 5) { commandInput.matches("hasKeyboardFocus == true") }
+		app.typeText("jd")
+		waitUntil("The focus stays for typing", timeout: 5) { (commandInput.value as? String)?.contains("jd") == true }
 		let user = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
 		XCTAssertNil(user?["claude"], "editing a profile leaves User Defaults alone")
 		let screenshot = XCTAttachment(screenshot: app.screenshot())

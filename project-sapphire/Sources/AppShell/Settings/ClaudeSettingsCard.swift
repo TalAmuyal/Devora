@@ -1,60 +1,57 @@
 import CoreBindings
 import SwiftUI
 
-/// Claude's settings, in two cards: the model of each tier, and how Claude Code runs otherwise. The core's metadata has all the suggestions and effort choices.
-struct ClaudeSettingsCard: View {
-	enum Part: String {
-		case tiers = "Tiers"
-		case claudeCode = "Claude Code"
-	}
-
+/// Claude's settings, in two cards: the model of each tier, and how Claude Code runs otherwise. One view, so that the
+/// two share the focus of their inputs.
+struct ClaudeSettingsCards: View {
 	let model: ClaudeSettingsModel
-	let part: Part
 	/// The scope's agent settings, whose compaction threshold the Claude Code card shows.
-	var agent: AgentSettingsModel?
+	let agent: AgentSettingsModel?
 	@FocusState private var focus: String?
 
 	var body: some View {
-		SettingsCard(title: part.rawValue) {
-			if model.settings == nil || model.choices == nil {
-				Text("Loading…").foregroundStyle(.secondary)
-			} else {
-				fields
+		VStack(alignment: .leading, spacing: 14) {
+			card("Tiers", id: "claude-tiers-card") {
+				combo("opus-model", "Opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", modes: ClaudeMode.allCases)
+				combo("sonnet-model", "Sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", modes: ClaudeMode.allCases)
+				combo("haiku-model", "Haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", modes: ClaudeMode.allCases)
+			}
+			card("Claude Code", id: "claude-settings-card") {
+				// The program itself: always a value, so no None.
+				combo("command", "Claude Code command", "a command name or a path", modes: [.custom, .default])
+				SettingRow("Effort", hint: "--effort") {
+					// A menu: beside its label, a segment per level wouldn't fit the window at its narrowest.
+					Picker("Effort", selection: Binding(get: { model.effort }, set: { if $0 != model.effort { model.selectEffort($0) } })) {
+						ForEach(effortLabels, id: \.self) { Text($0).tag($0) }
+					}
+					.labelsHidden().fixedSize()
+					.accessibilityIdentifier("claude-picker-effort")
+					if model.effort == "Default" { hint("effort") }
+					if model.effort == "None" { Text("No override — Claude Code decides").foregroundStyle(.secondary) }
+				}
+				combo("permission-mode", "Permission mode", "--permission-mode", modes: ClaudeMode.allCases)
+				if let agent { AgentSettingsFields(model: agent, part: .compactThreshold) }
+				SettingRow("Default model", hint: "ANTHROPIC_MODEL") {
+					segments("default-model", ["On", "Off"], selected: model.defaultModelOn ? "On" : "Off") {
+						model.setDefaultModel($0 == "On")
+					}
+					Text(model.defaultModelOn ? "→ opusplan" : "→ not set").foregroundStyle(.secondary)
+				}
 			}
 		}
-		.accessibilityElement(children: .contain)
-		.accessibilityIdentifier(part == .tiers ? "claude-tiers-card" : "claude-settings-card")
 		.syncedFocus(Bindable(model).focusedKey, $focus)
 	}
 
-	@ViewBuilder private var fields: some View {
-		switch part {
-		case .tiers:
-			combo("opus-model", "Opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", modes: ClaudeMode.allCases)
-			combo("sonnet-model", "Sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", modes: ClaudeMode.allCases)
-			combo("haiku-model", "Haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", modes: ClaudeMode.allCases)
-		case .claudeCode:
-			// The program itself: always a value, so no None.
-			combo("command", "Claude Code command", "a command name or a path", modes: [.custom, .default])
-			SettingRow("Effort", hint: "--effort") {
-				// A menu: beside its label, a segment per level wouldn't fit the window at its narrowest.
-				Picker("Effort", selection: Binding(get: { model.effort }, set: { if $0 != model.effort { model.selectEffort($0) } })) {
-					ForEach(effortLabels, id: \.self) { Text($0).tag($0) }
-				}
-				.labelsHidden().fixedSize()
-				.accessibilityIdentifier("claude-picker-effort")
-				if model.effort == "Default" { hint("effort") }
-				if model.effort == "None" { Text("No override — Claude Code decides").foregroundStyle(.secondary) }
-			}
-			combo("permission-mode", "Permission mode", "--permission-mode", modes: ClaudeMode.allCases)
-			if let agent { AgentSettingsFields(model: agent, part: .compactThreshold) }
-			SettingRow("Default model", hint: "ANTHROPIC_MODEL") {
-				segments("default-model", ["On", "Off"], selected: model.defaultModelOn ? "On" : "Off") {
-					model.setDefaultModel($0 == "On")
-				}
-				Text(model.defaultModelOn ? "→ opusplan" : "→ not set").foregroundStyle(.secondary)
+	private func card(_ title: String, id: String, @ViewBuilder fields: () -> some View) -> some View {
+		SettingsCard(title: title) {
+			if model.settings == nil || model.choices == nil {
+				Text("Loading…").foregroundStyle(.secondary)
+			} else {
+				fields()
 			}
 		}
+		.accessibilityElement(children: .contain)
+		.accessibilityIdentifier(id)
 	}
 
 	/// The core's levels, and a level a config names that the core doesn't offer, so the menu can show it.

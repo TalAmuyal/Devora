@@ -206,7 +206,8 @@ final class PromptTemplatesModel {
 
 	private func loadBase() async {
 		guard let base = draft?.base else { baseSections = []; return }
-		baseSections = await store.promptTemplateContent(profilePath: profilePath, template: base)?.resolved ?? []
+		let sections = await store.promptTemplateContent(profilePath: profilePath, template: base)?.resolved ?? []
+		if draft?.base == base { baseSections = sections }
 	}
 
 	func save() {
@@ -263,8 +264,24 @@ final class PromptTemplatesModel {
 	func discardingChanges(_ then: @escaping () -> Void) {
 		guard isDirty else { return then() }
 		confirm(Confirmation(title: "Discard the changes to this template?", intro: "They aren't saved.", confirmLabel: "Discard")) {
+			[weak self] in
+			self?.discardDraft()
 			then()
 		}
+	}
+
+	/// Back to the template as it is stored, or, for a new one, to none.
+	private func discardDraft() {
+		refusal = nil
+		if let saved = draft?.saved {
+			draft?.name = saved.name
+			draft?.base = saved.base
+			draft?.sections = saved.sections
+		} else {
+			draft = nil
+			selected = nil
+		}
+		Task { await loadBase() }
 	}
 }
 

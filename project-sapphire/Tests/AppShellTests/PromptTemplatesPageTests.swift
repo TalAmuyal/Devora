@@ -40,6 +40,29 @@ struct PromptTemplatesPageTests {
 		#expect(model.templates(.global)?.map(\.name) == ["Team rules"])
 	}
 
+	/// Settings keeps the editor while another section shows, so what was discarded must be gone from it.
+	@Test func discardedChangesDontComeBack() async throws {
+		let (model, _) = try page()
+		await model.reload()
+		model.confirm = { _, discard in discard() }
+		model.add(.empty, in: .global)
+		try await eventually(looks: 1_000) { model.draft != nil }
+		model.addSection(PromptTemplateRef(scope: .global, name: "Team"))
+		model.discardingChanges {}
+		#expect(model.draft == nil, "a new template goes")
+
+		model.add(.empty, in: .global)
+		try await eventually(looks: 1_000) { model.draft != nil }
+		model.draft?.name = "Rules"
+		model.save()
+		try await eventually(looks: 1_000) { model.draft?.saved?.name == "Rules" }
+		model.addSection(PromptTemplateRef(scope: .global, name: "Team"))
+		model.setBase(devora)
+		model.discardingChanges {}
+		#expect(!model.isDirty)
+		#expect(model.draft?.sections.isEmpty == true && model.draft?.base == nil)
+	}
+
 	/// A copy is the template's sections as a list of its own, which a later change to the template doesn't reach.
 	@Test func aCopyListsTheTemplatesSectionsAndExtendsNothing() async throws {
 		let (model, _) = try page()
