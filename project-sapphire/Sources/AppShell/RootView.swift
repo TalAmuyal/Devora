@@ -34,43 +34,57 @@ public enum AppTermination {
 	}
 }
 
-/// The window's content: the active tab's terminal over the tab bar, under the window's surfaces (the Workspace Hub).
-public struct RootView: View {
-	@State private var store: Store
-	@State private var terminals: Terminals
-	@State private var surfaces: Surfaces
-	@State private var appearance: AppAppearance
-	@State private var following: AppFollowing
+/// What the app has one of, made once per process: the store, the app state's only writer, and what's built from it.
+///
+/// Not made in the `App`'s `init`, where there's no `NSApp` yet: SwiftUI builds the window's content as the app finishes
+/// launching, before it shows the window, and the first `RootView` makes them there.
+@MainActor
+private final class AppObjects {
+	static let shared = AppObjects()
 
-	/// Opened once per process; the app can't report anything without it, so it stops if it can't be opened, as Ember does.
-	private static let sessionLog: AppLog = {
+	let store: Store
+	let terminals = Terminals()
+	let surfaces: Surfaces
+	let appearance = AppAppearance()
+	let following: AppFollowing
+
+	private init() {
+		// The app can't report anything without its log, so it stops if it can't be opened, as Ember does.
+		let log: AppLog
 		do {
-			return try AppLog.openSession()
+			log = try AppLog.openSession()
 		} catch {
 			fatalError("couldn't open the log: \(Store.describe(error))")
 		}
-	}()
-
-	public init() {
-		let log = Self.sessionLog
 		TerminalRuntime.logWarning = { message in try? log.write(level: .warn, message: message) }
 		NeovimPromptEditor.logWarning = { message in try? log.write(level: .warn, message: message) }
-		let store = Store(configPath: nil, state: .app, log: log)
-		// SwiftUI builds the window's content as the app finishes launching, before it shows the window.
-		let appearance = AppAppearance()
+		store = Store(configPath: nil, state: .app, log: log)
 		appearance.apply(store.appearance)
-		_appearance = State(initialValue: appearance)
-		let terminals = Terminals()
-		let surfaces = Surfaces(store: store)
-		_store = State(initialValue: store)
-		_terminals = State(initialValue: terminals)
-		_surfaces = State(initialValue: surfaces)
-		_following = State(initialValue: AppFollowing(
-			store: store, effective: { appearance.effective },
+		surfaces = Surfaces(store: store)
+		following = AppFollowing(
+			store: store, effective: { [appearance] in appearance.effective },
 			effects: .init(
-				applyAppearance: { appearance.apply($0) },
-				applyPalette: Self.applyTerminalPalette,
-				launch: { await Self.launch(store: store, terminals: terminals, surfaces: surfaces, appearance: appearance) })))
+				applyAppearance: { [appearance] in appearance.apply($0) },
+				applyPalette: RootView.applyTerminalPalette,
+				launch: { [store, terminals, surfaces, appearance] in
+					await RootView.launch(store: store, terminals: terminals, surfaces: surfaces, appearance: appearance)
+				}))
+	}
+}
+
+/// The window's content: the active tab's terminal over the tab bar, under the window's surfaces (the Workspace Hub).
+public struct RootView: View {
+	private let store: Store
+	private let terminals: Terminals
+	private let surfaces: Surfaces
+	private let appearance: AppAppearance
+	private let following: AppFollowing
+
+	/// Makes nothing of its own: SwiftUI runs it more than once.
+	public init() {
+		let app = AppObjects.shared
+		(store, terminals, surfaces) = (app.store, app.terminals, app.surfaces)
+		(appearance, following) = (app.appearance, app.following)
 	}
 
 	public var body: some View {
@@ -143,7 +157,7 @@ public struct RootView: View {
 		}
 	}
 
-	private static func applyTerminalPalette(_ name: TerminalPaletteName, effective: AppAppearance.Effective) {
+	fileprivate static func applyTerminalPalette(_ name: TerminalPaletteName, effective: AppAppearance.Effective) {
 		let family = TerminalPalette.Family(name)
 		TerminalRuntime.shared.apply(light: family.light, dark: family.dark, isDark: effective == .dark)
 	}
@@ -152,7 +166,7 @@ public struct RootView: View {
 	/// Where copies go: a pasteboard of the test run's own when it is one.
 	private static let pasteboard: any Pasteboard = TestBridge.isEnabled ? TestBridge.pasteboard : SystemPasteboard()
 
-	private static func launch(store: Store, terminals: Terminals, surfaces: Surfaces, appearance: AppAppearance) async {
+	fileprivate static func launch(store: Store, terminals: Terminals, surfaces: Surfaces, appearance: AppAppearance) async {
 		AppTermination.saveDrafts = { [weak store] in
 			guard let store else { return true }
 			let inbox = store.flushUserInboxDrafts()
