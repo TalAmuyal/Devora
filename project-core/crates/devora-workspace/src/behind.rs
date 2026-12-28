@@ -13,7 +13,7 @@ pub struct Behind {
     pub commits: u64,
     /// The files the branch changed since the worktree left it, as git has their names: untrusted text.
     pub files: Vec<String>,
-    /// The worktree's commits that are on no branch, local or remote: checking out another commit leaves them behind.
+    /// The worktree's commits that are on no branch, local or remote, which checking out another commit leaves behind.
     pub unkept: u64,
 }
 

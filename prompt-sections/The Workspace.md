@@ -12,3 +12,4 @@ It checks out the default branch in detached HEAD mode and runs the configured p
 The repos at `../../repos/` are clean, full clones.
 You may run `gcl` in these repos to fetch and check out their latest version, and you may inspect them for context.
 If you need to make changes, make them in a worktree in this workspace, **never** in `../../repos/`.
+In a worktree where you have commits of your own, `grl` rebases them onto the latest version; `gcl` checks out the latest version and leaves them behind.

@@ -72,14 +72,13 @@ impl Space {
 fn line(base: &BaseState, behind: &Behind) -> String {
     let count = |n: u64| format!("{n} commit{}", if n == 1 { "" } else { "s" });
     let written = |place: &str, files: &str| {
-        let unkept = match behind.unkept {
-            0 => String::new(),
-            n => format!(
-                " Your {} there {} on no branch, and the update leaves {} behind: keep {} first.",
-                count(n),
-                if n == 1 { "is" } else { "are" },
-                if n == 1 { "it" } else { "them" },
-                if n == 1 { "it" } else { "them" },
+        // `gcl` would leave the agent's own commits on no branch.
+        let (command, rebases, latest) = match behind.unkept {
+            0 => ("gcl", String::new(), "HEAD"),
+            n => (
+                "grl",
+                format!(", which rebases your {} onto {}", count(n), behind.branch),
+                behind.branch.as_str(),
             ),
         };
         let files = if files.is_empty() {
@@ -88,7 +87,7 @@ fn line(base: &BaseState, behind: &Behind) -> String {
             format!(" Changed: {files}.")
         };
         format!(
-            "{} behind {}.{files}{unkept} At a good stopping point, update it with `cd {place} && gcl`, then read what changed with `git -C {place} log -p {}..HEAD`.",
+            "{} behind {}.{files} At a good stopping point, update it with `cd {place} && {command}`{rebases}, then read what changed with `git -C {place} log -p {}..{latest}`.",
             count(behind.commits),
             behind.branch,
             behind.head
@@ -162,10 +161,12 @@ mod tests {
             "2 commits behind origin/main. Changed: RULES.md, tools/check. At a good stopping point, update it with \
              `cd /spaces/Echo/handbook && gcl`, then read what changed with `git -C /spaces/Echo/handbook log -p abc1234..HEAD`."
         );
-        assert!(notice("/a b/handbook", &[], 1).contains(
-            " Your 1 commit there is on no branch, and the update leaves it behind: keep it first. At a good stopping \
-             point, update it with `cd '/a b/handbook' && gcl`"
-        ));
+        assert_eq!(
+            notice("/a b/handbook", &[], 1),
+            "2 commits behind origin/main. At a good stopping point, update it with `cd '/a b/handbook' && grl`, which \
+             rebases your 1 commit onto origin/main, then read what changed with `git -C '/a b/handbook' log -p \
+             abc1234..origin/main`."
+        );
     }
 
     #[test]
@@ -194,10 +195,15 @@ mod tests {
             let notice = notice(&worktree, &files, 3);
             assert!(notice.chars().count() <= LINE_LIMIT, "{notice}");
             assert!(notice.contains("Changed: notes/0.md, "), "{notice}");
-            assert!(notice.contains(" more. Your 3 commits"), "{notice}");
-            assert!(notice.contains(&format!("`cd {place} && gcl`")), "{notice}");
+            assert!(notice.contains(" more. At a good"), "{notice}");
             assert!(
-                notice.ends_with(&format!("`git -C {place} log -p abc1234..HEAD`.")),
+                notice.contains(&format!(
+                    "`cd {place} && grl`, which rebases your 3 commits"
+                )),
+                "{notice}"
+            );
+            assert!(
+                notice.ends_with(&format!("`git -C {place} log -p abc1234..origin/main`.")),
                 "{notice}"
             );
         }
