@@ -1,4 +1,5 @@
 //! One app-owned periodic worker, with a host-provided global hold.
+use devora_agent_space::bases::{self, Resolved};
 use devora_app::log::{Level, Log};
 use devora_config::repo_update::Settings;
 use devora_config::{config, profile};
@@ -7,7 +8,9 @@ use devora_platform::priority::{Lift, SystemThreadPriority, ThreadPriority};
 use devora_state::{Store, Subscription};
 use devora_workspace::repo_update;
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -79,13 +82,19 @@ impl Schedule {
     }
 }
 
-type Update = Arc<dyn Fn(&Path, &AtomicBool) -> Result<repo_update::Outcome, String> + Send + Sync>;
+/// `repo_update::update`, or a test's.
+type Update =
+    Arc<dyn Fn(&Path, bool, &AtomicBool) -> Result<repo_update::Outcome, String> + Send + Sync>;
+
+/// What the host does once a round is over, with what it fetched.
+pub type AfterRound = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 struct Work {
     config_path: PathBuf,
     pause: Arc<dyn PauseSource>,
     log: Arc<Log>,
     update: Update,
+    after_round: Option<AfterRound>,
     clock: Arc<dyn MonotonicClock>,
     requested: AtomicBool,
     stop: AtomicBool,
@@ -134,6 +143,7 @@ impl RepoUpdater {
         settings: Settings,
         pause: Arc<dyn PauseSource>,
         log: Arc<Log>,
+        after_round: Option<AfterRound>,
     ) -> Result<Self, String> {
         Self::with_update(
             config_path,
@@ -141,6 +151,7 @@ impl RepoUpdater {
             pause,
             log,
             Arc::new(repo_update::update),
+            after_round,
             Arc::new(ContinuousClock),
         )
     }
@@ -151,6 +162,7 @@ impl RepoUpdater {
         pause: Arc<dyn PauseSource>,
         log: Arc<Log>,
         update: Update,
+        after_round: Option<AfterRound>,
         clock: Arc<dyn MonotonicClock>,
     ) -> Result<Self, String> {
         let work = Arc::new(Work {
@@ -158,6 +170,7 @@ impl RepoUpdater {
             pause,
             log,
             update,
+            after_round,
             clock,
             requested: AtomicBool::new(false),
             stop: AtomicBool::new(false),
@@ -330,11 +343,37 @@ fn repos(config_path: &Path, log: &Log) -> Result<BTreeSet<PathBuf>, String> {
     Ok(repos)
 }
 
+/// The repos that are a profile's knowledge bases, which are fetched whatever their clone's checkout is, for the agents
+/// that have worktrees of them.
+fn knowledge_bases(config_path: &Path) -> BTreeSet<PathBuf> {
+    // A profile that can't be read is logged by `repos`.
+    profile::registered_paths(config_path)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| config::expand_tilde(path).ok())
+        .filter_map(|path| bases::list(Path::new(&path)).ok())
+        .flatten()
+        .filter_map(|base| match base.resolved {
+            Resolved::Repo(path) => Some(path),
+            Resolved::Folder | Resolved::Missing(_) => None,
+        })
+        .collect()
+}
+
+/// Waits out a global hold; false once the worker is to stop.
+async fn released(work: &Work, changes: &Subscription<bool>) -> bool {
+    while work.pause.paused() && !work.stop.load(Ordering::Acquire) {
+        tokio::select! { _ = changes.next_batch(32) => {}, _ = work.wake.notified() => {} }
+    }
+    !work.stop.load(Ordering::Acquire)
+}
+
 /// Runs one repo's update on a thread of its own. A periodic one runs in the background; one the user waits for, since
 /// they asked for this round or for the one that follows it, doesn't, even if they ask while it runs.
 async fn run_update(
     work: &Arc<Work>,
     repo: &Path,
+    always_fetch: bool,
     requested: bool,
 ) -> Result<repo_update::Outcome, String> {
     let background = !requested && !work.requested.load(Ordering::Acquire);
@@ -349,7 +388,7 @@ async fn run_update(
                     update.log.write(Level::Warn, &error);
                 }
             }
-            let _ = ended.send((update.update)(&path, &update.stop));
+            let _ = ended.send((update.update)(&path, always_fetch, &update.stop));
         })
         .map_err(|e| e.to_string())?;
     let mut lift = None;
@@ -378,20 +417,22 @@ async fn run_round(work: Arc<Work>, changes: &Subscription<bool>, requested: boo
             return;
         }
     };
+    let bases = knowledge_bases(&work.config_path);
     let mut completed = 0;
     for repo in &repos {
-        while work.pause.paused() && !work.stop.load(Ordering::Acquire) {
-            tokio::select! { _ = changes.next_batch(32) => {}, _ = work.wake.notified() => {} }
-        }
-        if !work.admit() {
+        if !released(&work, changes).await || !work.admit() {
             break;
         }
-        let outcome = run_update(&work, repo, requested).await;
+        let outcome = run_update(&work, repo, bases.contains(repo), requested).await;
         work.release();
         let (level, detail) = match outcome {
             Ok(repo_update::Outcome::Updated(target)) => {
                 (Level::Info, format!("updated to {target}"))
             }
+            Ok(repo_update::Outcome::Fetched(reason)) => (
+                Level::Info,
+                format!("fetched, its checkout left as it is: {reason}"),
+            ),
             Ok(repo_update::Outcome::Skipped(reason)) => {
                 (Level::Info, format!("skipped: {reason}"))
             }
@@ -408,6 +449,11 @@ async fn run_round(work: Arc<Work>, changes: &Subscription<bool>, requested: boo
             repos.len()
         ),
     );
+    if let Some(after_round) = &work.after_round {
+        if released(&work, changes).await {
+            after_round().await;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -517,7 +563,7 @@ mod tests {
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         let unblock = gate.clone();
         let calls = std::sync::atomic::AtomicUsize::new(0);
-        let update: Update = Arc::new(move |path, _| {
+        let update: Update = Arc::new(move |path, _, _| {
             started.send(path.to_owned()).unwrap();
             if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                 let open = gate.0.lock().unwrap();
@@ -535,6 +581,7 @@ mod tests {
             pause.clone(),
             log,
             update,
+            None,
             Arc::new(ContinuousClock),
         )
         .unwrap();
@@ -596,7 +643,7 @@ mod tests {
             reads: read,
         });
         let (updated, received) = mpsc::channel();
-        let update: Update = Arc::new(move |repo, _| {
+        let update: Update = Arc::new(move |repo, _, _| {
             updated.send(repo.to_owned()).unwrap();
             Ok(repo_update::Outcome::Updated("test".into()))
         });
@@ -609,6 +656,7 @@ mod tests {
             Arc::new(Store::new()),
             Arc::new(Log::open(&root.path().join("wake.log")).unwrap()),
             update,
+            None,
             clock.clone(),
         )
         .unwrap();
@@ -649,10 +697,11 @@ mod tests {
             config_path: config,
             pause: Arc::new(Store::new()),
             log: Arc::new(Log::open(&root.path().join("deadline.log")).unwrap()),
-            update: Arc::new(move |repo, _| {
+            update: Arc::new(move |repo, _, _| {
                 updated.send(repo.to_owned()).unwrap();
                 Ok(repo_update::Outcome::Updated("test".into()))
             }),
+            after_round: None,
             clock: clock.clone(),
             requested: AtomicBool::new(true),
             stop: AtomicBool::new(false),
@@ -733,7 +782,8 @@ mod tests {
             },
             Arc::new(Store::new()),
             Arc::new(Log::open(&root.path().join("idle.log")).unwrap()),
-            Arc::new(|_, _| panic!("no round was asked for")),
+            Arc::new(|_, _, _| panic!("no round was asked for")),
+            None,
             clock.clone(),
         )
         .unwrap();
@@ -756,7 +806,7 @@ mod tests {
         let gate = Arc::new(Gate::default());
         let release = gate.clone();
         let (started, running) = mpsc::channel();
-        let update: Update = Arc::new(move |path, _| {
+        let update: Update = Arc::new(move |path, _, _| {
             started.send(path.to_owned()).unwrap();
             gate.wait();
             Ok(repo_update::Outcome::Updated("test".into()))
@@ -771,6 +821,7 @@ mod tests {
                 Arc::new(Store::new()),
                 Arc::new(Log::open(&root.path().join("busy.log")).unwrap()),
                 update,
+                None,
                 Arc::new(ContinuousClock),
             )
             .unwrap(),
@@ -823,7 +874,7 @@ mod tests {
         let (started, running) = mpsc::channel();
         let (lifted, seen) = mpsc::channel();
         let first = AtomicBool::new(true);
-        let update: Update = Arc::new(move |_, _| {
+        let update: Update = Arc::new(move |_, _, _| {
             started.send(scheduled_priority()).unwrap();
             if first.swap(false, Ordering::AcqRel) {
                 let deadline = std::time::Instant::now() + WAIT;
@@ -852,6 +903,7 @@ mod tests {
             Arc::new(Store::new()),
             Arc::new(Log::open(&root.path().join("priority.log")).unwrap()),
             update,
+            None,
             Arc::new(Clock(Mutex::new(Duration::ZERO))),
         )
         .unwrap();
@@ -892,5 +944,50 @@ mod tests {
         let text = std::fs::read_to_string(log_path).unwrap();
         assert!(text.contains("skipped profile") && text.contains("missing-profile"));
         assert!(text.contains("bad-repos"));
+    }
+
+    // A knowledge base's clone is fetched whatever its checkout is, and the host's step runs once the whole round is over.
+    #[test]
+    fn a_round_marks_the_knowledge_bases_and_ends_with_the_hosts_step() {
+        let (root, config, expected) = fixture();
+        let base = expected.first().unwrap().clone();
+        let profile = root.path().join("A");
+        std::fs::write(
+            profile.join("config.json"),
+            serde_json::json!({"name":"Work", "agent":{"bases":[
+                {"repo":"clone", "purpose":"Rules", "contribute":"Open a PR"}]}})
+            .to_string(),
+        )
+        .unwrap();
+        let (sent, received) = mpsc::channel();
+        let updated = sent.clone();
+        let update: Update = Arc::new(move |repo, always_fetch, _| {
+            updated.send(Some((repo.to_owned(), always_fetch))).unwrap();
+            Ok(repo_update::Outcome::Updated("test".into()))
+        });
+        let after_round: AfterRound = Arc::new(move || {
+            let sent = sent.clone();
+            Box::pin(async move { sent.send(None).unwrap() })
+        });
+        let worker = RepoUpdater::with_update(
+            config,
+            Settings {
+                enabled: false,
+                interval_minutes: 60,
+            },
+            Arc::new(Store::new()),
+            Arc::new(Log::open(&root.path().join("app.log")).unwrap()),
+            update,
+            Some(after_round),
+            Arc::new(ContinuousClock),
+        )
+        .unwrap();
+        worker.run_now();
+        for repo in expected {
+            let is_base = repo == base;
+            assert_eq!(received.recv_timeout(WAIT).unwrap(), Some((repo, is_base)));
+        }
+        assert_eq!(received.recv_timeout(WAIT).unwrap(), None);
+        worker.shutdown().unwrap();
     }
 }

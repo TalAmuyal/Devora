@@ -147,6 +147,14 @@ CREATE TABLE section_texts (
 const TEMPLATE_NOTICE_SCHEMA: &str = "
 ALTER TABLE space ADD COLUMN template_notice TEXT;
 ";
+// Version 16: the notice of each knowledge base's new commits the agent was last given (`crate::base_notice`).
+const BASE_NOTICES_SCHEMA: &str = "
+CREATE TABLE base_notices (
+    repo TEXT PRIMARY KEY,
+    upstream TEXT NOT NULL,
+    line TEXT NOT NULL
+);
+";
 /// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
 const MIGRATOR: Migrator = Migrator {
     steps: &[
@@ -165,6 +173,7 @@ const MIGRATOR: Migrator = Migrator {
         Step::Sql(OWN_INPUTS_SCHEMA),
         Step::Sql(SECTION_TEXTS_SCHEMA),
         Step::Sql(TEMPLATE_NOTICE_SCHEMA),
+        Step::Sql(BASE_NOTICES_SCHEMA),
     ],
 };
 
@@ -194,6 +203,15 @@ fn unsupported(error: devora_sqlite::Error) -> String {
 
 pub(crate) fn storage(error: impl std::fmt::Display) -> String {
     format!("agent space storage: {error}")
+}
+
+pub(crate) fn insert_notification(conn: &Connection, event: &Notification) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO notifications(subject,line,pointer,arrived_at) VALUES(?1,?2,?3,?4)",
+        params![event.subject(), event.line(), event.pointer(), now_ms()?],
+    )
+    .map_err(storage)?;
+    Ok(())
 }
 
 pub(crate) struct Db {
@@ -1116,13 +1134,7 @@ impl Db {
 
     /// Queues `event` for the agent.
     pub fn queue_notification(&mut self, event: &Notification) -> Result<(), String> {
-        self.conn
-            .execute(
-                "INSERT INTO notifications(subject,line,pointer,arrived_at) VALUES(?1,?2,?3,?4)",
-                params![event.subject(), event.line(), event.pointer(), now_ms()?],
-            )
-            .map_err(storage)?;
-        Ok(())
+        insert_notification(&self.conn, event)
     }
 
     /// The events waiting for a batch, oldest first.
@@ -1495,7 +1507,7 @@ mod tests {
         );
         db.conn
             .execute_batch(
-                "ALTER TABLE space DROP COLUMN template_notice; PRAGMA user_version = 14;",
+                "DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; PRAGMA user_version = 14;",
             )
             .unwrap();
         drop(db);
@@ -1517,7 +1529,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "UPDATE space SET previous_model='null'; ALTER TABLE space DROP COLUMN template_notice; \
+                "UPDATE space SET previous_model='null'; DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; \
                  DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; \
                  ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; \
                  ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; \
@@ -1533,7 +1545,7 @@ mod tests {
                 .unwrap(),
             VERSION
         );
-        assert_eq!(VERSION, 15);
+        assert_eq!(VERSION, 16);
         // Its conversation runs on the instructions it has, so nothing is pending, and its form is from before.
         assert_eq!(db.session_instructions().unwrap(), "instructions");
         assert!(!db.own_inputs().unwrap());
@@ -1603,7 +1615,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -1667,7 +1679,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
+                "DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
                  DROP TABLE notifications; PRAGMA user_version = 7;",
             )
             .unwrap();

@@ -1,5 +1,6 @@
 Feature: Parent clone updates
   One app-wide setting controls the periodic worker, and a manual round respects Global Pause.
+  A round also tells agents of new commits in their knowledge bases.
 
   Background:
     Given an origin-backed profile "Work" with repo "api"
@@ -34,3 +35,17 @@ Feature: Parent clone updates
     Given the origin of repo "api" is gone
     When the user requests a repo update round from the palette
     Then the repo update failure is logged without an error banner
+
+  Scenario: An agent is told of new commits in a knowledge base it has a worktree of
+    When the user opens the "Work" settings detail
+    And the user adds the repo "api" as a knowledge base for "Shared rules"
+    And the user presses "q"
+    And the Workspace Hub shows the agents
+    And the user opens the New Agent dialog
+    And the user names the new agent "Echo"
+    And the user creates the agent
+    Then the agent "Echo" should be idle
+    Given the upstream of parent clone "api" advances without changing its checkout
+    When the user requests a repo update round from the palette
+    Then the agent transcript contains "1 commit behind origin/main. Changed: updated.txt."
+    And the agent was sent 1 batch of notifications

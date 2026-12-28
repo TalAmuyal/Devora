@@ -7,6 +7,7 @@ mod drift_report;
 mod events;
 mod global_pause;
 mod instructions;
+mod knowledge_bases;
 mod launch;
 mod models;
 mod operations;
@@ -133,6 +134,8 @@ pub enum ForAgent {
     DropQueued(i64),
     /// A change to its prompt sections (`devora_agent_space::sections::Change`).
     Sections(SectionsChange),
+    /// What its worktree of a knowledge base has of it (`devora_agent_space::base_notice`).
+    Base(devora_agent_space::base_notice::BaseState),
 }
 
 impl ForAgent {
@@ -166,6 +169,10 @@ impl ForAgent {
                 space.drop_queued(*id, log)?;
                 changed_inbox(space)
             }
+            ForAgent::Base(base) => {
+                space.base_changed(base)?;
+                changed_inbox(space)
+            }
             // Not running, it renders them again at its next launch.
             ForAgent::Sections(change) => space
                 .change_sections(change, log)
@@ -190,6 +197,7 @@ impl ForAgent {
                 .await
                 .map(|()| Value::Null),
             ForAgent::DropQueued(id) => handle.drop_queued(id).await.map(|()| Value::Null),
+            ForAgent::Base(base) => handle.base_changed(base).await.map(|()| Value::Null),
             ForAgent::Sections(change) => {
                 handle.change_sections(change).await.map(|()| Value::Null)
             }

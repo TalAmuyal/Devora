@@ -71,7 +71,7 @@ impl Running {
     pub fn open(config_path: PathBuf, state_dir: PathBuf, log: Arc<Log>) -> Result<Self, String> {
         let pause = Arc::new(PauseState::open(state_dir.join("global-paused.json"))?);
         let settings = Settings::read(&config_path, AppKind::Ember)?;
-        let updater = RepoUpdater::start(config_path.clone(), settings, pause.clone(), log)?;
+        let updater = RepoUpdater::start(config_path.clone(), settings, pause.clone(), log, None)?;
         Ok(Self {
             pause,
             updater,

@@ -34,8 +34,8 @@ const CEILING: Duration = Duration::from_secs(300);
 /// The most events one batch carries; the rest follow in the next, and the batch says how many wait.
 const BATCH_LIMIT: usize = 100;
 
-const SUBJECT_LIMIT: usize = 120;
-const LINE_LIMIT: usize = 500;
+pub(crate) const SUBJECT_LIMIT: usize = 120;
+pub(crate) const LINE_LIMIT: usize = 500;
 const POINTER_LIMIT: usize = 500;
 
 /// The countdown of a launch in `environment`: a test run may shorten it (`DEVORA_TEST_NOTIFICATION_QUIET_MS`).
