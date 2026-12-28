@@ -199,6 +199,8 @@ enum Action {
     /// The host wrote what the agent's instructions are rendered from (`crate::refresh`).
     RefreshInstructions,
     ChangeSections(crate::sections::Change),
+    /// What the agent's worktree of a knowledge base has of it (`crate::base_notice`).
+    BaseChanged(crate::base_notice::BaseState),
     /// The model the agent runs from now on: stored, then told to the CLI between turns.
     SetModel(String),
     /// The effort the agent runs from now on (none is Claude Code's default): stored, then told to the CLI between turns.
@@ -387,6 +389,10 @@ impl SpaceHandle {
     /// starts again, once the agent is idle.
     pub async fn notify(&self, event: Notification) -> Result<(), String> {
         self.call(Action::Notify(event)).await.map(|_| ())
+    }
+    /// Has the agent's notice of a knowledge base follow what its worktree has of it (`crate::base_notice`).
+    pub async fn base_changed(&self, base: crate::base_notice::BaseState) -> Result<(), String> {
+        self.call(Action::BaseChanged(base)).await.map(|_| ())
     }
     /// Asks the agent, for its user, to refresh its session at a good stopping point (`crate::session_refresh`): once,
     /// while an ask is still waiting for the agent's next batch.
@@ -939,6 +945,7 @@ fn begin(
         | Action::CompactNow
         | Action::RefreshInstructions
         | Action::ChangeSections(_)
+        | Action::BaseChanged(_)
         | Action::SetModel(_)
         | Action::SetEffort(_)
         | Action::Inbox
@@ -1027,6 +1034,7 @@ fn begin(
             | Action::CompactNow
             | Action::RefreshInstructions
             | Action::ChangeSections(_)
+            | Action::BaseChanged(_)
             | Action::SetModel(_)
             | Action::SetEffort(_)
             | Action::Inbox
@@ -1815,6 +1823,13 @@ async fn pump(
                             countdown.event(tokio::time::Instant::now());
                         }
                         let _ = reply.send(refreshed.map(|_| Value::Null));
+                    }
+                    Some(Command { action: Action::BaseChanged(base), reply }) => {
+                        let noticed = space.base_changed(&base);
+                        if noticed == Ok(true) {
+                            countdown.event(tokio::time::Instant::now());
+                        }
+                        let _ = reply.send(noticed.map(|_| Value::Null));
                     }
                     Some(Command { action: Action::RefreshInstructions, reply }) => {
                         let refreshed = refresher.refresh(space, log, events);

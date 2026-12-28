@@ -7,7 +7,7 @@ struct KnowledgeBasesCard: View {
 
 	var body: some View {
 		SettingsCard(title: "Knowledge bases") {
-			Text("A knowledge base is a repo or folder where your team keeps what every agent should know. New agents start with a worktree of each repo base, and their instructions list each base they have.")
+			Text("A knowledge base is a repo or folder where your team keeps what every agent should know. New agents start with a worktree of each repo base, and their instructions list each base they have. Agents are told when a repo base has new commits.")
 				.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 			if let bases = model.bases {
 				table(bases)

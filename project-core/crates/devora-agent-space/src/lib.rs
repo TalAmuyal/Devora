@@ -7,6 +7,7 @@
 //! is read-only, and each space retains its own ownership lock while creating or open; opening one waits a moment
 //! (`LOCK_WAIT`) for a holder that only writes to it, and fails for one that keeps it.
 pub mod artifacts;
+pub mod base_notice;
 pub mod bases;
 mod compaction;
 mod db;

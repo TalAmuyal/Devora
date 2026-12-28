@@ -13,7 +13,17 @@ pub const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Updated(String),
+    /// Its checkout isn't one to move, for this reason, so it was only fetched.
+    Fetched(String),
     Skipped(String),
+}
+
+/// Why a clone's checkout is left alone.
+enum Held {
+    /// Something is under way in the repo, which a fetch could disturb.
+    Repo(String),
+    /// The checkout is the user's own: a branch, or changes.
+    Checkout(String),
 }
 
 pub(crate) fn git_output(repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -70,13 +80,16 @@ fn leftover_lock(common: &Path) -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
-fn eligible(repo: &Path) -> Result<Option<String>, String> {
+fn held(repo: &Path) -> Result<Option<Held>, String> {
     let common = git_output(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
     if let Some(path) = leftover_lock(Path::new(&common))? {
-        return Ok(Some(format!("Git lock exists at {}", path.display())));
+        return Ok(Some(Held::Repo(format!(
+            "Git lock exists at {}",
+            path.display()
+        ))));
     }
     for marker in [
         "MERGE_HEAD",
@@ -88,21 +101,21 @@ fn eligible(repo: &Path) -> Result<Option<String>, String> {
         "sequencer",
     ] {
         if git_path(repo, marker)?.exists() {
-            return Ok(Some(format!("{marker} in progress")));
+            return Ok(Some(Held::Repo(format!("{marker} in progress"))));
         }
     }
     let head = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     if head != "HEAD" {
-        return Ok(Some("attached HEAD".into()));
+        return Ok(Some(Held::Checkout("attached HEAD".into())));
     }
     if !git_output(repo, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty() {
-        return Ok(Some("dirty worktree or index".into()));
+        return Ok(Some(Held::Checkout("dirty worktree or index".into())));
     }
     Ok(None)
 }
 
 /// Resolves the same origin/HEAD, main, master fallback as Debi Go's gcl.
-fn default_branch(repo: &Path) -> Result<String, String> {
+pub(crate) fn default_branch(repo: &Path) -> Result<String, String> {
     if let Ok(branch) = git_output(
         repo,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
@@ -148,19 +161,22 @@ fn fetch(repo: &Path, stop: &AtomicBool, timeout: Duration) -> Result<(), String
 
 /// Hold the cooperative lock through fetch and checkout. A running checkout is
 /// always reaped to completion, even after shutdown is requested.
-pub fn update(repo: &Path, stop: &AtomicBool) -> Result<Outcome, String> {
+/// With `always_fetch`, a clone whose checkout is the user's own is fetched all the same.
+pub fn update(repo: &Path, always_fetch: bool, stop: &AtomicBool) -> Result<Outcome, String> {
     let Some(_guard) = RepoLock::acquire(repo, || stop.load(Ordering::Acquire), || {})? else {
         return Ok(Outcome::Skipped("shutting down".into()));
     };
-    if let Some(reason) = eligible(repo)? {
-        return Ok(Outcome::Skipped(reason));
+    match held(repo)? {
+        Some(Held::Checkout(_)) if always_fetch => {}
+        Some(Held::Repo(reason) | Held::Checkout(reason)) => return Ok(Outcome::Skipped(reason)),
+        None => {}
     }
     fetch(repo, stop, FETCH_TIMEOUT)?;
     if stop.load(Ordering::Acquire) {
         return Ok(Outcome::Skipped("shutting down".into()));
     }
-    if let Some(reason) = eligible(repo)? {
-        return Ok(Outcome::Skipped(reason));
+    if let Some(Held::Repo(reason) | Held::Checkout(reason)) = held(repo)? {
+        return Ok(Outcome::Fetched(reason));
     }
     let target = default_branch(repo)?;
     git_output(repo, &["checkout", "--detach", &target])?;
@@ -256,13 +272,13 @@ mod tests {
         let stop = AtomicBool::new(false);
         fs::write(f.repo.join("untracked"), "keep").unwrap();
         assert!(matches!(
-            update(&f.repo, &stop).unwrap(),
+            update(&f.repo, false, &stop).unwrap(),
             Outcome::Skipped(_)
         ));
         fs::remove_file(f.repo.join("untracked")).unwrap();
         git_output(&f.repo, &["checkout", "main"]).unwrap();
         assert!(matches!(
-            update(&f.repo, &stop).unwrap(),
+            update(&f.repo, false, &stop).unwrap(),
             Outcome::Skipped(_)
         ));
         git_output(&f.repo, &["checkout", "--detach"]).unwrap();
@@ -278,7 +294,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, "keep").unwrap();
             assert!(
-                matches!(update(&f.repo, &stop).unwrap(), Outcome::Skipped(_)),
+                matches!(update(&f.repo, false, &stop).unwrap(), Outcome::Skipped(_)),
                 "{marker}"
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
@@ -288,19 +304,47 @@ mod tests {
             let path = git_path(&f.repo, marker).unwrap();
             fs::create_dir(&path).unwrap();
             assert!(
-                matches!(update(&f.repo, &stop).unwrap(), Outcome::Skipped(_)),
+                matches!(update(&f.repo, false, &stop).unwrap(), Outcome::Skipped(_)),
                 "{marker}"
             );
             fs::remove_dir(path).unwrap();
         }
         assert_eq!(
-            update(&f.repo, &stop).unwrap(),
+            update(&f.repo, false, &stop).unwrap(),
             Outcome::Updated("origin/main".into())
         );
         assert_eq!(git_output(&f.repo, &["rev-parse", "HEAD"]).unwrap(), latest);
         assert!(git_output(&f.repo, &["status", "--porcelain"])
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn a_clone_always_fetched_keeps_the_users_checkout_but_not_through_something_under_way() {
+        let f = Fixture::new("main");
+        let stop = AtomicBool::new(false);
+        let at = |name: &str| git_output(&f.repo, &["rev-parse", name]).unwrap();
+        let before = at("HEAD");
+        let latest = f.advance();
+        git_output(&f.repo, &["checkout", "main"]).unwrap();
+        fs::write(f.repo.join("untracked"), "keep").unwrap();
+
+        let marker = git_path(&f.repo, "MERGE_HEAD").unwrap();
+        fs::write(&marker, "keep").unwrap();
+        assert!(matches!(
+            update(&f.repo, true, &stop).unwrap(),
+            Outcome::Skipped(_)
+        ));
+        assert_eq!(at("origin/main"), before);
+        fs::remove_file(marker).unwrap();
+
+        assert_eq!(
+            update(&f.repo, true, &stop).unwrap(),
+            Outcome::Fetched("attached HEAD".into())
+        );
+        assert_eq!(at("origin/main"), latest);
+        assert_eq!(at("HEAD"), before);
+        assert!(f.repo.join("untracked").exists());
     }
 
     #[test]
@@ -313,7 +357,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            update(&f.repo, &AtomicBool::new(false)).unwrap(),
+            update(&f.repo, false, &AtomicBool::new(false)).unwrap(),
             Outcome::Updated("origin/master".into())
         );
         git_output(
@@ -321,7 +365,7 @@ mod tests {
             &["remote", "set-url", "origin", "/missing/devora-test-origin"],
         )
         .unwrap();
-        assert!(update(&f.repo, &AtomicBool::new(false))
+        assert!(update(&f.repo, false, &AtomicBool::new(false))
             .unwrap_err()
             .contains("fetch"));
     }
@@ -350,7 +394,7 @@ mod tests {
         );
         let stop = Arc::new(AtomicBool::new(false));
         std::thread::scope(|scope| {
-            let updater = scope.spawn(|| update(&f.repo, &stop));
+            let updater = scope.spawn(|| update(&f.repo, false, &stop));
             let mut signal = String::new();
             fs::File::open(ready)
                 .unwrap()

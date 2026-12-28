@@ -310,9 +310,9 @@ mod tests {
                 Some("true".into())
             )
             .is_err());
-        core.start_repo_updates().unwrap();
-        core.start_repo_updates().unwrap();
-        core.run_repo_updates().unwrap();
+        core.clone().start_repo_updates().unwrap();
+        core.clone().start_repo_updates().unwrap();
+        core.clone().run_repo_updates().unwrap();
         core.shutdown_repo_updates().unwrap();
     }
 }

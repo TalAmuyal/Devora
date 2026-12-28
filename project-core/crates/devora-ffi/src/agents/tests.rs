@@ -6024,3 +6024,215 @@ fn quitting_doesnt_wait_for_the_login_shell_and_the_agent_never_launches() {
     let _ = slow.answer.send(Ok(context));
     assert_eq!(f.launches(), 0);
 }
+
+/// A fixture whose profile's repo is a knowledge base, with a clone of its origin to push new commits from.
+struct BaseFixture {
+    f: Fixture,
+    source: std::path::PathBuf,
+}
+
+impl BaseFixture {
+    fn new() -> Self {
+        let f = Fixture::new(true);
+        // The updater passes over a profile without a name.
+        fs::write(f.profile.path.join("config.json"), r#"{"name":"work"}"#).unwrap();
+        fs::write(
+            &f.core.config_path,
+            serde_json::json!({"profiles":[f.profile.path], "repo-update":{"enabled":false}})
+                .to_string(),
+        )
+        .unwrap();
+        f.core
+            .write_knowledge_base(
+                f.profile.path_string(),
+                None,
+                Some(crate::knowledge_bases::KnowledgeBase {
+                    location: crate::knowledge_bases::KnowledgeBaseLocation::Repo {
+                        name: "repo".into(),
+                    },
+                    purpose: "Rules".into(),
+                    contribute: "Open a PR".into(),
+                }),
+            )
+            .unwrap();
+        let root = f.profile.root.path();
+        crate::test_support::git(root, &["clone", "-q", "repo.git", "source"]);
+        let source = root.join("source");
+        Self { f, source }
+    }
+
+    fn create(&self, name: &str) -> std::path::PathBuf {
+        self.f.create_form(AgentCreationForm {
+            name: name.into(),
+            role: None,
+            repos: vec![self.f.profile.repo.to_string_lossy().into_owned()],
+            inputs: HashMap::new(),
+            keep_coding_instructions: true,
+            model: None,
+            github_identity: None,
+            intro_entry: None,
+            sections: vec![],
+            template: None,
+        });
+        self.f
+            .profile
+            .path
+            .join("agent-spaces")
+            .join(name)
+            .join("repo")
+    }
+
+    fn push(&self, file: &str) {
+        fs::write(self.source.join(file), file).unwrap();
+        crate::test_support::git(&self.source, &["add", "."]);
+        crate::test_support::git(&self.source, &["commit", "-q", "-m", file]);
+        crate::test_support::git(&self.source, &["push", "-q", "origin", "main"]);
+    }
+
+    /// What a round does for the agents, without the updater's thread.
+    fn round(&self) {
+        crate::test_support::git(&self.f.profile.repo, &["fetch", "-q", "origin"]);
+        block_on(
+            self.f
+                .core
+                .agents
+                .tell_of_knowledge_bases(&self.f.core.config_path),
+        );
+    }
+
+    fn queued(&self, name: &str) -> Vec<String> {
+        let space = devora_agent_space::Space::open(&self.f.profile.path, name).unwrap();
+        let queued = space.queued_notifications().unwrap();
+        queued
+            .iter()
+            .map(|event| format!("{}: {}", event.subject(), event.line()))
+            .collect()
+    }
+}
+
+// The whole way, from the round the user asks for: the profile's own clone has its branch checked out, so it is only
+// fetched. An idle agent is woken, a paused one hears of it once it resumes, and a second round tells neither again.
+#[test]
+fn a_round_that_fetches_a_knowledge_bases_new_commits_tells_its_agents_once() {
+    let b = BaseFixture::new();
+    let f = &b.f;
+    b.create("Idle");
+    b.create("Closed");
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Idle");
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    b.push("rules.md");
+    f.core.clone().run_repo_updates().unwrap();
+    let told =
+        |tab: u64| move |c: &Chat| c.tab == tab && !c.turn_running && notifications(c).len() == 1;
+    let chat = f.wait(&events, told(tab));
+    let notice = &notifications(&chat)[0];
+    assert!(
+        notice.contains("Knowledge base: repo\n- 1 commit behind origin/main. Changed: rules.md."),
+        "{notice}"
+    );
+    f.core.shutdown_repo_updates().unwrap();
+
+    b.round();
+    assert_eq!(b.f.launches(), 1);
+    let closed = f.open("Closed");
+    f.wait(&events, told(closed));
+    b.round();
+    // Told of something else, each gets that alone.
+    for (tab, name) in [(tab, "Idle"), (closed, "Closed")] {
+        block_on(f.core.notify_agent(
+            f.profile.path_string(),
+            name.into(),
+            "Next".into(),
+            "after".into(),
+            None,
+        ))
+        .unwrap();
+        let chat = f.wait(&events, |c| {
+            c.tab == tab && !c.turn_running && notifications(c).len() == 2
+        });
+        assert!(!notifications(&chat)[1].contains("Knowledge base"));
+    }
+    block_on(f.core.shutdown_agents()).unwrap();
+}
+
+#[test]
+fn a_waiting_knowledge_base_notice_follows_the_newest_commit_and_goes_once_the_agent_updated() {
+    let b = BaseFixture::new();
+    let worktree = b.create("Echo");
+    b.round();
+    assert_eq!(b.queued("Echo"), Vec::<String>::new(), "it is up to date");
+
+    b.push("one.md");
+    b.round();
+    b.push("two.md");
+    b.round();
+    let queued = b.queued("Echo");
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert!(
+        queued[0].starts_with(
+            "Knowledge base: repo: 2 commits behind origin/main. Changed: one.md, two.md. At a good"
+        ),
+        "{queued:?}"
+    );
+
+    crate::test_support::git(&worktree, &["checkout", "-q", "--detach", "origin/main"]);
+    b.round();
+    assert_eq!(b.queued("Echo"), Vec::<String>::new());
+    b.push("three.md");
+    b.round();
+    assert_eq!(b.queued("Echo").len(), 1, "a later commit is news again");
+}
+
+#[test]
+fn an_agents_own_commit_isnt_listed_as_the_knowledge_bases_and_is_to_be_kept_unless_on_a_branch() {
+    let b = BaseFixture::new();
+    let worktree = b.create("Echo");
+    fs::write(worktree.join("mine.md"), "mine").unwrap();
+    crate::test_support::git(&worktree, &["add", "."]);
+    crate::test_support::git(&worktree, &["commit", "-q", "-m", "mine"]);
+    b.push("theirs.md");
+    b.round();
+    let queued = b.queued("Echo");
+    assert!(
+        queued[0].contains("1 commit behind origin/main. Changed: theirs.md. Your 1 commit there"),
+        "{queued:?}"
+    );
+    crate::test_support::git(&worktree, &["branch", "kept"]);
+    b.push("more.md");
+    b.round();
+    let queued = b.queued("Echo");
+    assert!(
+        queued[0].contains("Changed: more.md, theirs.md. At a good"),
+        "{queued:?}"
+    );
+}
+
+#[test]
+fn only_an_agent_with_a_worktree_of_a_repo_knowledge_base_is_told() {
+    let b = BaseFixture::new();
+    b.create("Echo");
+    b.f.create("Without");
+    // Its directory by the base's name is no worktree of it.
+    let folder = b.f.profile.path.join("agent-spaces/Without/repo");
+    fs::create_dir(&folder).unwrap();
+    b.push("rules.md");
+    b.round();
+    assert_eq!(b.queued("Echo").len(), 1);
+    assert_eq!(b.queued("Without"), Vec::<String>::new());
+
+    let b = BaseFixture::new();
+    b.create("Echo");
+    b.f.core
+        .write_knowledge_base(
+            b.f.profile.path_string(),
+            Some(crate::knowledge_bases::KnowledgeBaseLocation::Repo {
+                name: "repo".into(),
+            }),
+            None,
+        )
+        .unwrap();
+    b.push("rules.md");
+    b.round();
+    assert_eq!(b.queued("Echo"), Vec::<String>::new());
+}

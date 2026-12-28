@@ -1,5 +1,6 @@
 //! Profiles, workspaces, worktree tasks and their configuration.
 
+pub mod behind;
 pub mod creation;
 mod git;
 pub mod operation;
