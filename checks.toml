@@ -34,6 +34,9 @@ run = "bash scripts/ci/flake-report.sh"
 [lint]
 run = """
 set -e
+uname -a
+mise exec python@3.13 -- python docs/torn-read-probe.py
+exit 1
 bash scripts/lint-shell.sh
 bash scripts/ci/lint-swift-indentation.sh
 bash scripts/ci/lint-ui-waits.sh
