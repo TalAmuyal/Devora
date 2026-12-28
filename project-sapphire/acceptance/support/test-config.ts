@@ -1,5 +1,5 @@
 import * as fs from 'node:fs';
-import { writeTestConfig as writeSharedConfig } from '../../../project-ember/tests/support/fixture-helper';
+import { writeTestConfig as writeSharedConfig } from '../../../acceptance/support/fixture-helper';
 
 /** Background repo mutation is opt-in for Sapphire test fixtures. */
 export function writeTestConfig(configPath: string, profilePaths: string[]): void {

@@ -123,7 +123,7 @@ for app in sapphire ember; do
 			[ "$(printf '%s\n' "$file" | "$here/affected.sh" "$lock" | sed -n "s/^$app=//p")" = true ] ||
 				fail "$file is bundled into $app (under $source) but doesn't run its jobs"
 		done < <(git -C "$root" ls-files -- "$source")
-	done < <(bash "$root/bundler/macos-ember/populate-app-resources.sh" --app "$app" --list-sources)
+	done < <(bash "$root/bundler/macos-sapphire/populate-app-resources.sh" --app "$app" --list-sources)
 done
 
 # A build manifest runs every app, since it may change the graph the lock was derived from (and the sapphire-rest job,
@@ -151,7 +151,7 @@ check sapphire true project-core/Cargo.lock
 check sapphire true project-debi/internal/cli/preview.go
 check sapphire true project-debi/go.mod
 check sapphire true acceptance/features/workspace-hub.feature
-check sapphire true project-ember/tests/support/fixture-helper.ts
+check sapphire true acceptance/support/fixture-helper.ts
 check sapphire true mise.toml
 check sapphire true .github/workflows/ci.yml
 check sapphire true themes/default.json
@@ -166,7 +166,7 @@ check sapphire false project-ember/src-tauri/src/lib.rs project-ember/tests/step
 check sapphire true project-judgess/src/lib.rs
 check sapphire false changelog/unreleased/x.md
 check sapphire false AGENTS.md docs/adrs/ADR-010-sapphire-ui-stack.md project-core/CLAUDE.md
-check sapphire true bundler/macos-ember/bundle-fingerprint.sh
+check sapphire true bundler/macos-sapphire/bundle-fingerprint.sh
 check sapphire true bundler/macos-sapphire/bundle-sapphire.sh
 check sapphire true project-status-line/main.go
 check sapphire true project-code-cleanup/cc-plugin/plugin.json

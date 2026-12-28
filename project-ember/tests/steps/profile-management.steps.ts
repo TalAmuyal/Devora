@@ -8,7 +8,7 @@ import {
   createTestFixtureRoot,
   createTestProfile,
   writeTestConfig,
-} from '../support/fixture-helper';
+} from '../../../acceptance/support/fixture-helper';
 import {
   waitForSettingsHub,
   waitForProfileItems,

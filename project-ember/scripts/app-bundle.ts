@@ -4,7 +4,7 @@
  * working tree). Shared by the acceptance-test harness and the freshness CLI.
  *
  * The fingerprint itself is computed by the bundler's single implementation
- * (bundler/macos-ember/bundle-fingerprint.sh) -- this module only invokes it.
+ * (bundler/macos-sapphire/bundle-fingerprint.sh) -- this module only invokes it.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(PROJECT_ROOT, '..');
-const FINGERPRINT_SCRIPT = path.join(REPO_ROOT, 'bundler/macos-ember/bundle-fingerprint.sh');
+const FINGERPRINT_SCRIPT = path.join(REPO_ROOT, 'bundler/macos-sapphire/bundle-fingerprint.sh');
 export const DEFAULT_BUNDLE_DIR = path.join(PROJECT_ROOT, 'src-tauri/target/release/bundle/macos');
 
 export interface AppBundle {

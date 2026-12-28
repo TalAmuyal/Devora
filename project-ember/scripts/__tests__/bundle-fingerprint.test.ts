@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const REPO_ROOT = path.resolve(PROJECT_ROOT, '..');
-const FINGERPRINT_SCRIPT = path.join(REPO_ROOT, 'bundler/macos-ember/bundle-fingerprint.sh');
-const POPULATE_SCRIPT = path.join(REPO_ROOT, 'bundler/macos-ember/populate-app-resources.sh');
+const FINGERPRINT_SCRIPT = path.join(REPO_ROOT, 'bundler/macos-sapphire/bundle-fingerprint.sh');
+const POPULATE_SCRIPT = path.join(REPO_ROOT, 'bundler/macos-sapphire/populate-app-resources.sh');
 
 const tempDirs: string[] = [];
 

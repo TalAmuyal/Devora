@@ -50,7 +50,7 @@ BUNDLER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$BUNDLER_DIR/.." && pwd)"
 EMBER_DIR="$REPO_ROOT/project-ember"
 
-EFFECTIVE_VERSION="$("$SCRIPT_DIR/effective-version.sh")"
+EFFECTIVE_VERSION="$("$BUNDLER_DIR/macos-sapphire/effective-version.sh")"
 
 echo "Effective version: $EFFECTIVE_VERSION"
 
@@ -128,7 +128,7 @@ fi
 echo ""
 echo "==> Bundling resources into Devora Ember.app..."
 
-"$SCRIPT_DIR/populate-app-resources.sh" "$APP_DIR" --version "$EFFECTIVE_VERSION"
+"$BUNDLER_DIR/macos-sapphire/populate-app-resources.sh" "$APP_DIR" --version "$EFFECTIVE_VERSION"
 
 echo "    Resources bundled."
 

@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
 import { EmberWorld } from '../support/world';
 import { UIDriver } from '../support/ui-driver';
-import { createTestFixtureRoot, createTestProfile, writeTestConfig } from '../support/fixture-helper';
+import { createTestFixtureRoot, createTestProfile, writeTestConfig } from '../../../acceptance/support/fixture-helper';
 import {
   PREPARE_MARKER,
   advanceOrigin,
@@ -16,7 +16,7 @@ import {
   createInactiveWorkspaceWithWorktree,
   createOriginBackedRepo,
   setPrepareCommand,
-} from '../support/task-creation-fixture';
+} from '../../../acceptance/support/task-creation-fixture';
 
 const PROFILE = 'Work';
 

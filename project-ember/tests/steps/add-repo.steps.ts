@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { When, Then } from '@cucumber/cucumber';
 import { EmberWorld } from '../support/world';
 import { UIDriver } from '../support/ui-driver';
-import { GIT_TEST_IDENTITY } from '../support/git-test-env';
+import { GIT_TEST_IDENTITY } from '../../../acceptance/support/git-test-env';
 import { runPaletteCommand } from '../support/command-palette-helper';
 
 const PROFILE = 'Work';

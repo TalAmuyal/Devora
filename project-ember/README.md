@@ -51,7 +51,7 @@ mise record-claude       # Record Claude Code API cassettes (requires real API k
 ```
 
 The tests run a **prebuilt** app bundle (the frontend is embedded at build time).
-`test-e2e` therefore compares the bundle's `BUILD_FINGERPRINT` resource against a content hash of the working tree (computed by `bundler/macos-ember/bundle-fingerprint.sh`) and rebuilds via `build-ember-app` on mismatch.
+`test-e2e` therefore compares the bundle's `BUILD_FINGERPRINT` resource against a content hash of the working tree (computed by `bundler/macos-sapphire/bundle-fingerprint.sh`) and rebuilds via `build-ember-app` on mismatch.
 Set `EMBER_E2E_PREBUILT=1` to skip all freshness/completeness checks and test exactly the artifact that exists (also permits a raw `target/release` binary, whose bundle-dependent scenarios will fail).
 
 ### Tags
@@ -68,7 +68,7 @@ Tests that interact with the DOM use a three-tier helper stack:
 |--------|------|---------|
 | `UIDriver` | `tests/support/ui-driver.ts` | Generic DOM interaction: `pressKey`, `click`, `typeIntoInput`, element queries |
 | `ws-hub-helper` | `tests/support/ws-hub-helper.ts` | Workspace Hub helpers: reload, open/close, navigate, filter, category selection |
-| `fixture-helper` | `tests/support/fixture-helper.ts` | Create test profiles, workspaces, and repos on disk |
+| `fixture-helper` | `../acceptance/support/fixture-helper.ts` | Create test profiles, workspaces, and repos on disk |
 
 The `DEVORA_CONFIG_PATH` env var overrides the config file location so tests can point the Rust backend at fixture data without affecting real profiles.
 
@@ -84,7 +84,7 @@ When Claude Code's behavior changes or new `@real-claude` scenarios are added:
    - **OAuth (account login)**: Log in to Claude Code normally — the OAuth token is forwarded automatically
    - **API key**: Export `ANTHROPIC_API_KEY` with a real API key
 2. Run `mise record-claude`
-3. Inspect the cassette: `mise cassette-inspect tests/support/fixtures/cassettes/<name>.json.gz`
+3. Inspect the cassette: `mise cassette-inspect ../acceptance/support/fixtures/cassettes/<name>.json.gz`
 4. Commit the cassette file
 
 ## Architecture

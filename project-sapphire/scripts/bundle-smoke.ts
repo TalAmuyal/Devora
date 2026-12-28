@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { launch, quit, stop, waitUntilReady } from '../acceptance/support/app';
-import { writeTestConfig } from '../../project-ember/tests/support/fixture-helper';
+import { writeTestConfig } from '../../acceptance/support/fixture-helper';
 
 const source = path.resolve(process.argv[2] ?? 'build/bundle/Devora Sapphire.app');
 execFileSync('codesign', ['--verify', '--deep', '--strict', source]);

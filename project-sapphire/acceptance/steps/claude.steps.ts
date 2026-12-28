@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
-import { createTestWorkspace, setupClaudeHook, readHookLog, runClaudePrompt, type ClaudeHookType } from '../../../project-ember/tests/support/claude-helper';
+import { createTestWorkspace, setupClaudeHook, readHookLog, runClaudePrompt, type ClaudeHookType } from '../../../acceptance/support/claude-helper';
 import { SapphireWorld } from '../support/world';
 import { claudeTerminal } from '../support/claude';
 

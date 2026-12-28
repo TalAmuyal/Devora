@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
 import { EmberWorld } from '../support/world';
 import { UIDriver } from '../support/ui-driver';
-import { GIT_TEST_IDENTITY } from '../support/git-test-env';
+import { GIT_TEST_IDENTITY } from '../../../acceptance/support/git-test-env';
 
 const GIT_ENV = { ...process.env, ...GIT_TEST_IDENTITY };
 

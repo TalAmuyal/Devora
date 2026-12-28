@@ -1,6 +1,6 @@
 /** Offline model transport shared with Ember, using safe text-only cassette events. */
 import * as readline from 'node:readline';
-import { FakeClaudeServer } from '../../../../../project-ember/tests/support/fake-claude-server.ts';
+import { FakeClaudeServer } from '../../../../../acceptance/support/fake-claude-server.ts';
 
 if (process.env.RECORD_MODE === '1') throw new Error('Agent integration tests require offline replay');
 const server = new FakeClaudeServer();

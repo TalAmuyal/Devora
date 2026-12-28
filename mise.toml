@@ -61,7 +61,7 @@ if [ -z "$APP_DIR" ]; then
 	echo "ERROR: No .app directory found in $BUNDLE_DIR" >&2
 	exit 1
 fi
-./bundler/macos-ember/populate-app-resources.sh "$APP_DIR" --version 0.0.0-test
+./bundler/macos-sapphire/populate-app-resources.sh "$APP_DIR" --version 0.0.0-test
 """
 
 [tasks.ember-create-dmg]
@@ -120,7 +120,7 @@ if [[ ! -d "$INSTALL_DIR" ]]; then
 fi
 
 # The release bundle is named "Devora Ember"; source installs add a suffix or dev version.
-VERSION=$(./bundler/macos-ember/effective-version.sh)
+VERSION=$(./bundler/macos-sapphire/effective-version.sh)
 if [[ -n "$SUFFIX" ]]; then
 	APP_NAME="Devora Ember-${SUFFIX}"
 elif [[ "$VERSION" == *-dev.* ]]; then

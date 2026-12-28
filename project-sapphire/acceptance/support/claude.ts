@@ -2,8 +2,8 @@
 import { BeforeAll, Before, AfterAll } from '@cucumber/cucumber';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { FakeClaudeServer } from '../../../project-ember/tests/support/fake-claude-server';
-import { CLAUDE_CONFIG_PATH, CLAUDE_TEST_STATE, NO_INTERNET, stopClaudeCode, testClaudeProcesses, cleanupWorkspace, type ClaudeTerminal } from '../../../project-ember/tests/support/claude-helper';
+import { FakeClaudeServer } from '../../../acceptance/support/fake-claude-server';
+import { CLAUDE_CONFIG_PATH, CLAUDE_TEST_STATE, NO_INTERNET, stopClaudeCode, testClaudeProcesses, cleanupWorkspace, type ClaudeTerminal } from '../../../acceptance/support/claude-helper';
 import type { SapphireWorld } from './world';
 
 let server: FakeClaudeServer;
