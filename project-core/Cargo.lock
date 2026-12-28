@@ -662,6 +662,7 @@ dependencies = [
 name = "devora-test-programs"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tempfile",
 ]
 

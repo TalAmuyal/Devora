@@ -356,9 +356,22 @@ impl Fixture {
     /// How many agents the fake Claude CLI has launched: not whether it ran at all, since a lookup of the models may run
     /// it at any time, a held agent's included (no report yet is none).
     fn launches(&self) -> usize {
-        launches_before_release(
-            &fs::read(self.profile.root.path().join("report.jsonl")).unwrap_or_default(),
-        )
+        if !self.report_path().exists() {
+            return 0;
+        }
+        self.report()
+            .iter()
+            .filter(|entry| is_agent_start(entry))
+            .count()
+    }
+
+    fn report_path(&self) -> std::path::PathBuf {
+        self.profile.root.path().join("report.jsonl")
+    }
+
+    /// What the fake Claude CLI has reported, in order.
+    fn report(&self) -> Vec<serde_json::Value> {
+        devora_test_programs::fake_cli_report(&self.report_path())
     }
 
     /// Waits until the published running agents satisfy `predicate`, as `wait` does for a chat.
@@ -400,14 +413,6 @@ fn is_agent_start(entry: &serde_json::Value) -> bool {
         && !entry["args"]
             .as_array()
             .is_some_and(|args| args.iter().any(|arg| arg == "--no-session-persistence"))
-}
-
-/// The fake CLI's agent launches recorded in a `report.jsonl`.
-fn launches_before_release(report: &[u8]) -> usize {
-    String::from_utf8_lossy(report)
-        .lines()
-        .filter(|line| is_agent_start(&serde_json::from_str::<serde_json::Value>(line).unwrap()))
-        .count()
 }
 
 fn activities(running: &RunningAgents) -> Vec<(String, AgentActivity)> {
@@ -613,10 +618,9 @@ fn permissions_interrupt_recovery_and_owning_profile_are_projected() {
         "completed conversation resumes"
     );
     assert!(block_on(f.core.send_agent_turn(tab, chat.generation, "stale".into())).is_err());
-    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
-    let starts: Vec<serde_json::Value> = report
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+    let starts: Vec<serde_json::Value> = f
+        .report()
+        .into_iter()
         .filter(|v: &serde_json::Value| is_agent_start(v))
         .collect();
     let args = starts[0]["args"].as_array().unwrap();
@@ -889,10 +893,9 @@ fn deferred_pause_finishes_the_turn_keeps_permissions_and_rejects_new_sends() {
             ..
         }
     )));
-    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
-    let prompts: Vec<serde_json::Value> = report
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let prompts: Vec<serde_json::Value> = f
+        .report()
+        .into_iter()
         .filter(|record| record["kind"] == "user")
         .collect();
     assert_eq!(
@@ -1038,16 +1041,7 @@ fn global_pause_keep_choice_is_reversible_and_release_during_a_turn_honors_it() 
                         ChatPhase::Running
                     }
         });
-        let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
-        assert_eq!(
-            report
-                .lines()
-                .filter(|line| is_agent_start(
-                    &serde_json::from_str::<serde_json::Value>(line).unwrap()
-                ))
-                .count(),
-            1
-        );
+        assert_eq!(f.launches(), 1);
         if let Some(resume) = resume {
             assert_eq!(block_on(resume).unwrap(), tab);
             f.wait(&events, |c| {
@@ -1243,13 +1237,10 @@ fn global_pause_drains_active_and_idle_agents_and_preserves_individual_pause() {
             .phase,
         ChatPhase::Paused
     );
-    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
     assert_eq!(
-        report
-            .lines()
-            .filter(
-                |line| serde_json::from_str::<serde_json::Value>(line).unwrap()["kind"] == "user"
-            )
+        f.report()
+            .iter()
+            .filter(|entry| entry["kind"] == "user")
             .count(),
         1
     );
@@ -1996,10 +1987,9 @@ fn lookups_after_the_first_are_served_from_the_cache() {
         )
         .unwrap();
     }
-    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
-    let lookups = report
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let lookups = f
+        .report()
+        .into_iter()
         .filter(|entry| entry["kind"] == "start")
         .count();
     assert_eq!(lookups, 1, "one CLI launch for three lookups");
@@ -2050,10 +2040,9 @@ fn an_agent_is_set_only_to_a_model_it_is_offered_and_a_paused_one_launches_with_
     .unwrap();
     f.open("Models");
     f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
-    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
-    let starts: Vec<serde_json::Value> = report
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+    let starts: Vec<serde_json::Value> = f
+        .report()
+        .into_iter()
         .filter(|v: &serde_json::Value| is_agent_start(v))
         .collect();
     let args = starts.last().unwrap()["args"].as_array().unwrap();
@@ -2085,10 +2074,8 @@ fn a_running_agent_keeps_the_models_it_was_offered_through_a_lookup_for_its_prof
         block_on(f.core.agent_model_options(profile.clone(), f.launch())).unwrap();
     };
     let lookups = || {
-        fs::read_to_string(f.profile.root.path().join("report.jsonl"))
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        f.report()
+            .into_iter()
             .filter(|entry| entry["kind"] == "start" && !is_agent_start(entry))
             .count()
     };
@@ -2160,10 +2147,9 @@ fn an_agent_still_paused_after_a_restart_can_be_set_to_a_model_its_next_launch_i
 
     assert_eq!(f.open("Resting"), tab);
     f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
-    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
-    let starts: Vec<serde_json::Value> = report
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+    let starts: Vec<serde_json::Value> = f
+        .report()
+        .into_iter()
         .filter(|v: &serde_json::Value| is_agent_start(v))
         .collect();
     let args = starts.last().unwrap()["args"].as_array().unwrap();
@@ -2275,10 +2261,9 @@ fn an_agents_effort_is_one_its_model_takes_shown_with_those_levels_and_a_paused_
 
     assert_eq!(f.open("Effort"), tab);
     f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
-    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
-    let starts: Vec<serde_json::Value> = report
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+    let starts: Vec<serde_json::Value> = f
+        .report()
+        .into_iter()
         .filter(|v: &serde_json::Value| is_agent_start(v))
         .collect();
     let args = starts.last().unwrap()["args"].as_array().unwrap();
@@ -2660,10 +2645,9 @@ fn install_command(f: &Fixture, name: &str, script: &str) {
 
 /// The arguments of the fake CLI's latest session launch.
 fn latest_launch_args(f: &Fixture) -> Vec<String> {
-    let report = fs::read_to_string(f.profile.root.path().join("report.jsonl")).unwrap();
-    let start = report
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let start = f
+        .report()
+        .into_iter()
         .rfind(|entry| entry["kind"] == "start" && entry["args"].to_string().contains("--model"))
         .unwrap();
     start["args"]
@@ -3913,10 +3897,8 @@ fn an_agents_memory_core_hook_is_answered_by_the_app_during_its_launch_and_after
     let events = f.core.subscribe_agent_chats().unwrap();
     let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
     let hooks = || -> Vec<serde_json::Value> {
-        fs::read_to_string(f.profile.root.path().join("report.jsonl"))
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        f.report()
+            .into_iter()
             .filter(|entry| {
                 entry["kind"] == "session-start-hook"
                     && entry["command"] == "debi agent memory-core"

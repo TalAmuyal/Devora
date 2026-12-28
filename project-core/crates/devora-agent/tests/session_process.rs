@@ -86,11 +86,7 @@ impl Fixture {
     }
 
     fn reports(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.root.path().join("report.jsonl"))
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+        devora_test_programs::fake_cli_report(&self.root.path().join("report.jsonl"))
     }
 }
 
