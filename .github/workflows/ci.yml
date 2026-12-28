@@ -15,6 +15,12 @@ concurrency:
 permissions:
   contents: read
 
+# Named, so that a pipe fails when any of its commands does: a step that names no shell runs without pipefail, where
+# `cargo check … | tee` passed though cargo had failed.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -32,7 +38,6 @@ jobs:
 
       # The output is kept for its Rust tests' outcomes (libtest prints them as it goes).
       - run: |
-          set -o pipefail
           mise run test 2>&1 | tee "$RUNNER_TEMP/test.log"
 
       - name: Record test outcomes
@@ -394,7 +399,6 @@ jobs:
       - name: Pinned Claude Code contracts
         timeout-minutes: 10
         run: |
-          set -o pipefail
           mise run -C project-sapphire test-agent-cli 2>&1 | tee "$RUNNER_TEMP/sapphire-tests.log"
 
       - name: The acceptance hang watchdog's own test
@@ -402,7 +406,6 @@ jobs:
 
       - name: Core tests (macOS)
         run: |
-          set -o pipefail
           mise run -C project-core test 2>&1 | tee "$RUNNER_TEMP/core-tests.log"
 
       - name: Save the Rust build artifacts
