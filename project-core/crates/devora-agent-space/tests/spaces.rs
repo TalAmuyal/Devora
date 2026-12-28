@@ -783,11 +783,11 @@ fn every_launch_switches_claude_codes_auto_memory_off() {
     );
 }
 
-// Each group of Claude Code's built-in tools is off for an agent unless its setting turns it on, the profile's value
-// winning over the global one; a change applies from the agent's next launch. (The pinned-CLI suite asserts what off
-// does.)
+// Each group of Claude Code's built-in tools is on or off for an agent as its setting says, the profile's value winning
+// over the global one; without one, only messages to helpers and the task tools are on. A change applies from the agent's
+// next launch. (The pinned-CLI suite asserts what off does.)
 #[test]
-fn each_group_of_built_in_tools_is_off_unless_the_agents_profile_turns_it_on() {
+fn each_group_of_built_in_tools_is_on_or_off_as_the_agents_profile_says() {
     let fixture = Fixture::new();
     let space = fixture.create(fixture.form("Delta")).unwrap();
     let context = fixture.context();
@@ -796,28 +796,37 @@ fn each_group_of_built_in_tools_is_off_unless_the_agents_profile_turns_it_on() {
         std::fs::write(fixture.profile.join("config.json"), profile.to_string()).unwrap();
         space.session_options(&context).unwrap().tool_groups
     };
-    assert_eq!(groups(json!({}), json!({})), BTreeSet::new());
-    for (group, key) in [
+    let defaults = BTreeSet::from([ToolGroup::HelperMessages, ToolGroup::Tasks]);
+    assert_eq!(groups(json!({}), json!({})), defaults);
+    let keys = [
         (ToolGroup::Worktrees, "worktree-tools"),
         (ToolGroup::ScheduledPrompts, "scheduled-prompts"),
         (ToolGroup::OtherSessions, "other-sessions"),
         (ToolGroup::RemoteTriggers, "remote-triggers"),
         (ToolGroup::Workflows, "workflows"),
         (ToolGroup::ReviewFindings, "review-findings"),
-    ] {
+        (ToolGroup::PlanMode, "plan-mode"),
+        (ToolGroup::Monitor, "monitor"),
+        (ToolGroup::NotebookEditing, "notebook-editing"),
+        (ToolGroup::DesignSync, "design-sync"),
+        (ToolGroup::InlineWidgets, "inline-widgets"),
+        (
+            ToolGroup::FewerPermissionPrompts,
+            "fewer-permission-prompts",
+        ),
+        (ToolGroup::HelperMessages, "helper-messages"),
+        (ToolGroup::Tasks, "task-tools"),
+    ];
+    assert_eq!(keys.map(|(group, _)| group), ToolGroup::ALL);
+    for (group, key) in keys {
         let on = json!({"agent":{key:true}});
         let off = json!({"agent":{key:false}});
-        assert_eq!(
-            groups(on.clone(), json!({})),
-            BTreeSet::from([group]),
-            "{key}"
-        );
-        assert_eq!(groups(on, off.clone()), BTreeSet::new(), "{key}");
-        assert_eq!(
-            groups(off, json!({"agent":{key:true}})),
-            BTreeSet::from([group]),
-            "{key}"
-        );
+        let with = &defaults | &BTreeSet::from([group]);
+        let without = &defaults - &BTreeSet::from([group]);
+        assert_eq!(groups(on.clone(), json!({})), with, "{key}");
+        assert_eq!(groups(off.clone(), json!({})), without, "{key}");
+        assert_eq!(groups(on.clone(), off.clone()), without, "{key}");
+        assert_eq!(groups(off, on), with, "{key}");
     }
 }
 

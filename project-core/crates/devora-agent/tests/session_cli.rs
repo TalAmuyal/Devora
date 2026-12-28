@@ -1,9 +1,9 @@
 //! Explicit integration coverage invoked by Sapphire's standard test command.
 //! Default cargo test compiles this target but does not require Node or Claude.
 //!
-//! The offline launch here (an API key, no network) is offered tools a real account may not be (`SendMessage` was,
-//! where a live launch wasn't), and it delivers no message between two sessions, even to one that accepts them: a
-//! claim about either needs a live check, since a test here can pass on what no user's launch has.
+//! The offline launch here (an API key, no network) may be offered other tools than a real account, and it delivers no
+//! message between two sessions, even to one that accepts them: a claim about either needs a live check, since a test
+//! here can pass on what no user's launch has.
 use devora_agent::protocol::{Content, KnownMessage, Message};
 use devora_agent::session::*;
 use devora_app::log::Log;
@@ -617,10 +617,12 @@ fn offered_tools(snapshot: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
     (described, listed)
 }
 
-// A launch with Devora's defaults offers exactly the built-in tools Devora classifies as on, and with every group of
-// `ToolGroup` on, those groups' tools as well (but `AskUserQuestion` never). A pin that offers a tool Devora doesn't
-// know, or that changes which tools turning one off brings or takes away, fails here until `builtin_tools` is updated.
-// (`RemoteTrigger` is one only some accounts get, which the offline launch isn't offered either way.)
+// A launch offers the built-in tools of the groups of `ToolGroup` that are on, beside those with no group (but
+// `AskUserQuestion` never): with every group off, with the settings' defaults, and with every group on. A pin that offers
+// a tool Devora doesn't know, or that changes which tools turning one off brings or takes away, fails here until
+// `builtin_tools` is updated.
+// (The offline launch isn't offered `RemoteTrigger`, `DesignSync`, `mcp__visualize__show_widget` or any task tool but
+// `TaskStop`, whatever is on: only some accounts get them, so their rules' effect isn't seen here.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
 async fn pinned_cli_offers_exactly_the_built_in_tools_devora_turns_on() {
@@ -641,54 +643,91 @@ async fn pinned_cli_offers_exactly_the_built_in_tools_devora_turns_on() {
         "ToolSearch",
         "Write",
     ];
-    let always_listed = [
+    let always_listed = ["WebFetch", "WebSearch"];
+    let on_by_default = ["SendMessage", "TaskStop"];
+    let off_by_default = [
+        "CronCreate",
+        "CronDelete",
+        "CronList",
         "EnterPlanMode",
+        "EnterWorktree",
         "ExitPlanMode",
+        "ExitWorktree",
         "Monitor",
         "NotebookEdit",
-        "SendMessage",
-        "TaskStop",
-        "WebFetch",
-        "WebSearch",
     ];
-    for all_on in [false, true] {
+    let cases: [(BTreeSet<ToolGroup>, &[&str], BTreeSet<String>); 3] = [
+        (BTreeSet::new(), &[], BTreeSet::new()),
+        (
+            BTreeSet::from([ToolGroup::HelperMessages, ToolGroup::Tasks]),
+            &[],
+            names(&on_by_default),
+        ),
+        (
+            BTreeSet::from(ToolGroup::ALL),
+            &["ListAgents", "ReportFindings", "ScheduleWakeup", "Workflow"],
+            &names(&on_by_default) | &names(&off_by_default),
+        ),
+    ];
+    for (groups, more_described, more_listed) in cases {
         let fixture = Fixture::new();
         let mut backend = Backend::start(fixture.root.path()).await;
         backend.command(json!({"action":"configure"})).await;
         let mut options =
             fixture.options(backend.port, Instructions::Append("Tool list probe".into()));
-        if all_on {
-            options.tool_groups = BTreeSet::from(ToolGroup::ALL);
-        }
+        options.tool_groups = groups.clone();
         let mut session = Session::start(options, fixture.log()).await.unwrap();
         turn_with_devoras_tool(&mut session, "Hello.").await;
         session.pause().await.unwrap();
         let (described, listed) =
             offered_tools(&backend.command(json!({"action":"snapshot"})).await);
-        let (more_described, more_listed): (&[&str], &[&str]) = if all_on {
-            (
-                &["ListAgents", "ReportFindings", "ScheduleWakeup", "Workflow"],
-                &[
-                    "CronCreate",
-                    "CronDelete",
-                    "CronList",
-                    "EnterWorktree",
-                    "ExitWorktree",
-                ],
-            )
-        } else {
-            (&[], &[])
-        };
         assert_eq!(
             described,
             &names(&always_described) | &names(more_described),
-            "all on: {all_on}"
+            "on: {groups:?}"
         );
         assert_eq!(
             listed,
-            &names(&always_listed) | &names(more_listed),
-            "all on: {all_on}"
+            &names(&always_listed) | &more_listed,
+            "on: {groups:?}"
         );
+        backend.stop().await;
+    }
+}
+
+// Claude Code lists a denied skill to the agent all the same, so what turns it off is that using it is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+async fn pinned_cli_runs_the_fewer_permission_prompts_skill_only_with_its_group_on() {
+    check_pin().await;
+    for on in [false, true] {
+        let fixture = Fixture::new();
+        let mut backend = Backend::start(fixture.root.path()).await;
+        backend
+            .command(json!({"action":"configure",
+                "tool": {"name":"Skill", "input":{"skill":"fewer-permission-prompts"}}}))
+            .await;
+        let mut options = fixture.options(backend.port, Instructions::Append("Skill probe".into()));
+        // Auto mode's safety check can't run offline.
+        options.permission_mode = "default".into();
+        options.settings["permissions"] = json!({"allow":["Skill"]});
+        if on {
+            options.tool_groups = BTreeSet::from([ToolGroup::FewerPermissionPrompts]);
+        }
+        let mut session = Session::start(options, fixture.log()).await.unwrap();
+        turn_with_devoras_tool(&mut session, "Hello.").await;
+        session.pause().await.unwrap();
+        let snapshot = backend.command(json!({"action":"snapshot"})).await;
+        let answer = snapshot["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|request| request["body"]["messages"].as_array().unwrap())
+            .filter_map(|message| message["content"].as_array())
+            .flatten()
+            .find(|block| block["type"] == "tool_result")
+            .expect("the skill call's answer");
+        assert_eq!(answer["is_error"] == true, !on, "on: {on}: {answer}");
         backend.stop().await;
     }
 }

@@ -177,7 +177,7 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
 }
 
 /// On/off settings that are generic config fields (`agent.<key>`), listed here too for their source.
-const SWITCHES: [&str; 7] = [
+const SWITCHES: [&str; 15] = [
     "enter-sends",
     "worktree-tools",
     "scheduled-prompts",
@@ -185,6 +185,14 @@ const SWITCHES: [&str; 7] = [
     "remote-triggers",
     "workflows",
     "review-findings",
+    "plan-mode",
+    "monitor",
+    "notebook-editing",
+    "design-sync",
+    "inline-widgets",
+    "fewer-permission-prompts",
+    "helper-messages",
+    "task-tools",
 ];
 
 pub fn write_setting(
