@@ -1013,10 +1013,8 @@ async fn a_command_that_runs_claude_code_as_its_child_is_stopped_with_it() {
 
     let table = SystemProcessTable;
     let wrapper = recorded_cli(&fixture).unwrap();
-    let claude = std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let claude = report(&fixture)
+        .into_iter()
         .rfind(|entry| entry["kind"] == "start")
         .unwrap()["pid"]
         .as_u64()
@@ -1184,10 +1182,7 @@ async fn an_intention_write_failure_prevents_transport_and_uncommitted_publicati
         devora_agent::transcript::TranscriptContent::System { kind:devora_agent::transcript::SystemKind::Failure, text, .. }
             if text.contains("injected intention failure")
     )));
-    let report = std::fs::read_to_string(fixture.root.path().join("report.jsonl")).unwrap();
-    assert!(!report
-        .lines()
-        .any(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["kind"] == "user"));
+    assert!(!report(&fixture).iter().any(|entry| entry["kind"] == "user"));
     assert_eq!(
         connection
             .query_row("SELECT count(*) FROM events WHERE kind='user'", [], |row| {
@@ -1543,10 +1538,8 @@ async fn over_the_threshold_the_agent_sweeps_then_devora_compacts_with_what_the_
     .unwrap();
     running.pause().await.unwrap();
 
-    let report = std::fs::read_to_string(fixture.root.path().join("report.jsonl")).unwrap();
-    let prompts: Vec<String> = report
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let prompts: Vec<String> = report(&fixture)
+        .into_iter()
         .filter(|entry| entry["kind"] == "user")
         .map(|entry| entry["message"]["content"].as_str().unwrap().to_owned())
         .collect();
@@ -1626,10 +1619,8 @@ async fn contexts_and_prompts(
     .await
     .unwrap_or_else(|_| panic!("{ended} of {results} turns ended; contexts: {contexts:?}"));
     running.pause().await.unwrap();
-    let report = std::fs::read_to_string(fixture.root.path().join("report.jsonl")).unwrap();
-    let prompts = report
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let prompts = report(&fixture)
+        .into_iter()
         .filter(|entry| entry["kind"] == "user")
         .map(|entry| entry["message"]["content"].as_str().unwrap().to_owned())
         .collect();
@@ -1844,12 +1835,7 @@ async fn a_result_nobody_asked_for_leaves_the_sent_turn_running() {
         refused.contains("pausing"),
         "the held prompt is refused, so its draft stays: {refused}"
     );
-    let report: Vec<serde_json::Value> =
-        std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+    let report = report(&fixture);
     let kinds: Vec<_> = report
         .iter()
         .map(|entry| entry["kind"].as_str().unwrap())
@@ -1866,10 +1852,8 @@ async fn a_result_nobody_asked_for_leaves_the_sent_turn_running() {
 
 /// The notices (after a restart, or a stop) the fake CLI received, in order.
 fn notices(fixture: &Fixture) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    report(fixture)
+        .into_iter()
         .filter(|entry| {
             entry["kind"] == "user"
                 && entry["message"]["content"].as_str().is_some_and(|text| {
@@ -2330,10 +2314,8 @@ async fn the_running_cli_is_recorded_and_cleared_once_it_stops_under_devoras_wat
         .await
         .unwrap();
     settle(&mut running).await;
-    let started = std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let started = report(&fixture)
+        .into_iter()
         .find(|report| report["kind"] == "start")
         .unwrap();
     assert_eq!(
@@ -2441,10 +2423,8 @@ async fn a_forced_stop_ends_the_cli_with_its_background_shell_and_owes_the_notic
     fixture.create(fixture.form("Delta")).unwrap();
     launch_and_settle(&fixture, &context, &log, &fixture.run).await;
     stop_mid_turn(&fixture, &context, &log, "background-shell").await;
-    let shell = std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let shell = report(&fixture)
+        .into_iter()
         .find(|report| report["kind"] == "background")
         .unwrap()["pid"]
         .as_u64()
@@ -2667,10 +2647,8 @@ async fn compact_now_sweeps_then_compacts_under_the_threshold_once_at_a_time() {
     .unwrap();
     running.pause().await.unwrap();
 
-    let report = std::fs::read_to_string(fixture.root.path().join("report.jsonl")).unwrap();
-    let prompts: Vec<String> = report
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let prompts: Vec<String> = report(&fixture)
+        .into_iter()
         .filter(|entry| entry["kind"] == "user")
         .map(|entry| entry["message"]["content"].as_str().unwrap().to_owned())
         .collect();
@@ -2789,10 +2767,8 @@ async fn a_sweep_refused_as_too_long_compacts_without_it_and_a_failed_compact_sa
         .unwrap();
         running.pause().await.unwrap();
 
-        let report = std::fs::read_to_string(fixture.root.path().join("report.jsonl")).unwrap();
-        let prompts: Vec<String> = report
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        let prompts: Vec<String> = report(&fixture)
+            .into_iter()
             .filter(|entry| entry["kind"] == "user")
             .map(|entry| entry["message"]["content"].as_str().unwrap().to_owned())
             .collect();
@@ -2921,10 +2897,8 @@ async fn pause_with_background_work(
 }
 
 fn report_kinds(fixture: &Fixture) -> Vec<String> {
-    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    report(fixture)
+        .into_iter()
         .filter(|entry| {
             ["stop_task", "notification_turn", "interrupt", "eof"]
                 .contains(&entry["kind"].as_str().unwrap())
@@ -3035,10 +3009,8 @@ async fn next_chosen(running: &mut RunningSpace) -> ChosenModel {
 }
 
 fn models_told(fixture: &Fixture) -> Vec<String> {
-    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    report(fixture)
+        .into_iter()
         .filter(|entry| entry["kind"] == "set_model")
         .map(|entry| entry["model"].as_str().unwrap().to_owned())
         .collect()
@@ -3189,10 +3161,8 @@ impl OwnTurns {
 
     /// The fake's report, in order: what reached the CLI, and its own turns ending.
     fn reported(&self) -> Vec<String> {
-        std::fs::read_to_string(self.fixture.root.path().join("report.jsonl"))
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        report(&self.fixture)
+            .into_iter()
             .filter_map(|entry| match entry["kind"].as_str().unwrap() {
                 "own_turn_ended" | "eof" | "set_model" | "interrupt" => {
                     Some(entry["kind"].as_str().unwrap().to_owned())
@@ -3416,10 +3386,8 @@ async fn a_cleared_conversation_starts_anew_and_keeps_its_history_under_a_row_sa
     drop(space);
 
     launch_and_settle(&fixture, &context, &log, &fixture.run).await;
-    let launched = std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let launched = report(&fixture)
+        .into_iter()
         .rfind(|entry| entry["kind"] == "start")
         .unwrap();
     let args: Vec<&str> = launched["args"]
@@ -3450,10 +3418,8 @@ async fn a_models_variant_is_stored_launched_with_and_told_with_its_suffix() {
     let space = fixture.create(form).unwrap();
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
     let mut running = space.start(&context, log, &fixture.run).await.unwrap();
-    let launched = std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let launched = report(&fixture)
+        .into_iter()
         .rfind(|entry| entry["kind"] == "start")
         .unwrap();
     let args: Vec<&str> = launched["args"]
@@ -3665,10 +3631,8 @@ async fn next_chosen_effort(running: &mut RunningSpace) -> ChosenEffort {
 }
 
 fn efforts_told(fixture: &Fixture) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    report(fixture)
+        .into_iter()
         .filter(|entry| entry["kind"] == "apply_flag_settings")
         .map(|entry| entry["settings"]["effortLevel"].clone())
         .collect()
@@ -4494,11 +4458,7 @@ async fn a_backlog_over_the_limit_follows_in_the_next_batch() {
 
 /// The fake CLI's whole report, in order.
 fn report(fixture: &Fixture) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    devora_test_programs::fake_cli_report(&fixture.root.path().join("report.jsonl"))
 }
 
 /// Has the agent (or, with `subagent`, one of its subagents) call one of Devora's tools, and returns what came of it:
@@ -6190,10 +6150,8 @@ fn an_edited_knowledge_base_reaches_the_agents_that_list_it() {
 
 /// The text a launch of the fake CLI was given with `--append-system-prompt`, for each launch so far.
 fn launched_prompts(fixture: &Fixture) -> Vec<String> {
-    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    report(fixture)
+        .into_iter()
         .filter(|entry| entry["kind"] == "start")
         .filter_map(|entry| {
             let args: Vec<String> = serde_json::from_value(entry["args"].clone()).unwrap();
@@ -6625,12 +6583,7 @@ async fn the_users_ask_to_refresh_is_queued_once_and_withdrawn_when_the_session_
     .await;
     running.pause().await.unwrap();
     // Neither sent to the new session (a launch sends what it finds queued at once) nor still waiting.
-    let report: Vec<serde_json::Value> =
-        std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+    let report = report(&fixture);
     let new_session = report
         .iter()
         .rposition(|entry| entry["kind"] == "start")
@@ -6692,18 +6645,13 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
     .await;
     running.pause().await.unwrap();
 
-    let report: Vec<serde_json::Value> =
-        std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-    let answered = report
+    let refreshed = report(&fixture);
+    let answered = refreshed
         .iter()
         .find(|entry| entry["kind"] == "tool_answered")
         .unwrap();
     assert_eq!(answered["is_error"], false, "{answered}");
-    let starts: Vec<&serde_json::Value> = report
+    let starts: Vec<&serde_json::Value> = refreshed
         .iter()
         .filter(|entry| entry["kind"] == "start")
         .collect();
@@ -6723,7 +6671,7 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
         launched_prompts(&fixture).last().unwrap(),
         "a general-purpose assistant|new|o|\n"
     );
-    let first = report
+    let first = refreshed
         .iter()
         .rfind(|entry| entry["kind"] == "user")
         .unwrap()["message"]["content"]
@@ -6815,12 +6763,7 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
     })
     .await;
     running.pause().await.unwrap();
-    let report: Vec<serde_json::Value> =
-        std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+    let report = report(&fixture);
     let start = report
         .iter()
         .rfind(|entry| entry["kind"] == "start")
@@ -6851,10 +6794,8 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
 
 /// The user's prompts, in the order the fake CLI received them.
 fn prompts_received(fixture: &Fixture) -> Vec<String> {
-    std::fs::read_to_string(fixture.root.path().join("report.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    report(fixture)
+        .into_iter()
         .filter(|entry| entry["kind"] == "user")
         .map(|entry| entry["message"]["content"].as_str().unwrap().to_owned())
         .collect()

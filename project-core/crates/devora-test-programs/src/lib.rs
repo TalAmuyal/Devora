@@ -72,9 +72,36 @@ pub fn write_claude_artifacts(path: &Path) {
     write_python_program(path, include_str!("claude_artifacts.py"));
 }
 
+/// The entries of a report the fake Claude Code writes (`DEVORA_FAKE_REPORT`: a JSON object per line), in order.
+///
+/// An entry still being written is left out: on Linux a reader sees an append page by page, so the last line can be cut
+/// at any page boundary until its newline is there.
+pub fn fake_cli_report(path: &Path) -> Vec<serde_json::Value> {
+    let report = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    report
+        .split_inclusive(|byte| *byte == b'\n')
+        .filter(|line| line.ends_with(b"\n"))
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_still_being_written_is_left_out_of_the_report() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("report.jsonl");
+        // Cut inside a character, as a page boundary may.
+        let mut written = "{\"kind\": \"start\"}\n{\"kind\": \"é".as_bytes().to_vec();
+        written.pop();
+        std::fs::write(&path, &written).unwrap();
+        assert_eq!(
+            fake_cli_report(&path),
+            [serde_json::json!({"kind": "start"})]
+        );
+    }
 
     #[test]
     fn a_program_is_written_as_given_and_runs() {

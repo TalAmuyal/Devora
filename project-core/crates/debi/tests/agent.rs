@@ -91,7 +91,8 @@ fn the_hook_prints_what_the_app_answers_and_fails_saying_why_when_it_cant() {
     assert!(refused.stdout.is_empty());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("not a running agent's key"));
 
-    let outside = hook(None, "", "{}");
+    // More than a pipe holds, so the write fails unless the hook reads it all, though it has nothing to ask.
+    let outside = hook(None, "", &" ".repeat(1 << 20));
     assert!(!outside.status.success());
     assert!(String::from_utf8_lossy(&outside.stderr).contains("not in an agent launched by Devora"));
 }

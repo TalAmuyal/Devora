@@ -37,9 +37,10 @@ pub fn run(args: &[OsString]) -> ExitCode {
 }
 
 fn memory_core() -> Result<String, String> {
-    let app = App::from_environment().ok_or("not in an agent launched by Devora")?;
-    // The hook's input is read, though the answer is the same at every source, so Claude Code's write never fails.
+    // The hook's input is read before anything can fail, though the answer is the same at every source, so the
+    // caller's write never fails.
     let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    let app = App::from_environment().ok_or("not in an agent launched by Devora")?;
     let answer = app.ask_within(
         "/agent/memory-core",
         serde_json::json!({"key": app.key}),
