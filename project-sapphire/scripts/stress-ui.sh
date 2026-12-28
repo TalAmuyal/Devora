@@ -38,14 +38,20 @@ if [ ! -d "$results" ]; then
 	echo "stress-ui: the XCUITests didn't run (see above)"
 	exit 1
 fi
-# Each test case has one Repetition per iteration; one iteration may have none, so its own result stands in.
-tally=$(xcrun xcresulttool get test-results tests --path "$results" --compact | jq -r '
-	.. | objects | select(.nodeType? == "Test Case")
-	| . as $test
-	| ([.children[]? | select(.nodeType == "Repetition")] | if length == 0 then [{name: "Repetition 1", result: $test.result}] else . end) as $runs
-	| ($runs | map(select(.result != "Passed") | .name | sub("Repetition "; ""))) as $failed
-	| "  \($test.name): \($runs | length - ($failed | length)) of \($runs | length) passed"
-		+ (if ($failed | length) > 0 then " (failed iterations: \($failed | join(", ")); result bundle: '"$results"')" else "" end)')
+# A run killed before xcodebuild finished its bundle (a hang the watchdog stopped) leaves one without this file, which
+# xcresulttool can't read: there is no tally, but its evidence is kept as any failed run's.
+if [ ! -f "$results/Info.plist" ]; then
+	tally="  no tally: the run was stopped before its result bundle was complete (see above)"
+else
+	# Each test case has one Repetition per iteration; one iteration may have none, so its own result stands in.
+	tally=$(xcrun xcresulttool get test-results tests --path "$results" --compact | jq -r '
+		.. | objects | select(.nodeType? == "Test Case")
+		| . as $test
+		| ([.children[]? | select(.nodeType == "Repetition")] | if length == 0 then [{name: "Repetition 1", result: $test.result}] else . end) as $runs
+		| ($runs | map(select(.result != "Passed") | .name | sub("Repetition "; ""))) as $failed
+		| "  \($test.name): \($runs | length - ($failed | length)) of \($runs | length) passed"
+			+ (if ($failed | length) > 0 then " (failed iterations: \($failed | join(", ")); result bundle: '"$results"')" else "" end)')
+fi
 if [ -z "$tally" ] && [ "$status" -ne 0 ]; then
 	echo "stress-ui: the XCUITests failed before running any test (see above)"
 	exit "$status"

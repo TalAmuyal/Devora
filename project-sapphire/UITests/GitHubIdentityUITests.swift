@@ -18,16 +18,14 @@ final class GitHubIdentityUITests: XCTestCase {
 		XCTAssertTrue(more.waitToExist(timeout: 20), "The widget bar starts with the more widget")
 		let sheet = app.descendants(matching: .any)["github-identity"].firstMatch
 		let open = {
-			more.click()
 			let entry = app.menuItems["GitHub identity…"].firstMatch
-			XCTAssertTrue(entry.waitToExist(timeout: 10), "The more menu offers the GitHub identity")
+			self.openMenu(of: more, showing: entry, "The more menu offers the GitHub identity")
 			entry.click()
 			XCTAssertTrue(sheet.waitToExist(timeout: 10), "The menu item opens the sheet")
 		}
 		let current = { () -> String in
-			more.click()
 			let line = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Currently: ")).firstMatch
-			XCTAssertTrue(line.waitToExist(timeout: 10), "The menu says what the identity is")
+			self.openMenu(of: more, showing: line, "The menu says what the identity is")
 			let title = line.title
 			app.typeKey(.escape, modifierFlags: [])
 			XCTAssertTrue(line.waitToDisappear(timeout: 5), "Escape closes the menu")

@@ -3,7 +3,7 @@
 - A watchdog stop is not "the rest passed": the tests after the hung one never ran, so a test that is really too slow hides them until it is fixed.
 - A test's own retry, for a case it measured, is attached with a name of the form `<Something> retry: …`: the test outcomes count attachments of that form (`scripts/ci/test-outcomes/xcresult.sh`), so a differently named retry would hide a flake from `mise run flake-report`.
 - XCUITest's synthesized input has no timing guarantee: on a busy machine its events can arrive seconds apart, so a UI test never depends on how quickly two of them arrive. A timing rule of the app takes its window as a parameter, is unit-tested on exact timestamps, and is widened for the UI tests (as `allowSlowShiftDoubleTaps` does).
-- A test opens a menu with `openMenu(of:showing:)`, not a bare click, which on a busy machine can close the menu again (the helper's comment in `Launch.swift` says why).
+- A test opens a menu with `openMenu(of:showing:)`, not a bare click, which on a busy machine can close the menu again (the helper's comment in `Launch.swift` says why), and a sub-menu by hovering its item, since a late release there closes the whole menu too.
 - No UI test taps Shift-Shift right after a relaunch: XCUITest sometimes doesn't post a Shift release, most often there, so the test would be testing XCUITest.
 - A long line typed in one `typeText` can time out on a busy machine ("Failed to synthesize event"), so a test types a short cue the fake CLI expands (`fake_cli.py`'s `SHORTHANDS`).
 - A test clicks a radio button or a segment rather than tabbing to it: Tab reaches them only with the system's keyboard navigation on, which a runner may not have.

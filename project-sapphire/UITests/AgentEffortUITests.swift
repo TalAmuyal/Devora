@@ -17,9 +17,8 @@ final class AgentEffortUITests: XCTestCase {
 		waitUntil("The widget shows the agent's level once its model's levels are known", timeout: 15) {
 			(widget.value as? String).map { !$0.contains("Waiting") && !$0.hasPrefix("—") } == true
 		}
-		widget.click()
 		let max = app.menuItems["max"]
-		XCTAssertTrue(max.waitToExist(timeout: 10), "Clicking the widget must open its menu, with the model's levels")
+		openMenu(of: widget, showing: max, "Clicking the widget must open its menu, with the model's levels")
 		XCTAssertTrue(app.menuItems["Claude Code default"].exists, "The menu must offer Claude Code's default too")
 		max.click()
 
