@@ -23,14 +23,7 @@ final class AgentCommandUITests: XCTestCase {
 		editor.typeText("first")
 		waitUntil("The agent must be running before its command is changed", timeout: 20) { send.isEnabled }
 
-		let more = app.descendants(matching: .any)["agent-more"]
-		XCTAssertTrue(more.waitToExist(timeout: 10), "The widget bar starts with the more widget")
-		more.click()
-		let entry = app.menuItems["Claude Code command"]
-		XCTAssertTrue(entry.waitToExist(timeout: 10), "Clicking the widget must open its menu")
-		entry.click()
-		let field = app.textFields["agent-command-field"]
-		XCTAssertTrue(field.waitToExist(timeout: 10), "The sub-menu holds the card")
+		let field = openCommandCard(app)
 		XCTAssertEqual(field.value as? String, "claude", "The field starts with the agent's command")
 
 		// Typing goes to the field, in a menu, and a command that isn't there is refused where it's typed.
@@ -83,14 +76,7 @@ final class AgentCommandUITests: XCTestCase {
 		let allow = app.buttons["Allow ⌘Y"]
 		XCTAssertTrue(allow.waitToExist(timeout: 15), "The permission turn must request approval")
 
-		let more = app.descendants(matching: .any)["agent-more"]
-		XCTAssertTrue(more.waitToExist(timeout: 10), "The widget bar starts with the more widget")
-		more.click()
-		let entry = app.menuItems["Claude Code command"]
-		XCTAssertTrue(entry.waitToExist(timeout: 10), "Clicking the widget must open its menu")
-		entry.click()
-		let field = app.textFields["agent-command-field"]
-		XCTAssertTrue(field.waitToExist(timeout: 10), "The sub-menu holds the card")
+		let field = openCommandCard(app)
 		field.typeKey("a", modifierFlags: .command)
 		field.typeText("\(gateway)\r")
 
@@ -130,6 +116,21 @@ final class AgentCommandUITests: XCTestCase {
 		let args = try XCTUnwrap(starts().last)
 		let model = args.firstIndex(of: "--model").map { args[$0 + 1] }
 		XCTAssertEqual(model, "sonnet", "The agent launches with the model picked: \(args)")
+	}
+
+	/// Opens the "more" menu and the sub-menu holding the card, and answers the card's field.
+	/// The sub-menu opens by hovering its item, not by a click: on a busy machine the click's release can come so late
+	/// that macOS takes it for the end of a press-and-hold, and closes the whole menu.
+	@MainActor
+	private func openCommandCard(_ app: XCUIApplication) -> XCUIElement {
+		let more = app.descendants(matching: .any)["agent-more"]
+		XCTAssertTrue(more.waitToExist(timeout: 10), "The widget bar starts with the more widget")
+		let entry = app.menuItems["Claude Code command"]
+		openMenu(of: more, showing: entry, "Clicking the widget must open its menu")
+		entry.hover()
+		let field = app.textFields["agent-command-field"]
+		XCTAssertTrue(field.waitToExist(timeout: 10), "The sub-menu holds the card")
+		return field
 	}
 
 	private func capture(_ element: XCUIElement, _ name: String) {
