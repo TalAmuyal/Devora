@@ -14,7 +14,7 @@ while [[ $# -gt 0 ]]; do
 done
 case "$suffix" in */*|*\\*|.|..) echo "Invalid install suffix" >&2; exit 1 ;; esac
 cd "$repo_root"
-version="$(bundler/macos-ember/effective-version.sh)"
+version="$(bundler/macos-sapphire/effective-version.sh)"
 if [[ "$prebuilt" == true ]]; then
 	# The CI job already built these through Sapphire's test-tools task.
 	test -x project-sapphire/build/test-tools/debi
@@ -32,7 +32,7 @@ app="$output/Devora Sapphire.app"
 mkdir -p "$output"
 rm -rf "$app"
 ditto "$repo_root/project-sapphire/build/DerivedData/Build/Products/Release/Devora Sapphire.app" "$app"
-bundler/macos-ember/populate-app-resources.sh "$app" --app sapphire --version "$version"
+bundler/macos-sapphire/populate-app-resources.sh "$app" --app sapphire --version "$version"
 name="Devora Sapphire"
 if [[ -n "$suffix" ]]; then
 	name="$name-$suffix"

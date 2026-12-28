@@ -7,7 +7,7 @@ import {
   createInvalidWorkspaces,
   createTestRepo,
   createTestWorkspaces,
-} from '../../../project-ember/tests/support/fixture-helper';
+} from '../../../acceptance/support/fixture-helper';
 import { TEST_REPO_NAME, addProfile } from './workspace.steps';
 import { SapphireWorld } from '../support/world';
 

@@ -27,7 +27,7 @@
       ".editorconfig",
       ".github/",
       ".gitignore",
-      "bundler/macos-ember/populate-app-resources.sh",
+      "bundler/macos-sapphire/populate-app-resources.sh",
       "mise.toml",
       "scripts/ci/"
     ],
@@ -89,7 +89,6 @@
         "project-core/",
         "project-debi/",
         "project-detached-flow/",
-        "project-ember/tests/support/",
         "project-judgess/",
         "project-sapphire/",
         "project-status-line/",

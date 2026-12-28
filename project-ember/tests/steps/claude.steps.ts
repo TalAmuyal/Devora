@@ -8,7 +8,8 @@ import {
   readHookLog,
   runClaudePrompt,
   ClaudeHookType,
-} from '../support/claude-helper';
+} from '../../../acceptance/support/claude-helper';
+import { claudeTerminal } from '../support/claude-terminal';
 
 const HOOK_LOG_TIMEOUT_MS = 20_000;
 
@@ -41,7 +42,7 @@ When(
   'Claude Code runs and triggers a tool use',
   { timeout: 120_000 },
   async function (this: EmberWorld) {
-    this.stopAutoApprove = await runClaudePrompt(this.driver, 'Write the word hello to test-output.txt');
+    this.stopAutoApprove = await runClaudePrompt(claudeTerminal(this.driver), 'Write the word hello to test-output.txt');
   },
 );
 
@@ -143,7 +144,7 @@ When(
       `window.__test.sessionManager.activateSession(${sessionId})`,
     );
 
-    this.stopAutoApprove = await runClaudePrompt(this.driver, 'Write the word hello to test-output.txt');
+    this.stopAutoApprove = await runClaudePrompt(claudeTerminal(this.driver), 'Write the word hello to test-output.txt');
 
     // Wait for the PostToolUse hook to fire (confirmed by the hook log appearing) before switching back to the previous session.
     if (this.hookLogPath) {

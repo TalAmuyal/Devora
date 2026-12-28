@@ -8,7 +8,7 @@ import {
   createTestRepo,
   createTestWorkspaces,
   setDirectoryPrintingDefaultApp,
-} from '../../../project-ember/tests/support/fixture-helper';
+} from '../../../acceptance/support/fixture-helper';
 import { openWorkspaceHub } from './workspace-hub.steps';
 import { SapphireWorld } from '../support/world';
 

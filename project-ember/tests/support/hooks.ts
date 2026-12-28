@@ -12,11 +12,12 @@ import {
   readBundleFingerprint,
 } from '../../scripts/app-bundle';
 import { AppDriver } from './app-driver';
-import { FakeClaudeServer, STRUCTURED_LOG_BASE_DIR } from './fake-claude-server';
-import { CLAUDE_CONFIG_PATH, CLAUDE_TEST_STATE, NO_INTERNET, cleanupWorkspace, stopClaudeCode } from './claude-helper';
+import { FakeClaudeServer, STRUCTURED_LOG_BASE_DIR } from '../../../acceptance/support/fake-claude-server';
+import { CLAUDE_CONFIG_PATH, CLAUDE_TEST_STATE, NO_INTERNET, cleanupWorkspace, stopClaudeCode } from '../../../acceptance/support/claude-helper';
+import { claudeTerminal } from './claude-terminal';
 import { FAILURE_CAPTURE_DIR, canCaptureScreen, captureFailure } from './failure-capture';
 import { hangWatchdog } from '../../../acceptance/hang-watchdog';
-import { cleanupFixtures, writeTestConfig } from './fixture-helper';
+import { cleanupFixtures, writeTestConfig } from '../../../acceptance/support/fixture-helper';
 import { EmberWorld } from './world';
 
 const CORE_AGENT = path.resolve(import.meta.dirname, '../../../project-core/crates/devora-agent/tests');
@@ -393,7 +394,7 @@ After(async function (this: EmberWorld, scenario) {
   if (scenario.pickle.tags.some(tag => tag.name === '@real-claude')) {
     this.stopAutoApprove?.();
     this.stopAutoApprove = undefined;
-    await stopClaudeCode(this.driver);
+    await stopClaudeCode(claudeTerminal(this.driver));
   }
   // A scenario can end while the app is still loading (e.g. a hub fetching settings); deleting the fixtures under a command in flight fails it and reports a backend error, so let the app settle first.
   await this.driver.pollFor(`return window.__test.invokesInFlight()`, 0, 5_000);

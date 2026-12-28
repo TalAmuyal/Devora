@@ -5,7 +5,7 @@ import { After, AfterStep, Before, BeforeAll, Status } from '@cucumber/cucumber'
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { cleanupFixtures } from '../../../project-ember/tests/support/fixture-helper';
+import { cleanupFixtures } from '../../../acceptance/support/fixture-helper';
 import { APP_BINARY, BUNDLED_APP_BINARY, hasExited, LAUNCH_TIMEOUT_MS, removeScenarioDir, shutdown } from './app';
 import { SapphireWorld } from './world';
 import { stopTestClaude } from './claude';

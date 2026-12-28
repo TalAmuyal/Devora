@@ -5,7 +5,7 @@
 - Changing the wording of a step that the shared scenarios in `../acceptance/features/` use means changing Sapphire's step (`project-sapphire/acceptance/steps/`) as well, because both suites run those scenarios.
 - A PR that adds or changes an e2e scenario or step runs those scenarios 10 times under load first (`mise run stress-e2e --name <regex>`), and its description reports the tally ("10 of 10 passed under load") or says why it couldn't, because flakes are cheapest to catch when they're written.
 	For a changed shared step, run the scenarios that use it, up to its feature file, not the whole suite.
-- Never reimplement the bundle fingerprint hash: invoke `bundler/macos-ember/bundle-fingerprint.sh` (see `scripts/app-bundle.ts`), because it has a single implementation, owned by the bundler.
+- Never reimplement the bundle fingerprint hash: invoke `bundler/macos-sapphire/bundle-fingerprint.sh` (see `scripts/app-bundle.ts`), because it has a single implementation, owned by the bundler.
 - `mise test-e2e -- --force` rebuilds unconditionally (the flag must come after the `--` separator, or mise's task shorthand swallows it).
 - Review a recorded cassette before committing it.
 

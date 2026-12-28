@@ -9,7 +9,7 @@ import {
   createTestFixtureRoot, createTestProfile, createTestRepo,
   createTestWorkspaces,
   createInvalidWorkspaces, createSingleActiveWorkspace, setDirectoryPrintingDefaultApp, writeTestConfig,
-} from '../support/fixture-helper';
+} from '../../../acceptance/support/fixture-helper';
 import {
   reloadWsHub, getFocusedWorkspaceId,
   getFocusedWorkspaceTitle, getWorkspaceItemCount, getActiveCategoryFilter,

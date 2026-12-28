@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import {
   createTestFixtureRoot,
   createTestProfile,
-} from '../../../project-ember/tests/support/fixture-helper';
+} from '../../../acceptance/support/fixture-helper';
 import type { ProfileFormState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 import { clickMenuItem } from './workspace-hub.steps';

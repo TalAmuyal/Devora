@@ -2,14 +2,9 @@ import { execFileSync, execSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { AppDriver } from './app-driver';
-import {
-  writeToTerminal,
-  getTerminalContent,
-  writeBytesToTerminal,
-  KEY_CR,
-  KEY_ARROW_UP,
-} from './terminal-helper';
+
+const KEY_CR = [0x0d] as const;
+const KEY_ARROW_UP = [0x1b, 0x5b, 0x41] as const;
 
 export type ClaudeHookType = 'PostToolUse' | 'PermissionRequest';
 
@@ -33,21 +28,17 @@ export const NO_INTERNET = {
   HTTP_PROXY: 'http://127.0.0.1:9',
   NO_PROXY: '127.0.0.1,localhost',
   // Run through a shell, so quoted.
-  GIT_SSH_COMMAND: `'${path.resolve(import.meta.dirname, '../../../acceptance/no-ssh').replaceAll("'", "'\\''")}'`,
+  GIT_SSH_COMMAND: `'${path.resolve(import.meta.dirname, '../no-ssh').replaceAll("'", "'\\''")}'`,
   CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1',
 };
 
-/** A native terminal uses the same interactive CLI/onboarding/permission/exit protocol. */
+/** An app's terminals, as its harness drives them. */
 export interface ClaudeTerminal {
   start(): Promise<void>;
   text(): Promise<string>;
   bytes(data: readonly number[]): Promise<void>;
   exitAll(): Promise<void>;
 }
-type ClaudeDriver = AppDriver | ClaudeTerminal;
-const text = (driver: ClaudeDriver) => 'text' in driver ? driver.text() : getTerminalContent(driver);
-const sendBytes = (driver: ClaudeDriver, data: readonly number[]) => 'bytes' in driver ? driver.bytes(data) : writeBytesToTerminal(driver, data);
-
 
 export function createTestWorkspace(): string {
   const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), 'ember-bdd-'));
@@ -160,7 +151,7 @@ const ONBOARDING_STEPS = [
  * Returns true if an action was taken (so the caller can re-poll).
  */
 async function dismissOnboardingIfNeeded(
-  driver: ClaudeDriver,
+  terminal: ClaudeTerminal,
   content: string,
   dismissed: Set<string>,
 ): Promise<boolean> {
@@ -172,7 +163,7 @@ async function dismissOnboardingIfNeeded(
       if (i > 0 && 'delayMs' in step) {
         await new Promise(r => setTimeout(r, step.delayMs));
       }
-      await sendBytes(driver, step.keys[i]);
+      await terminal.bytes(step.keys[i]);
     }
     dismissed.add(step.id);
     return true;
@@ -186,14 +177,14 @@ async function dismissOnboardingIfNeeded(
  * Answers its startup prompts if they appear, then waits for
  * the Claude Code input prompt (`>`) before returning.
  */
-export async function startClaudeCode(driver: ClaudeDriver): Promise<void> {
-  if ('start' in driver) await driver.start(); else await writeToTerminal(driver, 'ccc');
+export async function startClaudeCode(terminal: ClaudeTerminal): Promise<void> {
+  await terminal.start();
 
   const start = Date.now();
   let lastContent = '';
   const dismissed = new Set<string>();
   while (Date.now() - start < 60_000) {
-    const current = await text(driver);
+    const current = await terminal.text();
     lastContent = current;
     const lines = current.split('\n');
 
@@ -205,7 +196,7 @@ export async function startClaudeCode(driver: ClaudeDriver): Promise<void> {
       return;
     }
 
-    await dismissOnboardingIfNeeded(driver, current, dismissed);
+    await dismissOnboardingIfNeeded(terminal, current, dismissed);
 
     await new Promise(r => setTimeout(r, 200));
   }
@@ -223,10 +214,10 @@ export async function startClaudeCode(driver: ClaudeDriver): Promise<void> {
  * key — not LF (0x0a).  We write the text bytes followed by a bare CR
  * so the TUI recognises the submit action.
  */
-export async function sendPromptToClaudeCode(driver: ClaudeDriver, prompt: string): Promise<void> {
+export async function sendPromptToClaudeCode(terminal: ClaudeTerminal, prompt: string): Promise<void> {
   const bytes = Array.from(new TextEncoder().encode(prompt));
   bytes.push(0x0d);
-  await sendBytes(driver, bytes);
+  await terminal.bytes(bytes);
 }
 
 /**
@@ -237,16 +228,16 @@ export async function sendPromptToClaudeCode(driver: ClaudeDriver, prompt: strin
  * writing files. This function polls the terminal and presses Enter
  * (which selects the default "Yes") whenever such a dialog appears.
  */
-export function autoApprovePermissions(driver: ClaudeDriver): () => void {
+export function autoApprovePermissions(terminal: ClaudeTerminal): () => void {
   let running = true;
   const loop = (async () => {
     while (running) {
       try {
-        const content = await text(driver);
+        const content = await terminal.text();
         const lines = content.split('\n');
         const hasYesSelected = lines.some(l => l.includes('❯') && l.includes('Yes'));
         if (hasYesSelected && content.includes('Do you want to create')) {
-          await sendBytes(driver, KEY_CR);
+          await terminal.bytes(KEY_CR);
         }
       } catch {
         // Session or PTY may already be closed
@@ -264,12 +255,12 @@ export function autoApprovePermissions(driver: ClaudeDriver): () => void {
  * Returns a function to stop the auto-approve loop.
  */
 export async function runClaudePrompt(
-  driver: ClaudeDriver,
+  terminal: ClaudeTerminal,
   prompt: string,
 ): Promise<() => void> {
-  await startClaudeCode(driver);
-  await sendPromptToClaudeCode(driver, prompt);
-  return autoApprovePermissions(driver);
+  await startClaudeCode(terminal);
+  await sendPromptToClaudeCode(terminal, prompt);
+  return autoApprovePermissions(terminal);
 }
 
 /**
@@ -277,18 +268,11 @@ export async function runClaudePrompt(
  * Uses CR (raw-mode Enter) so the TUI processes it, then verifies every
  * Claude process using this test config has exited before teardown continues.
  */
-export async function stopClaudeCode(driver: ClaudeDriver): Promise<void> {
+export async function stopClaudeCode(terminal: ClaudeTerminal): Promise<void> {
   if (testClaudeProcesses().length === 0) return;
   // A Claude session can be in a background tab. Address every PTY before the
   // generic teardown closes them; writing to just the active tab misses it.
-  if ('exitAll' in driver) await driver.exitAll(); else await driver.eval(`
-    for (const session of window.__test.sessionManager.getSessions()) {
-      const id = session.getPtyId();
-      if (id != null) await window.__TAURI_INTERNALS__.invoke('write_pty', {
-        id, data: ${JSON.stringify(Array.from(new TextEncoder().encode('/exit\r')))}
-      });
-    }
-  `);
+  await terminal.exitAll();
   const deadline = Date.now() + 15_000;
   while (true) {
     const remaining = testClaudeProcesses();

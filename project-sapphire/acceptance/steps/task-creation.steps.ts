@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
-import { createTestRepo } from '../../../project-ember/tests/support/fixture-helper';
+import { createTestRepo } from '../../../acceptance/support/fixture-helper';
 import {
   PREPARE_MARKER,
   advanceOrigin,
@@ -16,7 +16,7 @@ import {
   createInactiveWorkspaceWithWorktree,
   createOriginBackedRepo,
   setPrepareCommand,
-} from '../../../project-ember/tests/support/task-creation-fixture';
+} from '../../../acceptance/support/task-creation-fixture';
 import type { AppState, NewTaskState, TabState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 import { addProfile } from './workspace.steps';
