@@ -6167,7 +6167,7 @@ fn a_waiting_knowledge_base_notice_follows_the_newest_commit_and_goes_once_the_a
 }
 
 #[test]
-fn an_agents_own_commit_isnt_listed_as_the_knowledge_bases_and_is_to_be_kept_unless_on_a_branch() {
+fn an_agents_own_commit_isnt_listed_as_the_knowledge_bases_and_is_rebased_unless_on_a_branch() {
     let b = BaseFixture::new();
     let worktree = b.create("Echo");
     fs::write(worktree.join("mine.md"), "mine").unwrap();
@@ -6177,7 +6177,8 @@ fn an_agents_own_commit_isnt_listed_as_the_knowledge_bases_and_is_to_be_kept_unl
     b.round();
     let queued = b.queued("Echo");
     assert!(
-        queued[0].contains("1 commit behind origin/main. Changed: theirs.md. Your 1 commit there"),
+        queued[0].contains("1 commit behind origin/main. Changed: theirs.md. At a good")
+            && queued[0].contains(" && grl`, which rebases your 1 commit onto origin/main,"),
         "{queued:?}"
     );
     crate::test_support::git(&worktree, &["branch", "kept"]);
@@ -6185,7 +6186,8 @@ fn an_agents_own_commit_isnt_listed_as_the_knowledge_bases_and_is_to_be_kept_unl
     b.round();
     let queued = b.queued("Echo");
     assert!(
-        queued[0].contains("Changed: more.md, theirs.md. At a good"),
+        queued[0].contains("Changed: more.md, theirs.md. At a good")
+            && queued[0].contains(" && gcl`, then"),
         "{queued:?}"
     );
 }
