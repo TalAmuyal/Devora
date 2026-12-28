@@ -6,6 +6,9 @@ import { Given, When, Then } from '@cucumber/cucumber';
 import { SapphireWorld } from '../support/world';
 import { closeWindowSurfaces } from './workspace-hub.steps';
 
+// How long a requested round may take. Generous: the updater runs at background priority, which macOS starves while the
+// normal-priority cores are busy (another session's build made a 10 s wait expire), and it costs time only on a failure.
+const ROUND_MS = 60_000;
 const previous = new WeakMap<SapphireWorld, string>();
 function clone(world: SapphireWorld, name: string): string {
   assert.ok(world.profilePath);
@@ -44,12 +47,12 @@ Then('the manual repo update request is logged', async function (this: SapphireW
 Then('the parent clone {string} is still at its recorded commit', function (this: SapphireWorld, name: string) {
   assert.equal(head(this, name), previous.get(this));
 });
-Then('the parent clone {string} reaches the new origin commit', async function (this: SapphireWorld, name: string) {
+Then('the parent clone {string} reaches the new origin commit', { timeout: ROUND_MS + 5_000 }, async function (this: SapphireWorld, name: string) {
   assert.ok(this.expectedHead);
-  await this.bridge.waitFor('the parent clone update', async () => head(this, name), value => value === this.expectedHead);
+  await this.bridge.waitFor('the parent clone update', async () => head(this, name), value => value === this.expectedHead, ROUND_MS);
 });
-Then('the repo update failure is logged without an error banner', async function (this: SapphireWorld) {
-  await this.bridge.waitFor('the logged fetch failure', () => log(this), text => /repo-update .*failed:.*fetch/.test(text));
+Then('the repo update failure is logged without an error banner', { timeout: ROUND_MS + 5_000 }, async function (this: SapphireWorld) {
+  await this.bridge.waitFor('the logged fetch failure', () => log(this), text => /repo-update .*failed:.*fetch/.test(text), ROUND_MS);
   assert.deepEqual(await this.bridge.scrapeErrors(), []);
 });
 Then('the updater config stores interval {int} and enabled false', async function (this: SapphireWorld, minutes: number) {

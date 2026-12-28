@@ -87,6 +87,10 @@ if [ "$xcodebuild_failed" = true ]; then
 		jq -r '.testFailures[] | "\(.testIdentifierString): \(.failureText)"' || true
 	# A test that "crashed with signal kill" may have been macOS freeing disk space, not a test: say so when it was.
 	./scripts/explain-ui-test-kill.sh "$started"
+# xcodebuild passes when its -only-testing filter matches nothing.
+elif [ "$(xcrun xcresulttool get test-results summary --path "$results" --compact | jq .totalTestCount)" = 0 ]; then
+	passed=false
+	echo "The XCUITests ran no test: nothing matches ${*:-the test plan} (a new test file needs \`mise run build\`, which regenerates the Xcode project)"
 fi
 # Whether they passed or not: a test that leaned on XCUITest's own scroll only flakes some of the time.
 if [ -d "$results" ] && ! ./scripts/check-ui-scrolls.sh "$results"; then
