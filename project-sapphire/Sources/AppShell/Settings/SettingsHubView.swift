@@ -324,6 +324,7 @@ private struct ScopeCards: View {
 				if card.isAppWide {
 					Text("The same in every profile.").font(.caption).foregroundStyle(.secondary)
 				}
+				if let note = card.note { Text(note).font(.caption).foregroundStyle(.secondary) }
 				if scope.settings == nil {
 					Text("Loading...").foregroundStyle(.secondary)
 				} else {

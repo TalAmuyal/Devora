@@ -768,6 +768,54 @@ const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
         user_defaults_only: false,
     },
     ConfigFieldSpec {
+        key: "agent.plan-mode",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.monitor",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.notebook-editing",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.design-sync",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.inline-widgets",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.fewer-permission-prompts",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(false),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.helper-messages",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(true),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
+        key: "agent.task-tools",
+        kind: ConfigFieldKind::Bool,
+        builtin_default: BuiltinDefault::Bool(true),
+        user_defaults_only: false,
+    },
+    ConfigFieldSpec {
         key: "terminal.default-app",
         kind: ConfigFieldKind::Text,
         builtin_default: BuiltinDefault::None, // unset = bare login shell

@@ -57,6 +57,8 @@ struct ConfigCard {
 	var section = SettingsSection.general
 	/// The app's, not a profile's (the core's `user_defaults_only`): every profile shows and edits the User Defaults' own.
 	var isAppWide = false
+	/// What holds for the whole card, shown above its fields.
+	var note: String?
 	var fields: [ConfigField]
 
 	static let terminal = ConfigCard(title: "Terminal & session", fields: [
@@ -111,10 +113,10 @@ struct ConfigCard {
 			problem: { (try? promptEditorSpellFile(setting: $0))?.problem.map { "\($0) The editor uses Devora's own list." } }),
 	])
 
-	static let claudeTools = ConfigCard(title: "Claude Code tools", section: .agentTools, fields: [
+	static let claudeTools = ConfigCard(title: "Claude Code tools", section: .agentTools, note: "A change applies from an agent's next session. A tool your own Claude Code settings deny stays off, whatever is set here.", fields: [
 		ConfigField(
 			key: "agent.worktree-tools", label: "Worktree tools", hint: "helpers in their own git worktrees", kind: .bool,
-			note: "The worktrees go in the repo's .claude/worktrees, and Devora doesn't remove them. Applies from an agent's next session."),
+			note: "The worktrees go in the repo's .claude/worktrees, and Devora doesn't remove them."),
 		ConfigField(
 			key: "agent.scheduled-prompts", label: "Scheduled prompts", hint: "CronCreate, CronDelete, CronList, ScheduleWakeup", kind: .bool,
 			note: "They live in the Claude process: a relaunch, a refresh or a pause loses them. Devora's subscriptions don't."),
@@ -130,6 +132,26 @@ struct ConfigCard {
 		ConfigField(
 			key: "agent.review-findings", label: "Review findings", hint: "ReportFindings", kind: .bool,
 			note: "Devora doesn't show the findings."),
+		ConfigField(
+			key: "agent.plan-mode", label: "Plan mode", hint: "EnterPlanMode, ExitPlanMode", kind: .bool,
+			note: "Devora can't show a plan for you to approve."),
+		ConfigField(
+			key: "agent.monitor", label: "Monitor", hint: "Monitor", kind: .bool,
+			note: "Watches from the Claude process: a relaunch, a refresh or a pause ends it. Devora's subscriptions go on."),
+		ConfigField(key: "agent.notebook-editing", label: "Notebook editing", hint: "NotebookEdit", kind: .bool),
+		ConfigField(key: "agent.design-sync", label: "Design sync", hint: "DesignSync", kind: .bool),
+		ConfigField(
+			key: "agent.inline-widgets", label: "Inline widgets", hint: "show_widget", kind: .bool,
+			note: "Devora doesn't show the widgets."),
+		ConfigField(
+			key: "agent.fewer-permission-prompts", label: "Fewer permission prompts", hint: "the fewer-permission-prompts skill", kind: .bool,
+			note: "Adds allow rules to the project's Claude Code settings. Off, agents still see the skill listed, but can't use it."),
+		ConfigField(
+			key: "agent.helper-messages", label: "Messages to helpers", hint: "SendMessage", kind: .bool,
+			note: "How an agent continues a helper it started."),
+		ConfigField(
+			key: "agent.task-tools", label: "Task tools", hint: "TaskCreate, TaskGet, TaskList, TaskOutput, TaskStop, TaskUpdate", kind: .bool,
+			note: "The task list, and reading or stopping background commands and helpers."),
 	])
 
 	static let repoUpdates = ConfigCard(title: "Repository updates", section: .repos, isAppWide: true, fields: [

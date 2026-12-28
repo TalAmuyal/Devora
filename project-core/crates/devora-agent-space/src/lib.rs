@@ -1181,7 +1181,7 @@ impl Space {
     }
 }
 
-/// The setting that turns `group` of Claude Code's built-in tools on for a profile's agents.
+/// The setting that turns `group` of Claude Code's built-in tools on or off for a profile's agents.
 fn tool_switch(group: ToolGroup) -> &'static str {
     match group {
         ToolGroup::Worktrees => "agent.worktree-tools",
@@ -1190,6 +1190,14 @@ fn tool_switch(group: ToolGroup) -> &'static str {
         ToolGroup::RemoteTriggers => "agent.remote-triggers",
         ToolGroup::Workflows => "agent.workflows",
         ToolGroup::ReviewFindings => "agent.review-findings",
+        ToolGroup::PlanMode => "agent.plan-mode",
+        ToolGroup::Monitor => "agent.monitor",
+        ToolGroup::NotebookEditing => "agent.notebook-editing",
+        ToolGroup::DesignSync => "agent.design-sync",
+        ToolGroup::InlineWidgets => "agent.inline-widgets",
+        ToolGroup::FewerPermissionPrompts => "agent.fewer-permission-prompts",
+        ToolGroup::HelperMessages => "agent.helper-messages",
+        ToolGroup::Tasks => "agent.task-tools",
     }
 }
 
