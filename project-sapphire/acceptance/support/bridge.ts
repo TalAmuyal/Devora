@@ -85,6 +85,8 @@ export interface TabState {
   kind: 'shell' | 'workspace' | 'creatingWorkspace' | 'creationFailed' | 'agentSpace' | 'userInbox';
   /** An agent tab's status at a glance (`working`, `waiting`, `idle`, `pausing`, `failed`); null for other tabs and until its agent reports. */
   agentStatus: string | null;
+  /** Whether an agent's tab says it is opening, in place of its chat. */
+  agentOpening: boolean;
   /** `none`, `starting`, `running` or `failed: <reason>`. */
   terminal: string;
   /** The PATH supplied by the core, before login-shell startup files run. */

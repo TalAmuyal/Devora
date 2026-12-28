@@ -227,7 +227,7 @@ impl Fixture {
     fn open(&self, name: &str) -> u64 {
         block_on(
             self.core
-                .open_agent_space(self.profile.path_string(), name.into(), self.launch()),
+                .open_with(self.profile.path_string(), name.into(), self.launch()),
         )
         .unwrap()
     }
@@ -265,8 +265,72 @@ impl Fixture {
     }
 }
 
+/// Opens and restores with a launch the test makes, in place of the login shell's.
+impl DevoraCore {
+    async fn open_with(
+        &self,
+        profile_path: String,
+        name: String,
+        launch: AgentLaunch,
+    ) -> Result<u64, CoreError> {
+        let context = self.launch_context(launch)?;
+        Ok(self
+            .agents
+            .open(Path::new(&profile_path), &name, context)
+            .await?)
+    }
+
+    async fn restore_launched(&self, launch: AgentLaunch) -> Result<(), CoreError> {
+        self.restore_with(self.launch_context(launch)?.into()).await
+    }
+
+    fn launch_context(&self, launch: AgentLaunch) -> Result<LaunchContext, CoreError> {
+        launch.context(
+            self.config_path.clone(),
+            self.keychain.clone(),
+            self.agent_messages(),
+            self.agent_artifacts(),
+        )
+    }
+}
+
+/// A launch being read, as from a slow login shell: `answer` ends the read. Dropped, the read never ends.
+struct SlowLaunch {
+    launch: agents::Launch,
+    answer: tokio::sync::oneshot::Sender<Result<LaunchContext, String>>,
+}
+
 impl Fixture {
-    /// Quits and relaunches on the same app state, as a restart does; restore the agents with `restore_agent_spaces`.
+    fn slow_launch(&self) -> SlowLaunch {
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        let launch = self.core.agents.launch(async move {
+            match answered.await {
+                Ok(read) => read,
+                Err(_) => std::future::pending().await,
+            }
+        });
+        SlowLaunch { launch, answer }
+    }
+
+    fn open_slowly(&self, name: &str) -> (u64, SlowLaunch) {
+        let slow = self.slow_launch();
+        let tab = block_on(self.core.agents.open(
+            Path::new(&self.profile.path_string()),
+            name,
+            slow.launch.clone(),
+        ))
+        .unwrap();
+        (tab, slow)
+    }
+
+    fn agent_tabs(&self) -> Vec<u64> {
+        let snapshot = self.core.snapshot().unwrap();
+        snapshot.window.tabs.iter().map(|tab| tab.id).collect()
+    }
+}
+
+impl Fixture {
+    /// Quits and relaunches on the same app state, as a restart does; restore the agents with `restore_launched`.
     fn relaunch(&mut self) {
         let log = crate::log::test_log();
         let old = std::mem::replace(
@@ -379,9 +443,9 @@ fn live_facade_owns_session_without_subscribers_and_closes_before_pause_finishes
     let chat = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
     let (first, second) = block_on(futures_lite::future::zip(
         f.core
-            .open_agent_space(f.profile.path_string(), "Delta".into(), f.launch()),
+            .open_with(f.profile.path_string(), "Delta".into(), f.launch()),
         f.core
-            .open_agent_space(f.profile.path_string(), "Delta".into(), f.launch()),
+            .open_with(f.profile.path_string(), "Delta".into(), f.launch()),
     ));
     assert_eq!(first.unwrap(), tab);
     assert_eq!(second.unwrap(), tab);
@@ -401,11 +465,10 @@ fn live_facade_owns_session_without_subscribers_and_closes_before_pause_finishes
             .delete_agent_space(f.profile.path_string(), "Delta".into())
     )
     .is_err());
-    let mut reopen = std::pin::pin!(f.core.open_agent_space(
-        f.profile.path_string(),
-        "Delta".into(),
-        f.launch()
-    ));
+    let mut reopen =
+        std::pin::pin!(f
+            .core
+            .open_with(f.profile.path_string(), "Delta".into(), f.launch()));
     assert!(
         block_on(poll_once(reopen.as_mut())).is_none(),
         "reopen must wait for the pausing owner"
@@ -682,7 +745,7 @@ fn persisted_tabs_restore_the_typed_transcript_and_missing_spaces_fail_on_their_
     .unwrap();
     assert_eq!(f.core.snapshot().unwrap().window.tabs[0].id, tab);
     assert!(f.core.state.chat_snapshot().is_empty());
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     let restored = f.wait(&events, |c| c.phase == ChatPhase::Running);
     assert_eq!(restored.session_id, chat.session_id);
@@ -949,7 +1012,7 @@ fn global_pause_keep_choice_is_reversible_and_release_during_a_turn_honors_it() 
         let mut resume = keep.then(|| {
             Box::pin(
                 f.core
-                    .open_agent_space(f.profile.path_string(), "Choice".into(), f.launch()),
+                    .open_with(f.profile.path_string(), "Choice".into(), f.launch()),
             )
         });
         if let Some(resume) = resume.as_mut() {
@@ -1063,7 +1126,7 @@ fn global_pause_keep_choice_restores_before_launch_and_close_wins_over_changes()
         crate::log::test_log(),
     )
     .unwrap();
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     let restored = f.wait(&events, |c| {
         c.tab == tab && is_held(c) && is_kept(c) && c.phase == ChatPhase::Paused
@@ -1212,7 +1275,7 @@ fn global_pause_survives_relaunch_and_restore_keeps_history_without_launching() 
     let report = fs::read(f.profile.root.path().join("report.jsonl")).unwrap();
     f.relaunch();
     assert!(f.core.snapshot().unwrap().global_paused);
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     // Its stored pause comes back as the hold's Keep paused choice, which the user can still change.
     let held = f.wait(&events, |c| {
@@ -1495,7 +1558,7 @@ fn across_a_held_restart_only_the_plainly_held_agent_launches_on_release() {
     events.close().unwrap();
 
     f.relaunch();
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     for (tab, _) in tabs.values() {
         f.wait(&events, |c| c.tab == *tab && c.phase == ChatPhase::Paused);
@@ -1537,7 +1600,7 @@ fn an_individually_paused_agent_stays_paused_across_a_restart_until_resumed() {
 
     f.relaunch();
     assert!(!f.core.snapshot().unwrap().global_paused);
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Paused);
     assert_eq!(f.launches(), launches, "a restore doesn't launch it");
@@ -1651,7 +1714,7 @@ fn across_a_held_restart_each_agent_gets_one_notice_when_it_launches_and_keeps_i
     events.close().unwrap();
 
     f.relaunch();
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     for tab in tabs.values() {
         let chat = f.wait(&events, |c| c.tab == *tab && c.phase == ChatPhase::Paused);
@@ -2076,7 +2139,7 @@ fn an_agent_still_paused_after_a_restart_can_be_set_to_a_model_its_next_launch_i
     events.close().unwrap();
 
     f.relaunch();
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     let paused = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Paused);
     // It hasn't launched in this run, so the list comes from asking Claude Code with its next launch's settings.
@@ -2155,7 +2218,7 @@ fn an_agents_effort_is_one_its_model_takes_shown_with_those_levels_and_a_paused_
     block_on(f.core.shutdown_agents()).unwrap();
     events.close().unwrap();
     f.relaunch();
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     let paused = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Paused);
     // Still paused after a restart, never launched in this run: its chat shows what it will launch with.
@@ -2293,7 +2356,7 @@ fn deleting_an_agent_whose_run_failed_closes_its_tab_and_deletes_it() {
         .insert("PATH".into(), f.profile.path_string());
     let tab = block_on(
         f.core
-            .open_agent_space(f.profile.path_string(), "Broken".into(), launch),
+            .open_with(f.profile.path_string(), "Broken".into(), launch),
     )
     .unwrap();
     f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Failed);
@@ -3453,7 +3516,7 @@ fn a_notification_is_stored_however_its_agent_stands_and_delivered_once_it_runs(
     block_on(f.core.shutdown_agents()).unwrap();
     events.close().unwrap();
     f.relaunch();
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     f.wait(&events, |c| {
         c.tab == tab && c.phase == ChatPhase::Paused && is_held(c)
@@ -3844,7 +3907,7 @@ fn an_agents_memory_core_hook_is_answered_by_the_app_during_its_launch_and_after
         .insert("DEVORA_FAKE_SESSION_START_HOOKS".into(), "1".into());
     let tab = block_on(
         f.core
-            .open_agent_space(f.profile.path_string(), "Delta".into(), launch),
+            .open_with(f.profile.path_string(), "Delta".into(), launch),
     )
     .unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
@@ -4017,7 +4080,7 @@ fn the_users_pause_wins_over_a_session_refresh_and_their_resume_starts_the_new_s
 
     // It stays paused across a restart, and the user's resume starts the new session from the stored handoff.
     f.relaunch();
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Paused);
     assert_eq!(f.launches(), launches);
@@ -4735,7 +4798,7 @@ fn spend_counts_each_sessions_cost_once_across_a_resume_and_sums_the_profiles_ag
 
     drop(events);
     f.relaunch();
-    block_on(f.core.restore_agent_spaces(f.launch())).unwrap();
+    block_on(f.core.restore_launched(f.launch())).unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();
     // Resumed, each agent is told Devora restarted, a turn of its own: its session reports its whole total again (Echo: 0.75), and only the new 0.25 counts.
     let restored = f.wait(&events, |c| {
@@ -5876,4 +5939,88 @@ fn saving_a_template_renders_again_a_running_agent_that_uses_it_through_an_exten
     });
     assert!(notifications(&chat)[0].contains(devora_agent_space::refresh::NOTICE_LINE));
     block_on(f.core.shutdown_agents()).unwrap();
+}
+
+// An agent's tab is there, opening, while the user's login shell is still being read, and the agent launches once it is.
+#[test]
+fn an_agents_tab_opens_before_the_login_shell_has_answered() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.create("Slow");
+    let (tab, slow) = f.open_slowly("Slow");
+    assert_eq!(f.agent_tabs(), [tab]);
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Opening);
+    assert_eq!(
+        f.open("Slow"),
+        tab,
+        "opening it again goes to the tab it has"
+    );
+    assert_eq!(f.launches(), 0);
+
+    let context = f.core.launch_context(f.launch()).unwrap();
+    assert!(slow.answer.send(Ok(context)).is_ok());
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+    assert_eq!(f.launches(), 1);
+}
+
+#[test]
+fn a_failed_login_shell_shows_on_the_agents_tab_and_opening_again_retries() {
+    let f = Fixture::new(false);
+    let events = f.core.subscribe_agent_chats().unwrap();
+    f.create("Slow");
+    let (tab, slow) = f.open_slowly("Slow");
+    assert!(slow
+        .answer
+        .send(Err("your login shell exited with 1".into()))
+        .is_ok());
+    let failed = f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Failed);
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("your login shell exited with 1")
+    );
+    assert_eq!(f.open("Slow"), tab);
+    f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Running);
+}
+
+// A restored agent's tab says so too, rather than opening for good.
+#[test]
+fn a_failed_login_shell_shows_on_each_restored_tab() {
+    let mut f = Fixture::new(true);
+    f.create("One");
+    f.create("Two");
+    let tabs = [f.open("One"), f.open("Two")];
+    f.relaunch();
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let slow = f.slow_launch();
+    block_on(f.core.restore_with(slow.launch)).unwrap();
+    assert!(slow.answer.send(Err("no shell".into())).is_ok());
+    for tab in tabs {
+        f.wait(&events, |c| c.tab == tab && c.phase == ChatPhase::Failed);
+    }
+}
+
+#[test]
+fn an_agent_whose_tab_closes_before_the_login_shell_answers_never_launches() {
+    let f = Fixture::new(false);
+    f.create("Slow");
+    let (tab, slow) = f.open_slowly("Slow");
+    let SlowLaunch { launch, mut answer } = slow;
+    drop(launch);
+    f.core.dispatch(Command::CloseSession { tab }).unwrap();
+    // The read stops once the agent no longer waits for it, so there is nothing left to launch with.
+    block_on(answer.closed());
+    assert!(f.agent_tabs().is_empty());
+    assert_eq!(f.launches(), 0);
+}
+
+// The read never ends here, so a shutdown that waited for it would hang.
+#[test]
+fn quitting_doesnt_wait_for_the_login_shell_and_the_agent_never_launches() {
+    let f = Fixture::new(false);
+    f.create("Slow");
+    let (_, slow) = f.open_slowly("Slow");
+    block_on(f.core.shutdown_agents()).unwrap();
+    let context = f.core.launch_context(f.launch()).unwrap();
+    let _ = slow.answer.send(Ok(context));
+    assert_eq!(f.launches(), 0);
 }

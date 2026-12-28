@@ -403,8 +403,7 @@ public final class AgentChat {
 
 	public func retry() async {
 		do {
-			let launch = try await core.resolveAgentLaunch(resourcesDir: Bundle.main.resourcePath)
-			_ = try await core.openAgentSpace(profilePath: profile, name: name, launch: launch)
+			_ = try await core.openAgentSpace(profilePath: profile, name: name, resourcesDir: Bundle.main.resourcePath)
 			error = nil
 		} catch { fail(error) }
 	}

@@ -572,6 +572,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+ "tokio",
  "uniffi",
 ]
 

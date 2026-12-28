@@ -133,6 +133,18 @@ Then('an agent tab {string} should be active', async function (this: SapphireWor
   });
 });
 
+When('the login shell is slow to answer', function (this: SapphireWorld) {
+  fs.writeFileSync(path.join(this.scenarioDir, 'login-shell-hold'), '');
+});
+
+When('the login shell answers', function (this: SapphireWorld) {
+  fs.rmSync(path.join(this.scenarioDir, 'login-shell-hold'));
+});
+
+Then('the agent tab {string} should say it is opening', async function (this: SapphireWorld, name: string) {
+  await this.bridge.waitFor(`${name} to say it is opening`, () => this.bridge.state(), (s) => s.tabs.some((tab) => tab.title === name && tab.agentOpening));
+});
+
 Then('the agent {string} should be idle', async function (this: SapphireWorld, name: string) {
   await this.bridge.waitFor(`${name} to be idle`, () => this.bridge.state(), (s) => s.tabs.some((tab) => tab.title === name && tab.agentStatus === 'idle'));
 });

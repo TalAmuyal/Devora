@@ -177,6 +177,7 @@ pub struct TierModel {
 pub async fn get_claude_model_options(
     app: tauri::AppHandle,
     models: State<'_, Arc<devora_core::agents::ModelOptions>>,
+    log: State<'_, Arc<Log>>,
     profile_path: String,
 ) -> Result<Vec<TierModel>, String> {
     if devora_core::agents::test_run_without_fake_claude() {
@@ -185,6 +186,7 @@ pub async fn get_claude_model_options(
     let context = devora_core::agents::resolve_launch_context(
         config::global_config_path()?,
         app.path().resource_dir().ok(),
+        log.inner().clone(),
     )
     .await?;
     let list = models

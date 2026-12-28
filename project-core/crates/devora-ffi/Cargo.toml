@@ -17,6 +17,7 @@ serde_json.workspace = true
 uniffi.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["sync"] }
 devora-agent-space.workspace = true
 devora-test-programs.workspace = true
 futures-lite.workspace = true

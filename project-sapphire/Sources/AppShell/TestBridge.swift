@@ -1761,6 +1761,7 @@ final class TestBridge {
 					"layers": surfaces.tabStacks[tab.id]?.layers.map(\.spec.name) ?? [],
 					"progress": progressState(of: tab),
 					"agentStatus": store.agentStatuses[tab.id].map { "\($0)" } ?? NSNull(),
+					"agentOpening": surfaces.agentPanels[tab.id].map { !$0.prepared } ?? false,
 					"terminalID": NSNumber(value: tab.terminalID),
 					"previews": tab.previews.map { preview in ["id": NSNumber(value: preview.id), "path": preview.path, "revision": NSNumber(value: preview.revision), "width": NSNumber(value: preview.width), "error": surfaces.previewModels[preview.id]?.error ?? NSNull()] as [String: Any] },
 				] as [String: Any]
