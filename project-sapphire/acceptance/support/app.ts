@@ -103,6 +103,8 @@ export async function launch(configPath: string, stateDir: string | undefined, o
       DEVORA_TEST_WARN_AFTER_MS: '1000',
       // Models a step has the fake CLI list beside its recording's, once the file exists (`fake_cli.py`).
       DEVORA_FAKE_MODELS: path.join(path.dirname(configPath), 'fake-models.json'),
+      // While this file exists, what the agents launch with isn't read, as with a slow login shell (`devora-core`'s `launch.rs`).
+      DEVORA_TEST_LOGIN_SHELL_HOLD: path.join(path.dirname(configPath), 'login-shell-hold'),
       ...options.environment,
       DEVORA_TEST_MODE: '1', DEVORA_TEST_HEALTH_FIXTURE: path.join(path.dirname(configPath), 'health-report.json'), DEVORA_CONFIG_PATH: configPath, ...(stateDir ? { DEVORA_STATE_DIR: stateDir } : {}) },
     stdio: ['ignore', 'ignore', 'pipe'],

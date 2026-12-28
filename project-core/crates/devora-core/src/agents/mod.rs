@@ -51,6 +51,7 @@ use devora_state::{
     AgentPause, ChatCommand, ChatPhase, ChatUpdate, Command, Event, SessionKind, Store,
 };
 use devora_workspace::operation::Operations;
+pub use launch::Launch;
 pub use models::{ModelOptions, MODEL_LOOKUP_GRACE};
 pub use operations::{Creation, CreationEvent};
 use serde_json::Value;
@@ -318,13 +319,14 @@ pub struct Agents {
 pub async fn resolve_launch_context(
     global_config: PathBuf,
     resources: Option<PathBuf>,
+    log: Arc<Log>,
 ) -> Result<LaunchContext, String> {
-    launch::resolve(global_config, resources).await
+    launch::resolve(global_config, resources, &log).await
 }
 
 /// The user's login-shell environment, for their own subscriptions; the app's own, logged, when the shell can't give it.
 pub async fn user_environment(log: Arc<Log>) -> BTreeMap<String, String> {
-    launch::user_environment().await.unwrap_or_else(|error| {
+    launch::user_environment(&log).await.unwrap_or_else(|error| {
         log.write(
             Level::Warn,
             &format!("the user's subscriptions run with the app's environment: the login shell's couldn't be read: {error}"),
@@ -410,32 +412,36 @@ impl Agents {
         })
     }
 
-    /// Starts opening immediately. Ready/failure is delivered through the Store.
+    /// What agents launch with, read by `read` while their tabs are open already (`Launch`).
+    pub fn launch(
+        &self,
+        read: impl std::future::Future<Output = Result<LaunchContext, String>> + Send + 'static,
+    ) -> Launch {
+        let (launch, work) = Launch::reading(read);
+        self.runtime.spawn(work);
+        launch
+    }
+
+    /// Opens its tab and starts launching immediately. Ready/failure is delivered through the Store.
     /// A request during pause waits for ownership release, then opens again.
     /// The user's own open (Resume, Retry, the Workspace Hub) clears an individual pause first.
     pub async fn open(
         &self,
         profile: &Path,
         name: &str,
-        context: LaunchContext,
+        launch: impl Into<Launch>,
     ) -> Result<u64, String> {
         let key = Key::new(profile, name)?;
         // During a hold, opening only goes to the agent's tab; Keep paused is how its pause changes then.
         if !self.state.global_paused() {
             set_paused(&self.state, &key, false)?;
         }
-        self.open_key(key, context, false).await
+        self.open_key(key, launch.into(), false).await
     }
 
     /// Opens the agent as its stored pause says: a paused one shows Paused, and launches only once the user resumes it.
     /// `reopen` opens a stopped agent anew during a hold, held, so that it launches with the others on release.
-    async fn open_key(
-        &self,
-        key: Key,
-        context: LaunchContext,
-        reopen: bool,
-    ) -> Result<u64, String> {
-        lock(&self.inner).launch = Some(context.clone());
+    async fn open_key(&self, key: Key, launch: Launch, reopen: bool) -> Result<u64, String> {
         loop {
             let mut done = {
                 let mut inner = lock(&self.inner);
@@ -519,7 +525,7 @@ impl Agents {
                     let state = self.state.clone();
                     let log = self.log.clone();
                     self.runtime.spawn(async move {
-                        run(worker_inner, state, log, key, generation, paused, context).await;
+                        run(worker_inner, state, log, key, generation, paused, launch).await;
                     });
                     return Ok(tab);
                 }
@@ -530,13 +536,14 @@ impl Agents {
         }
     }
 
-    pub async fn restore(&self, context: LaunchContext) -> Result<(), String> {
+    pub async fn restore(&self, launch: impl Into<Launch>) -> Result<(), String> {
+        let launch = launch.into();
         let snapshot = self.state.snapshot();
         for tab in &snapshot.window.tabs {
             if let SessionKind::AgentSpace { name } = &tab.session.kind {
                 let result = match tab.session.profile_path.as_deref() {
                     Some(profile) => match Key::new(Path::new(profile), name) {
-                        Ok(key) => self.open_key(key, context.clone(), false).await.map(|_| ()),
+                        Ok(key) => self.open_key(key, launch.clone(), false).await.map(|_| ()),
                         Err(error) => Err(error),
                     },
                     None => Err("agent tab has no owning profile".into()),
@@ -679,7 +686,7 @@ impl Agents {
             }
         };
         if let Some((key, launch)) = reopen {
-            self.open_key(key, launch, true).await?;
+            self.open_key(key, launch.into(), true).await?;
         }
         Ok(())
     }
@@ -943,7 +950,11 @@ impl Agents {
         resources: Option<PathBuf>,
     ) -> Result<LaunchContext, String> {
         self.runtime
-            .spawn(launch::resolve(global_config, resources))
+            .spawn(resolve_launch_context(
+                global_config,
+                resources,
+                self.log.clone(),
+            ))
             .await
             .map_err(|e| e.to_string())?
     }
@@ -1681,19 +1692,21 @@ async fn run(
     key: Key,
     generation: u64,
     mut pause: watch::Receiver<bool>,
-    context: LaunchContext,
+    mut launch: Launch,
 ) {
+    // Before the space is opened, so that what is delivered to the agent meanwhile is written to it directly.
+    let context = launch.context(&mut pause).await;
+    if let Ok(Some(context)) = &context {
+        lock(&inner).launch = Some(context.clone());
+    }
     loop {
-        let outcome = run_session(
-            &inner,
-            &state,
-            &log,
-            &key,
-            generation,
-            &mut pause,
-            context.clone(),
-        )
-        .await;
+        let outcome = match context.clone() {
+            Ok(Some(context)) => {
+                run_session(&inner, &state, &log, &key, generation, &mut pause, context).await
+            }
+            Ok(None) => Ok(false),
+            Err(error) => Err(error),
+        };
         // The space asked for a new launch, which a pause since (the user's, or a hold's) leaves for its own end.
         let relaunching;
         {

@@ -13,12 +13,14 @@
 //! The `detached-flow` plugin (the submit-pr skill and its commands) is CCC's alone: an agent submits through Devora's
 //! own `submit_pr` tool, so its launch has neither the plugin nor its `bin` on `PATH`.
 use super::{LaunchContext, Plugin};
+use devora_app::log::{Level, Log};
 use devora_config::config;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 /// Bounds a login shell that hangs in its rc files.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -43,26 +45,74 @@ const REMOVED_PREFIXES: [&str; 1] = ["DEVORA_CCC_"];
 /// The bundled plugin an agent is launched without.
 const CCC_ONLY_PLUGIN: &str = "detached-flow";
 
+/// What an agent launches with, which may still be being read, as the user's login shell can take seconds: its tab opens
+/// meanwhile, and its task waits (`run`). Clones share the one read.
+#[derive(Clone)]
+pub struct Launch(watch::Receiver<Option<Read>>);
+
+type Read = Result<LaunchContext, String>;
+
+impl From<LaunchContext> for Launch {
+    fn from(context: LaunchContext) -> Self {
+        Self(watch::channel(Some(Ok(context))).1)
+    }
+}
+
+impl Launch {
+    /// Reads it with `read`, which stops once nothing waits for it: its agent's tab closed, or the agent was open already.
+    pub(super) fn reading(
+        read: impl std::future::Future<Output = Read> + Send + 'static,
+    ) -> (Self, impl std::future::Future<Output = ()> + Send + 'static) {
+        let (done, reading) = watch::channel(None);
+        let work = async move {
+            tokio::select! {
+                read = read => {
+                    done.send_replace(Some(read));
+                }
+                _ = done.closed() => {}
+            }
+        };
+        (Self(reading), work)
+    }
+
+    /// The context once it is read; none when `pause` is signalled first.
+    pub(super) async fn context(
+        &mut self,
+        pause: &mut watch::Receiver<bool>,
+    ) -> Result<Option<LaunchContext>, String> {
+        tokio::select! {
+            biased;
+            _ = pause.wait_for(|pause| *pause) => Ok(None),
+            read = self.0.wait_for(Option::is_some) => match read.as_deref() {
+                Ok(Some(read)) => read.clone().map(Some),
+                _ => Err("reading what the agent launches with stopped".into()),
+            },
+        }
+    }
+}
+
 pub(super) async fn resolve(
     global_config: PathBuf,
     resources: Option<PathBuf>,
+    log: &Log,
 ) -> Result<LaunchContext, String> {
     // The acceptance harness runs a fake CLI with the app's own environment.
     let inherited = if super::test_run_with_fake_claude() {
+        held_by_a_test().await;
         std::env::vars().collect()
     } else {
-        capture_login_shell().await?
+        capture_login_shell(log).await?
     };
     Ok(context(global_config, resources.as_deref(), inherited))
 }
 
 /// The user's login-shell environment, for their own subscriptions (`crate::user_subscriptions`): what an agent's launch
 /// starts from, without the agents' shims and bundle paths. A test run uses the app's own.
-pub(super) async fn user_environment() -> Result<BTreeMap<String, String>, String> {
+pub(super) async fn user_environment(log: &Log) -> Result<BTreeMap<String, String>, String> {
     let inherited = if super::test_run() {
         std::env::vars().collect()
     } else {
-        capture_login_shell().await?
+        capture_login_shell(log).await?
     };
     Ok(filtered(inherited))
 }
@@ -149,9 +199,31 @@ fn context(
     }
 }
 
+/// Stands for a slow login shell in a test run with a fake CLI: waits while the file `DEVORA_TEST_LOGIN_SHELL_HOLD` names exists.
+async fn held_by_a_test() {
+    let Some(hold) = std::env::var_os("DEVORA_TEST_LOGIN_SHELL_HOLD") else {
+        return;
+    };
+    while Path::new(&hold).exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// `read_login_shell`, logging how long the shell took: an agent that is slow to open is most often waiting for it.
+async fn capture_login_shell(log: &Log) -> Result<BTreeMap<String, String>, String> {
+    let started = Instant::now();
+    let read = read_login_shell().await;
+    let took = started.elapsed().as_millis();
+    match &read {
+        Ok(_) => log.write(Level::Info, &format!("the login shell took {took} ms")),
+        Err(error) => log.write(Level::Warn, &format!("after {took} ms: {error}")),
+    }
+    read
+}
+
 /// Runs the user's login shell once to read its environment.
 /// The shell's own stdout (rc-file noise) is discarded; the result goes to a file.
-async fn capture_login_shell() -> Result<BTreeMap<String, String>, String> {
+async fn read_login_shell() -> Result<BTreeMap<String, String>, String> {
     let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
     let env_file = directory.path().join("env");
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());

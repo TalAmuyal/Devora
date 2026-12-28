@@ -334,6 +334,10 @@ pub fn model_name(models: Vec<ModelRow>, id: String) -> Result<Option<String>, C
         .map(|model| model.label))
 }
 
+fn app_version(resources: Option<&Path>) -> String {
+    devora_core::bundle::AppVersion::read(resources, env!("CARGO_PKG_VERSION")).version
+}
+
 impl AgentLaunch {
     fn context(
         self,
@@ -877,11 +881,7 @@ impl DevoraCore {
         &self,
         resources_dir: Option<String>,
     ) -> Result<AgentLaunch, CoreError> {
-        let app_version = devora_core::bundle::AppVersion::read(
-            resources_dir.as_deref().map(Path::new),
-            env!("CARGO_PKG_VERSION"),
-        )
-        .version;
+        let app_version = app_version(resources_dir.as_deref().map(Path::new));
         let context = self
             .agents
             .resolve_launch(self.config_path.clone(), resources_dir.map(PathBuf::from))
@@ -900,23 +900,20 @@ impl DevoraCore {
             app_version,
         })
     }
+    /// Opens the agent's tab, or activates the one it has, at once: the agent launches there once the user's login shell
+    /// has answered (`resolve_agent_launch`), and a failure shows there.
     pub async fn open_agent_space(
         &self,
         profile_path: String,
         name: String,
-        launch: AgentLaunch,
+        resources_dir: Option<String>,
     ) -> Result<u64, CoreError> {
         Ok(self
             .agents
             .open(
                 Path::new(&profile_path),
                 &name,
-                launch.context(
-                    self.config_path.clone(),
-                    self.keychain.clone(),
-                    self.agent_messages(),
-                    self.agent_artifacts(),
-                )?,
+                self.read_launch(resources_dir),
             )
             .await?)
     }
@@ -1258,15 +1255,38 @@ impl DevoraCore {
             Err(problems.join("\n").into())
         }
     }
-    /// Call after supplying the host launch context on relaunch, before rendering
-    /// restored agent tabs. Each failed launch is projected on its existing tab.
-    pub async fn restore_agent_spaces(&self, launch: AgentLaunch) -> Result<(), CoreError> {
-        let context = launch.context(
-            self.config_path.clone(),
+    /// Launches the agents of the tabs a relaunch restored, as `open_agent_space` does. Each failure shows on its tab.
+    pub async fn restore_agent_spaces(
+        &self,
+        resources_dir: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.restore_with(self.read_launch(resources_dir)).await
+    }
+}
+
+impl DevoraCore {
+    fn read_launch(&self, resources_dir: Option<String>) -> agents::Launch {
+        let resources = resources_dir.map(PathBuf::from);
+        let app_version = app_version(resources.as_deref());
+        let read =
+            agents::resolve_launch_context(self.config_path.clone(), resources, self.log.shared());
+        let (keychain, user_messages, artifacts) = (
             self.keychain.clone(),
             self.agent_messages(),
             self.agent_artifacts(),
-        )?;
+        );
+        self.agents.launch(async move {
+            Ok(LaunchContext {
+                keychain,
+                user_messages,
+                artifacts,
+                app_version,
+                ..read.await?
+            })
+        })
+    }
+
+    async fn restore_with(&self, launch: agents::Launch) -> Result<(), CoreError> {
         // Before any agent launches, so each launches on its links.
         if let Err(error) = self.migrate_prompt_sections().await {
             self.log.report(&format!(
@@ -1279,7 +1299,7 @@ impl DevoraCore {
                 "The agents couldn't all move to prompt templates: {error}"
             ));
         }
-        self.agents.restore(context).await?;
+        self.agents.restore(launch).await?;
         Ok(())
     }
 }

@@ -30,6 +30,17 @@ Feature: The Workspace Hub's agents
     And the agent "Echo" should be idle
     And the agent "Echo" should have a worktree of "api" and a memory directory
 
+  Scenario: The first agent's tab opens at once, saying so, while the login shell is slow to answer
+    Given the Workspace Hub shows the agents
+    When the user opens the New Agent dialog
+    And the user names the new agent "Echo"
+    And the login shell is slow to answer
+    And the user creates the agent
+    Then an agent tab "Echo" should be active
+    And the agent tab "Echo" should say it is opening
+    When the login shell answers
+    Then the agent "Echo" should be idle
+
   Scenario: The intro written in the New Agent dialog follows the agent's first line
     Given the Workspace Hub shows the agents
     When the user opens the New Agent dialog

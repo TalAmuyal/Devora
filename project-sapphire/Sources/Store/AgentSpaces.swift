@@ -163,11 +163,11 @@ extension Store {
 		}
 	}
 
-	/// Opens an agent in its tab, or activates the tab it already has; the launch comes from the user's login shell.
+	/// Opens an agent in its tab, or activates the tab it already has. The tab is there at once, saying it's opening while the user's login shell is read, which can take seconds.
 	public func openAgentSpace(_ name: String) async {
-		guard let core, let profile = selectedProfilePath, let launch = await agentLaunch(core) else { return }
+		guard let core, let profile = selectedProfilePath else { return }
 		do {
-			_ = try await core.openAgentSpace(profilePath: profile, name: name, launch: launch)
+			_ = try await core.openAgentSpace(profilePath: profile, name: name, resourcesDir: Bundle.main.resourcePath)
 		} catch {
 			_ = shown(error, of: "open_agent_space")
 		}
@@ -175,10 +175,9 @@ extension Store {
 
 	/// Resumes the agents of the tabs a launch restored; each failure shows on its own tab.
 	public func restoreAgentSpaces() async {
-		guard let core, hasAgentTabs(core), let launch = await agentLaunch(core)
-		else { return }
+		guard let core, hasAgentTabs(core) else { return }
 		do {
-			try await core.restoreAgentSpaces(launch: launch)
+			try await core.restoreAgentSpaces(resourcesDir: Bundle.main.resourcePath)
 		} catch {
 			_ = shown(error, of: "restore_agent_spaces")
 		}
@@ -216,15 +215,6 @@ extension Store {
 	private func hasAgentTabs(_ core: DevoraCore) -> Bool {
 		guard let snapshot = try? core.snapshot() else { return false }
 		return snapshot.window.tabs.contains { if case .agentSpace = $0.session.kind { true } else { false } }
-	}
-
-	private func agentLaunch(_ core: DevoraCore) async -> AgentLaunch? {
-		do {
-			return try await core.resolveAgentLaunch(resourcesDir: Bundle.main.resourcePath)
-		} catch {
-			_ = shown(error, of: "resolve_agent_launch")
-			return nil
-		}
 	}
 
 	private func receivedRunningAgents(_ agents: RunningAgents) {
