@@ -38,7 +38,7 @@ final class FakeScope {
 	}
 }
 
-/// The Settings Hub's commit rules for a text input, as Ember's `CommitInput` and `settingsEditor`.
+/// The Settings Hub's commit rules for a text input.
 @MainActor
 @Suite(.timeLimit(.minutes(2)))
 struct ConfigCommitTests {

@@ -40,7 +40,7 @@ func GetActiveProfile() *Profile {
 var configPathValue = defaultConfigPath()
 
 func defaultConfigPath() string {
-	// DEVORA_CONFIG_PATH lets the host process (Devora's Tauri backend, or the acceptance-test harness) point debi at the same config file it uses.
+	// DEVORA_CONFIG_PATH lets the host process (the Devora app, or the acceptance-test harness) point debi at the same config file it uses.
 	// Matches the core's override in devora-config's config.rs:global_config_path.
 	if override := os.Getenv("DEVORA_CONFIG_PATH"); override != "" {
 		return override

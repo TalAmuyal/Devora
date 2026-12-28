@@ -232,7 +232,7 @@ impl From<state::StateError> for CoreError {
     }
 }
 
-/// Where Sapphire keeps its app state: `state.db` in `~/Library/Application Support/Devora Sapphire`, or in `Devora Sapphire <suffix>` for a bundle with an install suffix, so that side-by-side installs keep their own (Ember never shares it, ADR-008).
+/// Where Sapphire keeps its app state: `state.db` in `~/Library/Application Support/Devora Sapphire`, or in `Devora Sapphire <suffix>` for a bundle with an install suffix, so that side-by-side installs keep their own.
 ///
 /// `DEVORA_STATE_DIR` replaces the directory, which is how tests keep their state apart.
 /// `resources_dir` is the app bundle's `Resources` directory, where the install suffix is recorded.
@@ -248,7 +248,7 @@ pub fn sapphire_state_path(resources_dir: Option<String>) -> Result<String, Core
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Sapphire's window title, as Ember's: `Devora Sapphire <version>`, with ` [<suffix>]` for a bundle with an install suffix.
+/// Sapphire's window title: `Devora Sapphire <version>`, with ` [<suffix>]` for a bundle with an install suffix.
 ///
 /// The version is the bundle's `VERSION`, or this build's own outside a bundle (a development run).
 /// `resources_dir` is the app bundle's `Resources` directory, as for [`sapphire_state_path`].

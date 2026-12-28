@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Appends a CI job's test outcomes to one JSON-lines file, one object per test (README.md), from what its test runs wrote.
-# Usage: record.sh <job> <out.jsonl> <format>=<path>... with format swift-testing, xcresult, watchdog, cucumber, acceptance-watchdog, vitest or rust.
+# Usage: record.sh <job> <out.jsonl> <format>=<path>... with format swift-testing, xcresult, watchdog, cucumber, acceptance-watchdog or rust.
 # The run's identity comes from GitHub's environment (run id and attempt, commit, event, ref).
 # It never fails the job: a result that's missing (its step didn't run) or unreadable is said in the log, and skipped.
 set -uo pipefail

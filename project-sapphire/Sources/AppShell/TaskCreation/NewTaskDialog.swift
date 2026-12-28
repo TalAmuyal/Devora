@@ -2,7 +2,7 @@ import CoreBindings
 import Layers
 import SwiftUI
 
-/// One open New Task dialog, Ember's `NewTaskDialog`: a title and a filterable multi-select list of the profile's repos, as a modal layer over the Workspace Hub (`Surfaces.openNewTaskDialog`).
+/// One open New Task dialog: a title and a filterable multi-select list of the profile's repos, as a modal layer over the Workspace Hub (`Surfaces.openNewTaskDialog`).
 ///
 /// Its keys: Escape cancels, Enter creates from the title and presses a focused button (`DialogKeys`), except that Enter toggles the active repo while the filter has it, where ↑ and ↓ move the active repo; `q` goes on to the stack's dismissal, which types in a field and cancels on a button.
 /// Tab and Shift+Tab move the focus around its fields and buttons without ever leaving it; it draws its buttons' focus itself, as the confirmation dialog does.
@@ -62,7 +62,7 @@ final class NewTaskDialogModel {
 
 	func cancel() { onCancel() }
 
-	/// After a clone: the profile's repos, listed again, with the clone selected too, as Ember's `refreshAfterClone` does; the title and the selection are kept.
+	/// After a clone: the profile's repos, listed again, with the clone selected too; the title and the selection are kept.
 	func reposChanged(_ repos: [RepoInfo], selecting path: String) {
 		picker.reposChanged(repos, selecting: path)
 	}

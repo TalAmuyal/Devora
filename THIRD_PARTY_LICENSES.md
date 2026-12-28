@@ -22,12 +22,6 @@ Devora bundles and depends on the following third-party software and assets.
 - **Source:** https://github.com/catppuccin/catppuccin
 - **Note:** Source of the Mocha hex values used in `project-debi/internal/style/styles.go`.
 
-### Catppuccin for Kitty (Pocco81)
-
-- **License:** MIT
-- **Source:** https://github.com/catppuccin/kitty
-- **Note:** The Macchiato variant in `themes/catppuccin-macchiato.conf` is taken from this port.
-
 ## Devora Sapphire
 
 ### Ghostty

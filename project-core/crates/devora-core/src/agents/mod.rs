@@ -53,7 +53,7 @@ use devora_state::{
 };
 use devora_workspace::operation::Operations;
 pub use launch::Launch;
-pub use models::{ModelOptions, MODEL_LOOKUP_GRACE};
+use models::{ModelOptions, MODEL_LOOKUP_GRACE};
 pub use operations::{Creation, CreationEvent};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -322,8 +322,7 @@ pub struct Agents {
     thread: Option<JoinHandle<()>>,
 }
 
-/// The launch context from the user's login shell and the app bundle's `Resources` directory, for a host without the
-/// agent registry (Ember's settings, which list the models Claude Code offers).
+/// The launch context from the user's login shell and the app bundle's `Resources` directory.
 pub async fn resolve_launch_context(
     global_config: PathBuf,
     resources: Option<PathBuf>,
@@ -341,12 +340,6 @@ pub async fn user_environment(log: Arc<Log>) -> BTreeMap<String, String> {
         );
         std::env::vars().collect()
     })
-}
-
-/// Whether this is a test run (`DEVORA_TEST_MODE`) that names no fake Claude CLI (`DEVORA_TEST_CLAUDE_PROGRAM`): such a
-/// run must look up no models, which would launch the user's own `claude`.
-pub fn test_run_without_fake_claude() -> bool {
-    test_run() && std::env::var_os("DEVORA_TEST_CLAUDE_PROGRAM").is_none()
 }
 
 /// Whether this is a test run that names a fake Claude CLI, which then stands for `claude`

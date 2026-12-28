@@ -47,9 +47,9 @@ def run(*command, cwd=ROOT):
     return subprocess.run(command, cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
-def bundle(app):
+def bundle():
     script = os.path.join(ROOT, "bundler", "macos-sapphire", "populate-app-resources.sh")
-    return [widen(line, ROOT) for line in run("bash", script, "--app", app, "--list-sources").split()]
+    return [widen(line, ROOT) for line in run("bash", script, "--list-sources").split()]
 
 
 def mise_sources(mise_file):
@@ -109,8 +109,8 @@ def derive():
     modules = {}
     for name, module in sorted(modules_map["modules"].items()):
         inputs = module["paths"] + module.get("inputs", [])
-        if "bundle" in module:
-            inputs += bundle(module["bundle"])
+        if module.get("bundle"):
+            inputs += bundle()
         if "mise" in module:
             inputs += mise_sources(module["mise"])
         seen = set()

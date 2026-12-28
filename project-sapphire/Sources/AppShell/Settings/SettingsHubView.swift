@@ -3,7 +3,7 @@ import CoreBindings
 import Store
 import SwiftUI
 
-/// The Settings Hub's page: the master list beside the focused row's detail, and the key hints, as Ember's master/detail split.
+/// The Settings Hub's page: the master list beside the focused row's detail, and the key hints.
 struct SettingsHubView: View {
 	let model: SettingsHubModel
 

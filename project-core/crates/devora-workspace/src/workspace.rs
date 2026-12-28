@@ -3,21 +3,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use devora_config::config::{expand_tilde, global_config_path, read_json_file, write_pretty_json};
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ProfileInfo {
     pub name: String,
     pub path: String,
     pub repo_count: usize,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct WorkspaceInfo {
     pub id: String,
     pub path: String,
@@ -28,8 +23,6 @@ pub struct WorkspaceInfo {
     pub active: bool,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RepoStatus {
     pub name: String,
     pub branch: String,
@@ -38,23 +31,20 @@ pub struct RepoStatus {
     pub untracked: usize,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, PartialEq)]
 pub struct RepoInfo {
     pub name: String,
     pub path: String,
     pub source: String, // "registered" | "auto-discovered"
 }
 
-#[derive(Debug, PartialEq, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, PartialEq, Clone)]
 pub struct CreatedWorkspace {
     pub path: String,
     pub name: String,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct RepurposeContext {
     pub current_title: String,
 }
@@ -213,120 +203,70 @@ pub fn list_workspaces(
     Ok(workspaces)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceStatusInput {
-    pub workspace_path: String,
-    pub repo_names: Vec<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BatchWorkspaceStatusResult {
-    pub workspace_statuses: Vec<SingleWorkspaceStatus>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SingleWorkspaceStatus {
-    pub workspace_path: String,
+pub struct WorkspaceRepoStatuses {
     pub statuses: Vec<RepoStatus>,
     pub error: Option<String>,
 }
 
 const MAX_CONCURRENT_GIT: usize = 5;
 
-pub fn get_all_workspace_statuses(
-    workspaces: Vec<WorkspaceStatusInput>,
+pub fn get_workspace_status(
+    workspace_path: &str,
+    repo_names: Vec<String>,
     warnings: &mut Vec<String>,
-) -> Result<BatchWorkspaceStatusResult, String> {
+) -> WorkspaceRepoStatuses {
     use std::sync::{Arc, Condvar, Mutex};
 
     let semaphore = Arc::new((Mutex::new(MAX_CONCURRENT_GIT), Condvar::new()));
 
-    let handles: Vec<_> = workspaces
-        .iter()
-        .flat_map(|ws| {
-            let ws_path = ws.workspace_path.clone();
-            let semaphore = semaphore.clone();
-            ws.repo_names.iter().map(move |name| {
-                let ws_dir = PathBuf::from(&ws_path);
-                let repo_path = ws_dir.join(name);
-                let name = name.clone();
-                let ws_path = ws_path.clone();
-                let sem = semaphore.clone();
-                thread::spawn(move || {
-                    let (lock, cvar) = &*sem;
-                    {
-                        let mut slots = cvar.wait_while(lock.lock().unwrap(), |s| *s == 0).unwrap();
-                        *slots -= 1;
-                    }
-                    let result = get_single_repo_status(&name, &repo_path);
-                    {
-                        let mut slots = lock.lock().unwrap();
-                        *slots += 1;
-                        cvar.notify_one();
-                    }
-                    (ws_path, result)
-                })
+    let handles: Vec<_> = repo_names
+        .into_iter()
+        .map(|name| {
+            let repo_path = Path::new(workspace_path).join(&name);
+            let sem = semaphore.clone();
+            thread::spawn(move || {
+                let (lock, cvar) = &*sem;
+                {
+                    let mut slots = cvar.wait_while(lock.lock().unwrap(), |s| *s == 0).unwrap();
+                    *slots -= 1;
+                }
+                let result = get_single_repo_status(&name, &repo_path);
+                {
+                    let mut slots = lock.lock().unwrap();
+                    *slots += 1;
+                    cvar.notify_one();
+                }
+                result
             })
         })
         .collect();
 
-    let mut results_by_ws: std::collections::HashMap<String, Result<Vec<RepoStatus>, String>> =
-        std::collections::HashMap::new();
+    let mut result: Result<Vec<RepoStatus>, String> = Ok(Vec::new());
     for handle in handles {
         match handle.join() {
-            Ok((ws_path, repo_result)) => {
-                let entry = results_by_ws
-                    .entry(ws_path)
-                    .or_insert_with(|| Ok(Vec::new()));
-                match repo_result {
-                    Ok(status) => {
-                        if let Ok(statuses) = entry {
-                            statuses.push(status);
-                        }
-                    }
-                    Err(e) => {
-                        *entry = Err(e);
-                    }
+            Ok(Ok(status)) => {
+                if let Ok(statuses) = &mut result {
+                    statuses.push(status);
                 }
             }
-            Err(_) => {
-                warnings.push("thread panicked while getting repo status".to_string());
-            }
+            Ok(Err(e)) => result = Err(e),
+            Err(_) => warnings.push("thread panicked while getting repo status".to_string()),
         }
     }
 
-    let mut workspace_statuses: Vec<SingleWorkspaceStatus> = Vec::new();
-    for ws in &workspaces {
-        match results_by_ws.remove(&ws.workspace_path) {
-            Some(Ok(mut statuses)) => {
-                statuses.sort_by(|a, b| a.name.cmp(&b.name));
-                workspace_statuses.push(SingleWorkspaceStatus {
-                    workspace_path: ws.workspace_path.clone(),
-                    statuses,
-                    error: None,
-                });
-            }
-            Some(Err(e)) => {
-                workspace_statuses.push(SingleWorkspaceStatus {
-                    workspace_path: ws.workspace_path.clone(),
-                    statuses: Vec::new(),
-                    error: Some(e),
-                });
-            }
-            None => {
-                workspace_statuses.push(SingleWorkspaceStatus {
-                    workspace_path: ws.workspace_path.clone(),
-                    statuses: Vec::new(),
-                    error: None,
-                });
+    match result {
+        Ok(mut statuses) => {
+            statuses.sort_by(|a, b| a.name.cmp(&b.name));
+            WorkspaceRepoStatuses {
+                statuses,
+                error: None,
             }
         }
+        Err(e) => WorkspaceRepoStatuses {
+            statuses: Vec::new(),
+            error: Some(e),
+        },
     }
-
-    Ok(BatchWorkspaceStatusResult { workspace_statuses })
 }
 
 fn get_single_repo_status(name: &str, repo_path: &Path) -> Result<RepoStatus, String> {

@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use devora_core::state::SessionKind;
-use devora_core::terminal::{
-    self, HostApp, TerminalHost, TerminalRequest, TerminalSpec, TerminalTarget,
-};
+use devora_core::terminal::{self, TerminalHost, TerminalRequest, TerminalSpec, TerminalTarget};
 use devora_core::workspace;
 
 use crate::{CoreError, DevoraCore};
@@ -25,7 +23,7 @@ impl DevoraCore {
     /// The launch spec for the terminal shown in pane `pane`, from its tab's session.
     ///
     /// `resources_dir` is the app bundle's `Resources` directory, whose tool directories go first on `PATH`.
-    /// A setting that can't be read degrades the terminal (to a bare shell) rather than failing it, so it is logged as a warning, as Ember does.
+    /// A setting that can't be read degrades the terminal (to a bare shell) rather than failing it, so it is logged as a warning.
     pub fn terminal_spec(
         &self,
         pane: u64,
@@ -56,7 +54,6 @@ impl DevoraCore {
             profile_path: tab.session.profile_path.clone(),
         };
         let host = TerminalHost {
-            app: HostApp::Sapphire,
             resources_dir,
             ipc_port: self
                 .ipc

@@ -1,6 +1,6 @@
 import CoreBindings
 
-/// What a task creation's progress page shows, folded from the core's creation events, as Ember's `TaskCreationProgress` renders them: the steps with their states, the subprocess output, and the failure.
+/// What a task creation's progress page shows, folded from the core's creation events: the steps with their states, the subprocess output, and the failure.
 public struct CreationProgress: Equatable, Sendable {
 	public enum StepState: Equatable, Sendable {
 		case active

@@ -14,7 +14,7 @@ struct WorkspaceHubView: View {
 			.overlay {
 				if let menu = model.openMenu, let trigger = model.menuTriggers[menu] {
 					ZStack(alignment: .topLeading) {
-						// A click anywhere outside the panel closes it, as Ember's outside click does.
+						// A click anywhere outside the panel closes it.
 						Color.clear
 							.contentShape(.rect)
 							.onClick { model.closeMenu() }
@@ -401,7 +401,7 @@ struct Badge: View {
 	}
 }
 
-/// The key hints along the bottom of a page, as Ember's `KeyboardHintBar`.
+/// The key hints along the bottom of a page.
 struct KeyHintBar: View {
 	let hints: [(keys: String, description: String)]
 

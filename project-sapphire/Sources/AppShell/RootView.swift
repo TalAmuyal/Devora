@@ -49,7 +49,7 @@ private final class AppObjects {
 	let following: AppFollowing
 
 	private init() {
-		// The app can't report anything without its log, so it stops if it can't be opened, as Ember does.
+		// The app can't report anything without its log, so it stops if it can't be opened.
 		let log: AppLog
 		do {
 			log = try AppLog.openSession()
@@ -162,7 +162,7 @@ public struct RootView: View {
 		TerminalRuntime.shared.apply(light: family.light, dark: family.dark, isDark: effective == .dark)
 	}
 
-	/// Runs once the app state is open: the restored tabs are already in the core, and the Workspace Hub opens when there are none, as Ember's launch always opens it.
+	/// Runs once the app state is open: the restored tabs are already in the core, and the Workspace Hub opens when there are none.
 	/// Where copies go: a pasteboard of the test run's own when it is one.
 	private static let pasteboard: any Pasteboard = TestBridge.isEnabled ? TestBridge.pasteboard : SystemPasteboard()
 

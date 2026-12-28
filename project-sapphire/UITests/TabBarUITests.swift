@@ -57,7 +57,7 @@ final class TabBarUITests: XCTestCase {
 		XCTAssertFalse(tabs.element(boundBy: 0).isSelected, "the closed tab's neighbour isn't selected instead")
 	}
 
-	/// A shell that exits closes its tab, as Ember does, leaving the other tab active.
+	/// A shell that exits closes its tab, leaving the other tab active.
 	@MainActor
 	func testAShellThatExitsClosesItsTab() throws {
 		let config = try writeConfigWithAProfile(in: scratch)

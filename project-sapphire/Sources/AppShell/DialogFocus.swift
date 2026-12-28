@@ -19,7 +19,7 @@ enum FocusRing {
 }
 
 /// What a dialog's keys do: Escape cancels, Enter and Space press the focused button, and Enter in a field submits.
-/// Unlike Ember, which submits on Enter whatever has the focus: here Enter on a focused Cancel cancels, so that a user
+/// Enter on a focused Cancel cancels, so that a user
 /// who tabbed away from a destructive confirm doesn't confirm it. Typing goes to the focused field, and on a button a
 /// plain key nothing uses is swallowed, so that nothing beneath the dialog sees it; `q` and Tab go on to the stack.
 enum DialogKeys {

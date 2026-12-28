@@ -16,17 +16,11 @@ build/
 .env*
 __pycache__/
 
-# Ember (Tauri + Vite)
-project-ember/node_modules/
-project-ember/dist/
-project-ember/test-results/
-project-ember/src-tauri/target/
 project-judgess/target/
-project-ember/src-tauri/gen/
 *.log
 *.swp
 *.swo
 
-# Shared web renderer dependencies and generated bundle
+# Web renderer dependencies and generated bundle
 web-renderer/node_modules/
 web-renderer/dist/

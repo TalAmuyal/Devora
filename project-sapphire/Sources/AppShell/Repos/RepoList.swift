@@ -2,7 +2,7 @@ import CoreBindings
 import SwiftUI
 
 extension [RepoInfo] {
-	/// The repos whose name contains `filter`, trimmed, ignoring case, as Ember's `RepoList` filters them.
+	/// The repos whose name contains `filter`, trimmed, ignoring case.
 	func matching(_ filter: String) -> [RepoInfo] {
 		let needle = filter.trimmingCharacters(in: .whitespaces)
 		guard !needle.isEmpty else { return self }

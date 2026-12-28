@@ -27,7 +27,7 @@ When(/^the user presses ((?:Ctrl|Shift|Option|Cmd)\+.+)$/, async function (this:
   await this.bridge.press(key, modifiers);
 });
 
-/** A key as Ember's scenarios name it (its `KeyboardEvent.key`), as the bridge presses it. */
+/** A key as the scenarios name it (a DOM `KeyboardEvent.key`), as the bridge presses it. */
 function pressable(name: string): { key: string; modifiers: Modifier[] } {
   const named: Record<string, string> = { Enter: 'Return', ArrowDown: 'Down', ArrowUp: 'Up' };
   if (named[name]) return { key: named[name], modifiers: [] };

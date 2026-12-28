@@ -57,13 +57,13 @@ struct RepoPicker: Equatable {
 		if selected.remove(repo.path) == nil { selected.insert(repo.path) }
 	}
 
-	/// A click on a repo's row: it becomes the active one, and in a multi-select list it's chosen or unchosen, as Ember's.
+	/// A click on a repo's row: it becomes the active one, and in a multi-select list it's chosen or unchosen.
 	mutating func click(_ repo: RepoInfo) {
 		toggle(repo)
 		activate(repo)
 	}
 
-	/// After a clone: the profile's repos, listed again, with the clone chosen too, as Ember's `refreshAfterClone` does;
+	/// After a clone: the profile's repos, listed again, with the clone chosen too;
 	/// the choices still there and the filter are kept.
 	mutating func reposChanged(_ repos: [RepoInfo], selecting path: String) {
 		self.repos = repos

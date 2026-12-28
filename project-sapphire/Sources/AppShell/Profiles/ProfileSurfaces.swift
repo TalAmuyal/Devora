@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Ember's first-run welcome: a card with the profile form, which the Workspace Hub shows instead of its list while there are no profiles.
+/// The first-run welcome: a card with the profile form, which the Workspace Hub shows instead of its list while there are no profiles.
 struct WelcomeCard: View {
 	let form: ProfileFormModel
 

@@ -22,7 +22,7 @@ import { SapphireWorld } from '../support/world';
 import { addProfile } from './workspace.steps';
 import { typeText } from './workspace-hub.steps';
 
-// The phrases are Ember's (`project-ember/tests/steps/task-creation.steps.ts` and the New Task steps of its `workspace-hub.steps.ts`); the dialog is typed into with keys and clicked through the bridge's `new-task` route.
+// The dialog is typed into with keys and clicked through the bridge's `new-task` route.
 
 function profileDir(world: SapphireWorld): string {
   assert.ok(world.profilePath, 'no profile was made');

@@ -59,13 +59,13 @@ command -v msgfmt >/dev/null || brew install gettext
 """
 
 [tasks.web-renderer-install]
-description = "Install the shared web renderer's pinned dependencies"
+description = "Install the web renderer's pinned dependencies"
 sources = ["../web-renderer/package.json", "../web-renderer/package-lock.json"]
 outputs = ["../web-renderer/node_modules/.package-lock.json"]
 run = "npm ci --prefix ../web-renderer --no-audit --no-fund"
 
 [tasks.web-renderer]
-description = "Build the shared web renderer into the Sapphire resource directory"
+description = "Build the web renderer into the Sapphire resource directory"
 depends = ["web-renderer-install"]
 sources = ["../web-renderer/package.json", "../web-renderer/package-lock.json", "../web-renderer/index.html", "../web-renderer/vite.config.js", "../web-renderer/src/**/*", "../web-renderer/public/**/*"]
 outputs = ["build/web-renderer/index.html", "build/web-renderer/.vite/manifest.json"]
@@ -110,7 +110,7 @@ description = "Run the app through LaunchServices"
 run = 'open -n -W "$SAPPHIRE_APP"'
 
 [tasks.bundle]
-description = "Build the signed distribution with all shared resources"
+description = "Build the signed distribution with all its resources"
 run = "../bundler/macos-sapphire/bundle-sapphire.sh"
 
 [tasks.test-bundle]
@@ -119,7 +119,7 @@ depends = ["build", "test-tools", "npm-install"]
 run = '''
 set -e
 time ../bundler/macos-sapphire/bundle-sapphire.sh --prebuilt
-../scripts/with-ui-lock.sh node --import tsx ./node_modules/.bin/cucumber-js acceptance/features/ ../acceptance/features/ --tags '@bundled-tools and not @ember-only' --import 'acceptance/steps/*.ts' --import 'acceptance/support/*.ts' --format progress --format json:build/test-outcomes/bundle.json --format ../acceptance/hang-watchdog-formatter.ts:build/test-outcomes/bundle-progress.txt
+../scripts/with-ui-lock.sh node --import tsx ./node_modules/.bin/cucumber-js acceptance/features/ ../acceptance/features/ --tags '@bundled-tools' --import 'acceptance/steps/*.ts' --import 'acceptance/support/*.ts' --format progress --format json:build/test-outcomes/bundle.json --format ../acceptance/hang-watchdog-formatter.ts:build/test-outcomes/bundle-progress.txt
 ../scripts/with-ui-lock.sh node --import tsx scripts/bundle-smoke.ts
 '''
 
@@ -180,12 +180,12 @@ cp ../project-core/target/release/debi build/test-tools/ccc
 [tasks.test-hang-watchdog]
 description = "Check the acceptance runs' hang watchdog (../acceptance/hang-watchdog.ts) on real hangs, and what the harness does with a launch that fails, without the app"
 depends = ["npm-install"]
-run = ["bash ../acceptance/hang-watchdog.test.sh .", "bash acceptance/launch-failures.test.sh"]
+run = ["bash ../acceptance/hang-watchdog.test.sh", "bash acceptance/launch-failures.test.sh"]
 
 [tasks.test-acceptance]
 description = "Run development-app Gherkin scenarios (bundled-tools run in test-bundle); arguments go to cucumber-js"
 depends = ["build", "npm-install", "test-tools"]
-run = "../scripts/with-ui-lock.sh node --import tsx ./node_modules/.bin/cucumber-js acceptance/features/ ../acceptance/features/ --tags 'not @ember-only and not @bundled-tools' --import 'acceptance/steps/*.ts' --import 'acceptance/support/*.ts' --format progress --format json:build/test-outcomes/acceptance.json --format ../acceptance/hang-watchdog-formatter.ts:build/test-outcomes/acceptance-progress.txt"
+run = "../scripts/with-ui-lock.sh node --import tsx ./node_modules/.bin/cucumber-js acceptance/features/ ../acceptance/features/ --tags 'not @bundled-tools' --import 'acceptance/steps/*.ts' --import 'acceptance/support/*.ts' --format progress --format json:build/test-outcomes/acceptance.json --format ../acceptance/hang-watchdog-formatter.ts:build/test-outcomes/acceptance-progress.txt"
 
 [tasks.stress-acceptance]
 description = "Run the acceptance scenarios matching --name (a regex, as cucumber-js's) --times times under load (the Mac held at --band % CPU, the tests at utility QoS), and print the tally"

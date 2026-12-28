@@ -67,15 +67,15 @@ start_case() {
 	CASE_DIR="$scratch/$1"
 	export CASE_DIR MODE="${2:-new}"
 	export HOME="$CASE_DIR/home" DEVORA_APPLICATIONS_DIR="$CASE_DIR/Applications"
-	mkdir -p "$HOME" "$DEVORA_APPLICATIONS_DIR/Devora.app" "$DEVORA_APPLICATIONS_DIR/Devora-old-source.app" "$DEVORA_APPLICATIONS_DIR/Devora Ember-local.app"
+	mkdir -p "$HOME" "$DEVORA_APPLICATIONS_DIR/Devora.app" "$DEVORA_APPLICATIONS_DIR/Devora-old-source.app" "$DEVORA_APPLICATIONS_DIR/Other-local.app"
 	echo other > "$DEVORA_APPLICATIONS_DIR/Devora.app/preserve"
 	echo source > "$DEVORA_APPLICATIONS_DIR/Devora-old-source.app/preserve"
-	echo source > "$DEVORA_APPLICATIONS_DIR/Devora Ember-local.app/preserve"
+	echo source > "$DEVORA_APPLICATIONS_DIR/Other-local.app/preserve"
 }
 install() { bash "$repo/install.sh" "$@" > "$CASE_DIR/output" 2>&1; }
 assert_sources() {
 	test -f "$DEVORA_APPLICATIONS_DIR/Devora-old-source.app/preserve"
-	test -f "$DEVORA_APPLICATIONS_DIR/Devora Ember-local.app/preserve"
+	test -f "$DEVORA_APPLICATIONS_DIR/Other-local.app/preserve"
 }
 assert_completion() { grep -F "$DEVORA_APPLICATIONS_DIR/$1/Contents/Resources/bundled-apps/debi" "$HOME/.zsh/completions/_debi" >/dev/null; }
 
@@ -102,7 +102,7 @@ test -d "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app"
 grep -q 'nightly-latest/Devora-Sapphire.dmg' "$CASE_DIR/downloads"
 
 # Nothing is downloaded or removed when the arguments are refused.
-for args in '--app ember' '--ember' '--nightly --ember' '--app invalid' '--app'; do
+for args in '--unknown' '--nightly --unknown' '--app invalid' '--app'; do
 	start_case "reject-${args// /-}"
 	# Deliberate splitting of fixed test arguments.
 	# shellcheck disable=SC2086
@@ -110,7 +110,7 @@ for args in '--app ember' '--ember' '--nightly --ember' '--app invalid' '--app';
 	test ! -e "$CASE_DIR/downloads"
 	test -f "$DEVORA_APPLICATIONS_DIR/Devora.app/preserve"
 	case "$args" in
-		*ember*) grep -q 'Ember is no longer published' "$CASE_DIR/output" ;;
+		*--unknown) grep -q 'Unknown argument: --unknown' "$CASE_DIR/output" ;;
 		*) grep -q 'requires sapphire' "$CASE_DIR/output" ;;
 	esac
 done

@@ -233,7 +233,6 @@ pub const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "
 /// Suggestions only: launch settings accept any non-blank permission mode (and any model id).
 pub const CLAUDE_PERMISSION_MODE_SUGGESTIONS: [&str; 3] = ["plan", "acceptEdits", "auto"];
 
-#[derive(Serialize)]
 pub struct ClaudeChoices {
     pub effort_levels: Vec<String>,
     pub permission_mode_suggestions: Vec<String>,
@@ -252,11 +251,10 @@ enum ResolvedSetting {
     None,
 }
 
-/// Result of `read_claude_settings`: the raw values stored at one scope plus the effective values after full precedence resolution.
+/// Result of `read_claude_settings_in`: the raw values stored at one scope plus the effective values after full precedence resolution.
 /// Both maps are keyed by the kebab config key.
-#[derive(Serialize)]
 pub struct ClaudeSettingsResponse {
-    /// Rendering metadata shared by Ember and Sapphire; suggestions never constrain custom values.
+    /// Rendering metadata; suggestions never constrain custom values.
     pub choices: ClaudeChoices,
     /// Per key: the raw stored value at this scope — a string, JSON `null`, or the key is omitted entirely (meaning "Default" / not set at this scope).
     pub stored: serde_json::Map<String, Value>,
@@ -500,13 +498,8 @@ pub fn claude_model_env(profile_path: Option<&str>) -> HashMap<String, String> {
         .model_env()
 }
 
-/// Reads the Claude settings for the Settings Hub UI at the given scope (a profile path, or `None` for the user-level/global scope): the raw stored values at that scope plus the effective values after full resolution.
+/// Reads the Claude settings at the given scope (a profile path, or `None` for the user-level/global scope): the raw stored values at that scope plus the effective values after full resolution.
 /// A corrupt config surfaces as an error.
-pub fn read_claude_settings(profile_path: Option<&str>) -> Result<ClaudeSettingsResponse, String> {
-    read_claude_settings_in(&global_config_path()?, profile_path)
-}
-
-/// Reads one scope against an explicit user config, without changing process-wide environment.
 pub fn read_claude_settings_in(
     user_config: &Path,
     profile_path: Option<&str>,
@@ -559,16 +552,6 @@ pub fn read_claude_settings_in(
 /// Writes one Claude setting at the given scope, preserving sibling keys.
 /// `state`: `"value"` (store `value` as a string), `"none"` (store JSON null), `"default"` (remove the key so it falls through).
 /// Empty/whitespace values are rejected; effort values are validated against `CLAUDE_EFFORT_LEVELS`.
-pub fn write_claude_setting(
-    profile_path: Option<&str>,
-    key: &str,
-    state: &str,
-    value: Option<&str>,
-) -> Result<(), String> {
-    write_claude_setting_in(&global_config_path()?, profile_path, key, state, value)
-}
-
-/// Writes one scope against an explicit user config, preserving the same validation and resolution as Ember.
 pub fn write_claude_setting_in(
     user_config: &Path,
     profile_path: Option<&str>,
@@ -928,9 +911,8 @@ fn resolve_config(
         .or_else(|| builtin_default_value(&spec.builtin_default))
 }
 
-/// Result of `read_config_settings`: the raw values stored at one scope plus the effective values after full precedence resolution.
+/// Result of `read_config_settings_in`: the raw values stored at one scope plus the effective values after full precedence resolution.
 /// Both maps are keyed by the dot-path config key.
-#[derive(Serialize)]
 pub struct ConfigSettingsResponse {
     /// Per key present at this scope: the raw stored value (a string or bool). Absent keys are omitted, which the UI reads as "Default" (inherit) for that scope.
     pub stored: serde_json::Map<String, Value>,
@@ -938,12 +920,7 @@ pub struct ConfigSettingsResponse {
     pub resolved: serde_json::Map<String, Value>,
 }
 
-/// Reads the generic config settings for the Settings Hub at the given scope (a profile path, or `None` for the user-level/global scope): the raw stored values at that scope plus the effective values after full resolution. A corrupt config surfaces as an error.
-pub fn read_config_settings(profile_path: Option<&str>) -> Result<ConfigSettingsResponse, String> {
-    read_config_settings_in(&global_config_path()?, profile_path)
-}
-
-/// `read_config_settings` over the global config at `global_config`.
+/// Reads the generic config settings at the given scope (a profile path, or `None` for the user-level/global scope): the raw stored values at that scope plus the effective values after full resolution. A corrupt config surfaces as an error.
 pub fn read_config_settings_in(
     global_config: &Path,
     profile_path: Option<&str>,
@@ -1055,16 +1032,6 @@ fn coerce_config_value(spec: &ConfigFieldSpec, value: Option<&str>) -> Result<Va
 
 /// Writes one generic config setting at the given scope, preserving sibling keys.
 /// `state`: `"value"` (store the coerced `value`), `"default"` (remove the key so it falls through).
-pub fn write_config_setting(
-    profile_path: Option<&str>,
-    key: &str,
-    state: &str,
-    value: Option<&str>,
-) -> Result<(), String> {
-    write_config_setting_in(&global_config_path()?, profile_path, key, state, value)
-}
-
-/// `write_config_setting` over the global config at `global_config`.
 pub fn write_config_setting_in(
     global_config: &Path,
     profile_path: Option<&str>,
@@ -1152,6 +1119,32 @@ fn set_or_remove_path(node: &mut Value, keys: &[&str], value: Option<Value>) -> 
 mod tests {
     use super::*;
     use std::fs;
+
+    fn read_claude_settings(profile: Option<&str>) -> Result<ClaudeSettingsResponse, String> {
+        read_claude_settings_in(&global_config_path()?, profile)
+    }
+
+    fn write_claude_setting(
+        profile: Option<&str>,
+        key: &str,
+        state: &str,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        write_claude_setting_in(&global_config_path()?, profile, key, state, value)
+    }
+
+    fn read_config_settings(profile: Option<&str>) -> Result<ConfigSettingsResponse, String> {
+        read_config_settings_in(&global_config_path()?, profile)
+    }
+
+    fn write_config_setting(
+        profile: Option<&str>,
+        key: &str,
+        state: &str,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        write_config_setting_in(&global_config_path()?, profile, key, state, value)
+    }
 
     // Serializes tests that mutate process-global env vars (HOME / DEVORA_CONFIG_PATH) read by `global_config_path`; concurrent mutation would make config reads non-deterministic.
     // `into_inner` recovers from a poisoned lock so one failing test doesn't cascade.

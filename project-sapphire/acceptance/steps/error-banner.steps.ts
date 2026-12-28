@@ -5,7 +5,6 @@ import { Given, When, Then } from '@cucumber/cucumber';
 import type { AppState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 
-// The banner phrases are Ember's (`project-ember/tests/steps/error-banner.steps.ts`).
 
 Given("the workspaces directory of the profile can't be read", function (this: SapphireWorld) {
   // A file in the directory's place: listing it fails, where a missing one would just list nothing.

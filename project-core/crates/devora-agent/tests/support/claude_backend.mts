@@ -1,8 +1,7 @@
-/** Offline model transport shared with Ember, using safe text-only cassette events. */
+/** Offline model transport using safe text-only cassette events. */
 import * as readline from 'node:readline';
 import { FakeClaudeServer } from '../../../../../acceptance/support/fake-claude-server.ts';
 
-if (process.env.RECORD_MODE === '1') throw new Error('Agent integration tests require offline replay');
 const server = new FakeClaudeServer();
 await server.loadCassette('Claude_Code_hook_receives_session_context');
 const peer = server as any;
@@ -54,7 +53,7 @@ function interaction(tokens = inputTokens) {
   }
   return {
     ...originalInteraction,
-    request_summary: 'text-only projection of Ember cassette; tool blocks removed',
+    request_summary: 'text-only projection of the cassette; tool blocks removed',
     response: { ...originalInteraction.response, sse_events: events },
   };
 }

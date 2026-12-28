@@ -59,7 +59,7 @@ impl AppLog {
 
 #[uniffi::export]
 impl AppLog {
-    /// This run's log, `/tmp/devora-sapphire-<timestamp>.log`: prints its path to stderr and writes every panic to it, as Ember does with its own.
+    /// This run's log, `/tmp/devora-sapphire-<timestamp>.log`: prints its path to stderr and writes every panic to it.
     #[uniffi::constructor]
     pub fn open_session() -> Result<Arc<Self>, CoreError> {
         let path = log::session_log_path("devora-sapphire");

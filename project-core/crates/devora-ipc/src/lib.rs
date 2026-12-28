@@ -102,10 +102,10 @@ pub type AgentGitHubHandler = Box<
 pub struct IpcHandlers {
     /// Handles `POST /preview/open`; an error fails the request with a 500.
     pub on_preview_open: Box<dyn Fn(PreviewOpen) -> Result<(), String> + Send + Sync>,
-    /// Handles `POST /agent/github`, in a host that runs agents; without one it is a 404. A refusal is a 403.
-    pub on_agent_github: Option<AgentGitHubHandler>,
+    /// Handles `POST /agent/github`. A refusal is a 403.
+    pub on_agent_github: AgentGitHubHandler,
     /// Handles `POST /agent/memory-core` as `on_agent_github` does `/agent/github`; the answer is `{"text": …}`.
-    pub on_agent_memory_core: Option<AgentMemoryCoreHandler>,
+    pub on_agent_memory_core: AgentMemoryCoreHandler,
     /// Reports a failure that no request can carry back, such as a failed accept.
     pub on_error: Box<dyn Fn(&str) + Send + Sync>,
 }
@@ -211,35 +211,21 @@ async fn handle(
             })
         }
         (&Method::POST, "/agent/github") => {
-            let Some(on_agent_github) = &handlers.on_agent_github else {
-                let _ = body.collect().await;
-                return Ok(error_response(
-                    StatusCode::NOT_FOUND,
-                    "this app runs no agents",
-                ));
-            };
             let request: AgentGitHub = match parse_json_body(body).await {
                 Ok(request) => request,
                 Err(message) => return Ok(error_response(StatusCode::BAD_REQUEST, &message)),
             };
-            Ok(match on_agent_github(request).await {
+            Ok(match (handlers.on_agent_github)(request).await {
                 Ok(answer) => json_response(StatusCode::OK, &answer),
                 Err(message) => error_response(StatusCode::FORBIDDEN, &message),
             })
         }
         (&Method::POST, "/agent/memory-core") => {
-            let Some(on_agent_memory_core) = &handlers.on_agent_memory_core else {
-                let _ = body.collect().await;
-                return Ok(error_response(
-                    StatusCode::NOT_FOUND,
-                    "this app runs no agents",
-                ));
-            };
             let request: AgentMemoryCore = match parse_json_body(body).await {
                 Ok(request) => request,
                 Err(message) => return Ok(error_response(StatusCode::BAD_REQUEST, &message)),
             };
-            Ok(match on_agent_memory_core(request).await {
+            Ok(match (handlers.on_agent_memory_core)(request).await {
                 Ok(text) => json_response(StatusCode::OK, &serde_json::json!({ "text": text })),
                 Err(message) => error_response(StatusCode::FORBIDDEN, &message),
             })
@@ -282,6 +268,14 @@ mod tests {
     use std::io::{Read, Write};
     use std::sync::Mutex;
 
+    fn no_github() -> AgentGitHubHandler {
+        Box::new(|_| Box::pin(async { Err("no GitHub here".to_string()) }))
+    }
+
+    fn no_memory_core() -> AgentMemoryCoreHandler {
+        Box::new(|_| Box::pin(async { Err("no memory core here".to_string()) }))
+    }
+
     /// Starts a server whose preview handler records each request and answers with `reply`.
     fn server(reply: Result<(), String>) -> (IpcServer, Arc<Mutex<Vec<PreviewOpen>>>) {
         let opened = Arc::new(Mutex::new(Vec::new()));
@@ -291,8 +285,8 @@ mod tests {
                 sink.lock().unwrap().push(request);
                 reply.clone()
             }),
-            on_agent_github: None,
-            on_agent_memory_core: None,
+            on_agent_github: no_github(),
+            on_agent_memory_core: no_memory_core(),
             on_error: Box::new(|message| panic!("unexpected IPC error: {message}")),
         })
         .unwrap();
@@ -416,17 +410,13 @@ mod tests {
     }
 
     #[test]
-    fn an_agents_github_request_reaches_its_host_whose_refusal_is_a_403_and_without_one_it_is_not_found(
-    ) {
-        let (server, _) = server(Ok(()));
+    fn an_agents_github_request_reaches_its_host_whose_refusal_is_a_403() {
         let ask = r#"{"ask":"token","key":"k","repo":"o/r"}"#;
-        assert_eq!(send(&server, "POST", "/agent/github", ask).0, 404);
-
         let asked = Arc::new(Mutex::new(Vec::new()));
         let sink = asked.clone();
         let server = start(IpcHandlers {
             on_preview_open: Box::new(|_| Ok(())),
-            on_agent_github: Some(Box::new(move |request| {
+            on_agent_github: Box::new(move |request| {
                 sink.lock().unwrap().push(format!("{request:?}"));
                 Box::pin(async move {
                     match request {
@@ -436,8 +426,8 @@ mod tests {
                         _ => Err("not an agent's key".to_string()),
                     }
                 })
-            })),
-            on_agent_memory_core: None,
+            }),
+            on_agent_memory_core: no_memory_core(),
             on_error: Box::new(|message| panic!("unexpected IPC error: {message}")),
         })
         .unwrap();
@@ -461,15 +451,15 @@ mod tests {
     fn an_agents_memory_core_request_is_answered_with_its_text_and_a_refusal_is_a_403() {
         let server = start(IpcHandlers {
             on_preview_open: Box::new(|_| Ok(())),
-            on_agent_github: None,
-            on_agent_memory_core: Some(Box::new(|request| {
+            on_agent_github: no_github(),
+            on_agent_memory_core: Box::new(|request| {
                 Box::pin(async move {
                     match request.key.as_str() {
                         "k" => Ok("the core".to_string()),
                         _ => Err("not an agent's key".to_string()),
                     }
                 })
-            })),
+            }),
             on_error: Box::new(|message| panic!("unexpected IPC error: {message}")),
         })
         .unwrap();

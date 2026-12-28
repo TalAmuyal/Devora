@@ -8,7 +8,8 @@ const KEY_ARROW_UP = [0x1b, 0x5b, 0x41] as const;
 
 export type ClaudeHookType = 'PostToolUse' | 'PermissionRequest';
 
-export const CLAUDE_CONFIG_PATH = '/tmp/ember-bdd-claude';
+/** The recorded cassettes (gzipped) write their plans under this path: renaming it means editing them too. */
+export const CLAUDE_CONFIG_PATH = '/tmp/devora-acceptance-claude';
 
 /**
  * The `.claude.json` a test run starts with.
@@ -32,7 +33,7 @@ export const NO_INTERNET = {
   CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1',
 };
 
-/** An app's terminals, as its harness drives them. */
+/** The app's terminals, as its harness drives them. */
 export interface ClaudeTerminal {
   start(): Promise<void>;
   text(): Promise<string>;
@@ -41,7 +42,7 @@ export interface ClaudeTerminal {
 }
 
 export function createTestWorkspace(): string {
-  const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), 'ember-bdd-'));
+  const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), 'devora-acceptance-'));
 
   execSync('git init', { cwd: workspacePath, stdio: 'ignore' });
   trustWorkspace(workspacePath);
@@ -177,7 +178,7 @@ async function dismissOnboardingIfNeeded(
  * Answers its startup prompts if they appear, then waits for
  * the Claude Code input prompt (`>`) before returning.
  */
-export async function startClaudeCode(terminal: ClaudeTerminal): Promise<void> {
+async function startClaudeCode(terminal: ClaudeTerminal): Promise<void> {
   await terminal.start();
 
   const start = Date.now();
@@ -214,7 +215,7 @@ export async function startClaudeCode(terminal: ClaudeTerminal): Promise<void> {
  * key — not LF (0x0a).  We write the text bytes followed by a bare CR
  * so the TUI recognises the submit action.
  */
-export async function sendPromptToClaudeCode(terminal: ClaudeTerminal, prompt: string): Promise<void> {
+async function sendPromptToClaudeCode(terminal: ClaudeTerminal, prompt: string): Promise<void> {
   const bytes = Array.from(new TextEncoder().encode(prompt));
   bytes.push(0x0d);
   await terminal.bytes(bytes);
@@ -228,7 +229,7 @@ export async function sendPromptToClaudeCode(terminal: ClaudeTerminal, prompt: s
  * writing files. This function polls the terminal and presses Enter
  * (which selects the default "Yes") whenever such a dialog appears.
  */
-export function autoApprovePermissions(terminal: ClaudeTerminal): () => void {
+function autoApprovePermissions(terminal: ClaudeTerminal): () => void {
   let running = true;
   const loop = (async () => {
     while (running) {

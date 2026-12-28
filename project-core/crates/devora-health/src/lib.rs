@@ -1,7 +1,7 @@
 //! In-app health check: shells out to the bundled `debi health --json` and returns its JSON for the Health Hub to render.
 //!
 //! `debi` stays the single source of truth for the checks.
-//! The only subtlety is the environment: a Finder-launched macOS app has a minimal PATH, so to see the same tools a Devora terminal session sees we run `debi` through a login+interactive shell (`zsh -l -i`), exactly like the PTY (`devora-pty`).
+//! The only subtlety is the environment: a Finder-launched macOS app has a minimal PATH, so to see the same tools a Devora terminal session sees we run `debi` through a login+interactive shell (`zsh -l -i`), exactly like a terminal.
 //! The shell's own (interactive rc) stdout is discarded; `debi`'s JSON is captured via a redirect to a temp file so rc-file noise can never corrupt it.
 
 mod report;
@@ -71,7 +71,7 @@ pub fn run_report(
     parse_report(&json, &executable)
 }
 
-/// Both harnesses opt in; no fixture file selects the real runner for the Ember smoke scenario.
+/// No fixture file selects the real runner.
 fn fixture_report(
     test_mode: bool,
     fixture_path: Option<&Path>,

@@ -31,7 +31,6 @@ impl Backend {
             .args(["--import"])
             .arg(repo.join("project-sapphire/node_modules/tsx/dist/loader.mjs"))
             .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/support/claude_backend.mts"))
-            .env("RECORD_MODE", "0")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(

@@ -2,7 +2,7 @@ import CoreBindings
 import Store
 import SwiftUI
 
-/// A setting of a config card, Ember's `ConfigFieldSpec`: its key in the core's `CONFIG_FIELDS`, and the control that edits it.
+/// A setting of a config card: its key in the core's `CONFIG_FIELDS`, and the control that edits it.
 struct ConfigField {
 	enum Kind {
 		/// [Set | Default]: Set reveals a text input, whose value's surrounding whitespace is trimmed, or kept for a `fragment`, which is concatenated verbatim onto other text.
@@ -38,7 +38,7 @@ struct ConfigField {
 	}
 }
 
-/// How a text input's surrounding whitespace is stored, Ember's `WhitespaceHandling`.
+/// How a text input's surrounding whitespace is stored.
 enum Whitespace {
 	case trim
 	/// For a fragment concatenated verbatim onto other text, such as a PR title prefix.
@@ -207,7 +207,7 @@ final class SettingsWriteQueue {
 	func settled() async { await tail?.value }
 }
 
-/// One scope's config settings in the Settings Hub, Ember's `settingsEditor`: the User Defaults (`profilePath` nil) or a profile's, with a write queue shared by all its cards.
+/// One scope's config settings in the Settings Hub: the User Defaults (`profilePath` nil) or a profile's, with a write queue shared by all its cards.
 ///
 /// It writes one key at a time, in order, and reads the scope again after each write, so that every inherited hint is the live resolution.
 /// A text setting switched to Set but not committed stays revealed, and what is typed into it stays, across the reloads other settings' writes make.

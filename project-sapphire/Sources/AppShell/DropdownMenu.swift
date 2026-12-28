@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A row of a dropdown, as Ember's `DropdownItem`: an option (a profile, with a detail and the active one checked), a separator, or an action.
+/// A row of a dropdown: an option (a profile, with a detail and the active one checked), a separator, or an action.
 struct DropdownItem {
 	enum Kind: String {
 		case option

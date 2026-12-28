@@ -324,7 +324,7 @@ final class Surfaces {
 		}
 		let handle = windowStack.push(spec)
 		let workspaces = model.workspaces, agents = model.agents
-		// Opening a workspace closes the hub without asking it, as Ember's `dismissWsHub` does.
+		// Opening a workspace closes the hub without asking it.
 		workspaces.openWorkspace = { [unowned self, store] workspace in
 			closeHubMenu()
 			windowStack.remove(handle)
@@ -547,11 +547,11 @@ final class Surfaces {
 	}
 
 	/// Opens the New Task dialog over the hub, once the selected profile's repos have loaded; with a `source`, it duplicates that workspace's task, with its title and its repos selected.
-	/// Creating the task closes the dialog and the hub, then hands the creation to its own tab (`Command.createTask`), as Ember's hand-off does.
+	/// Creating the task closes the dialog and the hub, then hands the creation to its own tab (`Command.createTask`).
 	private func openNewTaskDialog(duplicating source: Workspace?) {
 		guard store.selectedProfilePath != nil else { return }
 		openDialog(NewTaskDialogModel.layerName) { [unowned self, store] in
-			// A failed call has its banner; the dialog still opens, as Ember's does.
+			// A failed call has its banner; the dialog still opens.
 			let repos = await store.registeredRepos() ?? []
 			// The hub may have closed meanwhile, and the dialog would be stranded over a terminal.
 			guard let hubHandle = windowStack.find(WorkspaceHubModel.layerName) else { return }
@@ -572,7 +572,7 @@ final class Surfaces {
 				},
 				onCancel: close)
 			if let profile = store.selectedProfilePath {
-				// After a clone, the list is the profile's repos again, with the clone selected, as Ember's `refreshAfterClone` does.
+				// After a clone, the list is the profile's repos again, with the clone selected.
 				model.cloneRepo = { [unowned self, unowned model, store] in
 					openCloneRepoDialog(profilePath: profile) { [weak model] cloned in
 						Task {
@@ -587,7 +587,7 @@ final class Surfaces {
 		}
 	}
 
-	/// Opens the Add Repo dialog over the window for a workspace, once the repos of the workspace's profile have loaded; a profile with none has a banner instead, as in Ember.
+	/// Opens the Add Repo dialog over the window for a workspace, once the repos of the workspace's profile have loaded; a profile with none has a banner instead.
 	/// `onAdded` runs once a repo was added, after the store has listed the workspaces again.
 	func openAddRepoDialog(for target: AddRepoTarget, onAdded: @escaping () -> Void) {
 		openDialog(AddRepoDialogModel.layerName) { [unowned self, store] in
@@ -743,7 +743,7 @@ final class Surfaces {
 		guard let stack = tabStacks[tab], stack.find(Self.terminalLayerName) == nil else { return }
 		var spec = terminalLayer(LayerSpec(name: Self.terminalLayerName) { TerminalPane(session: session) })
 		spec.focus = { session.focus() }
-		// The tab closes once its process exits, as Ember does; followed for as long as the layer is there.
+		// The tab closes once its process exits; followed for as long as the layer is there.
 		let exit = Following({ session.exitCode != nil || session.isClosed }) { ended in if ended { onExit() } }
 		spec.onCleanup = { exit.cancel() }
 		stack.insertAtBottom(spec)

@@ -78,7 +78,7 @@ impl DevoraCore {
 }
 
 impl DevoraCore {
-    /// Reports the operation's warnings and its failure to the log, as Ember reports them, and returns its last event.
+    /// Reports the operation's warnings and its failure to the log, and returns its last event.
     fn finish_repo_operation(
         &self,
         ending: Ending<CreatedWorkspace>,

@@ -26,7 +26,7 @@ use tokio::sync::watch;
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Inherited variables that belong to another Claude session, terminal or app.
-const REMOVED: [&str; 11] = [
+const REMOVED: [&str; 10] = [
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_CODE_SESSION_ID",
@@ -36,7 +36,6 @@ const REMOVED: [&str; 11] = [
     "NVIM_LISTEN_ADDRESS",
     "DEVORA_IPC_PORT",
     "DEVORA_PTY_ID",
-    "DEVORA_EMBER",
     "DEVORA_SAPPHIRE",
 ];
 /// Prefixes of inherited variables that a terminal exported for `ccc` before `ccc` read the config itself, which a

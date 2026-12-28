@@ -3,7 +3,7 @@ import CoreBindings
 import Layers
 import Testing
 
-/// Remove Task goes ahead at once only when nothing would be lost, as Ember's hub decides.
+/// Remove Task goes ahead at once only when nothing would be lost.
 struct RemoveTaskDecisionTests {
 	private func repo(_ name: String, branch: String = "abc1234", detached: Bool = true, modified: UInt32 = 0, untracked: UInt32 = 0) -> RepoStatus {
 		RepoStatus(name: name, branch: branch, isDetached: detached, modified: modified, untracked: untracked)

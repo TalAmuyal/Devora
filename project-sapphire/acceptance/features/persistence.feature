@@ -1,6 +1,6 @@
 Feature: Tabs and the selected profile survive a restart
   Sapphire keeps its tabs in its app state, so they come back after a quit, a crash or a kill; each tab's terminal starts afresh.
-  It keeps the selected profile there too, where Ember starts on the first profile.
+  It keeps the selected profile there too.
 
   @repurpose
   Scenario: A repurposed session title survives a relaunch

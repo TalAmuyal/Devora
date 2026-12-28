@@ -542,7 +542,7 @@ pub(crate) fn apply(
     Ok(events)
 }
 
-/// Same-path refresh always wins over replace/stack, matching Ember's session behavior.
+/// Same-path refresh always wins over replace/stack.
 fn open_preview(
     window: &mut Window,
     next_id: &mut u64,

@@ -2,18 +2,17 @@
 
 set -eEo pipefail
 
-HELPER_TEXT="Usage: $0 <app-dir> --version <ver> [--app ember|sapphire]
+HELPER_TEXT="Usage: $0 <app-dir> --version <ver>
        $0 --list-sources
 
-Copies the shared resources into an existing Ember or Sapphire .app bundle.
+Copies the resources into an existing Devora Sapphire .app bundle.
 This is the single source of truth for what goes into the bundle.
 
 Arguments:
   <app-dir>            Path to the .app directory to populate
-  --app <app>          ember (default) or sapphire
   --version <ver>      Version string to write into the bundle
   --list-sources       Print the repo-relative paths that determine the
-                       bundle's content (consumed by bundle-fingerprint.sh)
+                       bundle's content (read by CI's module map)
                        instead of copying anything
   --help, -h           Show this help message and exit
 "
@@ -22,17 +21,11 @@ Arguments:
 APP_DIR=""
 VERSION=""
 LIST_SOURCES=0
-APP=ember
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--help|-h)
 			echo -n "$HELPER_TEXT"
 			exit 0
-			;;
-		--app)
-			APP="${2:-}"
-			case "$APP" in ember|sapphire) ;; *) echo "Error: --app requires ember or sapphire" >&2; exit 1 ;; esac
-			shift 2
 			;;
 		--version)
 			if [[ -z "${2:-}" ]]; then
@@ -116,8 +109,8 @@ copy_required() {
 	sleep 0.07
 }
 
-# The copy_* helpers below double as the fingerprint-source manifest: in --list-sources mode each prints the repo path(s) that determine its bundle content instead of copying.
-# Route every bundle item through them so the fingerprint stays in sync with the bundle by construction.
+# The copy_* helpers below double as the source manifest: in --list-sources mode each prints the repo path(s) that determine its bundle content instead of copying.
+# Route every bundle item through them so the manifest stays in sync with the bundle by construction.
 
 # A repo file/dir copied into the bundle verbatim
 copy_repo() {
@@ -158,8 +151,6 @@ copy_built() {
 copy_nvim() {
 	local dest="$1"
 
-	# Ember has no prompt editor.
-	[[ "$APP" == sapphire ]] || return 0
 	if [[ "$LIST_SOURCES" -eq 1 ]]; then
 		echo "mise.toml"
 		echo "bundler/neovim"
@@ -186,7 +177,7 @@ nvim_tree_digest() {
 	(cd "$1" && find bin lib share/nvim -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) | shasum -a 256 | cut -c1-64
 }
 
-# A symlink inside the bundle; its target is a bundled file, already a fingerprint source.
+# A symlink inside the bundle; its target is a bundled file, already a listed source.
 link_in_bundle() {
 	local target="$1"
 	local link="$2"
@@ -197,18 +188,10 @@ link_in_bundle() {
 	ln -sfn "$target" "$link"
 }
 
-ensure_dir() {
-	if [[ "$LIST_SOURCES" -eq 1 ]]; then
-		return
-	fi
-	mkdir -p "$1"
-}
-
-# The .app bundle icon, generated post-build from the app's brand asset rather than committed as a derived .icns: a Catppuccin Macchiato crust squircle with a mauve "D" for Ember and a sapphire "D" for Sapphire.
-# (Tauri's separate compile-time window icon is the committed src-tauri/icons/icon.png.)
-# Routed through the manifest so the base icon counts as a fingerprint source.
+# The .app bundle icon, generated post-build from the app's brand asset rather than committed as a derived .icns: a Catppuccin Macchiato crust squircle with a sapphire "D".
+# Routed through the manifest so the base icon counts as a source.
 gen_app_icon() {
-	local base_icon="base-icon-$APP.png"
+	local base_icon="base-icon-sapphire.png"
 	if [[ "$LIST_SOURCES" -eq 1 ]]; then
 		echo "$base_icon"
 		return
@@ -216,8 +199,7 @@ gen_app_icon() {
 	"$SCRIPT_DIR/gen-icon.sh" \
 		--base-icon "$REPO_ROOT/$base_icon" \
 		--output-dir "$RESOURCES_DIR"
-	# gen-icon.sh emits app.icns; drop any default icns Tauri injected and point the bundle at ours (CFBundleIconFile is extensionless).
-	find "$RESOURCES_DIR" -maxdepth 1 -name '*.icns' ! -name 'app.icns' -delete
+	# gen-icon.sh emits app.icns (CFBundleIconFile is extensionless).
 	plutil -replace CFBundleIconFile -string "app" "$APP_DIR/Contents/Info.plist"
 }
 
@@ -241,9 +223,6 @@ copy_repo        "project-core/crates/debi/agent-shims"       "$RESOURCES_DIR/ag
 
 # --- Resources ---
 
-ensure_dir "$RESOURCES_DIR/themes"
-copy_repo        "themes/catppuccin-macchiato.conf"           "$RESOURCES_DIR/themes/catppuccin-macchiato.conf"
-
 # The embedded Neovim editor's vendored config and host plugin, which the core finds here (devora-nvim).
 copy_repo        "project-core/crates/devora-nvim/neovim"     "$RESOURCES_DIR/neovim"
 copy_repo        "USER_GUIDE.md"                              "$RESOURCES_DIR/."
@@ -260,33 +239,21 @@ fi
 # --- Session-shell git-shortcut shims ---
 
 # Generate one shim per Debi git shortcut alias (gcl -> `debi git checkout-latest`, …) so the bare alias works in any session shell that has the shim dir on PATH.
-# Driven by Debi's own alias table so the set stays in sync; the shims' content is determined by project-debi, already a fingerprint source via the debi copy.
+# Driven by Debi's own alias table so the set stays in sync; the shims' content is determined by project-debi, already a listed source via the debi copy.
 "$BUNDLED_APPS_DIR/debi" git-shortcut-shims "$RESOURCES_DIR/git-shortcuts"
 
-# --- Version & fingerprint ---
+# --- Version ---
 
 echo -n "$VERSION" > "$RESOURCES_DIR/VERSION"
 
-# Tauri stamps Info.plist from tauri.conf.json's placeholder version; overwrite it with the real build version so macOS (Get Info / About) matches the bundled VERSION file.
-# plutil -replace is used because the plist is Tauri-generated.
+# The real build version, so macOS (Get Info / About) matches the bundled VERSION file.
 INFO_PLIST="$APP_DIR/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$INFO_PLIST"
 plutil -replace CFBundleVersion -string "$VERSION" "$INFO_PLIST"
 
-if [[ "$APP" == ember ]]; then
-	# Preserve the published bundle id across the Ember rename so TCC permissions carry over.
-	plutil -replace CFBundleName -string "Devora Ember" "$INFO_PLIST"
-	plutil -replace CFBundleDisplayName -string "Devora Ember" "$INFO_PLIST"
-	plutil -replace CFBundleIdentifier -string "com.devora-org.devora" "$INFO_PLIST"
-
-else
-	plutil -replace CFBundleName -string "Devora Sapphire" "$INFO_PLIST"
-	plutil -replace CFBundleDisplayName -string "Devora Sapphire" "$INFO_PLIST"
-	plutil -replace CFBundleIdentifier -string "dev.devora.sapphire" "$INFO_PLIST"
-fi
-
-FINGERPRINT="$("$SCRIPT_DIR/bundle-fingerprint.sh" --app "$APP")"
-echo -n "$FINGERPRINT" > "$RESOURCES_DIR/BUILD_FINGERPRINT"
+plutil -replace CFBundleName -string "Devora Sapphire" "$INFO_PLIST"
+plutil -replace CFBundleDisplayName -string "Devora Sapphire" "$INFO_PLIST"
+plutil -replace CFBundleIdentifier -string "dev.devora.sapphire" "$INFO_PLIST"
 
 # --- Finalize ---
 

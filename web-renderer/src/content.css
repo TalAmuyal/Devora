@@ -1,5 +1,4 @@
 .web-content-body {
-  flex: 1;
   overflow-y: auto;
   padding: var(--space-xl);
   font-family: var(--font-ui);

@@ -2,7 +2,7 @@ import CoreBindings
 import Store
 import SwiftUI
 
-/// A tab's task-creation progress, Ember's `TaskCreationProgress`: a page on the tab's own layer stack (`Surfaces.sync`), from the tab's opening until it has its workspace, so it covers only its tab.
+/// A tab's task-creation progress: a page on the tab's own layer stack (`Surfaces.sync`), from the tab's opening until it has its workspace, so it covers only its tab.
 ///
 /// Escape, `q` and its button cancel the creation while it runs, and close the tab once it has failed.
 struct CreationProgressPage: View {
@@ -36,7 +36,7 @@ struct CreationProgressPage: View {
 	}
 }
 
-/// A creation's steps with their states, its collapsible Output log, and its failure, as Ember's `TaskCreationProgress` shows them: on a tab's progress page, and in the Add Repo and Clone Repo dialogs.
+/// A creation's steps with their states, its collapsible Output log, and its failure: on a tab's progress page, and in the Add Repo and Clone Repo dialogs.
 struct CreationProgressDetails: View {
 	let progress: CreationProgress
 	let failure: String?

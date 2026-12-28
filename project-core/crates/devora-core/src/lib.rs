@@ -1,6 +1,5 @@
 //! The facade every Devora UI binds (ADR-007): a UI depends on this crate alone, never on the crates behind it.
 //!
-//! For now it re-exports the modules extracted from Ember as-is.
 //! The `DevoraCore` object (commands in, events out) replaces these re-exports as the core grows.
 
 pub use devora_agent_space::bases as knowledge_bases;
@@ -14,10 +13,8 @@ pub use devora_ipc as ipc;
 pub use devora_nvim as nvim;
 pub use devora_platform::credentials;
 pub use devora_platform::watch::FileChange;
-pub use devora_pty as pty;
 pub use devora_state as state;
 pub use devora_terminal as terminal;
-pub use devora_theme as theme;
 pub use devora_user_inbox as user_inbox;
 pub use devora_workspace::creation as workspace_creation;
 pub use devora_workspace::operation as workspace_operation;

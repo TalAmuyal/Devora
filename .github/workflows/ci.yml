@@ -15,6 +15,11 @@ concurrency:
 permissions:
   contents: read
 
+# Named, so that a step runs with `pipefail`: without a shell, GitHub's default is bash without it.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -32,7 +37,6 @@ jobs:
 
       # The output is kept for its Rust tests' outcomes (libtest prints them as it goes).
       - run: |
-          set -o pipefail
           mise run test 2>&1 | tee "$RUNNER_TEMP/test.log"
 
       - name: Record test outcomes
@@ -43,102 +47,12 @@ jobs:
           job: test
           results: rust=${{ runner.temp }}/test.log
 
-  # Ember's Tauri crate, compiled only so that a change to the shared Rust core that breaks its build is caught.
-  # Nothing in the crate is macOS-specific, so it builds on Linux against Tauri's WebKitGTK.
-  check-ember:
-    needs: changes
-    if: needs.changes.outputs.ember == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: jdx/mise-action@v4
-        with:
-          experimental: true
-          cache_save: ${{ github.event_name == 'push' }}
-
-      # Tauri's Linux build dependencies (https://v2.tauri.app/start/prerequisites/#linux).
-      - name: Install Tauri's system libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-
-      # Saved from master alone, and restored without a fallback on a push, as Sapphire's (the sapphire-core action says why).
-      - name: Restore Rust build artifacts
-        id: rust-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: project-ember/src-tauri/target
-          key: ember-rust-${{ runner.os }}-${{ hashFiles('project-ember/src-tauri/Cargo.lock', 'mise.toml') }}
-          restore-keys: ${{ github.event_name != 'push' && format('ember-rust-{0}-', runner.os) || '' }}
-
-      # --all-targets also builds the tests. --locked, so that a core change that adds a dependency refreshes this crate's lock too, or every Ember build leaves it modified; cargo's own error doesn't name the fix, so the step does.
-      - name: Check that the crate compiles
-        run: |
-          mise exec -- cargo check --locked --all-targets --manifest-path project-ember/src-tauri/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/check-ember.log" || {
-            if grep -q -- "because --locked was passed" "$RUNNER_TEMP/check-ember.log"; then
-              echo "::error file=project-ember/src-tauri/Cargo.lock::Ember's Cargo.lock is out of date: run 'cargo update --workspace' in project-ember/src-tauri and commit the lock."
-            fi
-            exit 1
-          }
-
-      - name: Save the Rust build artifacts
-        if: success() && github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: project-ember/src-tauri/target
-          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
-
-  # Ember's frontend unit tests (Vitest under happy-dom) and type-check: nothing in them is macOS-specific, so they run on Linux.
-  test-ember-unit:
-    needs: changes
-    if: needs.changes.outputs.ember == 'true'
-    runs-on: ubuntu-latest
-    env:
-      # Only node: none of the root tools (Rust, shellcheck) nor the Tauri CLI.
-      MISE_AUTO_INSTALL: "false"
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: jdx/mise-action@v4
-        with:
-          experimental: true
-          cache_save: ${{ github.event_name == 'push' }}
-          working_directory: project-ember
-          install_args: node
-
-      - name: Cache npm modules
-        uses: actions/cache@v5
-        with:
-          path: |
-            project-ember/node_modules
-            web-renderer/node_modules
-          key: ember-npm-${{ runner.os }}-${{ hashFiles('project-ember/package-lock.json', 'project-ember/scripts/patch-xterm.ts', 'web-renderer/package-lock.json') }}
-          restore-keys: ember-npm-${{ runner.os }}-
-
-      # project-ember's automatic npm sync installs the modules when the cache didn't have them.
-      - name: Frontend unit tests (Vitest)
-        run: mise run -C project-ember test-unit
-
-      - name: TypeScript type-check
-        run: mise exec -C project-ember -- npx tsc --noEmit
-
-      - name: Record test outcomes
-        if: always()
-        continue-on-error: true
-        uses: ./.github/actions/record-test-outcomes
-        with:
-          job: test-ember-unit
-          results: vitest=project-ember/test-results/test-outcomes/unit.json
-
-  # Decides which jobs a pull request can skip, from the module map (ADR-015, scripts/ci/modules.toml and its lock): Sapphire's (macOS) when no changed file can affect Sapphire, and Ember's (Linux) when none can affect Ember; a push to master always runs them.
+  # Decides which jobs a pull request can skip, from the module map (ADR-015, scripts/ci/modules.toml and its lock): Sapphire's (macOS) when no changed file can affect Sapphire; a push to master always runs them.
   # A job skipped by its condition counts as passing for required checks.
   changes:
     runs-on: ubuntu-latest
     outputs:
       sapphire: ${{ steps.affected.outputs.sapphire }}
-      ember: ${{ steps.affected.outputs.ember }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -158,7 +72,7 @@ jobs:
           if [ "$EVENT" = pull_request ] && changed=$(git diff --no-renames --name-only "$BASE...$HEAD"); then
             affected=$(printf '%s\n' "$changed" | scripts/ci/affected.sh)
           else
-            affected=$(printf '%s\n' sapphire=true ember=true)
+            affected=$(printf '%s\n' sapphire=true)
           fi
           echo "$affected" >> "$GITHUB_OUTPUT"
           echo "Affected: $(echo $affected)"
@@ -394,7 +308,6 @@ jobs:
       - name: Pinned Claude Code contracts
         timeout-minutes: 10
         run: |
-          set -o pipefail
           mise run -C project-sapphire test-agent-cli 2>&1 | tee "$RUNNER_TEMP/sapphire-tests.log"
 
       - name: The acceptance hang watchdog's own test
@@ -402,7 +315,6 @@ jobs:
 
       - name: Core tests (macOS)
         run: |
-          set -o pipefail
           mise run -C project-core test 2>&1 | tee "$RUNNER_TEMP/core-tests.log"
 
       - name: Save the Rust build artifacts
@@ -435,7 +347,7 @@ jobs:
   # own, so that the token that can delete caches never sits beside a pull request's code: it checks out nothing, and runs
   # only on a push to master, after the jobs that save.
   prune-caches:
-    needs: [check-ember, sapphire-build, sapphire-rest]
+    needs: [sapphire-build, sapphire-rest]
     if: always() && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -447,10 +359,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
+          set -u
           # `--key` matches by prefix: sapphire-rust- matches every generation of its keys (sapphire-rust-v2-…), and not sapphire-rest-rust-….
-          # check-ember runs on Linux, so its key's `runner.os` is Linux.
-          for prefix in sapphire-rust- sapphire-rest-rust- ember-rust-Linux-; do
+          for prefix in sapphire-rust- sapphire-rest-rust-; do
             gh cache list --ref refs/heads/master --key "$prefix" --sort created_at --order desc --limit 100 \
               --json id,key,sizeInBytes --jq '.[1:][] | "\(.id) \(.key) \(.sizeInBytes / 1048576 | floor) MB"' |
               while read -r id key size; do
@@ -478,7 +389,7 @@ jobs:
   # On a pull request: what the run tested (the merge commit's tree) and each job's result.
   reuse-evidence:
     if: always() && github.event_name == 'pull_request'
-    needs: [test, check-ember, test-ember-unit, changes, sapphire]
+    needs: [test, changes, sapphire]
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

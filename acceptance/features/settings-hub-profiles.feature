@@ -51,21 +51,6 @@ Feature: Settings Hub profiles
     Then the profile dropdown should be labeled "Legacy"
     And the global config should list 2 profiles
 
-  # Sapphire switches profiles in the Workspace Hub alone.
-  @ember-only
-  Scenario: Switching the active profile from the Settings Hub
-    Given a profile "Work" with 2 active workspaces with worktrees
-    And a profile "Personal" with 1 active workspace with worktrees
-    And the Workspace Hub is open
-    Then the Workspace Hub should show 2 workspace items
-    When the user opens Settings from the Workspace Hub
-    Then the Settings Hub should list 2 profiles and a New Profile row
-    When the user opens the "Personal" settings detail
-    And the user clicks the profile's "Set Active" button
-    Then the Workspace Hub overlay should be present
-    And the Workspace Hub should show 1 workspace items
-    And the profile dropdown should be labeled "Personal"
-
   Scenario: Deleting a profile removes it from the registry but not from disk
     Given a profile "Work" with 1 active workspace with worktrees
     And a profile "Personal" with 1 active workspace with worktrees

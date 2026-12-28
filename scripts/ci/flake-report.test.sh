@@ -26,8 +26,8 @@ outcomes=$(
 	outcome sapphire-ui Settings "multiline save" failed 54 4 1 pull_request
 	outcome sapphire-ui Settings "multiline save" passed 50 4 2 pull_request
 	outcome sapphire-ui Settings "multiline save" passed 49 3 1 pull_request
-	outcome test-ember-unit "app.test.ts" "always skipped" skipped null 1 1 push
-	outcome test-ember-unit "app.test.ts" "always passes" passed 0.25 1 1 push
+	outcome sapphire-rest "StoreTests" "always skipped" skipped null 1 1 push
+	outcome sapphire-rest "StoreTests" "always passes" passed 0.25 1 1 push
 	retried sapphire-ui KeyRouting "shift-shift" passed 20 1 1 push 0
 	retried sapphire-ui KeyRouting "shift-shift" passed 21 2 1 push 1
 	retried sapphire-ui KeyRouting "shift-shift" passed 22 3 1 pull_request 2
@@ -56,8 +56,8 @@ expect "the --test filter" "$(printf '%s\n' \
 	'No test failed.' \
 	'' \
 	'All matching tests:' \
-	'  test-ember-unit: app.test.ts / always passes: failed 0/1 master, 0/0 PR; median 0.3s, slowest 0.3s' \
-	'  test-ember-unit: app.test.ts / always skipped: failed 0/0 master, 0/0 PR; median -, slowest -')" "$(report "app.test")"
+	'  sapphire-rest: StoreTests / always passes: failed 0/1 master, 0/0 PR; median 0.3s, slowest 0.3s' \
+	'  sapphire-rest: StoreTests / always skipped: failed 0/0 master, 0/0 PR; median -, slowest -')" "$(report "StoreTests")"
 
 not_run() { printf '{"run":"%s","job":"%s","label":"%s","url":"https://ci/%s","reason":"%s"}\n' "$@"; }
 # A run the watchdog stopped: a runner freeze's failure isn't the test's; a hang of the test's own still is. The test the
@@ -103,16 +103,16 @@ expect "a re-run's own failure after a runner freeze counts" "1/1 master, 0/0 PR
 
 expect "jobs not run, by why" "$(printf '%s\n' \
 	'Jobs GitHub found no runner for (capacity, not tests):' \
-	'  e2e-ember on macos-15: 1 time(s), last https://ci/1' \
-	'  test-ember on macos-15: 2 time(s), last https://ci/3' \
+	'  sapphire-build on xcode-27: 2 time(s), last https://ci/3' \
+	'  sapphire-ui on xcode-27: 1 time(s), last https://ci/1' \
 	'Jobs a newer run of the same branch replaced before they started: 1' \
 	'Jobs cancelled before they started, for another reason:' \
 	'  sapphire on xcode-27: (no annotation) https://ci/4')" "$(
 	{
-		not_run 3 test-ember macos-15 3 'The job was not acquired by Runner of type hosted even after multiple attempts'
-		not_run 1 test-ember macos-15 1 'The job was not acquired by Runner of type hosted even after multiple attempts'
-		not_run 1 e2e-ember macos-15 1 'The job was not acquired by Runner of type hosted even after multiple attempts'
-		not_run 2 test-ember macos-15 2 'Canceling since a higher priority waiting request for CI-refs/pull/1/merge exists'
+		not_run 3 sapphire-build xcode-27 3 'The job was not acquired by Runner of type hosted even after multiple attempts'
+		not_run 1 sapphire-build xcode-27 1 'The job was not acquired by Runner of type hosted even after multiple attempts'
+		not_run 1 sapphire-ui xcode-27 1 'The job was not acquired by Runner of type hosted even after multiple attempts'
+		not_run 2 sapphire-build xcode-27 2 'Canceling since a higher priority waiting request for CI-refs/pull/1/merge exists'
 		not_run 4 sapphire xcode-27 4 ''
 	} | jq -r -s -f "$here/flake-report-not-run.jq"
 )"

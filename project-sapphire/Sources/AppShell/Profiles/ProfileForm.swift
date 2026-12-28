@@ -4,7 +4,7 @@ import Layers
 import Store
 import SwiftUI
 
-/// Ember's profile form (`ProfileForm.ts`): a name and a root path, which it validates 250 ms after the last edit, as a new profile, an existing one, or an invalid path.
+/// The profile form: a name and a root path, which it validates 250 ms after the last edit, as a new profile, an existing one, or an invalid path.
 ///
 /// An existing profile locks the name to its own and turns "Create Profile" into "Register Profile"; the name typed before comes back when the path changes again.
 /// It is in the first-run welcome (`WorkspaceHubModel.welcome`) and in the Settings Hub's New Profile row (`SettingsHubModel.form`), which handle Tab and Escape; it handles the other keys, and draws its buttons' focus itself, as the dialogs do.
@@ -176,7 +176,7 @@ final class ProfileFormModel {
 		}
 	}
 
-	/// Ember validates a path set at once, rather than after a pause: the initial one, and a browsed one.
+	/// Validates a path set at once, rather than after a pause: the initial one, and a browsed one.
 	private func validateNow() {
 		validation?.cancel()
 		validating = true
@@ -264,7 +264,7 @@ private struct StatusLine: View {
 	}
 }
 
-/// What a profile root holds, as Ember's form lists it.
+/// What a profile root holds.
 private struct ProfileRootInfo: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 4) {

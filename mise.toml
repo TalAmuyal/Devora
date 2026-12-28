@@ -11,7 +11,7 @@ rust = { version = "1.99.1", components = "rustfmt,clippy" }
 # vendored config is written for.
 "aqua:neovim/neovim" = "0.12.7"
 
-# The checks only CI's Linux job runs (`test`, `lint`, ...) live in checks.toml, so changing one doesn't run the apps' jobs.
+# The checks only CI's Linux job runs (`test`, `lint`, ...) live in checks.toml, so changing one doesn't run the app's jobs.
 [task_config]
 includes = ["checks.toml"]
 
@@ -48,38 +48,6 @@ echo "Installed pre-commit hook: $HOOKS_DIR/pre-commit -> $REPO_ROOT/scripts/hoo
 """
 description = "Install local git hooks (pre-commit changelog check)"
 
-[tasks.build-ember-app]
-depends = ["build"]
-description = "Build Devora Ember .app and populate all bundled resources"
-run = """
-set -e
-BUNDLE_DIR="project-ember/src-tauri/target/release/bundle/macos"
-find "$BUNDLE_DIR" -name '*.app' -maxdepth 1 -type d -exec rm -rf {} + 2>/dev/null || true
-(cd project-ember && mise exec -- cargo tauri build --bundles app)
-APP_DIR=$(find "$BUNDLE_DIR" -name '*.app' -maxdepth 1 -type d | head -1)
-if [ -z "$APP_DIR" ]; then
-	echo "ERROR: No .app directory found in $BUNDLE_DIR" >&2
-	exit 1
-fi
-./bundler/macos-sapphire/populate-app-resources.sh "$APP_DIR" --version 0.0.0-test
-"""
-
-[tasks.ember-create-dmg]
-description = "Create a DMG from an existing Devora Ember .app bundle"
-run = "mise run -C project-ember create-dmg"
-
-[tasks.ember-test]
-description = "Run Devora Ember tests"
-run = "mise run -C project-ember test-all"
-
-[tasks.ember-lint]
-description = "Check Devora Ember's Rust formatting and lint it with clippy"
-run = "mise run -C project-ember lint-rust"
-
-[tasks.ember-bundle]
-description = "Build the complete Devora Ember.app bundle with all resources"
-run = "./bundler/macos-ember/bundle-ember.sh"
-
 [tasks.sapphire-bundle]
 description = "Build and sign Devora Sapphire.app with its bundled tools and resources"
 run = "./bundler/macos-sapphire/bundle-sapphire.sh"
@@ -101,43 +69,6 @@ else
 	exec ./bundler/macos-sapphire/install-sapphire.sh --path "${usage_path:-/Applications}"
 fi
 '''
-
-[tasks.mac-install]
-description = "Build and install Devora Ember.app to /Applications (or --path), plus zsh completion (close Devora first). Untagged source builds install as Devora Ember-<version>.app; --suffix <s> installs as Devora Ember-<s>.app and shows the suffix in the window title and app name."
-usage = '''
-flag "-p --path <path>" default="/Applications" help="Directory to install the app into"
-flag "-s --suffix <suffix>" help="Install as Devora Ember-<suffix>.app, with the suffix shown in the window title and app name"
-'''
-run = """
-set -e
-
-INSTALL_DIR="${usage_path:-/Applications}"
-SUFFIX="${usage_suffix:-}"
-
-if [[ ! -d "$INSTALL_DIR" ]]; then
-	echo "Error: install directory does not exist: $INSTALL_DIR" >&2
-	exit 1
-fi
-
-# The release bundle is named "Devora Ember"; source installs add a suffix or dev version.
-VERSION=$(./bundler/macos-sapphire/effective-version.sh)
-if [[ -n "$SUFFIX" ]]; then
-	APP_NAME="Devora Ember-${SUFFIX}"
-elif [[ "$VERSION" == *-dev.* ]]; then
-	APP_NAME="Devora Ember-${VERSION}"
-else
-	APP_NAME="Devora Ember"
-fi
-./bundler/macos-ember/bundle-ember.sh --name "$APP_NAME" ${SUFFIX:+--suffix "$SUFFIX"}
-
-# The bundle is signed and sealed: move it as is, never edit it.
-APP_SRC="project-ember/src-tauri/target/release/bundle/macos/Devora Ember.app"
-APP_DEST="${INSTALL_DIR%/}/${APP_NAME}.app"
-rm -rf "$APP_DEST"
-mv "$APP_SRC" "$APP_DEST"
-echo "Installed to $APP_DEST"
-./bundler/macos-ember/install-completions.sh "$APP_DEST"
-"""
 
 [tasks.ci-modules]
 description = "Derive scripts/ci/modules.lock.json from scripts/ci/modules.toml and the build graphs (ADR-015); --check fails if the committed lock is stale"

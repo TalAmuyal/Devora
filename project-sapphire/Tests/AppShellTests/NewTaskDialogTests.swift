@@ -3,7 +3,7 @@ import CoreBindings
 import Layers
 import Testing
 
-/// The New Task dialog's keys and how they reach its repo list (`RepoPicker`, whose own logic `RepoPickerTests` covers), as Ember's `NewTaskDialog` behaves.
+/// The New Task dialog's keys and how they reach its repo list (`RepoPicker`, whose own logic `RepoPickerTests` covers).
 @MainActor
 struct NewTaskDialogTests {
 	final class Outcome {

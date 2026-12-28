@@ -3,7 +3,7 @@ import AppKit
 /// The web renderer's colors (its CSS variables) for an appearance, from the system's: the panes' Markdown (previews,
 /// the User Guide) and every Mermaid diagram, the transcript's included, read as part of the app in light, dark and
 /// increased contrast, with the user's accent color. Every color variable the renderer reads is here
-/// (`WebPaletteTests`): one it doesn't set falls back to Ember's dark theme.
+/// (`WebPaletteTests`).
 public enum WebPalette {
 	/// `page` is what the content sits on: the window's background for the transcript, a document's for a pane.
 	public static func variables(for appearance: NSAppearance, page: NSColor) -> [String: String] {

@@ -1,5 +1,5 @@
 # The repo-wide checks only CI's Linux job runs (`mise run test`, `mise run lint`), and their helpers: the root mise.toml
-# includes this file. A change here runs neither app's CI jobs (scripts/ci/modules.toml lists it in `nothing`), which is
+# includes this file. A change here doesn't run the app's CI jobs (scripts/ci/modules.toml lists it in `nothing`), which is
 # safe only because no macOS job runs these tasks. A task a macOS job runs, directly or through a script, belongs in
 # the root mise.toml; scripts/ci/modules.test.sh fails when one here is. mise reads only tasks from this file: tool
 # pins and env stay in the root mise.toml.
@@ -43,7 +43,7 @@ bash scripts/ci/lint-tap-gestures.sh
 mise run -C project-core lint
 mise run -C project-judgess lint
 """
-description = "Lint every shell script, check Swift indentation, the UI tests' waits, launches and assertion messages, and that no SwiftUI tap gesture is used, Rust formatting/clippy (core, judgess; Ember has ember-lint)"
+description = "Lint every shell script, check Swift indentation, the UI tests' waits, launches and assertion messages, and that no SwiftUI tap gesture is used, Rust formatting/clippy (core, judgess)"
 
 [lint-shell]
 run = "bash scripts/lint-shell.sh"

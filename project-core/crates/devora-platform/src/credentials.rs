@@ -43,7 +43,7 @@ pub trait Keychain: Send + Sync {
     fn clear(&self, item: &Item) -> Result<(), String>;
 }
 
-/// The process's keychain: memory in a test run (`DEVORA_TEST_MODE=1`, which both acceptance harnesses launch with),
+/// The process's keychain: memory in a test run (`DEVORA_TEST_MODE=1`, which the acceptance harness launches with),
 /// else the login keychain.
 pub fn keychain() -> Arc<dyn Keychain> {
     static KEYCHAIN: OnceLock<Arc<dyn Keychain>> = OnceLock::new();
@@ -213,11 +213,6 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-/// Returns the stored Asana token, or `None` when no token is stored.
-pub fn get_asana_token() -> Result<Option<String>, String> {
-    token_store().get()
-}
-
 fn read_keychain(item: &Item) -> Result<Option<String>, String> {
     let out = Command::new(SECURITY_BIN)
         .args([
@@ -241,16 +236,6 @@ fn read_keychain(item: &Item) -> Result<Option<String>, String> {
     let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let token = decode_secret(&raw)?;
     Ok((!token.is_empty()).then_some(token))
-}
-
-/// Whether an Asana token is currently stored.
-pub fn asana_token_present() -> Result<bool, String> {
-    Ok(get_asana_token()?.is_some())
-}
-
-/// Stores (or replaces) the Asana token in the keychain.
-pub fn set_asana_token(token: &str) -> Result<(), String> {
-    token_store().set(token)
 }
 
 /// Mirrors `go-keyring`'s `Set`: feed the `add-generic-password` command on stdin (so the secret never appears in the
@@ -305,11 +290,6 @@ fn fits_security(command: &str) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-/// Removes the stored Asana token. Idempotent: succeeds even when no token is stored.
-pub fn clear_asana_token() -> Result<(), String> {
-    token_store().clear()
 }
 
 fn remove_keychain(item: &Item) -> Result<(), String> {

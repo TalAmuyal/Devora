@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Runs an acceptance command <times> times under load and prints the tally: Sapphire's stress-acceptance and Ember's stress-e2e.
+# Runs an acceptance command <times> times under load and prints the tally.
 # Usage: stress.sh [--band <low>-<high>] <name> <times> <log-dir> -- <command...>
 # Each run holds the whole Mac's CPU use within the band (default 85-95 %: load_band.py tops up what other work leaves)
-# and runs the command, with the apps the harnesses spawn as its children, at utility QoS: measured, that comes near a CI
+# and runs the command, with the apps the harness spawns as its children, at utility QoS: measured, that comes near a CI
 # runner's pace. Not background QoS, which confines them to the efficiency cores, where other work on the Mac starves them
 # until runs fail for how busy the Mac happened to be. Each run's line gives the CPU use it saw (median and highest), and
 # marks a median outside the band, so a run on a Mac busier or quieter than asked shows as such.
 # Every run counts: nothing retries. A run that matched no scenario is an error, since it would pass while testing nothing.
-# Each harness deletes its failure captures (test-results/failures/, under the project this runs in) when a run starts, so
+# The harness deletes its failure captures (test-results/failures/, under the project this runs in) when a run starts, so
 # after a failed run they're moved to <log-dir>/run-<n>-<start>-failures/, named after this stress run's start as well, so
 # a later stress run, which writes the same run-<n>.log, never mixes with them.
 set -euo pipefail

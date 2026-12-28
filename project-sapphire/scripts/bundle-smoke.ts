@@ -15,7 +15,7 @@ try {
   const app = path.join(scratch, 'Installed Sapphire.app');
   execFileSync('ditto', [source, app]);
   const resources = path.join(app, 'Contents/Resources');
-  for (const item of ['bundled-apps/debi', 'bundled-apps/ccc', 'bundled-apps/debi-go', 'cc-plugins/judgess/judgess', 'cc-simple-statusline', 'git-shortcuts/gcl', 'themes/catppuccin-macchiato.conf', 'USER_GUIDE.md', 'VERSION', 'BUILD_FINGERPRINT']) {
+  for (const item of ['bundled-apps/debi', 'bundled-apps/ccc', 'bundled-apps/debi-go', 'cc-plugins/judgess/judgess', 'cc-simple-statusline', 'git-shortcuts/gcl', 'USER_GUIDE.md', 'VERSION']) {
     assert.ok(fs.existsSync(path.join(resources, item)), `Missing bundle resource: ${item}`);
   }
   assert.equal(fs.readlinkSync(path.join(resources, 'bundled-apps/ccc')), 'debi');
@@ -55,7 +55,7 @@ try {
     assert.equal(plistValue('CFBundleIdentifier'), 'dev.devora.sapphire', 'The distribution keeps the published bundle id, not the development build\'s');
     const displayName = plistValue('CFBundleDisplayName');
     assert.equal(displayName, `Devora Sapphire${suffix ? `-${suffix}` : version.includes('-dev.') ? `-${version}` : ''}`);
-    // The same title as Ember's, from the bundle's VERSION and INSTALL_SUFFIX.
+    // The title comes from the bundle's VERSION and INSTALL_SUFFIX.
     assert.equal((await launched.bridge.state()).windowTitle, `Devora Sapphire ${version}${suffix ? ` [${suffix}]` : ''}`);
     await launched.bridge.clearWindowSurfaces();
     await launched.bridge.dispatch({ command: 'openShell' });

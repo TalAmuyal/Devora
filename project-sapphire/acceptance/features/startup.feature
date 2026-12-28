@@ -1,5 +1,5 @@
 Feature: Startup and keyboard focus
-  Sapphire opens on the Workspace Hub when it has no tabs to restore, as Ember always does, and on the restored tabs otherwise; the active session's terminal holds the keyboard focus.
+  Sapphire opens on the Workspace Hub when it has no tabs to restore, and on the restored tabs otherwise; the active session's terminal holds the keyboard focus.
 
   Scenario: With no tabs to restore, Sapphire starts on the Workspace Hub
     Given Sapphire is running

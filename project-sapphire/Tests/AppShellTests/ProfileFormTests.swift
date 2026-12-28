@@ -4,7 +4,7 @@ import Layers
 import Testing
 import TestSupport
 
-/// The profile form's validation and keys, as Ember's `ProfileForm` behaves.
+/// The profile form's validation and keys.
 @MainActor
 @Suite(.timeLimit(.minutes(2)))
 struct ProfileFormTests {

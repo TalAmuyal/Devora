@@ -3,7 +3,7 @@ import Layers
 import Store
 import SwiftUI
 
-/// The progress phase the Add Repo and Clone Repo dialogs share, as Ember's `driveCreationDialog` drives it: the dialog's form gives way to the operation's progress, until it is done or cancelled, which closes the dialog, or fails, which leaves the failure up until the dialog is closed.
+/// The progress phase the Add Repo and Clone Repo dialogs share: the dialog's form gives way to the operation's progress, until it is done or cancelled, which closes the dialog, or fails, which leaves the failure up until the dialog is closed.
 ///
 /// Escape, `q`, Space and its button cancel the operation while it runs, and close the dialog once it has failed.
 @MainActor

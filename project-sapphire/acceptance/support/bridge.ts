@@ -757,7 +757,7 @@ export class Bridge {
     }
   }
 
-  /** Teardown: removes every window surface, the first-run welcome included, as Ember's `__test.layers.clear()`. */
+  /** Teardown: removes every window surface, the first-run welcome included. */
   async clearWindowSurfaces(): Promise<void> {
     await this.request('POST', '/test/layers/clear');
   }
@@ -833,7 +833,7 @@ export class Bridge {
     await this.request('POST', '/test/dialog', { button });
   }
 
-  /** The errors shown since the last scrape, which it clears, as Ember's `__scrapeErrors`. */
+  /** The errors shown since the last scrape, which it clears. */
   async scrapeErrors(): Promise<string[]> {
     return (await this.request('POST', '/test/errors/scrape')).errors;
   }

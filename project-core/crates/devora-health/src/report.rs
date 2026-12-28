@@ -1,9 +1,8 @@
-//! Parse Debi's health JSON and derive the presentation shared by both UIs.
+//! Parse Debi's health JSON and derive its presentation.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HealthState {
     Ok,
     Warn,
@@ -11,8 +10,7 @@ pub enum HealthState {
     Info,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct HealthReport {
     pub version: String,
     pub overall_state: HealthState,
@@ -21,8 +19,7 @@ pub struct HealthReport {
     pub sections: Vec<HealthSection>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct HealthTile {
     pub label: String,
     pub met: u32,
@@ -30,8 +27,7 @@ pub struct HealthTile {
     pub state: HealthState,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct HealthSection {
     pub title: String,
     pub count: Option<String>,
@@ -39,8 +35,7 @@ pub struct HealthSection {
     pub items: Vec<HealthItem>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct HealthItem {
     pub name: String,
     pub state: HealthState,

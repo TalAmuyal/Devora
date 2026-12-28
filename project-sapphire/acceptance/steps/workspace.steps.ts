@@ -36,7 +36,6 @@ Given('a profile {string} with {int} active workspaces', function (this: Sapphir
   createProfile(this, name, count, count);
 });
 
-// Ember's fixtures are real worktrees either way.
 Given(
   'a profile {string} with {int} active workspace(s) with worktrees',
   function (this: SapphireWorld, name: string, count: number) {

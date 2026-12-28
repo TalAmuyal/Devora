@@ -1,4 +1,4 @@
-//! What the app bundle ships in its resource directory (`<app>/Contents/Resources`), as written by `populate-app-resources.sh` and `mise mac-install`.
+//! What the app bundle ships in its resource directory (`<app>/Contents/Resources`), as written by the bundler.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 pub struct AppVersion {
     /// `VERSION`, or the caller's fallback (the app's own build version) when the bundle has none.
     pub version: String,
-    /// `INSTALL_SUFFIX`, written by `mise mac-install --suffix` to tell side-by-side installs apart.
+    /// `INSTALL_SUFFIX`, which tells side-by-side installs apart.
     pub install_suffix: Option<String>,
 }
 
@@ -75,8 +75,8 @@ mod tests {
         let version = AppVersion::read(Some(resources.path()), "0.1.0");
 
         assert_eq!(
-            version.window_title("Devora Ember"),
-            "Devora Ember 1.2.3 [wip]"
+            version.window_title("Devora Sapphire"),
+            "Devora Sapphire 1.2.3 [wip]"
         );
     }
 
@@ -85,12 +85,12 @@ mod tests {
         let resources = tempfile::tempdir().unwrap();
 
         assert_eq!(
-            AppVersion::read(Some(resources.path()), "0.1.0").window_title("Devora Ember"),
-            "Devora Ember 0.1.0"
+            AppVersion::read(Some(resources.path()), "0.1.0").window_title("Devora Sapphire"),
+            "Devora Sapphire 0.1.0"
         );
         assert_eq!(
-            AppVersion::read(None, "0.1.0").window_title("Devora Ember"),
-            "Devora Ember 0.1.0"
+            AppVersion::read(None, "0.1.0").window_title("Devora Sapphire"),
+            "Devora Sapphire 0.1.0"
         );
     }
 

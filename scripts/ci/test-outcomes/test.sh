@@ -90,18 +90,6 @@ expect "rust identity survives a rebuild and an edit" \
 	"$("$here/rust.sh" "$fixtures/rust-output.txt" | summary)" \
 	"$("$here/rust.sh" "$scratch/edited.log" | summary)"
 
-# Vitest: the file from the repository's root, describe blocks and title; failed and skipped tests.
-expect "vitest outcomes" "$(printf '%s\n' \
-	'project-ember/scripts/__tests__/app-bundle.test.ts | findAppBundle > returns null when the bundle directory does not exist | passed' \
-	'project-ember/scripts/__tests__/app-bundle.test.ts | findAppBundle > returns null when the directory contains no .app | failed' \
-	'project-ember/scripts/__tests__/bundle-fingerprint.test.ts | bundle-fingerprint.sh with explicit inputs > is independent of file creation order | skipped' \
-	'project-ember/scripts/__tests__/bundle-fingerprint.test.ts | bundle-fingerprint.sh with explicit inputs > prints a sha256 hex digest and is deterministic across calls | passed')" \
-	"$("$here/vitest.sh" "$fixtures/vitest.json" /home/runner/work/Devora/Devora | summary)"
-sed 's|/home/runner/work/Devora/Devora/|/Users/someone/Devora/|' "$fixtures/vitest.json" >"$scratch/moved.json"
-expect "vitest identity is the same in another checkout" \
-	"$("$here/vitest.sh" "$fixtures/vitest.json" /home/runner/work/Devora/Devora | summary)" \
-	"$("$here/vitest.sh" "$scratch/moved.json" /Users/someone/Devora | summary)"
-
 # A run the UI test watchdog stopped (CI run 45641939224, trimmed): the hung test failed, and the test the stop cancelled
 # never finished, so it's skipped; the watchdog's verdict names the hung test.
 expect "xcresult: a test the run's cancellation cut short is skipped" "$(printf '%s\n' \

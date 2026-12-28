@@ -35,7 +35,7 @@ Before({ timeout: LAUNCH_TIMEOUT_MS }, async function (this: SapphireWorld, { pi
     this.home = path.join(this.scenarioDir, 'home');
     fs.mkdirSync(this.home);
   }
-  // As in Ember, no fixture file selects the real core runner for @real-health.
+  // No fixture file selects the real core runner for @real-health.
   if (!pickle.tags.some(tag => tag.name === '@real-health')) {
     fs.copyFileSync(path.resolve(import.meta.dirname, '../../../acceptance/fixtures/health-report.json'), path.join(this.scenarioDir, 'health-report.json'));
   }
@@ -51,7 +51,7 @@ AfterStep(async function (this: SapphireWorld, { result, pickle, pickleStep }) {
 /** Above what a quit that never ends takes: its wait, its evidence, then the signals (`quit`, `shutdown`). */
 const TEARDOWN_TIMEOUT_MS = 45_000;
 
-/** As Ember's: an error no step expected fails the scenario; steps that expect one scrape it ("the recorded errors should include"). */
+/** An error no step expected fails the scenario; steps that expect one scrape it ("the recorded errors should include"). */
 After({ timeout: TEARDOWN_TIMEOUT_MS }, async function (this: SapphireWorld) {
   // Skipped before the launching hook ran (a stopped run, `stopped-run.ts`): nothing to check or clean up.
   if (this.scenarioDir === undefined) return;
