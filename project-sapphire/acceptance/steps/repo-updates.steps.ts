@@ -6,8 +6,7 @@ import { Given, When, Then } from '@cucumber/cucumber';
 import { SapphireWorld } from '../support/world';
 import { closeWindowSurfaces } from './workspace-hub.steps';
 
-// How long a requested round may take. Generous: the updater runs at background priority, which macOS starves while the
-// normal-priority cores are busy (another session's build made a 10 s wait expire), and it costs time only on a failure.
+// How long a requested round may take. Generous: a busy Mac makes it late, and it costs time only on a failure.
 const ROUND_MS = 60_000;
 const previous = new WeakMap<SapphireWorld, string>();
 function clone(world: SapphireWorld, name: string): string {
