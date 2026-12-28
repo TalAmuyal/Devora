@@ -3,7 +3,7 @@ use devora_app::log::{Level, Log};
 use devora_config::repo_update::Settings;
 use devora_config::{config, profile};
 use devora_platform::clock::{ContinuousClock, MonotonicClock};
-use devora_platform::priority::{SystemThreadPriority, ThreadPriority};
+use devora_platform::priority::{Lift, SystemThreadPriority, ThreadPriority};
 use devora_state::{Store, Subscription};
 use devora_workspace::repo_update;
 use std::collections::BTreeSet;
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use tokio::sync::{watch, Notify};
+use tokio::sync::{oneshot, watch, Notify};
 
 pub const LAUNCH_DELAY: Duration = Duration::from_secs(10);
 /// Shutdown bounds the host's wait. A checkout that exceeds it keeps its worker
@@ -173,15 +173,10 @@ impl RepoUpdater {
         let thread = std::thread::Builder::new()
             .name("devora-repo-updater".into())
             .spawn(move || {
-                if let Err(error) = SystemThreadPriority.background() {
-                    run.log.write(Level::Warn, &error);
-                }
                 if let Err(error) = runtime.block_on(run_worker(run.clone(), changes)) {
                     run.log
                         .write(Level::Warn, &format!("repo-update clock failed: {error}"));
                 }
-                // Never wait indefinitely for a checkout on runtime destruction.
-                runtime.shutdown_timeout(Duration::ZERO);
                 run.progress().finished = true;
                 run.progress.1.notify_all();
             })
@@ -213,8 +208,7 @@ impl RepoUpdater {
     }
 
     /// Fails when the admitted checkout outlives the wait; it then finishes on its own.
-    /// Waits only while a repo's update runs: an idle worker, a background-priority thread that a busy machine may not
-    /// schedule for seconds, ends on its own, and a quit never waits for it.
+    /// Waits only while a repo's update runs: an idle worker ends on its own, and a quit never waits for it.
     pub fn shutdown(&self) -> Result<(), String> {
         let progress = self.work.progress();
         self.work.stop.store(true, Ordering::Release);
@@ -269,13 +263,14 @@ async fn run_worker(
         if work.stop.load(Ordering::Acquire) {
             return Ok(());
         }
-        if !work.pause.paused()
-            && (work.requested.swap(false, Ordering::AcqRel) || schedule.due(now))
-        {
-            run_round(work.clone(), &changes).await;
-            schedule.settings = *settings.borrow_and_update();
-            schedule.completed(work.clock.now()?);
-            continue;
+        if !work.pause.paused() {
+            let requested = work.requested.swap(false, Ordering::AcqRel);
+            if requested || schedule.due(now) {
+                run_round(work.clone(), &changes, requested).await;
+                schedule.settings = *settings.borrow_and_update();
+                schedule.completed(work.clock.now()?);
+                continue;
+            }
         }
         let deadline = if work.pause.paused() {
             None
@@ -335,7 +330,44 @@ fn repos(config_path: &Path, log: &Log) -> Result<BTreeSet<PathBuf>, String> {
     Ok(repos)
 }
 
-async fn run_round(work: Arc<Work>, changes: &Subscription<bool>) {
+/// Runs one repo's update on a thread of its own. A periodic one runs in the background; one the user waits for, since
+/// they asked for this round or for the one that follows it, doesn't, even if they ask while it runs.
+async fn run_update(
+    work: &Arc<Work>,
+    repo: &Path,
+    requested: bool,
+) -> Result<repo_update::Outcome, String> {
+    let background = !requested && !work.requested.load(Ordering::Acquire);
+    let update = work.clone();
+    let path = repo.to_owned();
+    let (ended, mut outcome) = oneshot::channel();
+    let thread = std::thread::Builder::new()
+        .name("devora-repo-update".into())
+        .spawn(move || {
+            if background {
+                if let Err(error) = SystemThreadPriority.background() {
+                    update.log.write(Level::Warn, &error);
+                }
+            }
+            let _ = ended.send((update.update)(&path, &update.stop));
+        })
+        .map_err(|e| e.to_string())?;
+    let mut lift = None;
+    loop {
+        tokio::select! {
+            outcome = &mut outcome => {
+                return outcome.unwrap_or_else(|_| Err("the update panicked".into()));
+            }
+            _ = work.wake.notified(), if background && lift.is_none() => {
+                if work.requested.load(Ordering::Acquire) {
+                    lift = Some(Lift::new(&thread));
+                }
+            }
+        }
+    }
+}
+
+async fn run_round(work: Arc<Work>, changes: &Subscription<bool>, requested: bool) {
     let repos = match repos(&work.config_path, &work.log) {
         Ok(repos) => repos,
         Err(error) => {
@@ -354,25 +386,16 @@ async fn run_round(work: Arc<Work>, changes: &Subscription<bool>) {
         if !work.admit() {
             break;
         }
-        let update = work.clone();
-        let path = repo.clone();
-        let outcome = tokio::task::spawn_blocking(move || {
-            if let Err(error) = SystemThreadPriority.background() {
-                update.log.write(Level::Warn, &error);
-            }
-            (update.update)(&path, &update.stop)
-        })
-        .await;
+        let outcome = run_update(&work, repo, requested).await;
         work.release();
         let (level, detail) = match outcome {
-            Ok(Ok(repo_update::Outcome::Updated(target))) => {
+            Ok(repo_update::Outcome::Updated(target)) => {
                 (Level::Info, format!("updated to {target}"))
             }
-            Ok(Ok(repo_update::Outcome::Skipped(reason))) => {
+            Ok(repo_update::Outcome::Skipped(reason)) => {
                 (Level::Info, format!("skipped: {reason}"))
             }
-            Ok(Err(error)) => (Level::Warn, format!("failed: {error}")),
-            Err(error) => (Level::Warn, format!("worker failed: {error}")),
+            Err(error) => (Level::Warn, format!("failed: {error}")),
         };
         work.log
             .write(level, &format!("repo-update {} {detail}", repo.display()));
@@ -393,9 +416,9 @@ mod tests {
     use devora_state::Command;
     use std::sync::mpsc;
 
-    /// How long a test waits for the worker to do what it expects. Generous: the worker drops to background priority,
-    /// which macOS starves while the normal-priority cores are busy (a UI stress run made a 5 s wait expire, and a round
-    /// took 0.7 to 2 s), and a deadline costs time only when the test fails anyway.
+    /// How long a test waits for the worker to do what it expects. Generous: a periodic update runs at background
+    /// priority, which macOS starves while the normal-priority cores are busy, and a deadline costs time only when the
+    /// test fails anyway.
     const WAIT: Duration = Duration::from_secs(60);
 
     #[test]
@@ -678,7 +701,7 @@ mod tests {
 
     #[test]
     fn shutdown_of_an_idle_worker_never_waits_for_its_thread() {
-        // The worker's thread stops at its next clock read once `stuck` is set, as a background thread a busy machine
+        // The worker's thread stops at its next clock read once `stuck` is set, as a thread a busy machine
         // doesn't schedule would: the shutdown returns at once anyway.
         struct Clock {
             stuck: AtomicBool,
@@ -771,6 +794,78 @@ mod tests {
             running.try_recv().is_err(),
             "the fixture's second repo was admitted after the stop"
         );
+    }
+
+    /// The priority macOS schedules the calling thread at, lifts included: 4 at most in the background, about
+    /// 31 normally.
+    #[cfg(target_os = "macos")]
+    fn scheduled_priority() -> i32 {
+        unsafe {
+            let mut info: libc::thread_extended_info = std::mem::zeroed();
+            let mut count = (std::mem::size_of_val(&info) / 4) as libc::mach_msg_type_number_t;
+            let port = libc::pthread_mach_thread_np(libc::pthread_self());
+            let result = libc::thread_info(
+                port,
+                libc::THREAD_EXTENDED_INFO as _,
+                (&raw mut info).cast(),
+                &mut count,
+            );
+            assert_eq!(result, libc::KERN_SUCCESS);
+            info.pth_curpri
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_runs_in_the_background_only_until_the_user_asks_for_a_round() {
+        const BACKGROUND: i32 = 4;
+        let (root, config, expected) = fixture();
+        let (started, running) = mpsc::channel();
+        let (lifted, seen) = mpsc::channel();
+        let first = AtomicBool::new(true);
+        let update: Update = Arc::new(move |_, _| {
+            started.send(scheduled_priority()).unwrap();
+            if first.swap(false, Ordering::AcqRel) {
+                let deadline = std::time::Instant::now() + WAIT;
+                while scheduled_priority() <= BACKGROUND && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                lifted.send(scheduled_priority()).unwrap();
+            }
+            Ok(repo_update::Outcome::Updated("test".into()))
+        });
+        // The launch delay passes between the worker's first two reads, so the periodic round is due at once.
+        struct Clock(Mutex<Duration>);
+        impl MonotonicClock for Clock {
+            fn now(&self) -> std::io::Result<Duration> {
+                let mut now = self.0.lock().unwrap();
+                *now += LAUNCH_DELAY;
+                Ok(*now)
+            }
+        }
+        let worker = RepoUpdater::with_update(
+            config,
+            Settings {
+                enabled: true,
+                interval_minutes: 60,
+            },
+            Arc::new(Store::new()),
+            Arc::new(Log::open(&root.path().join("priority.log")).unwrap()),
+            update,
+            Arc::new(Clock(Mutex::new(Duration::ZERO))),
+        )
+        .unwrap();
+        assert!(running.recv_timeout(WAIT).unwrap() <= BACKGROUND);
+        worker.run_now();
+        assert!(
+            seen.recv_timeout(WAIT * 2).unwrap() > BACKGROUND,
+            "the periodic update under way kept the requested round waiting in the background"
+        );
+        // The rest of the periodic round, then the whole requested one.
+        for _ in 0..expected.len() * 2 - 1 {
+            assert!(running.recv_timeout(WAIT).unwrap() > BACKGROUND);
+        }
+        worker.shutdown().unwrap();
     }
 
     #[test]
