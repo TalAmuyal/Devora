@@ -61,6 +61,7 @@ mod prompt_sections;
 mod prompt_templates;
 mod repo_updater;
 mod repos;
+mod sapphire_data;
 mod settings;
 mod terminal;
 #[cfg(test)]
@@ -91,6 +92,21 @@ pub enum CoreError {
         path: String,
         message: String,
     },
+    /// A running app of the old name holds the data at `path`, so it can't move yet (`move_sapphire_data`).
+    SapphireRunning {
+        path: String,
+    },
+    /// The data at `old` can't move to `new`, which exists without an app state: the user decides (`move_sapphire_data`).
+    SapphireDataInTheWay {
+        old: String,
+        new: String,
+    },
+    /// Moving the data at `old` to `new` failed, leaving it at `old` (`move_sapphire_data`).
+    SapphireDataNotMoved {
+        old: String,
+        new: String,
+        message: String,
+    },
     /// The app state at `path` couldn't be opened (corrupt, from a newer build, unreadable); `set_aside_state` makes way for a fresh one.
     StateUnreadable {
         path: String,
@@ -104,6 +120,18 @@ impl fmt::Display for CoreError {
             CoreError::Failed { message }
             | CoreError::StateInUse { message, .. }
             | CoreError::StateUnreadable { message, .. } => f.write_str(message),
+            CoreError::SapphireRunning { path } => {
+                write!(f, "Devora Sapphire is running and holds its data at {path}")
+            }
+            CoreError::SapphireDataInTheWay { old, new } => {
+                write!(
+                    f,
+                    "the data at {old} can't move to {new}, which already exists"
+                )
+            }
+            CoreError::SapphireDataNotMoved { old, new, message } => {
+                write!(f, "couldn't move the data at {old} to {new}: {message}")
+            }
         }
     }
 }
@@ -313,7 +341,7 @@ impl DevoraCore {
 impl DevoraCore {
     /// `config_path` overrides the global config file; without it, `DEVORA_CONFIG_PATH` or `~/.config/devora/config.json` is used.
     ///
-    /// `state_path` is the app state's database (`sapphire_state_path`), which this process then holds alone; without it, the state lives in memory.
+    /// `state_path` is the app state's database (`app_state_path`), which this process then holds alone; without it, the state lives in memory.
     ///
     /// `log` is where the core reports the problems that don't fail a call.
     #[uniffi::constructor]

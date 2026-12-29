@@ -63,7 +63,7 @@ Then('the recorded errors should include {string}', async function (this: Sapphi
 
 Then('the log file should contain {string}', async function (this: SapphireWorld, text: string) {
   const { logPath } = await this.bridge.state();
-  assert.ok(path.basename(logPath).startsWith('devora-sapphire-'), logPath);
+  assert.ok(path.basename(logPath).startsWith('devora-'), logPath);
   const contents = fs.readFileSync(logPath, 'utf8');
   assert.ok(contents.includes(text), `Expected ${logPath} to contain "${text}", got:\n${contents}`);
 });

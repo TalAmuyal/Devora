@@ -32,7 +32,7 @@ public enum Command: Sendable {
 	case createTask(title: String, repoPaths: [String], sourceWorkspacePath: String?)
 	/// Cancels the workspace creation running in a tab; a cancel asked for before the creation has started is held until it has.
 	case cancelCreation(tab: UInt64)
-	/// Answers `StartupProblem.stateUnreadable`: moves the unreadable app state aside, keeping it, and opens a fresh one in its place.
+	/// Answers `StartupProblem.stateUnreadable` (moves the unreadable app state aside, keeping it, and opens a fresh one in its place) and `.sapphireDataInTheWay` (opens a fresh one, leaving the old data where it is).
 	case startFresh
 	/// Removes an error banner.
 	case dismissError(id: UInt64)
@@ -43,16 +43,22 @@ public enum StateStorage: Sendable {
 	/// Forgotten when the store goes.
 	case inMemory
 	case file(path: String)
-	/// The app's own, from `sapphireStatePath`: per install suffix, or in `DEVORA_STATE_DIR`.
+	/// The app's own, from `appStatePath`: per install suffix, or in `DEVORA_STATE_DIR`.
 	case app
 }
 
 /// Why the store couldn't open the app state; it has no core until the problem is resolved.
 public enum StartupProblem: Equatable, Sendable {
-	/// Another process (another Devora Sapphire) holds the state; this one can only quit.
+	/// Another process (another Devora) holds the state; this one can only quit.
 	case stateInUse(path: String)
 	/// The state couldn't be opened; the user either starts fresh (`Command.startFresh`) or quits.
 	case stateUnreadable(path: String, reason: String)
+	/// An app of the old name, "Devora Sapphire", still runs on the data at `path`, which this one would move; this one can only quit.
+	case sapphireRunning(path: String)
+	/// Devora Sapphire's data at `old` can't move, since `new` exists without an app state; the user either starts fresh in `new` or quits.
+	case sapphireDataInTheWay(old: String, new: String)
+	/// Moving Devora Sapphire's data failed, leaving it at `old`; this one can only quit.
+	case sapphireDataNotMoved(old: String, new: String, reason: String)
 }
 
 /// The single app store: views read its state and dispatch `Command`s; only the store calls the core.
@@ -60,7 +66,7 @@ public enum StartupProblem: Equatable, Sendable {
 @Observable
 public final class Store {
 	/// The window title, from the app bundle, with the install suffix of a side-by-side install.
-	public private(set) var windowTitle = "Devora Sapphire"
+	public private(set) var windowTitle = "Devora"
 	/// Core-owned minimum widths and resize bounds, available before tab events fold.
 	public private(set) var previewLayoutRules: PreviewLayoutRules?
 	public private(set) var profiles: [Profile] = []
@@ -155,7 +161,7 @@ public final class Store {
 		self.configPath = configPath
 		self.log = log
 		reportedErrors = pullReportedErrors()
-		if let title = try? call("sapphire_window_title", { try sapphireWindowTitle(resourcesDir: Bundle.main.resourcePath) }) {
+		if let title = try? call("app_window_title", { try appWindowTitle(resourcesDir: Bundle.main.resourcePath) }) {
 			windowTitle = title
 		}
 		open(state)
@@ -163,10 +169,11 @@ public final class Store {
 
 	private func open(_ state: StateStorage) {
 		do {
+			if case .app = state, let moved = try moveSapphireData(resourcesDir: Bundle.main.resourcePath) { logInfo(moved) }
 			let statePath: String? = switch state {
 			case .inMemory: nil
 			case .file(let path): path
-			case .app: try sapphireStatePath(resourcesDir: Bundle.main.resourcePath)
+			case .app: try appStatePath(resourcesDir: Bundle.main.resourcePath)
 			}
 			let core = try DevoraCore(configPath: configPath, statePath: statePath, log: log)
 			previewLayoutRules = try core.previewLayoutRules()
@@ -180,6 +187,12 @@ public final class Store {
 			startupProblem = .stateInUse(path: path)
 		} catch CoreError.StateUnreadable(let path, let message) {
 			startupProblem = .stateUnreadable(path: path, reason: message)
+		} catch CoreError.SapphireRunning(let path) {
+			startupProblem = .sapphireRunning(path: path)
+		} catch CoreError.SapphireDataInTheWay(let old, let new) {
+			startupProblem = .sapphireDataInTheWay(old: old, new: new)
+		} catch CoreError.SapphireDataNotMoved(let old, let new, let message) {
+			startupProblem = .sapphireDataNotMoved(old: old, new: new, reason: message)
 		} catch {
 			showError("the core failed to start: \(Self.describe(error))")
 		}
@@ -663,12 +676,20 @@ public final class Store {
 	}
 
 	private func startFresh() {
-		guard case .stateUnreadable(let path, _) = startupProblem,
-		      let aside = try? call("set_aside_state", { try setAsideState(path: path) })
-		else { return }
-		logWarning("Moved the unreadable app state aside to \(aside)")
+		let statePath: String
+		switch startupProblem {
+		case .stateUnreadable(let path, _):
+			guard let aside = try? call("set_aside_state", { try setAsideState(path: path) }) else { return }
+			logWarning("Moved the unreadable app state aside to \(aside)")
+			statePath = path
+		case .sapphireDataInTheWay(let old, let new):
+			logWarning("Starting fresh in \(new); Devora Sapphire's data stays at \(old)")
+			statePath = URL(filePath: new).appending(path: "state.db").path
+		case .stateInUse, .sapphireRunning, .sapphireDataNotMoved, nil:
+			return
+		}
 		startupProblem = nil
-		open(.file(path: path))
+		open(.file(path: statePath))
 	}
 
 	/// State commands apply in order and quickly (a reducer and one small SQLite transaction), so they run synchronously; their changes arrive through the subscription.
@@ -892,6 +913,9 @@ public final class Store {
 	public nonisolated static func describe(_ error: any Error) -> String {
 		switch error as? CoreError {
 		case .Failed(let message), .StateInUse(_, let message), .StateUnreadable(_, let message): message
+		case .SapphireRunning(let path): "Devora Sapphire is running on the data at \(path)"
+		case .SapphireDataInTheWay(let old, let new): "the data at \(old) can't move to \(new), which already exists"
+		case .SapphireDataNotMoved(let old, let new, let message): "couldn't move the data at \(old) to \(new): \(message)"
 		case nil: String(describing: error)
 		}
 	}

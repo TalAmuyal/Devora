@@ -30,7 +30,7 @@ fn the_editor_runs_the_vendored_config_in_devoras_directories() {
     let devora_home = tempfile::tempdir().unwrap();
     let report = devora_home.path().join("report");
     let app = tempfile::tempdir().unwrap();
-    let resources = app.path().join("Devora Sapphire.app/Contents/Resources");
+    let resources = app.path().join("Devora.app/Contents/Resources");
     let bundled = resources.join(devora_nvim::RUNTIME_DIR);
     fs::create_dir_all(&bundled).unwrap();
     copy_tree(
@@ -92,7 +92,7 @@ fn report_command(report: &Path) -> String {
     format!(
         "lua vim.fn.writefile({{ vim.fn.stdpath('config'), vim.fn.stdpath('data'), vim.fn.stdpath('state'), \
          vim.fn.stdpath('cache'), \
-         tostring(vim.iter(vim.fn.getscriptinfo()):any(function(s) return s.name:match('/Devora Sapphire%.app/Contents/Resources/neovim/init%.lua$') end)), \
+         tostring(vim.iter(vim.fn.getscriptinfo()):any(function(s) return s.name:match('/Devora%.app/Contents/Resources/neovim/init%.lua$') end)), \
          tostring(DevoraHost ~= nil), vim.env.DEVORA_NVIM_HOST or '', \
          tostring(vim.g.devora_embedded), vim.env.NVIM or '', \
          tostring(vim.o.swapfile) }}, {:?})",

@@ -48,16 +48,16 @@ Nightly:
 curl -fsSL https://raw.githubusercontent.com/TalAmuyal/Devora/master/install.sh | bash -s -- --nightly
 ```
 
-Both commands download the latest DMG, replace any existing `/Applications/Devora Sapphire.app`, clear the macOS quarantine attribute (so Gatekeeper won't block first launch), and install the `debi` zsh completion.
+Both commands download the latest DMG, replace any existing `/Applications/Devora.app` (and `Devora Sapphire.app`, as Devora was called before), clear the macOS quarantine attribute (so Gatekeeper won't block first launch), and install the `debi` zsh completion.
 
 #### Manual install
 
-Download the latest `.dmg` from the [GitHub Releases](https://github.com/TalAmuyal/Devora/releases) page and drag `Devora Sapphire.app` to `/Applications`.
+Download the latest `.dmg` from the [GitHub Releases](https://github.com/TalAmuyal/Devora/releases) page and drag `Devora.app` to `/Applications`.
 
 If Gatekeeper blocks the app on first launch, clear the quarantine attribute manually:
 
 ```
-xattr -dr com.apple.quarantine "/Applications/Devora Sapphire.app"
+xattr -dr com.apple.quarantine "/Applications/Devora.app"
 ```
 
 ### Build from source
@@ -68,7 +68,7 @@ With mise installed:
 mise run sapphire-install
 ```
 
-This builds `Devora Sapphire.app` and installs it to `/Applications`.
+This builds `Devora.app` and installs it to `/Applications`.
 Use `--path <directory>` to choose the destination, or `--suffix <name>` for a side-by-side install with separate app state.
 Untagged builds include their `-dev.` version in the app name.
 The install signs with the "Devora Local Signing" certificate when your login keychain has it, so macOS keeps the app's permissions across rebuilds and suffixes; without it the app is signed ad hoc, and macOS asks again after every build.

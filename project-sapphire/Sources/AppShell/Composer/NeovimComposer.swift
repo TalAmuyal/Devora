@@ -178,7 +178,7 @@ extension NeovimSpawnSpec {
 		let resources = Bundle.main.resourcePath
 		return NeovimSpawnSpec(
 			try promptEditorSpec(
-				resourcesDir: resources, statePath: try sapphireStatePath(resourcesDir: resources),
+				resourcesDir: resources, statePath: try appStatePath(resourcesDir: resources),
 				systemClipboard: !TestBridge.isEnabled))
 	}
 

@@ -13,7 +13,7 @@ const SAMPLE_SECONDS = 10;
 
 /** The log the app opened, from the line it prints on stderr (`AppLog.openSession`). */
 function logPath(stderr: string): string | undefined {
-  return stderr.match(/^Devora Sapphire log: (.+)$/m)?.[1];
+  return stderr.match(/^Devora log: (.+)$/m)?.[1];
 }
 
 /** The end of a file, at most `bytes` of it, read without reading the rest. */

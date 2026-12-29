@@ -49,7 +49,7 @@ echo "Installed pre-commit hook: $HOOKS_DIR/pre-commit -> $REPO_ROOT/scripts/hoo
 description = "Install local git hooks (pre-commit changelog check)"
 
 [tasks.sapphire-bundle]
-description = "Build and sign Devora Sapphire.app with its bundled tools and resources"
+description = "Build and sign Devora.app with its bundled tools and resources"
 run = "./bundler/macos-sapphire/bundle-sapphire.sh"
 
 [tasks.sapphire-create-dmg]

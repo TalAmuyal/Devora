@@ -28,12 +28,12 @@ targets:
       testTargets: [DevoraSapphireUITests]
     settings:
       base:
-        PRODUCT_NAME: Devora Sapphire
+        PRODUCT_NAME: Devora
         PRODUCT_MODULE_NAME: DevoraSapphire
-        # The development and test build's own fixed id: XCUITest quits every running instance of its target's bundle id, so it must differ from the installed app's (`populate-app-resources.sh` stamps `dev.devora.sapphire` on the distribution).
-        PRODUCT_BUNDLE_IDENTIFIER: dev.devora.sapphire.dev
+        # The development and test build's own fixed id: XCUITest quits every running instance of its target's bundle id, so it must differ from the installed app's (`populate-app-resources.sh` stamps `dev.devora.app` on the distribution).
+        PRODUCT_BUNDLE_IDENTIFIER: dev.devora.app.dev
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Devora Sapphire
+        INFOPLIST_KEY_CFBundleDisplayName: Devora
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         # Ad hoc for local builds; releases need a Developer ID identity.
         CODE_SIGN_STYLE: Manual
@@ -51,7 +51,7 @@ targets:
       - target: DevoraSapphire
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.devora.sapphire.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.devora.app.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: DevoraSapphire
         CODE_SIGN_STYLE: Manual

@@ -460,6 +460,9 @@ export interface AppState {
   startupProblem:
     | { kind: 'stateInUse'; path: string }
     | { kind: 'stateUnreadable'; path: string; reason: string }
+    | { kind: 'sapphireRunning'; path: string }
+    | { kind: 'sapphireDataInTheWay'; old: string; new: string }
+    | { kind: 'sapphireDataNotMoved'; old: string; new: string; reason: string }
     | null;
   activeTab: number | null;
   tabs: TabState[];

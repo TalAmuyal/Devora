@@ -122,7 +122,7 @@ jobs:
         run: |
           products=project-sapphire/build/DerivedData/Build/Products
           tar -cf "$RUNNER_TEMP/sapphire-build.tar" \
-            "$products"/*.xctestrun "$products/Release/Devora Sapphire.app" "$products/Release/DevoraSapphireUITests-Runner.app" \
+            "$products"/*.xctestrun "$products/Release/Devora.app" "$products/Release/DevoraSapphireUITests-Runner.app" \
             project-sapphire/build/test-tools project-core/target/release/debi
           ls -lh "$RUNNER_TEMP/sapphire-build.tar"
 

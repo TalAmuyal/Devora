@@ -232,56 +232,79 @@ impl From<state::StateError> for CoreError {
     }
 }
 
-/// Where Sapphire keeps its app state: `state.db` in `~/Library/Application Support/Devora Sapphire`, or in `Devora Sapphire <suffix>` for a bundle with an install suffix, so that side-by-side installs keep their own.
+/// Where the app keeps its state: `state.db` in `~/Library/Application Support/Devora`, or in `Devora <suffix>` for a bundle with an install suffix, so that side-by-side installs keep their own.
+/// A development build, which has no `VERSION`, has `Devora Development`, so that it never touches an installed app's data.
 ///
 /// `DEVORA_STATE_DIR` replaces the directory, which is how tests keep their state apart.
 /// `resources_dir` is the app bundle's `Resources` directory, where the install suffix is recorded.
 #[uniffi::export]
-pub fn sapphire_state_path(resources_dir: Option<String>) -> Result<String, CoreError> {
-    let install_suffix =
-        AppVersion::read(resources_dir.as_deref().map(Path::new), "").install_suffix;
-    let path = state_path(
-        std::env::var_os("DEVORA_STATE_DIR"),
-        std::env::var_os("HOME"),
-        install_suffix,
-    )?;
-    Ok(path.to_string_lossy().into_owned())
+pub fn app_state_path(resources_dir: Option<String>) -> Result<String, CoreError> {
+    let dir = match state_dir_override() {
+        Some(dir) => dir,
+        None => application_support()?.join(data_dir_name("Devora", &build_of(resources_dir))),
+    };
+    Ok(dir.join("state.db").to_string_lossy().into_owned())
 }
 
-/// Sapphire's window title: `Devora Sapphire <version>`, with ` [<suffix>]` for a bundle with an install suffix.
+/// The app's window title: `Devora <version>`, with ` [<suffix>]` for a bundle with an install suffix.
 ///
 /// The version is the bundle's `VERSION`, or this build's own outside a bundle (a development run).
-/// `resources_dir` is the app bundle's `Resources` directory, as for [`sapphire_state_path`].
+/// `resources_dir` is the app bundle's `Resources` directory, as for [`app_state_path`].
 #[uniffi::export]
-pub fn sapphire_window_title(resources_dir: Option<String>) -> Result<String, CoreError> {
+pub fn app_window_title(resources_dir: Option<String>) -> Result<String, CoreError> {
     let version = AppVersion::read(
         resources_dir.as_deref().map(Path::new),
         env!("CARGO_PKG_VERSION"),
     );
-    Ok(version.window_title("Devora Sapphire"))
+    Ok(version.window_title("Devora"))
 }
 
-fn state_path(
-    state_dir: Option<OsString>,
-    home: Option<OsString>,
-    install_suffix: Option<String>,
-) -> Result<PathBuf, String> {
-    let dir = match state_dir.filter(|dir| !dir.is_empty()) {
-        Some(dir) => PathBuf::from(dir),
-        None => {
-            let home = home
-                .filter(|home| !home.is_empty())
-                .ok_or("HOME isn't set, so there is nowhere to keep the app state")?;
-            let app = match install_suffix.filter(|suffix| !suffix.is_empty()) {
-                Some(suffix) => format!("Devora Sapphire {suffix}"),
-                None => "Devora Sapphire".to_string(),
-            };
-            Path::new(&home)
-                .join("Library/Application Support")
-                .join(app)
-        }
-    };
-    Ok(dir.join("state.db"))
+/// `DEVORA_STATE_DIR`, when it is set.
+pub(crate) fn state_dir_override() -> Option<PathBuf> {
+    std::env::var_os("DEVORA_STATE_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn application_support() -> Result<PathBuf, String> {
+    application_support_in(std::env::var_os("HOME"))
+}
+
+fn application_support_in(home: Option<OsString>) -> Result<PathBuf, String> {
+    let home = home
+        .filter(|home| !home.is_empty())
+        .ok_or("HOME isn't set, so there is nowhere to keep the app state")?;
+    Ok(Path::new(&home).join("Library/Application Support"))
+}
+
+/// Which build of the app runs, as far as its data is concerned.
+pub(crate) enum Build {
+    /// Built outside a bundle's packaging, which writes the `VERSION`.
+    Development,
+    Installed {
+        suffix: Option<String>,
+    },
+}
+
+pub(crate) fn build_of(resources_dir: Option<String>) -> Build {
+    let version = AppVersion::read(resources_dir.as_deref().map(Path::new), "");
+    if version.version.is_empty() {
+        return Build::Development;
+    }
+    Build::Installed {
+        suffix: version.install_suffix.filter(|suffix| !suffix.is_empty()),
+    }
+}
+
+/// The name of the directory that `build` of an app called `app` keeps its data in.
+pub(crate) fn data_dir_name(app: &str, build: &Build) -> String {
+    match build {
+        Build::Development => format!("{app} Development"),
+        Build::Installed {
+            suffix: Some(suffix),
+        } => format!("{app} {suffix}"),
+        Build::Installed { suffix: None } => app.to_string(),
+    }
 }
 
 /// Moves the app state at `path` aside, keeping it beside `path` under a timestamped name, so that a fresh one can open in its place; returns where it went.
@@ -437,20 +460,22 @@ mod tests {
     }
 
     #[test]
-    fn the_state_lives_under_application_support_with_the_install_suffix() {
-        let home = Some(OsString::from("/Users/me"));
+    fn each_install_keeps_its_data_apart_and_a_development_build_too() {
+        let bundle = tempfile::tempdir().unwrap();
+        let name = || {
+            let resources = bundle.path().to_string_lossy().into_owned();
+            data_dir_name("Devora", &build_of(Some(resources)))
+        };
+        assert_eq!(name(), "Devora Development");
+        std::fs::write(bundle.path().join("VERSION"), "2026-08-03.0\n").unwrap();
+        assert_eq!(name(), "Devora");
+        std::fs::write(bundle.path().join("INSTALL_SUFFIX"), "\n").unwrap();
+        assert_eq!(name(), "Devora", "an empty suffix counts as none");
+        std::fs::write(bundle.path().join("INSTALL_SUFFIX"), "beta\n").unwrap();
+        assert_eq!(name(), "Devora beta");
         assert_eq!(
-            state_path(None, home.clone(), None).unwrap(),
-            Path::new("/Users/me/Library/Application Support/Devora Sapphire/state.db")
-        );
-        assert_eq!(
-            state_path(None, home.clone(), Some("beta".into())).unwrap(),
-            Path::new("/Users/me/Library/Application Support/Devora Sapphire beta/state.db")
-        );
-        assert_eq!(
-            state_path(Some("".into()), home, Some("".into())).unwrap(),
-            Path::new("/Users/me/Library/Application Support/Devora Sapphire/state.db"),
-            "empty values count as unset"
+            data_dir_name("Devora", &build_of(None)),
+            "Devora Development"
         );
     }
 
@@ -460,41 +485,39 @@ mod tests {
         let resources = Some(bundle.path().to_string_lossy().into_owned());
         std::fs::write(bundle.path().join("VERSION"), "2026-08-03.0-dev.7\n").unwrap();
         assert_eq!(
-            sapphire_window_title(resources.clone()).unwrap(),
-            "Devora Sapphire 2026-08-03.0-dev.7"
+            app_window_title(resources.clone()).unwrap(),
+            "Devora 2026-08-03.0-dev.7"
         );
 
         std::fs::write(bundle.path().join("INSTALL_SUFFIX"), "beta\n").unwrap();
         assert_eq!(
-            sapphire_window_title(resources).unwrap(),
-            "Devora Sapphire 2026-08-03.0-dev.7 [beta]"
+            app_window_title(resources).unwrap(),
+            "Devora 2026-08-03.0-dev.7 [beta]"
         );
     }
 
     #[test]
     fn outside_a_bundle_the_window_title_shows_the_build_version() {
-        let expected = format!("Devora Sapphire {}", env!("CARGO_PKG_VERSION"));
-        assert_eq!(sapphire_window_title(None).unwrap(), expected);
+        let expected = format!("Devora {}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(app_window_title(None).unwrap(), expected);
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(
-            sapphire_window_title(Some(empty.path().to_string_lossy().into_owned())).unwrap(),
+            app_window_title(Some(empty.path().to_string_lossy().into_owned())).unwrap(),
             expected,
             "a development app's Resources has no VERSION"
         );
     }
 
     #[test]
-    fn the_state_dir_override_replaces_the_directory_whatever_the_suffix() {
+    fn the_data_lives_under_the_homes_application_support() {
         assert_eq!(
-            state_path(Some("/tmp/scenario".into()), None, Some("beta".into())).unwrap(),
-            Path::new("/tmp/scenario/state.db")
+            application_support_in(Some("/Users/me".into())).unwrap(),
+            Path::new("/Users/me/Library/Application Support")
         );
-    }
-
-    #[test]
-    fn without_a_home_there_is_no_state_path() {
-        let error = state_path(None, None, None).unwrap_err();
-        assert!(error.contains("HOME"), "{error}");
+        for home in [None, Some("".into())] {
+            let error = application_support_in(home).unwrap_err();
+            assert!(error.contains("HOME"), "{error}");
+        }
     }
 
     fn persistent_core(path: &Path) -> Result<Arc<DevoraCore>, CoreError> {
@@ -508,7 +531,7 @@ mod tests {
     #[test]
     fn a_persistent_core_restores_its_tabs() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("Devora Sapphire").join("state.db");
+        let path = tmp.path().join("Devora").join("state.db");
         let core = persistent_core(&path).unwrap();
         core.dispatch(open_shell()).unwrap();
         core.dispatch(open_shell()).unwrap();

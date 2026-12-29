@@ -136,6 +136,21 @@ fn journal_error(error: rusqlite::Error) -> StateError {
     }
 }
 
+/// Whether another process holds the app state at `path`. It migrates nothing, and a database that is missing or unreadable is held by no one.
+///
+/// A process that is quitting has the open's busy timeout to let go.
+pub fn in_use(path: &Path) -> bool {
+    if !path.exists() {
+        return false;
+    }
+    let take = || -> Result<(), Error> {
+        let mut conn = open_exclusive(path)?;
+        conn.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        Ok(())
+    };
+    take().is_err_and(|error| error.is_busy())
+}
+
 /// Renames the database at `path` to `<stem>-unreadable-<UTC time>.<extension>` beside it, with its WAL and shared-memory files, so that a fresh store can open at `path` while the old database stays recoverable; returns the new path.
 ///
 /// The WAL goes first: left behind, it would be replayed into the fresh database.
@@ -234,20 +249,24 @@ fn connect(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(Error::Io)?;
     }
-    // Exclusive, so that a second process fails to open the database rather than writing it too; its busy timeout is
-    // long enough for a quitting instance to let go of the database when the app is reopened right away.
-    let mut conn = devora_sqlite::open(
-        path,
-        Open {
-            read_only: false,
-            exclusive: true,
-        },
-    )?;
+    let mut conn = open_exclusive(path)?;
     // An exclusive transaction, so that the exclusive locking mode takes its lock now, at open.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Exclusive)?;
     MIGRATOR.migrate(&tx, 0)?;
     tx.commit()?;
     Ok(conn)
+}
+
+/// Exclusive, so that a second process fails to open the database rather than writing it too; its busy timeout is
+/// long enough for a quitting instance to let go of the database when the app is reopened right away.
+fn open_exclusive(path: &Path) -> Result<Connection, Error> {
+    Ok(devora_sqlite::open(
+        path,
+        Open {
+            read_only: false,
+            exclusive: true,
+        },
+    )?)
 }
 
 fn load(conn: &Connection) -> Result<State, Error> {
@@ -913,7 +932,10 @@ mod tests {
             )
         );
 
+        assert!(super::in_use(&path));
+
         child.kill();
+        assert!(!super::in_use(&path));
         Store::open(&path).expect("the killed process let go of the database");
     }
 
@@ -952,6 +974,19 @@ mod tests {
         );
         // The script keeps at least two tabs, and they were only in the WAL.
         assert!(tab_count(&aside) >= 2);
+    }
+
+    #[test]
+    fn a_missing_or_corrupt_database_is_not_in_use_and_stays_as_it_is() {
+        let (_dir, path) = db_path();
+        assert!(!super::in_use(&path));
+        assert!(!path.exists());
+
+        let corrupt = vec![0x5a; 8192];
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &corrupt).unwrap();
+        assert!(!super::in_use(&path));
+        assert_eq!(std::fs::read(&path).unwrap(), corrupt);
     }
 
     /// Set to the database path when this test binary runs as the child of the `kill -9` test.

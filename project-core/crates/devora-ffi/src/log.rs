@@ -59,11 +59,11 @@ impl AppLog {
 
 #[uniffi::export]
 impl AppLog {
-    /// This run's log, `/tmp/devora-sapphire-<timestamp>.log`: prints its path to stderr and writes every panic to it.
+    /// This run's log, `/tmp/devora-<timestamp>.log`: prints its path to stderr and writes every panic to it.
     #[uniffi::constructor]
     pub fn open_session() -> Result<Arc<Self>, CoreError> {
-        let path = log::session_log_path("devora-sapphire");
-        eprintln!("Devora Sapphire log: {}", path.display());
+        let path = log::session_log_path("devora");
+        eprintln!("Devora log: {}", path.display());
         log::install_panic_hook(path.clone());
         Self::open_at(&path)
     }

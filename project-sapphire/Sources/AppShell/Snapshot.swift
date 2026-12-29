@@ -8,7 +8,7 @@ enum Snapshot {
 	static func captureWindow(to path: String, store: Store) async {
 		do {
 			let content = try await SCShareableContent.currentProcess
-			guard let window = content.windows.first(where: { $0.title?.hasPrefix("Devora Sapphire") == true && $0.windowLayer == 0 })
+			guard let window = content.windows.first(where: { $0.title?.hasPrefix("Devora ") == true && $0.windowLayer == 0 })
 			else {
 				store.logWarning("snapshot: no window found")
 				return

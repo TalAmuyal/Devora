@@ -16,7 +16,7 @@ pub struct PromptEditorSpec {
 }
 
 /// The prompt editor's spawn spec. Its config, data, state and cache go in `neovim` beside `state_path`, the app
-/// state's database (`sapphire_state_path`), so that side-by-side installs and tests keep their own.
+/// state's database (`app_state_path`), so that side-by-side installs and tests keep their own.
 ///
 /// `resources_dir` is the app bundle's `Resources` directory, which holds the bundled Neovim and its runtime files.
 /// `system_clipboard`: the editor's yank and put use the system's clipboard, as the app's do; a test's keep their own.

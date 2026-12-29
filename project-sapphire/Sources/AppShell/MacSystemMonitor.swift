@@ -60,7 +60,7 @@ final class MacSystemMonitor: SystemMonitor {
 				self?.report()
 			}
 		}
-		path.start(queue: DispatchQueue(label: "dev.devora.sapphire.network-path"))
+		path.start(queue: DispatchQueue(label: "dev.devora.app.network-path"))
 		let workspace = NSWorkspace.shared.notificationCenter
 		observe(workspace, NSWorkspace.willSleepNotification) { $0.awake = false }
 		observe(workspace, NSWorkspace.didWakeNotification) { $0.woke() }

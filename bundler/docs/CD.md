@@ -3,7 +3,7 @@
 ## Overview
 
 The CD pipeline (`.github/workflows/cd.yml`) automates building and publishing Devora releases.
-It publishes `Devora-Sapphire.dmg` containing `Devora Sapphire.app`.
+It publishes `Devora-macOS.dmg` containing `Devora.app`.
 
 There are two release types: **nightly** builds that run daily, and **stable** releases triggered by version tags.
 
@@ -111,11 +111,13 @@ If the auto-tag workflow fails, run `./cut-release.sh --tag-only` to manually cr
 
 ## Installer transition and tests
 
-`install.sh` installs `Devora Sapphire.app`: the latest stable release, or with `--nightly` the rolling `nightly-latest` one. `--app sapphire` is accepted for existing scripts.
-Until a stable release carries `Devora-Sapphire.dmg`, the stable download answers 404 and the installer says so and points to `--nightly`.
+`install.sh` installs `Devora.app`: the latest stable release, or with `--nightly` the rolling `nightly-latest` one. `--app sapphire` is accepted for existing scripts.
+Until a stable release carries `Devora-macOS.dmg`, the stable download answers 404 and the installer says so and points to `--nightly`.
+On the nightly channel, a 404 falls back to `Devora-Sapphire.dmg`, installed as `Devora Sapphire.app`: the latest nightly is such a build until the first one after the rename, and the fallback can go then.
+Before replacing anything, it checks the downloaded app's bundle ID; once `Devora.app` is in place, it removes `Devora Sapphire.app`.
 Completion generation uses the installed app's bundled `debi`.
 `bash scripts/test-install.sh` runs in the root test command, with stubbed downloads/mounts and `DEVORA_APPLICATIONS_DIR` pointing at a temporary directory; it needs neither the network nor access to real installed apps.
-It checks channel selection, completion source, the refused arguments, a missing release, copy/quarantine/download failures, running-app rejection and the preservation of other apps in the directory.
+It checks channel selection, completion source, the refused arguments, a missing release, copy/quarantine/download failures, running-app rejection, the bundle ID check, the nightly fallback, the old app's removal and the preservation of other apps in the directory.
 
 ## Cost considerations
 

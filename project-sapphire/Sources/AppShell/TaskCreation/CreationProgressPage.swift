@@ -96,7 +96,7 @@ struct CreationPageState {
 	var failure: String? {
 		if let failure = progress.failure { return failure }
 		guard case .creationFailed(let reason)? = appTab?.session.kind else { return nil }
-		return reason == "interrupted" ? "Interrupted: Devora Sapphire stopped before the workspace was ready." : reason
+		return reason == "interrupted" ? "Interrupted: Devora stopped before the workspace was ready." : reason
 	}
 
 	var action: String { failure == nil ? "Cancel" : "Close" }

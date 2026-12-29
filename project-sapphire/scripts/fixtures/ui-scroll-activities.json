@@ -17,7 +17,7 @@
           "title": "Click \"agent-save-role\" Button",
           "childActivities": [
             {
-              "title": "Wait for dev.devora.sapphire.dev to idle"
+              "title": "Wait for dev.devora.app.dev to idle"
             },
             {
               "title": "Find the \"agent-save-role\" Button"
@@ -35,7 +35,7 @@
                       "title": "Scroll \"settings-detail-scroll\" ScrollView by dx: 198.75, dy: -295.25",
                       "childActivities": [
                         {
-                          "title": "Wait for dev.devora.sapphire.dev to idle"
+                          "title": "Wait for dev.devora.app.dev to idle"
                         },
                         {
                           "title": "Find the \"settings-detail-scroll\" ScrollView"
@@ -47,7 +47,7 @@
                           "title": "Synthesize event"
                         },
                         {
-                          "title": "Wait for dev.devora.sapphire.dev to idle"
+                          "title": "Wait for dev.devora.app.dev to idle"
                         }
                       ]
                     }
@@ -59,7 +59,7 @@
               ]
             },
             {
-              "title": "Wait for dev.devora.sapphire.dev to idle"
+              "title": "Wait for dev.devora.app.dev to idle"
             }
           ]
         },

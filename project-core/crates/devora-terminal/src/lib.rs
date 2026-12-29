@@ -128,7 +128,6 @@ pub fn build(
     };
     set("TERM", "xterm-256color".into());
     set("COLORTERM", "truecolor".into());
-    set("DEVORA_SAPPHIRE", "1".into());
     set("DEVORA_IPC_PORT", host.ipc_port.to_string());
     set("DEVORA_PTY_ID", terminal_id.to_string());
     if let Some(resources) = &host.resources_dir {
@@ -311,7 +310,6 @@ mod tests {
             s.env.get("COLORTERM").map(String::as_str),
             Some("truecolor")
         );
-        assert_eq!(s.env.get("DEVORA_SAPPHIRE").map(String::as_str), Some("1"));
         assert_eq!(
             s.env.get("DEVORA_IPC_PORT").map(String::as_str),
             Some("4242")

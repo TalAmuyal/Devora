@@ -18,6 +18,7 @@ echo "$url" >> "$CASE_DIR/downloads"
 case "$MODE" in
   fail) exit 6 ;;
   no-release) printf 404; exit 0 ;;
+  old-nightly) case "$url" in *Devora-macOS.dmg) printf 404; exit 0 ;; esac ;;
   server-error) printf 500; exit 0 ;;
 esac
 while [ "$1" != -o ]; do shift; done
@@ -32,18 +33,26 @@ url="$(cat "$2")"
 while [ "$1" != -mountpoint ]; do shift; done
 mount="$2"
 case "$url" in
-  *Devora-Sapphire.dmg) name='Devora Sapphire.app' ;;
+  *Devora-macOS.dmg) name='Devora.app'; id=dev.devora.app ;;
+  *Devora-Sapphire.dmg) name='Devora Sapphire.app'; id=dev.devora.sapphire ;;
   *) exit 1 ;;
 esac
 [ "$MODE" != missing ] || exit 0
+[ "$MODE" != other-app ] || id=com.example.other
 resources="$mount/$name/Contents/Resources"
 mkdir -p "$resources/bundled-apps"
 printf '%s' "$name" > "$resources/VERSION"
+printf '%s' "$id" > "$mount/$name/Contents/Info.plist"
 cat > "$resources/bundled-apps/debi" <<'DEBI'
 #!/bin/bash
 printf '# completion from %s\n' "$0"
 DEBI
 chmod +x "$resources/bundled-apps/debi"
+STUB
+cat > "$scratch/bin/plutil" <<'STUB'
+#!/bin/bash
+# Like the installer's call: -extract CFBundleIdentifier raw -o - <plist>; the stubbed plist holds only the identifier.
+cat "${@: -1}"
 STUB
 cat > "$scratch/bin/xattr" <<'STUB'
 #!/bin/bash
@@ -52,7 +61,11 @@ cat > "$scratch/bin/xattr" <<'STUB'
 STUB
 cat > "$scratch/bin/pgrep" <<'STUB'
 #!/bin/bash
-[ "$MODE" = running ]
+case "$MODE" in
+  running) [[ "$2" == */Devora.app ]] ;;
+  old-running) [[ "$2" == */'Devora Sapphire.app' ]] ;;
+  *) exit 1 ;;
+esac
 STUB
 cat > "$scratch/bin/cp" <<'STUB'
 #!/bin/bash
@@ -81,25 +94,46 @@ assert_completion() { grep -F "$DEVORA_APPLICATIONS_DIR/$1/Contents/Resources/bu
 
 start_case stable
 install
-test -f "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app/Contents/Resources/VERSION"
-grep -q 'releases/latest/download/Devora-Sapphire.dmg' "$CASE_DIR/downloads"
+test -f "$DEVORA_APPLICATIONS_DIR/Devora.app/Contents/Resources/VERSION"
+test ! -e "$DEVORA_APPLICATIONS_DIR/Devora.app/preserve"
+grep -q 'releases/latest/download/Devora-macOS.dmg' "$CASE_DIR/downloads"
 test "$(wc -l < "$CASE_DIR/downloads" | tr -d ' ')" = 1
-assert_completion 'Devora Sapphire.app'
+assert_completion 'Devora.app'
 assert_sources
-test -f "$DEVORA_APPLICATIONS_DIR/Devora.app/preserve"
 # Replacing an existing install succeeds, too.
 install --app sapphire
 
 start_case nightly
 install --nightly
+grep -q 'nightly-latest/Devora-macOS.dmg' "$CASE_DIR/downloads"
+test "$(wc -l < "$CASE_DIR/downloads" | tr -d ' ')" = 1
+assert_completion 'Devora.app'
+
+# The app of the old name goes once the new one is in place.
+start_case renamed
+mkdir -p "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app" "$DEVORA_APPLICATIONS_DIR/Devora Sapphire-beta.app"
+install --nightly
+test -f "$DEVORA_APPLICATIONS_DIR/Devora.app/Contents/Resources/VERSION"
+test ! -e "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app"
+test -d "$DEVORA_APPLICATIONS_DIR/Devora Sapphire-beta.app"
+grep -q 'now called Devora' "$CASE_DIR/output"
+
+# Until a nightly has the new download, the latest one installs under its old name and removes nothing.
+start_case old-nightly old-nightly
+install --nightly
 grep -q 'nightly-latest/Devora-Sapphire.dmg' "$CASE_DIR/downloads"
+test -f "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app/Contents/Resources/VERSION"
+test -f "$DEVORA_APPLICATIONS_DIR/Devora.app/preserve"
 assert_completion 'Devora Sapphire.app'
+# The stable channel never falls back.
+start_case old-stable old-nightly
+if install; then echo "Expected failure: no stable release" >&2; exit 1; fi
+test "$(wc -l < "$CASE_DIR/downloads" | tr -d ' ')" = 1
 
 # Existing scripts pass --app sapphire.
 start_case app-sapphire
 install --app sapphire --nightly
-test -d "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app"
-grep -q 'nightly-latest/Devora-Sapphire.dmg' "$CASE_DIR/downloads"
+test -f "$DEVORA_APPLICATIONS_DIR/Devora.app/Contents/Resources/VERSION"
 
 # Nothing is downloaded or removed when the arguments are refused.
 for args in '--unknown' '--nightly --unknown' '--app invalid' '--app'; do
@@ -118,14 +152,14 @@ done
 # No stable release carries the DMG yet: say so, and point to --nightly.
 start_case no-stable no-release
 if install; then echo "Expected failure: no stable release" >&2; exit 1; fi
-grep -q 'no stable Sapphire release yet' "$CASE_DIR/output"
+grep -q 'no stable release of this Devora yet' "$CASE_DIR/output"
 grep -q -- '--nightly' "$CASE_DIR/output"
-test ! -e "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app"
+test -f "$DEVORA_APPLICATIONS_DIR/Devora.app/preserve"
 start_case no-nightly no-release
 if install --nightly; then exit 1; fi
-grep -q 'no nightly Sapphire release yet' "$CASE_DIR/output"
+grep -q 'no nightly release yet' "$CASE_DIR/output"
 
-for mode in fail server-error missing copy-fail quarantine-fail running; do
+for mode in fail server-error missing copy-fail quarantine-fail running old-running other-app; do
 	start_case "$mode" "$mode"
 	mkdir -p "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app"
 	echo existing > "$DEVORA_APPLICATIONS_DIR/Devora Sapphire.app/preserve"

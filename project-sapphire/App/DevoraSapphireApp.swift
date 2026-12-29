@@ -14,7 +14,7 @@ struct DevoraSapphireApp: App {
 
 	var body: some Scene {
 		// One window: it renders the core's one window state, and its store is the app state's only writer.
-		Window("Devora Sapphire", id: "main") {
+		Window("Devora", id: "main") {
 			RootView()
 		}
 		.restorationBehavior(.disabled)

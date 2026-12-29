@@ -36,6 +36,7 @@ const REMOVED: [&str; 10] = [
     "NVIM_LISTEN_ADDRESS",
     "DEVORA_IPC_PORT",
     "DEVORA_PTY_ID",
+    // Set by the terminals of older builds, which may be what started the app.
     "DEVORA_SAPPHIRE",
 ];
 /// Prefixes of inherited variables that a terminal exported for `ccc` before `ccc` read the config itself, which a

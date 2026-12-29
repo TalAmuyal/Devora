@@ -74,10 +74,7 @@ mod tests {
 
         let version = AppVersion::read(Some(resources.path()), "0.1.0");
 
-        assert_eq!(
-            version.window_title("Devora Sapphire"),
-            "Devora Sapphire 1.2.3 [wip]"
-        );
+        assert_eq!(version.window_title("Devora"), "Devora 1.2.3 [wip]");
     }
 
     #[test]
@@ -85,12 +82,12 @@ mod tests {
         let resources = tempfile::tempdir().unwrap();
 
         assert_eq!(
-            AppVersion::read(Some(resources.path()), "0.1.0").window_title("Devora Sapphire"),
-            "Devora Sapphire 0.1.0"
+            AppVersion::read(Some(resources.path()), "0.1.0").window_title("Devora"),
+            "Devora 0.1.0"
         );
         assert_eq!(
-            AppVersion::read(None, "0.1.0").window_title("Devora Sapphire"),
-            "Devora Sapphire 0.1.0"
+            AppVersion::read(None, "0.1.0").window_title("Devora"),
+            "Devora 0.1.0"
         );
     }
 

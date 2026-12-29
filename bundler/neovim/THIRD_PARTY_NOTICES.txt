@@ -1,4 +1,4 @@
-Third-party software in Neovim 0.12.7 as bundled with Devora Sapphire
+Third-party software in Neovim 0.12.7 as bundled with Devora
 ======================================================================
 
 The nvim binary statically links the libraries below, and lib/nvim/parser holds the tree-sitter parsers below,
