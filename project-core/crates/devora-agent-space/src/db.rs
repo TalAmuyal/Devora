@@ -155,6 +155,11 @@ CREATE TABLE base_notices (
     line TEXT NOT NULL
 );
 ";
+// Version 17: no agent has a role any more. Its own was the form's role, or the input the creation form filled.
+const NO_ROLE_SCHEMA: &str = "
+UPDATE space SET form=json_remove(form, '$.role', '$.inputs.\"agent.role\"');
+ALTER TABLE space DROP COLUMN role;
+";
 /// The space's schema (`devora_sqlite::Migrator`): a schema change appends a step.
 const MIGRATOR: Migrator = Migrator {
     steps: &[
@@ -174,6 +179,7 @@ const MIGRATOR: Migrator = Migrator {
         Step::Sql(SECTION_TEXTS_SCHEMA),
         Step::Sql(TEMPLATE_NOTICE_SCHEMA),
         Step::Sql(BASE_NOTICES_SCHEMA),
+        Step::Sql(NO_ROLE_SCHEMA),
     ],
 };
 
@@ -238,10 +244,9 @@ impl Db {
         let tx = db.conn.transaction().map_err(storage)?;
         MIGRATOR.migrate(&tx, 0).map_err(storage)?;
         tx.execute(
-            "INSERT INTO space(id,name,role,form,instructions,session_id,has_conversation,ready,own_inputs,session_instructions) VALUES (0,?1,?2,?3,?4,?5,0,0,1,?4)",
+            "INSERT INTO space(id,name,form,instructions,session_id,has_conversation,ready,own_inputs,session_instructions) VALUES (0,?1,?2,?3,?4,0,0,1,?3)",
             params![
                 identity.name,
-                identity.role,
                 serde_json::to_string(form).map_err(storage)?,
                 instructions,
                 uuid::Uuid::new_v4().to_string()
@@ -285,15 +290,15 @@ impl Db {
 
     pub fn load(&self) -> Result<(Identity, CreationForm, String, Resume), String> {
         let (identity, form, instructions, resume, ready) = self.conn.query_row(
-            "SELECT name,role,form,instructions,session_id,has_conversation,ready FROM space WHERE id=0",
+            "SELECT name,form,instructions,session_id,has_conversation,ready FROM space WHERE id=0",
             [],
             |row| {
                 Ok((
-                    Identity { name: row.get(0)?, role: row.get(1)? },
+                    Identity { name: row.get(0)? },
+                    row.get::<_,String>(1)?,
                     row.get::<_,String>(2)?,
-                    row.get::<_,String>(3)?,
-                    Resume { session_id: row.get(4)?, has_conversation: row.get(5)? },
-                    row.get::<_,bool>(6)?,
+                    Resume { session_id: row.get(3)?, has_conversation: row.get(4)? },
+                    row.get::<_,bool>(5)?,
                 ))
             },
         ).map_err(storage)?;
@@ -303,7 +308,7 @@ impl Db {
         uuid::Uuid::parse_str(&resume.session_id).map_err(storage)?;
         let form: CreationForm = serde_json::from_str(&form).map_err(storage)?;
         crate::validate_name(&identity.name)?;
-        if form.name != identity.name || identity.role.trim().is_empty() {
+        if form.name != identity.name {
             return Err("agent space identity is invalid".into());
         }
         Ok((identity, form, instructions, resume))
@@ -423,18 +428,17 @@ impl Db {
         tx.commit().map_err(storage)
     }
 
-    /// Stores the instructions the agent launches with from now on, and the role they give it; with `session`, the
-    /// text its conversation runs on too, in the same write.
+    /// Stores the instructions the agent launches with from now on; with `session`, the text its conversation
+    /// runs on too, in the same write.
     pub fn set_instructions(
         &mut self,
-        role: &str,
         instructions: &str,
         session: Option<&str>,
     ) -> Result<(), String> {
         self.conn
             .execute(
-                "UPDATE space SET role=?1, instructions=?2, session_instructions=COALESCE(?3, session_instructions) WHERE id=0",
-                params![role, instructions, session],
+                "UPDATE space SET instructions=?1, session_instructions=COALESCE(?2, session_instructions) WHERE id=0",
+                params![instructions, session],
             )
             .map_err(storage)?;
         Ok(())
@@ -1462,11 +1466,9 @@ mod tests {
             &root.path().join("space.db"),
             &Identity {
                 name: "Delta".into(),
-                role: "Developer".into(),
             },
             &CreationForm {
                 name: "Delta".into(),
-                role: None,
                 repos: vec![],
                 inputs: BTreeMap::new(),
                 keep_coding_instructions: true,
@@ -1507,7 +1509,7 @@ mod tests {
         );
         db.conn
             .execute_batch(
-                "DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; PRAGMA user_version = 14;",
+                "ALTER TABLE space ADD COLUMN role TEXT NOT NULL DEFAULT ''; DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; PRAGMA user_version = 14;",
             )
             .unwrap();
         drop(db);
@@ -1529,7 +1531,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "UPDATE space SET previous_model='null'; DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; \
+                "UPDATE space SET previous_model='null'; ALTER TABLE space ADD COLUMN role TEXT NOT NULL DEFAULT ''; DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; \
                  DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; \
                  ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; \
                  ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; \
@@ -1545,7 +1547,7 @@ mod tests {
                 .unwrap(),
             VERSION
         );
-        assert_eq!(VERSION, 16);
+        assert_eq!(VERSION, 17);
         // Its conversation runs on the instructions it has, so nothing is pending, and its form is from before.
         assert_eq!(db.session_instructions().unwrap(), "instructions");
         assert!(!db.own_inputs().unwrap());
@@ -1565,11 +1567,9 @@ mod tests {
             path,
             &Identity {
                 name: "Delta".into(),
-                role: "Developer".into(),
             },
             &CreationForm {
                 name: "Delta".into(),
-                role: None,
                 repos: vec![],
                 inputs: BTreeMap::new(),
                 keep_coding_instructions: true,
@@ -1615,7 +1615,7 @@ mod tests {
         db.save_changes(None, &mut [reply(1, &session, ItemState::Streaming, "old")])
             .unwrap();
         db.conn
-            .execute_batch("DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
+            .execute_batch("ALTER TABLE space ADD COLUMN role TEXT NOT NULL DEFAULT ''; DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN launched_command; PRAGMA user_version = 5;")
             .unwrap();
         drop(db);
         let unmigrated = Db::open(&path, true).unwrap();
@@ -1679,7 +1679,7 @@ mod tests {
         let db = created(&path);
         db.conn
             .execute_batch(
-                "DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
+                "ALTER TABLE space ADD COLUMN role TEXT NOT NULL DEFAULT ''; DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; \
                  DROP TABLE notifications; PRAGMA user_version = 7;",
             )
             .unwrap();
@@ -1912,12 +1912,12 @@ mod tests {
 #[cfg(test)]
 mod schema_tests {
     use super::*;
+    use serde_json::json;
     use std::collections::BTreeMap;
 
     fn form() -> CreationForm {
         CreationForm {
             name: "Delta".into(),
-            role: None,
             repos: vec![],
             inputs: BTreeMap::new(),
             keep_coding_instructions: true,
@@ -1975,7 +1975,6 @@ mod schema_tests {
         let path = root.path().join("fresh.db");
         let identity = Identity {
             name: "Delta".into(),
-            role: "Developer".into(),
         };
         let db = Db::create(&path, &identity, &form(), "instructions").unwrap();
         schema(&db.conn)
@@ -1992,6 +1991,7 @@ mod schema_tests {
             let session = "11111111-1111-1111-1111-111111111111";
             let mut conn = Connection::open(&path).unwrap();
             MIGRATOR.build(&mut conn, version).unwrap();
+            // Every version so far has the role; one after 16 won't.
             conn.execute(
                 "INSERT INTO space(id,name,role,form,instructions,session_id,has_conversation,ready) VALUES (0,'Delta','Developer',?1,'instructions',?2,1,1)",
                 params![serde_json::to_string(&form()).unwrap(), session],
@@ -2044,6 +2044,51 @@ mod schema_tests {
                 db.previous_model().unwrap(),
                 None,
                 "from version {version}: no switch to go back from"
+            );
+        }
+    }
+
+    #[test]
+    fn a_role_goes_from_a_space_that_had_one_in_either_place_and_a_blank_one_no_longer_refuses_it()
+    {
+        let base = json!({"name": "Delta", "repos": [], "keep_coding_instructions": false});
+        let with = |extra: serde_json::Value| {
+            let mut form = base.clone();
+            form.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            form
+        };
+        for (stored, form) in [
+            (
+                "Developer",
+                with(
+                    json!({"role": "Developer", "inputs": {"agent.role": "Tester", "team": "core"}}),
+                ),
+            ),
+            (" ", with(json!({"role": null, "inputs": {"team": "core"}}))),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("space.db");
+            let mut conn = Connection::open(&path).unwrap();
+            MIGRATOR.build(&mut conn, 16).unwrap();
+            conn.execute(
+                "INSERT INTO space(id,name,role,form,instructions,session_id,has_conversation,ready) VALUES (0,'Delta',?1,?2,'instructions','11111111-1111-1111-1111-111111111111',1,1)",
+                params![stored, form.to_string()],
+            )
+            .unwrap();
+            drop(conn);
+
+            let db = Db::open(&path, false).unwrap();
+            db.load().unwrap();
+            let form: String = db
+                .conn
+                .query_row("SELECT form FROM space", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&form).unwrap(),
+                with(json!({"inputs": {"team": "core"}})),
+                "only the role went"
             );
         }
     }

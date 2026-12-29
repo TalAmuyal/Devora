@@ -367,13 +367,12 @@ pub(crate) fn may_use(
     .map(|_| ())
 }
 
-/// `form` with the role (none: the profile's), own intro (none: no intro of its own) and links the user set; the other
+/// `form` with the agent's own intro (none: no intro of its own) and links the user set; the other
 /// values the agent keeps as its own stay. Refused until the form is migrated ([`migrated`]), and for a template it
 /// can't use ([`may_use`]).
 pub(crate) fn set(
     name: &str,
     form: &CreationForm,
-    role: &Option<String>,
     intro: &Option<String>,
     links: &Sections,
     profile: &Path,
@@ -384,7 +383,6 @@ pub(crate) fn set(
         may_use(name, form, template, profile, global_config)?;
     }
     let mut form = form.clone();
-    form.role = role.clone();
     match intro {
         Some(intro) => form.inputs.insert("intro".into(), intro.clone()),
         None => form.inputs.remove("intro"),
@@ -406,9 +404,8 @@ pub enum Change {
         from: String,
         to: String,
     },
-    /// The user set the agent's role (none: the profile's), its own intro (none: no intro of its own) and its links.
+    /// The user set the agent's own intro (none: no intro of its own) and its links.
     Set {
-        role: Option<String>,
         intro: Option<String>,
         sections: Sections,
         global_config: PathBuf,

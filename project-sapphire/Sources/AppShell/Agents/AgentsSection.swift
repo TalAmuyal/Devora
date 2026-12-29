@@ -24,12 +24,10 @@ final class AgentsSection: HubSection {
 		self.store = store
 	}
 
-	/// The agents whose name or role holds the filter, ignoring case.
+	/// The agents whose name holds the filter, ignoring case.
 	var items: [AgentSpace] {
 		guard !filter.isEmpty else { return store.agentSpaces }
-		return store.agentSpaces.filter {
-			$0.name.localizedCaseInsensitiveContains(filter) || ($0.role?.localizedCaseInsensitiveContains(filter) ?? false)
-		}
+		return store.agentSpaces.filter { $0.name.localizedCaseInsensitiveContains(filter) }
 	}
 
 	var count: Int { items.count }

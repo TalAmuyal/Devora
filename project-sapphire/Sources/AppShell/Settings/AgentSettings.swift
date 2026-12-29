@@ -7,14 +7,10 @@ struct AgentSettingsField: Identifiable {
 	let key: String
 	let label: String
 	var id: String { key }
-	var multiline: Bool { !["compact-threshold", "template-file"].contains(key) }
 
-	static let variables: [Self] = [
-		.init(key: "template-file", label: "Template file"),
-		.init(key: "role", label: "Role"),
-	]
+	static let templateFile = Self(key: "template-file", label: "Template file")
 	static let compactThreshold = Self(key: "compact-threshold", label: "Compaction threshold (%)")
-	static let all = [compactThreshold] + variables
+	static let all = [compactThreshold, templateFile]
 }
 
 struct AgentInputDraft: Equatable {
@@ -126,7 +122,7 @@ final class AgentSettingsModel {
 
 	func showsSave(_ field: AgentSettingsField) -> Bool {
 		let text = input(field.key)
-		if !field.multiline && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+		if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
 		if field.key == "compact-threshold" && CompactThreshold.percent(text) == nil { return false }
 		if case .cleared? = entry(field.key)?.stored { return true }
 		return entry(field.key)?.stored == nil || text != Self.text(entry(field.key)?.stored)

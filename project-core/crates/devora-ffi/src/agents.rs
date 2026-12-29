@@ -20,7 +20,6 @@ use std::sync::Arc;
 #[derive(uniffi::Record)]
 pub struct AgentCreationForm {
     pub name: String,
-    pub role: Option<String>,
     pub repos: Vec<String>,
     pub inputs: HashMap<String, String>,
     pub keep_coding_instructions: bool,
@@ -175,7 +174,6 @@ impl AgentCreationForm {
             && (default.is_none() || self.intro_entry.is_some() || !self.sections.is_empty());
         CreationForm {
             name: self.name,
-            role: self.role,
             repos: self.repos,
             inputs: self.inputs.into_iter().collect(),
             keep_coding_instructions: self.keep_coding_instructions,
@@ -397,7 +395,6 @@ pub enum Scope {
 pub struct AgentSpace {
     pub name: String,
     pub path: String,
-    pub role: Option<String>,
     pub error: Option<String>,
 }
 
@@ -870,7 +867,6 @@ impl DevoraCore {
             .map(|e| AgentSpace {
                 name: e.name,
                 path: e.path.to_string_lossy().into_owned(),
-                role: e.identity.map(|i| i.role),
                 error: e.error,
             })
             .collect())
@@ -1297,6 +1293,11 @@ impl DevoraCore {
         if let Err(error) = self.migrate_prompt_templates().await {
             self.log.report(&format!(
                 "The agents couldn't all move to prompt templates: {error}"
+            ));
+        }
+        if let Err(error) = self.remove_roles_from_config() {
+            self.log.report(&format!(
+                "The agent role couldn't be removed from the settings: {error}"
             ));
         }
         self.agents.restore(launch).await?;

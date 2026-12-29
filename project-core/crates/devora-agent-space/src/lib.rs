@@ -71,13 +71,11 @@ const DATABASE: &str = ".agent-space.db";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
     pub name: String,
-    pub role: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreationForm {
     pub name: String,
-    pub role: Option<String>,
     pub repos: Vec<String>,
     /// The template's inputs. Creation stores only the agent's own values, the ones that differ from its profile's
     /// (`inputs::own`), so every other input follows the profile when the instructions render again.
@@ -378,7 +376,7 @@ impl Space {
             let filled = linked
                 .as_ref()
                 .map_or_else(|| form.clone(), |rendered| rendered.fill(&form));
-            let (role, instructions) = inputs::render(
+            let instructions = inputs::render(
                 prefilled,
                 &filled,
                 &path,
@@ -386,7 +384,6 @@ impl Space {
             )?;
             let identity = Identity {
                 name: form.name.clone(),
-                role,
             };
             let ownership = reserve(&root, &path, &form.name)?;
             Ok((
@@ -488,14 +485,13 @@ impl Space {
         Ok(form)
     }
 
-    /// The instructions the agent `name` would have with its role, own intro and links set as given (its instructions
+    /// The instructions the agent `name` would have with its own intro and links set as given (its instructions
     /// sheet's preview): its stored form with them applied as setting them does (`sections::set`), rendered as its next
     /// render would, a missing entry as its last text. Read-only, so a running agent's space can be previewed.
     pub fn instructions_preview(
         profile: &Path,
         global_config: &Path,
         name: &str,
-        role: &Option<String>,
         intro: &Option<String>,
         links: &sections::Sections,
     ) -> Result<String, String> {
@@ -503,13 +499,12 @@ impl Space {
         let path = checked_path(&agent_spaces(&profile)?, name)?;
         let db = Db::open(&path.join(DATABASE), true)?;
         let (_, form, _, _) = db.load()?;
-        let form = sections::set(name, &form, role, intro, links, &profile, global_config)?;
+        let form = sections::set(name, &form, intro, links, &profile, global_config)?;
         let rendered = sections::render(&form.sections, &profile, global_config, &|scope, key| {
             sections::kept(&db, scope, key)
         })?;
         let prefilled = inputs::prefilled(&profile, global_config, &form.sections)?;
         inputs::render(prefilled, &rendered.fill(&form), &path, &rendered.texts)
-            .map(|(_, text)| text)
     }
 
     /// The agent's instructions as they render now, and as they would with `change` (a `Change::UseTemplate`) made,
@@ -529,11 +524,10 @@ impl Space {
             let prefilled = inputs::prefilled(&profile, global_config, &form.sections)?;
             let form = inputs::own(&prefilled, form.clone())?;
             if form.sections.version < sections::VERSION {
-                return inputs::render(prefilled, &form, &path, &[]).map(|(_, text)| text);
+                return inputs::render(prefilled, &form, &path, &[]);
             }
             let rendered = sections::render(&form.sections, &profile, global_config, &kept)?;
             inputs::render(prefilled, &rendered.fill(&form), &path, &rendered.texts)
-                .map(|(_, text)| text)
         };
         let before = render(&form)?;
         let after =
@@ -713,7 +707,7 @@ impl Space {
         &self.instructions
     }
 
-    /// The agent's role and instructions as they render now (ADR-012): the profile's current template, config inputs
+    /// The agent's instructions as they render now (ADR-012): the profile's current template, config inputs
     /// and knowledge bases, under the agent's own values. A space whose form is from before it kept only its own values
     /// is migrated first (`inputs::migrate`), and the log names the inputs it kept as its own, since nothing shows them
     /// yet and a later change to them in the profile won't reach the agent.
@@ -721,7 +715,7 @@ impl Space {
         &mut self,
         global_config: &Path,
         log: &Log,
-    ) -> Result<(String, String), String> {
+    ) -> Result<String, String> {
         let prefilled = inputs::prefilled(&self.profile, global_config, &self.form.sections)?;
         self.keep_own_inputs(&prefilled, log)?;
         if self.form.sections.version < sections::VERSION {
@@ -807,7 +801,6 @@ impl Space {
                 return Ok(true);
             }
             sections::Change::Set {
-                role,
                 intro,
                 sections,
                 global_config,
@@ -815,7 +808,6 @@ impl Space {
                 form = sections::set(
                     &self.identity.name,
                     &form,
-                    role,
                     intro,
                     sections,
                     &self.profile,

@@ -1,12 +1,10 @@
 //! The template's inputs and where each comes from (ADR-012): the built-in
-//! default role, the global or profile config, or the space itself. The creation form lists them with [`fields`], and
+//! default, the global or profile config, or the space itself. The creation form lists them with [`fields`], and
 //! creation renders them with the form's values on top.
 use crate::{sections, template, CreationForm};
 use devora_config::agent::{self, Scope};
 use std::collections::BTreeMap;
 use std::path::Path;
-
-pub(crate) const DEFAULT_ROLE: &str = "a general-purpose assistant";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -49,7 +47,7 @@ impl Inputs {
     }
 }
 
-/// The inputs before the form: the default role, then the global and profile
+/// The inputs before the form: the defaults, then the global and profile
 /// config, each overriding the previous one per key. `sections` are the form's, whose template, when it has one, says
 /// what the placeholders are; the profile's template file is read only for a form without one.
 pub(crate) fn prefilled(
@@ -59,9 +57,6 @@ pub(crate) fn prefilled(
 ) -> Result<Inputs, String> {
     let config = agent::read(global_config, profile)?;
     let mut values = BTreeMap::new();
-    values
-        .entry("agent.role".into())
-        .or_insert_with(|| (DEFAULT_ROLE.into(), Source::Default));
     for key in template::OPTIONAL {
         values
             .entry(key.into())
@@ -133,7 +128,7 @@ pub(crate) fn derived(
 }
 
 /// Renders the instructions as creation does: the form's values over the
-/// pre-filled ones, then the space's own; returns the role and the text.
+/// pre-filled ones, then the space's own.
 /// `texts` are the intro's and the sections' as the agent's links rendered them (`sections::Rendered`), each named
 /// so that an error says which one; none stands for a form that keeps the profile's intro and sections itself.
 pub(crate) fn render(
@@ -141,29 +136,19 @@ pub(crate) fn render(
     form: &CreationForm,
     space: &Path,
     texts: &[sections::Text],
-) -> Result<(String, String), String> {
+) -> Result<String, String> {
     let mut inputs: BTreeMap<String, String> = prefilled
         .values
         .into_iter()
         .map(|(key, (value, _))| (key, value))
         .collect();
     inputs.extend(form.inputs.clone());
-    if let Some(role) = &form.role {
-        inputs.insert("agent.role".into(), role.clone());
-    }
     // Derived entries describe the validated on-disk identity.
     for (key, value) in DERIVED_KEYS
         .into_iter()
         .zip(derived(space, form, &prefilled.bases))
     {
         inputs.insert(key.into(), value);
-    }
-    let role = inputs
-        .get("agent.role")
-        .cloned()
-        .ok_or("missing agent.role")?;
-    if role.trim().is_empty() {
-        return Err("agent role cannot be empty".into());
     }
     // The intro and the sections take the agent's values under the rule for text a user wrote (`template::render_section`),
     // with every value but each other: one that quotes another tool's braces isn't a placeholder. Each is rendered
@@ -181,7 +166,7 @@ pub(crate) fn render(
         })
     };
     if form.sections.template.is_some() {
-        return Ok((role, compose(texts, &inputs, &others)?));
+        return compose(texts, &inputs, &others);
     }
     // What the links hold nothing of comes from the form: an intro written for this agent alone when it has no intro
     // entry, and, for a form from before the links, the profile's sections.
@@ -210,8 +195,10 @@ pub(crate) fn render(
     if !sections.is_empty() {
         inputs.insert("custom.sections".into(), sections.join("\n\n"));
     }
-    let text = template::tidy(&template::render(&prefilled.template, &inputs)?);
-    Ok((role, text))
+    Ok(template::tidy(&template::render(
+        &prefilled.template,
+        &inputs,
+    )?))
 }
 
 /// A template's sections (`texts`, in order) as the instructions: each takes the agent's values on its own, under the
@@ -241,8 +228,8 @@ fn compose(
     Ok(template::tidy(&(rendered.join("\n\n") + "\n")))
 }
 
-/// `form` with only the agent's own values (ADR-012): the inputs the template names that differ from `prefilled`, and
-/// the role when it differs from the pre-filled one. Everything else follows the profile, so a re-render puts the
+/// `form` with only the agent's own values (ADR-012): the inputs the template names that differ from
+/// `prefilled`. Everything else follows the profile, so a re-render puts the
 /// agent's own values over whatever the profile has then.
 pub(crate) fn own(prefilled: &Inputs, mut form: CreationForm) -> Result<CreationForm, String> {
     let named = prefilled.placeholders()?;
@@ -260,7 +247,6 @@ pub(crate) fn own(prefilled: &Inputs, mut form: CreationForm) -> Result<Creation
             && !DERIVED_KEYS.contains(&key.as_str())
             && (differs(key, value) || (linked && key == "intro"))
     });
-    form.role = form.role.filter(|role| differs("agent.role", role));
     Ok(form)
 }
 
@@ -284,10 +270,7 @@ pub(crate) fn migrate(
         form.inputs.insert("intro".into(), intro);
     }
     let form = own(prefilled, form)?;
-    let mut kept: Vec<String> = form.inputs.keys().cloned().collect();
-    if form.role.is_some() && !kept.iter().any(|key| key == "agent.role") {
-        kept.insert(0, "agent.role".into());
-    }
+    let kept = form.inputs.keys().cloned().collect();
     Ok((form, kept))
 }
 
@@ -312,7 +295,7 @@ pub fn preview(
         texts = rendered.texts;
     }
     let prefilled = prefilled(&profile, global_config, &form.sections)?;
-    render(prefilled, &form, &space, &texts).map(|(_, text)| text)
+    render(prefilled, &form, &space, &texts)
 }
 
 /// The template's placeholders for the creation form: the ones only the form can

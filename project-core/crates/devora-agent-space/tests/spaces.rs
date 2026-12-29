@@ -50,7 +50,6 @@ impl Fixture {
     fn form(&self, name: &str) -> CreationForm {
         CreationForm {
             name: name.into(),
-            role: None,
             repos: vec![],
             inputs: BTreeMap::new(),
             keep_coding_instructions: true,
@@ -306,32 +305,27 @@ fn a_cancelled_creation_whose_rollback_fails_ends_as_a_failure_that_says_so() {
 fn frozen_rendering_merges_inputs_and_survives_template_removal() {
     let fixture = Fixture::new();
     let template = fixture.profile.join("instructions.md");
-    std::fs::write(
-        &template,
-        "{{agent.name}}|{{agent.role}}|{{value}}|{{global}}|{{intro}}",
-    )
-    .unwrap();
-    std::fs::write(&fixture.global,json!({"agent":{"role":"global role","inputs":{"value":"global","global":"from global"},"user-details":"global user"}}).to_string()).unwrap();
-    std::fs::write(fixture.profile.join("config.json"),json!({"agent":{"template-file":"instructions.md","role":"profile role","inputs":{"value":"profile"},"user-details":"profile user"}}).to_string()).unwrap();
+    std::fs::write(&template, "{{agent.name}}|{{value}}|{{global}}|{{intro}}").unwrap();
+    std::fs::write(&fixture.global,json!({"agent":{"inputs":{"value":"global","global":"from global"},"user-details":"global user"}}).to_string()).unwrap();
+    std::fs::write(fixture.profile.join("config.json"),json!({"agent":{"template-file":"instructions.md","inputs":{"value":"profile"},"user-details":"profile user"}}).to_string()).unwrap();
     let mut form = fixture.form("Delta");
-    form.role = Some("form role".into());
     form.inputs
         .insert("value".into(), "form {{literal}}".into());
     let space = fixture.create_with(form, &CreationHandle::new()).unwrap();
     assert_eq!(
         space.instructions(),
-        "Delta|form role|form {{literal}}|from global|profile user\n"
+        "Delta|form {{literal}}|from global|profile user\n"
     );
     let id = space.saved_session().session_id.clone();
     drop(space);
     std::fs::remove_file(template).unwrap();
     std::fs::write(
         fixture.profile.join("config.json"),
-        r#"{"agent":{"template-file":"gone.md","role":"changed"},"claude":{"default-model":"sonnet","effort":"low"}}"#,
+        r#"{"agent":{"template-file":"gone.md"},"claude":{"default-model":"sonnet","effort":"low"}}"#,
     )
     .unwrap();
     let reopened = Space::open(&fixture.profile, "Delta").unwrap();
-    assert!(reopened.instructions().contains("form role"));
+    assert!(reopened.instructions().contains("form {{literal}}"));
     assert_eq!(reopened.saved_session().session_id, id);
     assert!(!reopened.saved_session().has_conversation);
     assert_eq!(reopened.form().inputs["value"], "form {{literal}}");
@@ -339,7 +333,7 @@ fn frozen_rendering_merges_inputs_and_survives_template_removal() {
     assert_eq!(options.model, "sonnet");
     assert_eq!(options.effort.as_deref(), Some("low"));
     assert!(
-        matches!(options.instructions,devora_agent::session::Instructions::Append(text) if text.contains("form role"))
+        matches!(options.instructions,devora_agent::session::Instructions::Append(text) if text.contains("form {{literal}}"))
     );
 }
 
@@ -957,7 +951,7 @@ fn an_agent_keeps_the_command_it_was_created_with_and_each_launch_looks_it_up_ag
 
     // An agent created before the setting existed has no command, and runs `claude`.
     let before: CreationForm = serde_json::from_value(json!({
-        "name": "Foxtrot", "role": null, "repos": [], "inputs": {},
+        "name": "Foxtrot", "repos": [], "inputs": {},
     }))
     .unwrap();
     assert_eq!(before.command, None);
@@ -1098,7 +1092,7 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
     let fixture = Fixture::new();
     std::fs::write(
         fixture.profile.join("instructions.md"),
-        "{{agent.name}} {{agent.role}} {{team}} {{focus}} {{intro}} {{space.path}} {{ticket}} {{focus}}",
+        "{{agent.name}} {{team}} {{focus}} {{intro}} {{space.path}} {{ticket}} {{focus}}",
     )
     .unwrap();
     std::fs::write(
@@ -1125,11 +1119,6 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
         vec![
             ("focus".into(), None, None),
             ("ticket".into(), None, None),
-            (
-                "agent.role".into(),
-                some("a general-purpose assistant"),
-                Some(Default)
-            ),
             ("team".into(), some("core"), Some(Profile)),
             ("intro".into(), some("Tal"), Some(Global)),
             ("agent.name".into(), None, Some(Derived)),
@@ -1140,9 +1129,9 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
     let space = std::fs::canonicalize(&fixture.profile)
         .unwrap()
         .join("agent-spaces/Echo");
-    assert_eq!(named[5], ("agent.name".into(), some("Echo"), Some(Derived)));
+    assert_eq!(named[4], ("agent.name".into(), some("Echo"), Some(Derived)));
     assert_eq!(
-        named[6],
+        named[5],
         (
             "space.path".into(),
             some(&space.to_string_lossy()),
@@ -1235,9 +1224,8 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
         .is_empty());
     assert_eq!(version(), 1);
     let space = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 16);
+    assert_eq!(version(), 17);
     assert_eq!(space.instructions(), "Frozen legacy instructions");
-    assert_eq!(space.identity().role, "Legacy role");
     assert_eq!(space.saved_session().session_id, previous_id);
     assert_eq!(
         connection
@@ -1273,7 +1261,7 @@ async fn a_real_v1_shape_lists_without_migration_then_upgrades_and_reopens_with_
     }
     running.pause().await.unwrap();
     let reopened = Space::open(&fixture.profile, "Legacy").unwrap();
-    assert_eq!(version(), 16);
+    assert_eq!(version(), 17);
     assert!(reopened.history().unwrap().iter().any(|item| matches!(&item.content, devora_agent::transcript::TranscriptContent::User { text, .. } if text == "Legacy prompt")));
     assert!(
         reopened.instructions().starts_with("Hi,\n\nYou are Legacy"),
@@ -1719,9 +1707,7 @@ fn the_built_in_template_needs_only_a_name_and_leaves_no_gaps_for_unset_sections
     let space = fixture.create(fixture.form("Echo")).unwrap();
     let instructions = space.instructions().to_owned();
     assert!(
-        instructions.starts_with(
-            "Hi,\n\nYou are Echo and you are working with me as a general-purpose assistant.\n"
-        ),
+        instructions.starts_with("Hi,\n\nYou are Echo.\n"),
         "{instructions}"
     );
     assert!(!instructions.contains("{{"));
@@ -2186,7 +2172,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
+            "ALTER TABLE space ADD COLUMN role TEXT NOT NULL DEFAULT ''; DROP TABLE base_notices; ALTER TABLE space DROP COLUMN template_notice; DROP TABLE section_texts; ALTER TABLE space DROP COLUMN refresh_cut; ALTER TABLE space DROP COLUMN refresh_handoff; ALTER TABLE space DROP COLUMN compact_on_launch; ALTER TABLE space DROP COLUMN session_instructions; ALTER TABLE space DROP COLUMN original_form; ALTER TABLE space DROP COLUMN own_inputs; ALTER TABLE space DROP COLUMN previous_model; ALTER TABLE space DROP COLUMN memory_thread; ALTER TABLE space DROP COLUMN memory_over; DROP TABLE github_posted; ALTER TABLE space DROP COLUMN github_identity; DROP TABLE subscriptions; DROP TABLE notifications; ALTER TABLE space DROP COLUMN launched_command; ALTER TABLE events DROP COLUMN created_at; ALTER TABLE space DROP COLUMN compact_threshold; ALTER TABLE space DROP COLUMN cli_process; ALTER TABLE space DROP COLUMN launched_run; ALTER TABLE space DROP COLUMN restart_notice; PRAGMA user_version = 2;",
         )
         .unwrap();
     assert_eq!(
@@ -2199,7 +2185,7 @@ async fn a_space_from_before_restart_notices_is_owed_one_on_its_first_launch_aft
         connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        16
+        17
     );
 }
 
@@ -5771,15 +5757,18 @@ fn the_instructions_list_each_folder_base_and_each_repo_base_the_agent_has_a_wor
     assert!(without_notes.contains("goes in the KB (below)."));
 }
 
-/// A profile whose template shows the role and three inputs, with `config` as its agent section.
+/// A profile whose template shows four inputs, with `agent` as its agent section, whose `team` is "core" unless it says.
 fn with_template(fixture: &Fixture, agent: serde_json::Value) {
     std::fs::write(
         fixture.profile.join("instructions.md"),
-        "{{agent.role}}|{{value}}|{{other}}|{{intro}}",
+        "{{team}}|{{value}}|{{other}}|{{intro}}",
     )
     .unwrap();
     let mut agent = agent;
     agent["template-file"] = json!("instructions.md");
+    if agent["inputs"]["team"].is_null() {
+        agent["inputs"]["team"] = json!("core");
+    }
     std::fs::write(
         fixture.profile.join("config.json"),
         json!({"prepare-command": "true", "agent": agent}).to_string(),
@@ -5946,7 +5935,6 @@ fn an_agent_renders_its_linked_entries_in_order_and_never_the_profiles_intro_or_
         space
             .current_instructions(&fixture.global, &log)
             .unwrap()
-            .1
             .contains("Two items at a time."),
         "an edit to an entry reaches the agent"
     );
@@ -5989,7 +5977,7 @@ fn an_entry_that_cant_be_read_renders_as_its_last_text_and_says_so() {
     assert_eq!(before, "|## Checklist\n\nTag it.\n");
 
     std::fs::remove_file(&kept).unwrap();
-    let (_, after) = space.current_instructions(&fixture.global, &log).unwrap();
+    let after = space.current_instructions(&fixture.global, &log).unwrap();
     assert_eq!(
         after, before,
         "a missing file leaves the instructions as they were"
@@ -6019,7 +6007,7 @@ fn an_entry_that_cant_be_read_renders_as_its_last_text_and_says_so() {
 
     inventory::remove(&profile, "Checklist").unwrap();
     assert_eq!(
-        space.current_instructions(&fixture.global, &log).unwrap().1,
+        space.current_instructions(&fixture.global, &log).unwrap(),
         before,
         "so does a deleted entry"
     );
@@ -6031,25 +6019,25 @@ fn an_agent_follows_its_profile_except_for_the_values_it_was_created_with_its_ow
     let log = Log::open(&fixture.root.path().join("log")).unwrap();
     with_template(
         &fixture,
-        json!({"role": "profile role", "inputs": {"value": "profile", "other": "profile other"}}),
+        json!({"inputs": {"team": "profile team", "value": "profile", "other": "profile other"}}),
     );
     // As the creation form sends them: every value it showed, one changed and one cleared.
     let mut form = fixture.form("Delta");
     form.inputs = BTreeMap::from([
-        ("agent.role".into(), "profile role".into()),
+        ("team".into(), "profile team".into()),
         ("value".into(), "mine".into()),
         ("other".into(), String::new()),
     ]);
     let mut space = fixture.create(form).unwrap();
-    assert_eq!(space.instructions(), "profile role|mine||\n");
+    assert_eq!(space.instructions(), "profile team|mine||\n");
 
     with_template(
         &fixture,
-        json!({"role": "new role", "intro": "New intro.", "inputs": {"value": "changed", "other": "changed other"}}),
+        json!({"intro": "New intro.", "inputs": {"team": "new team", "value": "changed", "other": "changed other"}}),
     );
     assert_eq!(
         space.current_instructions(&fixture.global, &log).unwrap(),
-        ("new role".into(), "new role|mine||New intro.\n".into()),
+        "new team|mine||New intro.\n",
         "the typed and the cleared values stay; the shown ones follow the profile"
     );
 }
@@ -6061,11 +6049,11 @@ fn a_form_from_before_keeps_as_its_own_only_what_differs_from_its_profile_now() 
     let log = Log::open(&log_path).unwrap();
     with_template(
         &fixture,
-        json!({"role": "profile role", "inputs": {"value": "profile", "other": "edited since"}}),
+        json!({"inputs": {"team": "profile team", "value": "profile", "other": "edited since"}}),
     );
     let mut form = fixture.form("Delta");
     form.inputs = BTreeMap::from([
-        ("agent.role".into(), "profile role".into()),
+        ("team".into(), "profile team".into()),
         ("value".into(), "profile".into()),
         ("other".into(), "as created".into()),
         ("role.details".into(), "Reviews PRs.".into()),
@@ -6077,8 +6065,8 @@ fn a_form_from_before_keeps_as_its_own_only_what_differs_from_its_profile_now() 
     // `other` was edited in the profile after the agent was created, which the form from before can't tell from a
     // value the user typed: it stays the agent's own. This is the migration's known cost, not a choice.
     assert_eq!(
-        space.current_instructions(&fixture.global, &log).unwrap().1,
-        "profile role|profile|as created|Reviews PRs.\n\nThe user.\n",
+        space.current_instructions(&fixture.global, &log).unwrap(),
+        "profile team|profile|as created|Reviews PRs.\n\nThe user.\n",
         "the first template's details compose the intro"
     );
     let original: String = rusqlite::Connection::open(&database)
@@ -6102,13 +6090,13 @@ fn a_form_from_before_keeps_as_its_own_only_what_differs_from_its_profile_now() 
 
     with_template(
         &fixture,
-        json!({"role": "later role", "inputs": {"value": "later", "other": "later"}}),
+        json!({"inputs": {"team": "later team", "value": "later", "other": "later"}}),
     );
     drop(space);
     let mut space = Space::open(&fixture.profile, "Delta").unwrap();
     assert_eq!(
-        space.current_instructions(&fixture.global, &log).unwrap().1,
-        "later role|later|as created|Reviews PRs.\n\nThe user.\n",
+        space.current_instructions(&fixture.global, &log).unwrap(),
+        "later team|later|as created|Reviews PRs.\n\nThe user.\n",
         "the values that matched the profile follow it from then on"
     );
     assert_eq!(
@@ -6144,7 +6132,7 @@ fn an_edited_knowledge_base_reaches_the_agents_that_list_it() {
         Some(&base("The team's handbook.")),
     )
     .unwrap();
-    let (_, now) = space.current_instructions(&fixture.global, &log).unwrap();
+    let now = space.current_instructions(&fixture.global, &log).unwrap();
     assert!(now.contains("Purpose: The team's handbook."), "{now}");
 }
 
@@ -6222,10 +6210,7 @@ async fn a_launch_runs_on_the_profiles_instructions_as_they_are_then() {
     .await;
     running.pause().await.unwrap();
 
-    assert_eq!(
-        launched_prompts(&fixture),
-        ["a general-purpose assistant|after|o|\n"]
-    );
+    assert_eq!(launched_prompts(&fixture), ["core|after|o|\n"]);
     assert_eq!(
         instructions_shown(&updates),
         [devora_agent_space::refresh::InstructionsState::default()],
@@ -6300,7 +6285,7 @@ async fn changes_while_the_agent_runs_ask_it_once_to_refresh_its_session() {
     let space = Space::open(&fixture.profile, "Delta").unwrap();
     assert_eq!(
         space.instructions(),
-        "a general-purpose assistant|third|o|\n",
+        "core|third|o|\n",
         "the last text that rendered"
     );
     assert!(space.instructions_pending().unwrap());
@@ -6369,11 +6354,7 @@ async fn devora_restarts_an_agent_on_older_instructions_before_it_compacts_it() 
         .iter()
         .any(|update| matches!(update, SpaceEvent::Instructions(state) if !state.pending)));
     let launched = launched_prompts(&fixture);
-    assert_eq!(
-        launched.last().unwrap(),
-        "a general-purpose assistant|new|o|\n",
-        "{launched:?}"
-    );
+    assert_eq!(launched.last().unwrap(), "core|new|o|\n", "{launched:?}");
 }
 
 #[tokio::test]
@@ -6503,10 +6484,7 @@ async fn a_pause_the_user_asked_for_wins_over_the_restart_and_the_resume_runs_on
         !relaunch_announced(&updates),
         "its process runs on the new text, so it compacts there"
     );
-    assert_eq!(
-        launched_prompts(&fixture).last().unwrap(),
-        "a general-purpose assistant|new|o|\n"
-    );
+    assert_eq!(launched_prompts(&fixture).last().unwrap(), "core|new|o|\n");
 }
 
 #[tokio::test]
@@ -6667,10 +6645,7 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
         !resumed(starts[1]),
         "a new conversation, not the old one resumed"
     );
-    assert_eq!(
-        launched_prompts(&fixture).last().unwrap(),
-        "a general-purpose assistant|new|o|\n"
-    );
+    assert_eq!(launched_prompts(&fixture).last().unwrap(), "core|new|o|\n");
     let first = refreshed
         .iter()
         .rfind(|entry| entry["kind"] == "user")
@@ -7086,7 +7061,7 @@ fn a_templates_fields_come_from_its_sections_and_the_template_file_is_not_read()
         .into_iter()
         .map(|field| field.key)
         .collect();
-    for key in ["ticket.id", "agent.name", "agent.role", "intro"] {
+    for key in ["ticket.id", "agent.name", "intro"] {
         assert!(keys.iter().any(|found| found == key), "{key} in {keys:?}");
     }
     assert!(

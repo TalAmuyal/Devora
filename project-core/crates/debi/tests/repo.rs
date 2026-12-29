@@ -216,7 +216,6 @@ fn add_to_an_open_agent_space_preserves_its_instruction_layout() {
         &f.profile,
         CreationForm {
             name: "agent".into(),
-            role: None,
             repos: vec![],
             inputs: BTreeMap::new(),
             keep_coding_instructions: true,
@@ -259,7 +258,6 @@ fn add_finds_the_agent_space_it_runs_in_when_agent_spaces_is_a_symlink() {
         &f.profile,
         CreationForm {
             name: "agent".into(),
-            role: None,
             repos: vec![],
             inputs: BTreeMap::new(),
             keep_coding_instructions: true,

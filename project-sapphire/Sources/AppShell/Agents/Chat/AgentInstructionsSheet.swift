@@ -3,7 +3,7 @@ import Observation
 import Store
 import SwiftUI
 
-/// An existing agent's role, intro and template, with the instructions they render to (ADR-012). Saving stores them
+/// An existing agent's intro and template, with the instructions they render to (ADR-012). Saving stores them
 /// with the agent; a running agent is told its instructions changed, and its next session starts on them. Nothing here
 /// changes a template or its sections, which are made in Settings. An agent the template migration left as it was still
 /// has its intro and sections here, as before templates.
@@ -13,8 +13,6 @@ final class AgentInstructionsSheetModel: Identifiable {
 	let id = UUID()
 	let profilePath: String
 	let name: String
-	/// The agent's own role; empty follows the profile's.
-	var role = ""
 	/// The agent's own intro, which the template's "Introduction" (or any section with `{{intro}}`) shows.
 	var intro = ""
 	/// The template the agent uses; nil for an agent from before templates, which keeps its picker.
@@ -45,7 +43,6 @@ final class AgentInstructionsSheetModel: Identifiable {
 	func load() async {
 		guard let stored = await store.agentSections(profilePath: profilePath, name: name) else { return }
 		self.stored = stored
-		role = stored.role ?? ""
 		intro = stored.intro ?? ""
 		if stored.template != nil {
 			var all = (store.builtinPromptTemplates() ?? []).map { PromptTemplateRef(scope: .builtIn, name: $0) }
@@ -63,15 +60,14 @@ final class AgentInstructionsSheetModel: Identifiable {
 	}
 
 	var current: AgentSections {
-		let role = role.trimmingCharacters(in: .whitespacesAndNewlines)
 		if usesTemplate {
 			let intro = intro.trimmingCharacters(in: .whitespacesAndNewlines)
 			return AgentSections(
-				role: role.isEmpty ? nil : role, introEntry: nil, intro: intro.isEmpty ? nil : intro, sections: [],
+				introEntry: nil, intro: intro.isEmpty ? nil : intro, sections: [],
 				template: template)
 		}
 		return AgentSections(
-			role: role.isEmpty ? nil : role, introEntry: picker.introEntry, intro: picker.ownIntro, sections: picker.sections,
+			introEntry: picker.introEntry, intro: picker.ownIntro, sections: picker.sections,
 			template: nil)
 	}
 
@@ -116,11 +112,6 @@ struct AgentInstructionsSheet: View {
 			HStack(alignment: .top, spacing: 20) {
 				ScrollView {
 					VStack(alignment: .leading, spacing: 10) {
-						FieldCaption("Role")
-						TextField("The profile's role", text: $model.role)
-							.textFieldStyle(.roundedBorder)
-							.accessibilityIdentifier("agent-instructions-role")
-							.onChange(of: model.role) { model.refreshPreview() }
 						if model.usesTemplate {
 							templateFields
 						} else {

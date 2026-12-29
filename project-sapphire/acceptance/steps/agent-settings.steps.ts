@@ -4,14 +4,6 @@ import path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
 import { SapphireWorld } from '../support/world';
 
-When('the user saves Agent setting {string} with text:', async function (this: SapphireWorld, key: string, text: string) {
-  await this.bridge.settings({ action: 'selectSegment', key, label: 'Set' });
-  await this.bridge.waitFor('the Agent text editor', () => this.bridge.state(), state =>
-    state.settings?.scope?.fields?.some(field => field.key === key && field.segment === 'Set') === true);
-  await this.bridge.settings({ action: 'type', key, value: text });
-  await this.bridge.settings({ action: 'save', key });
-});
-
 async function saved(file: string, description: string, select: (config: any) => unknown, expected: unknown): Promise<void> {
   const deadline = Date.now() + 5000;
   for (;;) {
@@ -22,8 +14,8 @@ async function saved(file: string, description: string, select: (config: any) =>
   }
 }
 
-Then('the global Agent setting {string} should contain exactly:', async function (this: SapphireWorld, key: string, text: string) {
-  await saved(this.testConfigPath, key, config => config.agent?.[key], text);
+Then('the global Agent input {string} should contain exactly:', async function (this: SapphireWorld, key: string, text: string) {
+  await saved(this.testConfigPath, `literal input ${key}`, config => config.agent?.inputs?.[key], text);
 });
 
 Then('the global config should store the Agent percentage {int}', async function (this: SapphireWorld, value: number) {
@@ -47,11 +39,13 @@ Then('the Agent template path should resolve relative to profile {string} as {st
   await expectPath(this, path.join(this.fixtureRoot!, profile, relative));
 });
 
-When('the user adds Agent input {string} with value {string}', async function (this: SapphireWorld, key: string, value: string) {
+async function addInput(this: SapphireWorld, key: string, value: string): Promise<void> {
   await this.bridge.waitFor('Agent inputs to load', () => this.bridge.state(), state => state.settings?.scope?.agent?.loaded === true);
   await this.bridge.settings({ action: 'addAgentInput', key, value });
   await inputSaveSettled(this);
-});
+}
+When('the user adds Agent input {string} with value {string}', addInput);
+When('the user adds Agent input {string} with text:', addInput);
 
 When('the user saves Agent input {string} as {string} with value {string}', async function (this: SapphireWorld, key: string, newKey: string, value: string) {
   await this.bridge.waitFor('the Agent input row', () => this.bridge.state(), state =>
@@ -87,17 +81,6 @@ Then('Agent input {string} should be absent', async function (this: SapphireWorl
 
 Given('profile {string} has a prompt template with text:', function (this: SapphireWorld, profile: string, text: string) {
   fs.writeFileSync(path.join(this.fixtureRoot!, profile, 'preview.md'), text);
-});
-
-When('the user drafts Agent setting {string} as {string}', async function (this: SapphireWorld, key: string, value: string) {
-  await this.bridge.settings({ action: 'selectSegment', key, label: 'Set' });
-  await this.bridge.waitFor('the Agent text editor', () => this.bridge.state(), state =>
-    state.settings?.scope?.fields?.some(field => field.key === key && field.segment === 'Set') === true);
-  await this.bridge.settings({ action: 'type', key, value });
-});
-
-When('the user saves Agent setting {string}', async function (this: SapphireWorld, key: string) {
-  await this.bridge.settings({ action: 'save', key });
 });
 
 Then('the saved Agent prompt preview should contain {string}', async function (this: SapphireWorld, text: string) {

@@ -19,7 +19,7 @@ import Testing
 
 	let creation = try core.createAgentSpace(
 		profilePath: profile,
-		form: AgentCreationForm(name: "Delta", role: "Developer", repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: [], template: nil))
+		form: AgentCreationForm(name: "Delta", repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil, introEntry: nil, sections: [], template: nil))
 	var finished = false
 	while !finished {
 		let batch = try await creation.events.nextBatch(max: 100)
@@ -43,7 +43,6 @@ import Testing
 	try creation.events.close()
 	let spaces = try core.listAgentSpaces(profilePath: profile)
 	#expect(spaces.count == 1)
-	#expect(spaces.first?.role == "Developer")
 	#expect(spaces.first?.error == nil)
 	let tail = try await core.agentHistoryBefore(profilePath: profile, name: "Delta", before: nil, limit: 50)
 	#expect(tail.isEmpty)
@@ -67,7 +66,7 @@ import Testing
 	let creation = try core.createAgentSpace(
 		profilePath: profile,
 		form: AgentCreationForm(
-			name: "Delta", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: identity, introEntry: nil, sections: [], template: nil))
+			name: "Delta", repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: identity, introEntry: nil, sections: [], template: nil))
 	while !(try await creation.events.nextBatch(max: 100)).contains(where: { if case .done = $0 { true } else { false } }) {}
 	try creation.events.close()
 	#expect(await store.agentGitHubIdentity(profile: profile, name: "Delta") == identity)
