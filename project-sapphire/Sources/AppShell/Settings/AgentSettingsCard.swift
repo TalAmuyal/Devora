@@ -18,7 +18,7 @@ struct AgentSettingsFields: View {
 				case .variables:
 					Text("What the prompt sections' {{placeholders}} are filled with. Names use letters, digits, dots and underscores.")
 						.font(.caption).foregroundStyle(.secondary)
-					ForEach(AgentSettingsField.variables.filter(model.shows)) { row($0) }
+					if model.shows(.templateFile) { row(.templateFile) }
 					inputs
 				case .compactThreshold:
 					row(.compactThreshold)
@@ -55,25 +55,18 @@ struct AgentSettingsFields: View {
 
 	@ViewBuilder private func fieldEditor(_ field: AgentSettingsField) -> some View {
 		let text = Binding(get: { model.input(field.key) }, set: { model.edit(field.key, $0) })
-		if field.multiline {
-			TextEditor(text: text)
-				.font(.body).frame(height: 85).border(.separator)
-				.focused($focus, equals: field.key)
+		HStack {
+			TextField(field.key == "compact-threshold" ? CompactThreshold.placeholder : "Template path", text: text)
+				.textFieldStyle(.roundedBorder).frame(maxWidth: 340).focused($focus, equals: field.key)
+				.onSubmit { model.commit(field.key) }
 				.accessibilityIdentifier("agent-input-\(field.key)")
-		} else {
-			HStack {
-				TextField(field.key == "compact-threshold" ? CompactThreshold.placeholder : "Template path", text: text)
-					.textFieldStyle(.roundedBorder).frame(maxWidth: 340).focused($focus, equals: field.key)
-					.onSubmit { model.commit(field.key) }
-					.accessibilityIdentifier("agent-input-\(field.key)")
-				if field.key == "template-file" {
-					Button("Browse…") {
-						Task {
-							if let path = await FilePicker.file(prompt: "Choose Template") { model.edit(field.key, path) }
-						}
+			if field.key == "template-file" {
+				Button("Browse…") {
+					Task {
+						if let path = await FilePicker.file(prompt: "Choose Template") { model.edit(field.key, path) }
 					}
-					.accessibilityIdentifier("agent-template-browse")
 				}
+				.accessibilityIdentifier("agent-template-browse")
 			}
 		}
 		if field.key == "compact-threshold", let note = model.thresholdNote {

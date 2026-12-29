@@ -189,7 +189,6 @@ impl Fixture {
     fn create(&self, name: &str) {
         self.create_form(AgentCreationForm {
             name: name.into(),
-            role: None,
             repos: vec![],
             inputs: HashMap::new(),
             keep_coding_instructions: true,
@@ -781,7 +780,6 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
             f.profile.path_string(),
             AgentCreationForm {
                 name: "Cancelled".into(),
-                role: None,
                 repos: vec![f.profile.repo.to_string_lossy().into_owned()],
                 inputs: HashMap::new(),
                 keep_coding_instructions: true,
@@ -818,7 +816,6 @@ fn creation_progress_cancel_failure_and_invalid_listing_use_the_facade() {
             f.profile.path_string(),
             AgentCreationForm {
                 name: "../bad".into(),
-                role: None,
                 repos: vec![],
                 inputs: HashMap::new(),
                 keep_coding_instructions: true,
@@ -3950,11 +3947,16 @@ fn a_change_to_the_instructions_shows_pending_in_the_chat_and_the_user_can_ask_t
     assert!(!chat.instructions.pending);
 
     f.core
-        .save_agent_field(
+        .write_knowledge_base(
             f.profile.path_string(),
-            Scope::Profile,
-            "agent.role".into(),
-            "a reviewer".into(),
+            None,
+            Some(crate::knowledge_bases::KnowledgeBase {
+                location: crate::knowledge_bases::KnowledgeBaseLocation::Folder {
+                    path: f.profile.path_string(),
+                },
+                purpose: "The team's rules.".into(),
+                contribute: "Read only.".into(),
+            }),
         )
         .unwrap();
     let chat = f.wait(&events, |c| {
@@ -4013,11 +4015,16 @@ fn a_compaction_on_older_instructions_relaunches_the_agent_and_compacts_there() 
         c.tab == tab && !c.turn_running && has_message(c, "result")
     });
     f.core
-        .save_agent_field(
+        .write_knowledge_base(
             f.profile.path_string(),
-            Scope::Profile,
-            "agent.role".into(),
-            "a reviewer".into(),
+            None,
+            Some(crate::knowledge_bases::KnowledgeBase {
+                location: crate::knowledge_bases::KnowledgeBaseLocation::Folder {
+                    path: f.profile.path_string(),
+                },
+                purpose: "The team's rules.".into(),
+                contribute: "Read only.".into(),
+            }),
         )
         .unwrap();
     let chat = f.wait(&events, |c| {
@@ -4146,7 +4153,6 @@ impl Fixture {
         space
             .current_instructions(Path::new(&self.config), &log)
             .unwrap()
-            .1
     }
 
     fn sections(&self, profile: Option<String>) -> Vec<(String, Vec<String>)> {
@@ -4361,7 +4367,6 @@ fn instructions_are_set_only_once_migrated_and_a_dropped_link_forgets_its_text()
     f.sections_from_before();
     f.create_from_before("Follows", json!({}));
     let none = || AgentSections {
-        role: None,
         intro_entry: None,
         intro: None,
         sections: vec![],
@@ -4442,7 +4447,6 @@ fn the_instructions_sheets_preview_is_what_the_agent_is_told_once_saved() {
         )
         .unwrap();
     let sections = AgentSections {
-        role: None,
         intro_entry: None,
         intro: Some("Its intro.".into()),
         sections: vec![PromptSectionLink {
@@ -4486,7 +4490,6 @@ fn renaming_an_entry_follows_it_in_a_running_agents_links_and_keeps_its_instruct
     };
     f.create_form(AgentCreationForm {
         name: "Linked".into(),
-        role: None,
         repos: vec![],
         inputs: HashMap::new(),
         keep_coding_instructions: true,
@@ -4845,7 +4848,6 @@ fn the_template_migration_keeps_every_agents_text_and_shares_a_template_between_
     let form = |name: &str, intro: Option<&str>, intro_entry: Option<&str>, picks: &[&str]| {
         AgentCreationForm {
             name: name.into(),
-            role: None,
             repos: vec![],
             inputs: intro
                 .map(|intro| HashMap::from([("intro".to_string(), intro.to_string())]))
@@ -4942,13 +4944,10 @@ fn the_template_migration_makes_a_template_of_a_profiles_template_file() {
         value["agent"] = json!({"template-file": "mine.md"});
         fs::write(&config, value.to_string()).unwrap();
     };
-    set_template_file("Hello {{agent.name}}, {{agent.role}}.\n\n{{intro}}\n\nBe brief.\n");
+    set_template_file("Hello {{agent.name}}.\n\n{{intro}}\n\nBe brief.\n");
     f.create("Plain");
     block_on(f.core.migrate_prompt_templates()).unwrap();
-    assert_eq!(
-        f.rendered("Plain"),
-        "Hello Plain, a general-purpose assistant.\n\nBe brief.\n"
-    );
+    assert_eq!(f.rendered("Plain"), "Hello Plain.\n\nBe brief.\n");
     assert_eq!(f.agent_config(&config), json!({"template": "profile/mine"}));
     let sections = devora_core::agent_config::sections::list(
         &devora_core::agent_config::sections::folder(&f.profile.path),
@@ -4985,7 +4984,6 @@ fn the_template_migration_makes_a_template_of_a_profiles_template_file() {
     fs::write(&config, value.to_string()).unwrap();
     f.create_form(AgentCreationForm {
         name: "Picks".into(),
-        role: None,
         repos: vec![],
         inputs: HashMap::new(),
         keep_coding_instructions: true,
@@ -5119,7 +5117,6 @@ fn templates_are_saved_used_extended_and_renamed_and_what_uses_one_keeps_it() {
 
     f.create_form(AgentCreationForm {
         name: "Golf".into(),
-        role: None,
         repos: vec![],
         inputs: HashMap::new(),
         keep_coding_instructions: true,
@@ -5270,7 +5267,6 @@ impl Fixture {
         };
         self.create_form(AgentCreationForm {
             name: name.into(),
-            role: None,
             repos: vec![],
             inputs: intro
                 .map(|intro| HashMap::from([("intro".to_string(), intro.to_string())]))
@@ -5489,7 +5485,6 @@ impl Fixture {
                 profile.to_string_lossy().into_owned(),
                 AgentCreationForm {
                     name: name.into(),
-                    role: None,
                     repos: vec![],
                     inputs: HashMap::new(),
                     keep_coding_instructions: true,
@@ -6046,7 +6041,6 @@ impl BaseFixture {
     fn create(&self, name: &str) -> std::path::PathBuf {
         self.f.create_form(AgentCreationForm {
             name: name.into(),
-            role: None,
             repos: vec![self.f.profile.repo.to_string_lossy().into_owned()],
             inputs: HashMap::new(),
             keep_coding_instructions: true,
@@ -6219,4 +6213,108 @@ fn only_an_agent_with_a_worktree_of_a_repo_knowledge_base_is_told() {
     b.push("rules.md");
     b.round();
     assert_eq!(b.queued("Echo"), Vec::<String>::new());
+}
+
+// A space from before the role went, whose template a user wrote with the role in it.
+#[test]
+fn an_agent_whose_own_template_names_the_role_keeps_its_instructions_until_the_input_is_defined() {
+    let f = Fixture::new(true);
+    f.list_profile();
+    let profile = Some(f.profile.path_string());
+    let save = |text: &str| {
+        f.core
+            .save_prompt_section(profile.clone(), "Mine".into(), text.into())
+            .unwrap()
+    };
+    save("You are {{agent.name}}.\n");
+    let template = |scope, name: &str| crate::prompt_templates::PromptTemplateRef {
+        scope,
+        name: name.into(),
+    };
+    use crate::prompt_templates::PromptTemplateScope;
+    f.core
+        .save_prompt_template(
+            profile.clone(),
+            "Mine".into(),
+            None,
+            vec![template(PromptTemplateScope::Profile, "Mine")],
+        )
+        .unwrap();
+    f.create_form(AgentCreationForm {
+        name: "Golf".into(),
+        repos: vec![],
+        inputs: HashMap::new(),
+        keep_coding_instructions: true,
+        model: None,
+        github_identity: None,
+        intro_entry: None,
+        sections: vec![],
+        template: Some(template(PromptTemplateScope::Profile, "Mine")),
+    });
+    save("You are {{agent.name}}, {{agent.role}}.\n");
+    let kept = "You are Golf, a developer.\n";
+    rusqlite::Connection::open(f.profile.path.join("agent-spaces/Golf/.agent-space.db"))
+        .unwrap()
+        .execute_batch(&format!(
+            "ALTER TABLE space ADD COLUMN role TEXT NOT NULL DEFAULT 'a developer';
+             UPDATE space SET instructions='{kept}', session_instructions='{kept}',
+              form=json_set(form, '$.inputs.\"agent.role\"', 'a developer');
+             PRAGMA user_version = 16;"
+        ))
+        .unwrap();
+
+    let events = f.core.subscribe_agent_chats().unwrap();
+    let tab = f.open("Golf");
+    let chat = f.wait(&events, |c| {
+        c.tab == tab && c.phase == ChatPhase::Running && c.instructions.failure.is_some()
+    });
+    let failure = chat.instructions.failure.unwrap();
+    assert!(
+        failure.contains("missing template value: agent.role"),
+        "{failure}"
+    );
+    assert!(!chat.instructions.pending);
+    let told = f
+        .core
+        .user_inbox_list(devora_core::user_inbox::List {
+            profile: None,
+            filter: devora_core::user_inbox::Filter::Inbox,
+            before: None,
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].subject, "Agents' instructions couldn't be rendered");
+    block_on(f.core.shutdown_agents()).unwrap();
+    assert_eq!(
+        devora_agent_space::Space::open(&f.profile.path, "Golf")
+            .unwrap()
+            .instructions(),
+        kept
+    );
+
+    f.core
+        .set_agent_input(profile, None, "agent.role".into(), Some("a tester".into()))
+        .unwrap();
+    assert_eq!(f.rendered("Golf"), "You are Golf, a tester.\n");
+}
+
+#[test]
+fn the_role_leaves_every_config_that_can_be_read_and_one_that_cant_is_left_as_it_is() {
+    let f = Fixture::new(false);
+    f.list_profile();
+    let mut global: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&f.config).unwrap()).unwrap();
+    global["agent"] = json!({"role": "a reviewer", "compact-threshold": 50});
+    fs::write(&f.config, global.to_string()).unwrap();
+    let broken = r#"{"agent": {"role": "a developer""#;
+    let profile = f.profile.path.join("config.json");
+    fs::write(&profile, broken).unwrap();
+
+    f.core.remove_roles_from_config().unwrap();
+    assert_eq!(
+        f.agent_config(Path::new(&f.config)),
+        json!({"compact-threshold": 50})
+    );
+    assert_eq!(fs::read_to_string(&profile).unwrap(), broken);
 }

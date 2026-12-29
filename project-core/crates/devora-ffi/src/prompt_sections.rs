@@ -4,6 +4,7 @@
 use crate::{CoreError, DevoraCore};
 use devora_core::agent_config::sections as inventory;
 use devora_core::agents::{SectionLink, SectionScope};
+use devora_core::log::Level;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -35,11 +36,9 @@ pub struct PromptSection {
     pub in_templates: Vec<String>,
 }
 
-/// An agent's role, intro and sections, as its instructions sheet edits them.
+/// An agent's intro and sections, as its instructions sheet edits them.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AgentSections {
-    /// The agent's own role; none follows the profile's.
-    pub role: Option<String>,
     /// An intro entry; none: its own intro, or none.
     pub intro_entry: Option<PromptSectionLink>,
     /// Its own intro, when it has no intro entry.
@@ -130,6 +129,23 @@ impl DevoraCore {
         self.agents
             .migrate_templates(&self.config_path, &profiles, self.agent_messages().as_ref())
             .await?;
+        Ok(())
+    }
+
+    /// Takes the role an agent no longer has out of the config files. One that can't be changed keeps a key nothing
+    /// reads, so it's only logged, and the next start tries it again.
+    pub(crate) fn remove_roles_from_config(&self) -> Result<(), CoreError> {
+        let profiles = self.profiles()?;
+        let files = std::iter::once(self.config_path.clone())
+            .chain(profiles.iter().map(|profile| profile.join("config.json")));
+        for file in files {
+            if let Err(error) = devora_core::agent_config::remove_role(&file) {
+                let _ = self.log.write(
+                    Level::Warn,
+                    format!("{}: couldn't remove agent.role: {error}", file.display()),
+                );
+            }
+        }
         Ok(())
     }
 }
@@ -302,7 +318,7 @@ impl DevoraCore {
             .await?)
     }
 
-    /// An agent's role, intro and sections, as stored.
+    /// An agent's intro and sections, as stored.
     pub fn agent_sections(
         &self,
         profile_path: String,
@@ -310,7 +326,6 @@ impl DevoraCore {
     ) -> Result<AgentSections, CoreError> {
         let form = self.agents.form(Path::new(&profile_path), &name)?;
         Ok(AgentSections {
-            role: form.role,
             intro_entry: form.sections.intro.map(Into::into),
             intro: form.inputs.get("intro").cloned(),
             sections: form.sections.list.into_iter().map(Into::into).collect(),
@@ -329,13 +344,12 @@ impl DevoraCore {
             Path::new(&profile_path),
             &self.config_path,
             &name,
-            sections.role,
             sections.intro,
             &agent_links(sections.intro_entry, sections.sections, sections.template),
         )?)
     }
 
-    /// Sets an agent's role, intro and sections; a running agent renders its instructions again.
+    /// Sets an agent's intro and sections; a running agent renders its instructions again.
     pub async fn set_agent_sections(
         &self,
         profile_path: String,
@@ -348,7 +362,6 @@ impl DevoraCore {
                 Path::new(&profile_path),
                 &self.config_path,
                 &name,
-                sections.role,
                 sections.intro,
                 agent_links(sections.intro_entry, sections.sections, sections.template),
             )

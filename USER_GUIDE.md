@@ -89,7 +89,7 @@ An agent is a persistent Claude Code agent with its own directory, memory and co
 The Workspace Hub lists the profile's agents as a kind of its own: `ctrl + s` opens the hub on them (and shows them when the hub is already open), and `a` shows them from a workspace category.
 An agent open in a tab shows the same status emoji as its tab, beside its name (⚙️ working, ❓ waiting for you, 💤 idle, ⏸️ paused, ⚠️ failed).
 On the agents, `n` creates one (the New Agent dialog), `enter` opens the selected one in its tab, and `d` deletes it, after asking.
-The filter matches an agent's name and its role, and switching between the agents and the workspaces clears it.
+The filter matches an agent's name, and switching between the agents and the workspaces clears it.
 
 ## Quick Open and Little Dev
 
@@ -245,7 +245,7 @@ A paused agent shows its context, but its threshold and Compact Now wait until i
 ## Prompt sections
 
 An agent's instructions are its **prompt template**'s sections, in order, with the agent's values filled in.
-Devora's own template, **Devora** (built in), starts with **Introduction**, which greets the agent with its name and role and then its intro, and goes on with Devora's own sections.
+Devora's own template, **Devora** (built in), starts with **Introduction**, which greets the agent with its name and then its intro, and goes on with Devora's own sections.
 
 **Prompt sections** come from inventories: the global one (User Defaults), each profile's, and Devora's built-in ones, which can be read but not changed.
 A section is either written in Devora, or a file you keep (a team's guidelines in a knowledge base, say), which Devora reads and never writes to.

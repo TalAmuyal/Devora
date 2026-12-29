@@ -18,29 +18,27 @@ Feature: Agent settings at global and profile scopes
     When the user switches "agent.compact-threshold" to "Default"
     Then the setting "agent.compact-threshold" should show the hint "65 · User Defaults"
 
-  Scenario: Multiline and empty values remain explicit until Default is selected
+  Scenario: Multiline and empty input values are kept as written until Default is selected
     When the user opens the "User Defaults" settings detail
-    And the user saves Agent setting "agent.role" with text:
+    And the user adds Agent input "repo.notes" with text:
       """
       First paragraph
 
       Second paragraph
       """
-    Then the global Agent setting "role" should contain exactly:
+    Then the global Agent input "repo.notes" should contain exactly:
       """
       First paragraph
 
       Second paragraph
       """
     When the user opens the "Work" settings detail
-    And the user sets "agent.role" to ""
-    Then the profile "Work" config should have "agent.role" set to ""
-    When the user switches "agent.role" to "Default"
-    Then the profile "Work" config should not have "agent.role"
+    And the user saves Agent input "repo.notes" as "repo.notes" with value ""
+    Then the profile "Work" Agent input "repo.notes" should equal ""
+    When the user defaults Agent input "repo.notes"
+    Then the profile "Work" config should not have "agent.inputs"
     When Sapphire is quit and relaunched
-    And the user opens Settings from the Workspace Hub
-    And the user opens the "User Defaults" settings detail
-    Then the global Agent setting "role" should contain exactly:
+    Then the global Agent input "repo.notes" should contain exactly:
       """
       First paragraph
 
@@ -78,28 +76,25 @@ Feature: Agent settings at global and profile scopes
     When the user types "91" into "agent.compact-threshold"
     Then the setting "agent.compact-threshold" should say "From 10% to 90%" and offer no Save
     And the global config should store the Agent percentage 65
-    When the user adds Agent input "agent.role" with value "wrong field"
+    When the user adds Agent input "intro" with value "wrong field"
     Then the recorded errors should include "named placeholders have their own Agent settings fields"
-    And Agent input "agent.role" should be absent
+    And Agent input "intro" should be absent
 
-  Scenario: The profile preview follows saved settings and leaves drafts local
+  Scenario: The profile preview follows saved settings
     Given profile "Work" has a prompt template with text:
       """
-      Saved role is {{agent.role}}.
+      The team is {{team}}.
       """
     When the user opens the "User Defaults" settings detail
     Then the Agent prompt preview should not be shown
-    When the user sets "agent.role" to "global role"
-    Then the global config should have "agent.role" set to "global role"
-    When the user opens the "Work" settings detail
+    When the user adds Agent input "team" with value "core"
+    And the user opens the "Work" settings detail
     And the user sets "agent.template-file" to "preview.md"
-    Then the saved Agent prompt preview should contain "Saved role is global role."
-    When the user drafts Agent setting "agent.role" as "local draft"
-    Then the saved Agent prompt preview should contain "Saved role is global role."
-    When the user saves Agent setting "agent.role"
-    Then the saved Agent prompt preview should contain "Saved role is local draft."
-    When the user switches "agent.role" to "Default"
-    Then the saved Agent prompt preview should contain "Saved role is global role."
+    Then the saved Agent prompt preview should contain "The team is core."
+    When the user saves Agent input "team" as "team" with value "apps"
+    Then the saved Agent prompt preview should contain "The team is apps."
+    When the user defaults Agent input "team"
+    Then the saved Agent prompt preview should contain "The team is core."
 
   Scenario: Preview explains creation errors inline and recovers after an input save
     Given profile "Work" has a prompt template with text:

@@ -65,7 +65,6 @@ fn read_unlocked(global: &Path, profile: Option<&Path>) -> Result<Settings, Stri
         "compact-threshold",
         "template-file",
         "template",
-        "role",
         "intro",
         "custom-sections",
     ] {
@@ -236,10 +235,10 @@ pub fn write_setting(
             }
             Some(Value::from(raw))
         }
-        ("role" | "intro" | "custom-sections", Some(raw)) => Some(Value::from(raw)),
+        ("intro" | "custom-sections", Some(raw)) => Some(Value::from(raw)),
         (
-            "compact-threshold" | "template-file" | "template" | "role" | "intro"
-            | "custom-sections" | "inputs",
+            "compact-threshold" | "template-file" | "template" | "intro" | "custom-sections"
+            | "inputs",
             None,
         ) => None,
         _ => return Err(format!("unknown agent setting: {key}")),
@@ -423,8 +422,8 @@ mod tests {
         let global = tmp.path().join("global.json");
         let profile = tmp.path().join("profile");
         fs::create_dir(&profile).unwrap();
-        fs::write(&global, json!({"other":true,"agent":{"compact-threshold":70,"template-file":"global.md","role":"global role","inputs":{"repo.notes":"global","team":"global"}}}).to_string()).unwrap();
-        fs::write(profile.join("config.json"), json!({"agent":{"role":null,"user-details":"\n user \n","inputs":{"repo.notes":"profile","team":null}}}).to_string()).unwrap();
+        fs::write(&global, json!({"other":true,"agent":{"compact-threshold":70,"template-file":"global.md","custom-sections":"global sections","inputs":{"repo.notes":"global","team":"global"}}}).to_string()).unwrap();
+        fs::write(profile.join("config.json"), json!({"agent":{"custom-sections":null,"user-details":"\n user \n","inputs":{"repo.notes":"profile","team":null}}}).to_string()).unwrap();
         let settings = read(&global, Some(&profile)).unwrap();
         assert_eq!(
             entry(&settings.fields, "compact-threshold").resolved,
@@ -438,9 +437,15 @@ mod tests {
             entry(&settings.fields, "template-file").resolved,
             Some(json!(tmp.path().join("global.md").to_string_lossy()))
         );
-        assert_eq!(entry(&settings.fields, "role").stored, Some(Value::Null));
-        assert_eq!(entry(&settings.fields, "role").resolved, None);
-        assert_eq!(entry(&settings.fields, "role").source, Source::Profile);
+        assert_eq!(
+            entry(&settings.fields, "custom-sections").stored,
+            Some(Value::Null)
+        );
+        assert_eq!(entry(&settings.fields, "custom-sections").resolved, None);
+        assert_eq!(
+            entry(&settings.fields, "custom-sections").source,
+            Source::Profile
+        );
         assert_eq!(
             entry(&settings.fields, "intro").resolved,
             Some(json!("\n user \n"))
@@ -462,8 +467,8 @@ mod tests {
         );
         let global_settings = read(&global, None).unwrap();
         assert_eq!(
-            entry(&global_settings.fields, "role").resolved,
-            Some(json!("global role"))
+            entry(&global_settings.fields, "custom-sections").resolved,
+            Some(json!("global sections"))
         );
     }
 
@@ -527,18 +532,18 @@ mod tests {
             );
             assert_eq!(fs::read(&global).unwrap(), before);
         }
-        for value in ["", "\n role \n"] {
-            write_setting(&global, None, "role", Some(value)).unwrap();
+        for value in ["", "\n intro \n"] {
+            write_setting(&global, None, "intro", Some(value)).unwrap();
             assert_eq!(
-                entry(&read(&global, None).unwrap().fields, "role").stored,
+                entry(&read(&global, None).unwrap().fields, "intro").stored,
                 Some(json!(value))
             );
         }
-        write_setting(&global, None, "role", None).unwrap();
+        write_setting(&global, None, "intro", None).unwrap();
         let saved = read_json_file(&global).unwrap();
         assert_eq!(saved["claude"]["model"], "custom");
         assert_eq!(saved["agent"]["inputs"]["team"], "core");
-        assert!(saved["agent"].get("role").is_none());
+        assert!(saved["agent"].get("intro").is_none());
     }
 
     #[test]
@@ -566,7 +571,6 @@ mod tests {
             "bad-key",
             "bad key",
             "é",
-            "agent.role",
             "intro",
             "custom.sections",
             "team_notes",
@@ -643,7 +647,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let global = tmp.path().join("global.json");
         fs::create_dir(&global).unwrap();
-        assert!(write_setting(&global, None, "role", Some("role")).is_err());
+        assert!(write_setting(&global, None, "intro", Some("intro")).is_err());
         assert!(global.is_dir());
     }
 

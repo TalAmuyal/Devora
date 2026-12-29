@@ -9,14 +9,12 @@ import TestSupport
 struct AgentSettingsTests {
 	func settings(stored: AgentSettingValue? = nil, threshold: (stored: UInt8, used: UInt8)? = nil) -> AgentSettings {
 		AgentSettings(fields: [
-			AgentSettingEntry(key: "role", stored: stored, resolved: .text(value: "Inherited role"), source: .global),
+			AgentSettingEntry(key: "template-file", stored: stored, resolved: .text(value: "/inherited.md"), source: .global),
 			AgentSettingEntry(
 				key: "compact-threshold", stored: threshold.map { .percent(value: $0.stored) },
 				resolved: .percent(value: threshold?.used ?? 40), source: threshold == nil ? .default : .global),
 		], inputs: [], inputsCleared: false)
 	}
-
-	var thresholdField: AgentSettingsField { AgentSettingsField.all.first { $0.key == "compact-threshold" }! }
 
 	@Test func aThresholdOutsideTheRangeIsNeitherOfferedNorWrittenAndTheFieldSaysTheRange() async {
 		let queue = SettingsWriteQueue()
@@ -29,7 +27,7 @@ struct AgentSettingsTests {
 		model.select(.set, key: "compact-threshold")
 		for outside in ["95", "9", "0", "abc"] {
 			model.edit("compact-threshold", outside)
-			#expect(!model.showsSave(thresholdField), "\(outside)")
+			#expect(!model.showsSave(.compactThreshold), "\(outside)")
 			#expect(model.thresholdNote == "From 10% to 90%", "\(outside)")
 			model.commit("compact-threshold")
 		}
@@ -37,7 +35,7 @@ struct AgentSettingsTests {
 		#expect(saved.isEmpty, "Return doesn't write it either")
 		for limit in [" 10 ", "90"] {
 			model.edit("compact-threshold", limit)
-			#expect(model.showsSave(thresholdField))
+			#expect(model.showsSave(.compactThreshold))
 			#expect(model.thresholdNote == nil)
 			model.commit("compact-threshold")
 		}
@@ -52,13 +50,13 @@ struct AgentSettingsTests {
 		await model.reload()
 		#expect(model.input("compact-threshold") == "100")
 		#expect(model.thresholdNote == "Set to 100%, used as 90%: the threshold goes from 10% to 90%")
-		#expect(!model.showsSave(thresholdField), "nothing to write until it's edited")
+		#expect(!model.showsSave(.compactThreshold), "nothing to write until it's edited")
 		model.edit("compact-threshold", "85")
 		#expect(model.thresholdNote == nil)
-		#expect(model.showsSave(thresholdField))
+		#expect(model.showsSave(.compactThreshold))
 	}
 
-	@Test func setSeedsTheResolvedValueAndMultilineCommitsVerbatimIncludingEmpty() async {
+	@Test func setSeedsTheResolvedValueAndABlankOneIsNotOfferedASave() async {
 		let queue = SettingsWriteQueue()
 		var saved: [(String, String?)] = []
 		let model = AgentSettingsModel(
@@ -66,30 +64,29 @@ struct AgentSettingsTests {
 			write: { key, value in saved.append((key, value)); return true },
 			writeInput: { _, _, _ in true }, reloadScope: {})
 		await model.reload()
-		model.select(.set, key: "role")
-		#expect(model.input("role") == "Inherited role")
-		model.edit("role", "\n role \n")
-		model.commit("role")
+		model.select(.set, key: "template-file")
+		#expect(model.input("template-file") == "/inherited.md")
+		model.edit("template-file", "own.md")
+		#expect(model.showsSave(.templateFile))
+		model.commit("template-file")
 		await queue.settled()
-		#expect(saved.last?.1 == "\n role \n")
-		model.edit("role", "")
-		#expect(model.showsSave(AgentSettingsField.all.first { $0.key == "role" }!))
-		model.commit("role")
-		await queue.settled()
-		#expect(saved.last?.1 == "")
-		model.select(.default, key: "role")
+		#expect(saved.last?.1 == "own.md")
+		model.edit("template-file", " ")
+		#expect(!model.showsSave(.templateFile))
+		model.select(.default, key: "template-file")
 		await queue.settled()
 		#expect(saved.last?.1 == nil)
 	}
 
-	@Test func explicitNullIsDistinctFromDefaultAndCanBeReplacedWithEmptyText() async {
+	@Test func explicitNullIsDistinctFromDefaultAndCanBeReplaced() async {
 		let model = AgentSettingsModel(
 			writes: SettingsWriteQueue(), read: { settings(stored: .cleared) },
 			write: { _, _ in true }, writeInput: { _, _, _ in true }, reloadScope: {})
 		await model.reload()
-		#expect(model.mode("role") == .set)
-		#expect(model.input("role") == "")
-		#expect(model.showsSave(AgentSettingsField.all.first { $0.key == "role" }!))
+		#expect(model.mode("template-file") == .set)
+		#expect(model.input("template-file") == "")
+		model.edit("template-file", "own.md")
+		#expect(model.showsSave(.templateFile))
 		#expect(model.hint(model.entry("compact-threshold")!) == "40 · Devora default")
 	}
 
@@ -100,13 +97,13 @@ struct AgentSettingsTests {
 			writes: queue, read: { settings() }, write: { _, _ in false },
 			writeInput: { _, _, _ in false }, reloadScope: { reloads += 1 })
 		await model.reload()
-		model.select(.set, key: "role")
-		model.edit("role", "draft")
-		model.commit("role")
+		model.select(.set, key: "template-file")
+		model.edit("template-file", "draft")
+		model.commit("template-file")
 		model.newInput = .init(key: "repo.notes", value: "\n notes \n")
 		model.addInput()
 		await queue.settled()
-		#expect(model.input("role") == "draft")
+		#expect(model.input("template-file") == "draft")
 		#expect(model.newInput == .init(key: "repo.notes", value: "\n notes \n"))
 		#expect(model.savingInputs.isEmpty)
 		#expect(reloads == 0)
@@ -122,8 +119,8 @@ struct AgentSettingsTests {
 			writes: queue, read: { settings() },
 			write: { _, _ in operations.append("agent write"); return true },
 			writeInput: { _, _, _ in true }, reloadScope: { operations.append("agent read") })
-		agent.edit("role", "role")
-		agent.commit("role")
+		agent.edit("template-file", "own.md")
+		agent.commit("template-file")
 		generic.edit("prepare-command", to: "mise install")
 		generic.commit("prepare-command", whitespace: .trim)
 		await queue.settled()
@@ -139,11 +136,11 @@ struct AgentSettingsTests {
 			write: { _, _ in true },
 			writeInput: { old, key, value in writes.append((old, key, value)); return true }, reloadScope: {})
 		await model.reload()
-		model.select(.set, key: "role")
-		model.edit("role", "unsaved role")
+		model.select(.set, key: "template-file")
+		model.edit("template-file", "unsaved.md")
 		model.editInput(entry, key: "repo.other", value: "new")
 		await model.reload()
-		#expect(model.input("role") == "unsaved role")
+		#expect(model.input("template-file") == "unsaved.md")
 		#expect(model.inputDraft(entry).key == "repo.other")
 		model.saveInput(entry)
 		await queue.settled()
@@ -155,23 +152,23 @@ struct AgentSettingsTests {
 
 	@Test func previewReadsSavedValuesOnlyAndRefreshesAfterAQueuedWrite() async {
 		let queue = SettingsWriteQueue()
-		var saved = "saved role"
+		var saved = "saved.md"
 		var renders = 0
 		weak var owner: AgentSettingsModel?
 		let model = AgentSettingsModel(
 			writes: queue, read: { settings(stored: .text(value: saved)) },
-			write: { _, value in saved = value ?? "default role"; return true },
+			write: { _, value in saved = value ?? "default.md"; return true },
 			writeInput: { _, _, _ in true }, reloadScope: { await owner?.reload() },
 			readPreview: { renders += 1; return .text(saved) })
 		owner = model
 		await model.reload()
-		#expect(model.preview == .text("saved role"))
-		model.edit("role", "unsaved role")
-		#expect(model.preview == .text("saved role"))
+		#expect(model.preview == .text("saved.md"))
+		model.edit("template-file", "unsaved.md")
+		#expect(model.preview == .text("saved.md"))
 		#expect(renders == 1)
-		model.commit("role")
+		model.commit("template-file")
 		await queue.settled()
-		#expect(model.preview == .text("unsaved role"))
+		#expect(model.preview == .text("unsaved.md"))
 		#expect(renders == 2)
 	}
 

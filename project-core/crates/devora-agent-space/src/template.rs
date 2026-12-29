@@ -173,7 +173,7 @@ mod tests {
     fn every_built_in_sections_placeholders_are_known_and_its_braces_are_placeholders() {
         let known: Vec<&str> = crate::inputs::DERIVED_KEYS
             .into_iter()
-            .chain(["agent.role", "intro"])
+            .chain(["intro"])
             .collect();
         let values = inputs(&known.iter().map(|key| (*key, "x")).collect::<Vec<_>>());
         for (name, text) in devora_config::agent::sections::builtins() {

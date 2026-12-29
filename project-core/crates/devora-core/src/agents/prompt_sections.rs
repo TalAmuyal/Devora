@@ -256,19 +256,17 @@ impl Agents {
         Ok(form)
     }
 
-    /// Sets an agent's role (none: the profile's), own intro (none: no intro of its own) and links: its template, or
+    /// Sets an agent's own intro (none: no intro of its own) and links: its template, or
     /// its intro entry and prompt sections.
     pub async fn set_agent_sections(
         &self,
         profile: &Path,
         global_config: &Path,
         name: &str,
-        role: Option<String>,
         intro: Option<String>,
         sections: devora_agent_space::sections::Sections,
     ) -> Result<(), String> {
         let change = SectionsChange::Set {
-            role,
             intro,
             sections: devora_agent_space::sections::Sections {
                 version: VERSION,
@@ -280,18 +278,17 @@ impl Agents {
             .await
     }
 
-    /// The instructions an agent would have with its role, own intro and links set as given, without setting them
+    /// The instructions an agent would have with its own intro and links set as given, without setting them
     /// (`Space::instructions_preview`).
     pub fn instructions_preview(
         &self,
         profile: &Path,
         global_config: &Path,
         name: &str,
-        role: Option<String>,
         intro: Option<String>,
         links: &devora_agent_space::sections::Sections,
     ) -> Result<String, String> {
-        Space::instructions_preview(profile, global_config, name, &role, &intro, links)
+        Space::instructions_preview(profile, global_config, name, &intro, links)
     }
 
     /// The migration to the inventories (the module's rules), for every profile, before any agent launches.

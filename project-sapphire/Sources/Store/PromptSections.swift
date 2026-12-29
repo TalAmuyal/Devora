@@ -83,7 +83,7 @@ extension Store {
 		}.value
 	}
 
-	/// Sets an agent's role, intro and sections; false when the core refused, which has its banner.
+	/// Sets an agent's intro and sections; false when the core refused, which has its banner.
 	public func setAgentSections(profilePath: String, name: String, sections: AgentSections) async -> Bool {
 		guard let core else { return false }
 		do {

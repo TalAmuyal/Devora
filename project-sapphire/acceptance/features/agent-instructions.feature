@@ -4,6 +4,7 @@ Feature: An agent's instructions follow its profile
 
   Scenario: A changed profile setting waits for the agent's next session, which its refresh starts
     Given an origin-backed profile "Work" with repo "api"
+    And a folder "handbook" beside the profile
     And Devora is running with no sessions open
     And the Workspace Hub shows the agents
     And an agent "Echo" was created
@@ -14,8 +15,7 @@ Feature: An agent's instructions follow its profile
     Given the Workspace Hub is open
     When the user opens Settings from the Workspace Hub
     And the user opens the "Work" settings detail
-    And the user opens the "Agent system prompt" settings section
-    And the user sets "agent.role" to "Reviews pull requests"
+    And the user adds the folder "handbook" as a knowledge base for "The handbook"
     And the user returns to the agent prompt
     Then the agent chat shows its instructions changed
     And the agent transcript contains "Your instructions changed. Use refresh_session soon"

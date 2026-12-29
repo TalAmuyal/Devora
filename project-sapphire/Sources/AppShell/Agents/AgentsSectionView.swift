@@ -32,7 +32,7 @@ struct AgentList: View {
 	}
 }
 
-/// An agent's row: the status its tab shows while it is open (ADR-012), in a column of its own so that the names line up, then its name and role.
+/// An agent's row: the status its tab shows while it is open (ADR-012), in a column of its own so that the names line up, then its name.
 private struct AgentRow: View {
 	let space: AgentSpace
 	let status: AgentStatus?
@@ -45,10 +45,9 @@ private struct AgentRow: View {
 				.overlay { if let status { AgentStatusEmoji(status: status) } }
 			Text(space.name).lineLimit(1)
 			Spacer(minLength: 8)
-			Text(space.error == nil ? space.role ?? "" : "invalid")
-				.font(.caption)
-				.foregroundStyle(space.error == nil ? Color.secondary : .red)
-				.lineLimit(1)
+			if space.error != nil {
+				Text("invalid").font(.caption).foregroundStyle(.red).lineLimit(1)
+			}
 		}
 		.padding(.horizontal, 10)
 		.padding(.vertical, 6)
@@ -66,7 +65,6 @@ struct AgentDetailPanel: View {
 			ScrollView {
 				VStack(alignment: .leading, spacing: 14) {
 					Text(space.name).font(.title2.weight(.semibold)).textSelection(.enabled)
-					if let role = space.role { Text(role).foregroundStyle(.secondary) }
 					Text(space.path).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
 					if let error = space.error {
 						Text(error).font(.callout.monospaced()).foregroundStyle(.red).textSelection(.enabled)

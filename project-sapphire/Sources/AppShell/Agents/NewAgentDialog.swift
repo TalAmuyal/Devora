@@ -198,7 +198,7 @@ final class NewAgentDialogModel {
 	func refreshFields() {
 		fieldsTask?.cancel()
 		let form = AgentCreationForm(
-			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil,
+			name: trimmedName, repos: selectedRepoPaths, inputs: [:], keepCodingInstructions: keepCodingInstructions, model: nil,
 			githubIdentity: nil, introEntry: nil, sections: [], template: template)
 		fieldsTask = Task { [weak self, store] in
 			guard let fields = await store.agentCreationFields(form), !Task.isCancelled else { return }
@@ -327,7 +327,7 @@ final class NewAgentDialogModel {
 	private var currentForm: AgentCreationForm {
 		let inputs = Dictionary(uniqueKeysWithValues: editableFields.map { ($0.key, value(of: $0)) })
 		return AgentCreationForm(
-			name: trimmedName, role: nil, repos: selectedRepoPaths, inputs: inputs, keepCodingInstructions: keepCodingInstructions,
+			name: trimmedName, repos: selectedRepoPaths, inputs: inputs, keepCodingInstructions: keepCodingInstructions,
 			model: AgentModelChoice(model: trimmedModel, effort: effort), githubIdentity: githubIdentity,
 			introEntry: nil, sections: [], template: template)
 	}
@@ -626,7 +626,6 @@ private struct AgentCreationProgress: View {
 enum AgentFieldLabel {
 	static let known = [
 		"agent.name": "Name",
-		"agent.role": "Role",
 		"intro": "Intro",
 		"custom.sections": "Custom sections",
 		"space.path": "Space path",

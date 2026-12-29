@@ -3,7 +3,7 @@
 //! - **Rendered again:** at each launch, when a turn of either kind ends, and when the host says it wrote the profile's
 //!   agent settings or knowledge bases (`SpaceHandle::refresh_instructions`), the instructions are rendered from the
 //!   profile as it is now, under the agent's own values (`Space::current_instructions`). A different text replaces
-//!   the stored one (`space.instructions`, with the role), so every later launch runs on it.
+//!   the stored one (`space.instructions`), so every later launch runs on it.
 //! - **Pending:** Claude Code resends the prompt a conversation started with until it is compacted, so a running agent
 //!   keeps the old text. The text its conversation runs on is `space.session_instructions`; while it differs from the
 //!   stored one, a change is pending. A conversation runs on the stored text from its start (a launch with no
@@ -71,7 +71,7 @@ impl Space {
         log: &Log,
         new_session: bool,
     ) -> Result<Refreshed, String> {
-        let (role, text) = match self.current_instructions(global_config, log) {
+        let text = match self.current_instructions(global_config, log) {
             Ok(rendered) => rendered,
             Err(error) => {
                 if new_session {
@@ -82,7 +82,7 @@ impl Space {
                 return Err(error);
             }
         };
-        if role == self.identity.role && text == self.instructions {
+        if text == self.instructions {
             if new_session {
                 self.session_runs_on(&text)?;
             }
@@ -90,8 +90,7 @@ impl Space {
         }
         let was_pending = !new_session && self.instructions_pending()?;
         self.db
-            .set_instructions(&role, &text, new_session.then_some(text.as_str()))?;
-        self.identity.role = role;
+            .set_instructions(&text, new_session.then_some(text.as_str()))?;
         self.instructions = text;
         let pending = self.instructions_pending()?;
         if !pending {

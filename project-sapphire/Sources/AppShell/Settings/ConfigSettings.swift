@@ -402,7 +402,7 @@ extension ConfigSettingsModel {
 					let template = await store.defaultPromptTemplate(profilePath: profile)
 					return await store.agentCreationPreview(
 						AgentCreationForm(
-							name: "", role: nil, repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil,
+							name: "", repos: [], inputs: [:], keepCodingInstructions: true, model: nil, githubIdentity: nil,
 							introEntry: nil, sections: [], template: template),
 						profilePath: profile)
 				}

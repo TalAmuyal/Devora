@@ -2,7 +2,7 @@
 //! Relative template-file paths are anchored at the config file defining them.
 //!
 //! Inputs are keyed by template placeholder.
-//! `role`, `intro` and `custom-sections` fill `agent.role`, `intro` and `custom.sections`, and win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
+//! `intro` and `custom-sections` fill `intro` and `custom.sections`, and win over the same placeholder in `inputs`; `inputs` holds any other placeholder.
 //!
 //! The first template's `inputs.role.details` and `user-details` are read, never rewritten: a file with neither `intro` nor `inputs.intro` has the intro they compose (`intro`), `user-details` still fills a custom template's `user.details`, and saving the intro to a file removes them, and its `inputs.intro`, from it.
 use crate::config::{expand_tilde, read_json_file};
@@ -50,11 +50,7 @@ pub fn valid_placeholder_key(key: &str) -> bool {
 }
 
 /// The named keys of the `agent` section and the placeholders they fill.
-const NAMED: [(&str, &str); 3] = [
-    ("role", "agent.role"),
-    ("intro", "intro"),
-    ("custom-sections", "custom.sections"),
-];
+const NAMED: [(&str, &str); 2] = [("intro", "intro"), ("custom-sections", "custom.sections")];
 
 /// Which config file an input came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,6 +339,29 @@ pub fn remove_intro_and_sections(file: &Path) -> Result<(), String> {
     })
 }
 
+/// Removes the role an agent no longer has from a config file, with an input named `agent.role`, which the role kept
+/// from being read. One without the role isn't written: this runs at every start, and there such an input is one the
+/// user defined since.
+pub fn remove_role(file: &Path) -> Result<(), String> {
+    if !section(file)?.is_some_and(|section| section.contains_key("role")) {
+        return Ok(());
+    }
+    ConfigDoc::edit(file, |document, _| {
+        if let Some(section) = document.get_mut("agent").and_then(Value::as_object_mut) {
+            section.remove("role");
+            if let Some(Value::Object(inputs)) = section.get_mut("inputs") {
+                if inputs.remove("agent.role").is_some() && inputs.is_empty() {
+                    section.remove("inputs");
+                }
+            }
+            if section.is_empty() {
+                document.as_object_mut().map(|root| root.remove("agent"));
+            }
+        }
+        Ok(())
+    })
+}
+
 fn section(file: &Path) -> Result<Option<Map<String, Value>>, String> {
     if !file.exists() {
         return Ok(None);
@@ -386,7 +405,7 @@ mod tests {
         std::fs::create_dir(&profile).unwrap();
         std::fs::write(
             &global,
-            json!({"agent":{"role":"global role","user-details":"global user","inputs":{"team":"core","agent.role":"ignored"}}}).to_string(),
+            json!({"agent":{"custom-sections":"global sections","user-details":"global user","inputs":{"team":"core","custom.sections":"ignored"}}}).to_string(),
         )
         .unwrap();
         std::fs::write(
@@ -398,22 +417,71 @@ mod tests {
         assert_eq!(
             config.inputs,
             BTreeMap::from([
-                ("agent.role".into(), ("global role".into(), Scope::Global)),
+                (
+                    "custom.sections".into(),
+                    ("global sections".into(), Scope::Global)
+                ),
                 ("team".into(), ("apps".into(), Scope::Profile)),
             ])
         );
 
-        write(&profile.join("config.json"), "agent.role", "profile role").unwrap();
+        write(
+            &profile.join("config.json"),
+            "custom.sections",
+            "profile sections",
+        )
+        .unwrap();
         write(&profile.join("config.json"), "repo.notes", "notes").unwrap();
         let saved = read_json_file(&profile.join("config.json")).unwrap();
-        assert_eq!(saved["agent"]["role"], "profile role");
+        assert_eq!(saved["agent"]["custom-sections"], "profile sections");
         assert_eq!(saved["agent"]["inputs"]["repo.notes"], "notes");
         assert_eq!(saved["agent"]["inputs"]["team"], "apps");
         let config = read(&global, &profile).unwrap();
         assert_eq!(
-            config.inputs["agent.role"],
-            ("profile role".into(), Scope::Profile)
+            config.inputs["custom.sections"],
+            ("profile sections".into(), Scope::Profile)
         );
+    }
+
+    #[test]
+    fn removing_the_role_keeps_the_rest_and_writes_no_file_without_one() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("config.json");
+        remove_role(&file).unwrap();
+        assert!(!file.exists());
+
+        std::fs::write(
+            &file,
+            json!({"other": 1, "agent": {"role": "a reviewer", "intro": "Hi.", "inputs": {"agent.role": "ignored", "team": "core"}}}).to_string(),
+        )
+        .unwrap();
+        remove_role(&file).unwrap();
+        assert_eq!(
+            read_json_file(&file).unwrap(),
+            json!({"other": 1, "agent": {"intro": "Hi.", "inputs": {"team": "core"}}})
+        );
+
+        write(&file, "agent.role", "a tester").unwrap();
+        remove_role(&file).unwrap();
+        assert_eq!(
+            read_global(&file).unwrap().inputs["agent.role"],
+            ("a tester".into(), Scope::Global),
+            "one defined since stays at every later start"
+        );
+
+        std::fs::write(
+            &file,
+            json!({"agent": {"role": null, "inputs": {"agent.role": "ignored"}}}).to_string(),
+        )
+        .unwrap();
+        remove_role(&file).unwrap();
+        assert_eq!(read_json_file(&file).unwrap(), json!({}));
+
+        for untouched in [r#"{"agent":{"intro":"x"}}"#, "{ broken"] {
+            std::fs::write(&file, untouched).unwrap();
+            assert_eq!(remove_role(&file).is_ok(), untouched != "{ broken");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), untouched);
+        }
     }
 
     #[test]

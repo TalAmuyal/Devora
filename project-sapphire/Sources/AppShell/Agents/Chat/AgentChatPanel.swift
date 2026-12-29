@@ -47,7 +47,7 @@ final class AgentPanelModel {
 		if startedPreparing { preparing?.cancel() }
 	}
 
-	/// Opens the sheet that edits the agent's role, intro and prompt sections.
+	/// Opens the sheet that edits the agent's intro and prompt sections.
 	func editInstructions() {
 		guard let store = chat.store else { return }
 		let sheet = AgentInstructionsSheetModel(store: store, profilePath: chat.profile, name: chat.name)

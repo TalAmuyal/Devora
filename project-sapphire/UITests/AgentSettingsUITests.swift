@@ -30,31 +30,31 @@ final class AgentSettingsUITests: XCTestCase {
 	func testAMultilineInputIsSavedVerbatim() throws {
 		continueAfterFailure = false
 		let (app, profileConfig) = try openAgentSystemPrompt()
-		let roleMode = app.descendants(matching: .any)["agent-mode-role"].firstMatch
-		XCTAssertTrue(roleMode.waitToExist(timeout: 10), "The profile's Variables card must load")
+		let key = app.textFields["agent-new-input-key"]
+		XCTAssertTrue(key.waitToExist(timeout: 10), "The profile's Variables card must load")
 		let preview = app.descendants(matching: .any)["agent-settings-preview-text"].firstMatch
 		XCTAssertTrue(preview.waitToExist(timeout: 10), "The profile draws its saved prompt preview")
 		XCTAssertTrue((preview.value as? String ?? preview.label).contains("/Work/agent-spaces/<name>"), "The preview uses this profile's space path")
-		app.scrollSettingsDetail(to: roleMode)
-		roleMode.radioButtons["Set"].click()
-		let role = app.textViews["agent-input-role"]
-		XCTAssertTrue(role.waitToExist(timeout: 5), "Set reveals the multiline editor")
-		role.click()
-		app.typeKey("a", modifierFlags: .command)
+		app.scrollSettingsDetail(to: key)
+		key.click()
+		app.typeText("team")
+		let value = app.textViews["agent-new-input-value"]
+		app.scrollSettingsDetail(to: value)
+		value.click()
 		app.typeText("jdk")
 		app.typeKey(.return, modifierFlags: [])
 		app.typeKey(.return, modifierFlags: .shift)
 		app.typeText("next")
 		let expected = "jdk\n\nnext"
-		XCTAssertEqual(role.value as? String, expected, "Both Return keys insert newlines")
-		XCTAssertNil(try agentConfig(profileConfig)["role"], "Typing and Return keep the draft unsaved")
+		XCTAssertEqual(value.value as? String, expected, "Both Return keys insert newlines")
+		XCTAssertNil(try agentConfig(profileConfig)["inputs"], "Typing and Return keep the draft unsaved")
 		XCTAssertFalse(app.descendants(matching: .any)["confirmation-dialog"].firstMatch.exists, "d typed into the editor stays text")
-		// Save is under the editor, below the detail's visible part: brought into view first, since XCUITest's own scroll is posted where the pointer rests, on the editor.
-		let save = app.buttons["agent-save-role"]
-		app.scrollSettingsDetail(to: save)
-		save.click()
-		waitUntil("Save writes multiline text verbatim", timeout: 10) {
-			(try? self.agentConfig(profileConfig)["role"] as? String) == expected
+		// The button is under the editor, below the detail's visible part: brought into view first, since XCUITest's own scroll is posted where the pointer rests, on the editor.
+		let add = app.buttons["agent-add-input"]
+		app.scrollSettingsDetail(to: add)
+		add.click()
+		waitUntil("Add variable writes multiline text verbatim", timeout: 10) {
+			(try? self.agentConfig(profileConfig)["inputs"] as? [String: String]) == ["team": expected]
 		}
 	}
 

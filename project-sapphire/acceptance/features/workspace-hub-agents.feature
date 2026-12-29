@@ -21,9 +21,8 @@ Feature: The Workspace Hub's agents
   Scenario: A new agent is created with the template's fields and opens in its tab
     Given the Workspace Hub shows the agents
     When the user opens the New Agent dialog
-    Then the New Agent dialog should show the field "agent.role" from "Default"
-    When the user names the new agent "Echo"
-    Then the New Agent preview should contain "You are Echo and you are working with me as a general-purpose assistant."
+    And the user names the new agent "Echo"
+    Then the New Agent preview should contain "You are Echo."
     When the user selects the repo "api" for the new agent
     And the user creates the agent
     Then an agent tab "Echo" should be active
@@ -48,7 +47,7 @@ Feature: The Workspace Hub's agents
     And the user writes the new agent's own intro "You review the payments team's pull requests."
     Then the New Agent preview should contain:
       """
-      You are Echo and you are working with me as a general-purpose assistant.
+      You are Echo.
 
       You review the payments team's pull requests.
 

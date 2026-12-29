@@ -150,10 +150,10 @@ mod tests {
         fs::create_dir(&profile).unwrap();
         fs::write(
             &global,
-            r#"{"agent":{"compact-threshold":65,"enter-sends":true,"role":"global"}}"#,
+            r#"{"agent":{"compact-threshold":65,"enter-sends":true,"intro":"global"}}"#,
         )
         .unwrap();
-        fs::write(profile.join("config.json"), r#"{"agent":{"role":null}}"#).unwrap();
+        fs::write(profile.join("config.json"), r#"{"agent":{"intro":null}}"#).unwrap();
         let core = DevoraCore::new(
             Some(global.to_string_lossy().into_owned()),
             None,
@@ -183,7 +183,7 @@ mod tests {
             Some(AgentSettingValue::Bool { value: false })
         );
         assert_eq!(field("worktree-tools").source, AgentSettingSource::Default);
-        assert_eq!(field("role").stored, Some(AgentSettingValue::Cleared));
+        assert_eq!(field("intro").stored, Some(AgentSettingValue::Cleared));
         core.set_agent_input(
             path.clone(),
             None,
@@ -202,14 +202,14 @@ mod tests {
         assert_eq!(settings.inputs.len(), 1);
         assert_eq!(settings.inputs[0].key, "repo.renamed");
         assert_eq!(settings.inputs[0].source, AgentSettingSource::Profile);
-        core.set_agent_setting(path.clone(), "role".into(), None)
+        core.set_agent_setting(path.clone(), "intro".into(), None)
             .unwrap();
         let inherited = core.get_agent_settings(path).unwrap();
         assert_eq!(
             inherited
                 .fields
                 .iter()
-                .find(|entry| entry.key == "role")
+                .find(|entry| entry.key == "intro")
                 .unwrap()
                 .resolved,
             Some(AgentSettingValue::Text {
