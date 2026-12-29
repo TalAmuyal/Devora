@@ -339,7 +339,9 @@ pub fn remove_intro_and_sections(file: &Path) -> Result<(), String> {
     })
 }
 
-/// Removes the role an agent no longer has from a config file; one without it isn't written.
+/// Removes the role an agent no longer has from a config file, with an input named `agent.role`, which the role kept
+/// from being read. One without the role isn't written: this runs at every start, and there such an input is one the
+/// user defined since.
 pub fn remove_role(file: &Path) -> Result<(), String> {
     if !section(file)?.is_some_and(|section| section.contains_key("role")) {
         return Ok(());
@@ -347,6 +349,11 @@ pub fn remove_role(file: &Path) -> Result<(), String> {
     ConfigDoc::edit(file, |document, _| {
         if let Some(section) = document.get_mut("agent").and_then(Value::as_object_mut) {
             section.remove("role");
+            if let Some(Value::Object(inputs)) = section.get_mut("inputs") {
+                if inputs.remove("agent.role").is_some() && inputs.is_empty() {
+                    section.remove("inputs");
+                }
+            }
             if section.is_empty() {
                 document.as_object_mut().map(|root| root.remove("agent"));
             }
@@ -443,24 +450,30 @@ mod tests {
         remove_role(&file).unwrap();
         assert!(!file.exists());
 
-        // An input named as the placeholder was is the user's own, and fills it from now on.
         std::fs::write(
             &file,
-            json!({"other": 1, "agent": {"role": "a reviewer", "intro": "Hi.", "inputs": {"agent.role": "a tester"}}}).to_string(),
+            json!({"other": 1, "agent": {"role": "a reviewer", "intro": "Hi.", "inputs": {"agent.role": "ignored", "team": "core"}}}).to_string(),
         )
         .unwrap();
-        assert_eq!(
-            read_global(&file).unwrap().inputs["agent.role"],
-            ("a tester".into(), Scope::Global),
-            "the setting is ignored before it's removed"
-        );
         remove_role(&file).unwrap();
         assert_eq!(
             read_json_file(&file).unwrap(),
-            json!({"other": 1, "agent": {"intro": "Hi.", "inputs": {"agent.role": "a tester"}}})
+            json!({"other": 1, "agent": {"intro": "Hi.", "inputs": {"team": "core"}}})
         );
 
-        std::fs::write(&file, json!({"agent": {"role": null}}).to_string()).unwrap();
+        write(&file, "agent.role", "a tester").unwrap();
+        remove_role(&file).unwrap();
+        assert_eq!(
+            read_global(&file).unwrap().inputs["agent.role"],
+            ("a tester".into(), Scope::Global),
+            "one defined since stays at every later start"
+        );
+
+        std::fs::write(
+            &file,
+            json!({"agent": {"role": null, "inputs": {"agent.role": "ignored"}}}).to_string(),
+        )
+        .unwrap();
         remove_role(&file).unwrap();
         assert_eq!(read_json_file(&file).unwrap(), json!({}));
 
