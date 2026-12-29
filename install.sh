@@ -13,7 +13,6 @@ APP_NAME="$DISPLAY_NAME.app"
 DMG_NAME="Devora-Sapphire.dmg"
 APP_PATH="$APPLICATIONS_DIR/$APP_NAME"
 STAGING_DIR=""
-EMBER_GONE="Ember is no longer published; Devora is now the Sapphire app."
 
 # Populated by main / mount_dmg
 TEMP_DIR=""
@@ -160,8 +159,7 @@ install_app() {
 	mv "$STAGING_DIR/$APP_NAME" "$APP_PATH"
 }
 
-# Mirrors bundler/macos-ember/install-completions.sh: generate the zsh completion
-# file under ~/.zsh/completions and, if the user hasn't yet wired up fpath in
+# Generate the zsh completion file under ~/.zsh/completions and, if the user hasn't yet wired up fpath in
 # ~/.zshrc, print a one-time hint.
 install_completions() {
 	# When invoked under sudo, $HOME points at /var/root and any file we'd
@@ -245,14 +243,9 @@ main() {
 			--app)
 				case "${2:-}" in
 					sapphire) ;;
-					ember) err "$EMBER_GONE"; exit 1 ;;
 					*) err "--app requires sapphire"; exit 1 ;;
 				esac
 				shift 2
-				;;
-			--ember)
-				err "$EMBER_GONE"
-				exit 1
 				;;
 			--nightly)
 				channel="nightly"

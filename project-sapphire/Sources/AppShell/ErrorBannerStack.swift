@@ -1,7 +1,7 @@
 import Store
 import SwiftUI
 
-/// The store's error banners, stacked at the top of the window above everything else (the layer stacks included), as Ember's `error-banner-stack`; × dismisses one.
+/// The store's error banners, stacked at the top of the window above everything else (the layer stacks included); × dismisses one.
 struct ErrorBannerStack: View {
 	let store: Store
 

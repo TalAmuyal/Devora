@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import TestSupport
+import WebKit
 
 @testable import TranscriptKit
 import WebRendering
@@ -192,6 +193,9 @@ struct MermaidRendererTests {
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)), .enabled(if: webRenderer != nil, "needs build/web-renderer (mise run web-renderer)"))
 struct WebDiagramDrawerTests {
+	/// The palette, as the app's callers give it: Mermaid can't draw with its colors unset.
+	private let theme = WebPalette.variables(for: NSAppearance(named: .aqua)!, page: .textBackgroundColor)
+
 	/// A renderer on the real drawer, with no timeout of its own: WebKit's answer needs the main actor too, so a timeout
 	/// would race the other suites; a page that never answers is the suite's time limit.
 	private func realRenderer() -> (MermaidRenderer, Announced) {
@@ -201,11 +205,11 @@ struct WebDiagramDrawerTests {
 
 	@Test func aDiagramIsDrawnSharplyAtItsWidth() async throws {
 		let (renderer, announced) = realRenderer()
-		let diagram = key("flowchart LR\n  A[Client] --> B[Server]", width: 500, theme: [:])
-		let failing = key("flowchart LR\n  A[Client --> (((", width: 500, theme: [:])
+		let diagram = key("flowchart LR\n  A[Client] --> B[Server]", width: 500, theme: theme)
+		let failing = key("flowchart LR\n  A[Client --> (((", width: 500, theme: theme)
 		// Two at once: each waits for the page, and neither waits forever.
-		renderer.request(diagram, theme: [:])
-		renderer.request(failing, theme: [:])
+		renderer.request(diagram, theme: theme)
+		renderer.request(failing, theme: theme)
 		await announced.count(2)
 		guard case .drawn(let drawn) = renderer.outcome(diagram) else { return #expect(Bool(false), "The diagram must be drawn") }
 		#expect(drawn.image.size.width > 50 && drawn.image.size.width <= 500, "At most the row's width: \(drawn.image.size)")
@@ -217,12 +221,45 @@ struct WebDiagramDrawerTests {
 	@Test func aDiagramIsDrawnAtItsScaleWhateverTheScreens() async throws {
 		// This Mac's screen is at most 2×, and a CI runner's 1×: 3× is drawn only if the drawer makes it so.
 		let (renderer, announced) = realRenderer()
-		let diagram = DiagramKey(source: "flowchart LR\n  A[Client] --> B[Server]", width: 500, scale: 3, theme: [:])
-		renderer.request(diagram, theme: [:])
+		let diagram = DiagramKey(source: "flowchart LR\n  A[Client] --> B[Server]", width: 500, scale: 3, theme: theme)
+		renderer.request(diagram, theme: theme)
 		await announced.done(diagram)
 		guard case .drawn(let drawn) = renderer.outcome(diagram) else { return #expect(Bool(false), "The diagram must be drawn") }
 		let pixels = try #require(drawn.image.representations.first).pixelsWide
 		#expect(abs(CGFloat(pixels) - drawn.image.size.width * 3) <= 3, "\(pixels) pixels for \(drawn.image.size.width) points")
+	}
+}
+
+/// The built renderer's page, as the previews and the User Guide load it.
+@MainActor
+@Suite(.timeLimit(.minutes(1)), .enabled(if: webRenderer != nil, "needs build/web-renderer (mise run web-renderer)"))
+struct WebPageTests {
+	private final class Ready: NSObject, WKScriptMessageHandler {
+		let gate = Gate()
+		func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { gate.open() }
+	}
+
+	@Test func markdownCantRunAndABrokenDiagramLeavesItsSourceAndItsSiblings() async throws {
+		let ready = Ready()
+		let configuration = WKWebViewConfiguration()
+		configuration.setURLSchemeHandler(RendererSchemeHandler(root: webRenderer), forURLScheme: "devora-renderer")
+		configuration.userContentController.add(ready, name: "devoraRenderer")
+		let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 600), configuration: configuration)
+		view.load(URLRequest(url: URL(string: "devora-renderer://app/index.html")!))
+		await ready.gate.wait()
+
+		let counts = try await view.callAsyncJavaScript(
+			"""
+			await window.devoraRender(markdown, theme);
+			return ['script, [onerror]', 'pre.mermaid.mermaid-error', '.mermaid-diagram svg']
+				.map(selector => document.querySelectorAll('#content ' + selector).length);
+			""",
+			arguments: [
+				"markdown": "<img src=x onerror=alert(1)><script>alert(2)</script>\n\n```mermaid\nBROKEN\n```\n\n```mermaid\nflowchart LR\n  A --> B\n```\n",
+				"theme": WebPalette.variables(for: NSAppearance(named: .aqua)!, page: .textBackgroundColor),
+			],
+			contentWorld: .page)
+		#expect(counts as? [Int] == [0, 1, 1])
 	}
 }
 

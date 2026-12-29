@@ -1,5 +1,5 @@
 Feature: Duplicating a task, and a creation that fails
-  Ember has no scenarios for these: Duplicate opens the New Task dialog prefilled from an active workspace's task, and a failed creation stays on its tab, with its error, until it is closed.
+  Duplicate opens the New Task dialog prefilled from an active workspace's task, and a failed creation stays on its tab, with its error, until it is closed.
 
   Background:
     Given Devora is running with no sessions open

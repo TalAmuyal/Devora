@@ -1,6 +1,6 @@
 import CoreBindings
 
-/// Whether Remove Task can go ahead at once, as Ember's hub decides: only when every repo is known to be clean and on a detached HEAD, since removing a task discards the changes and detaches the branches.
+/// Whether Remove Task can go ahead at once: only when every repo is known to be clean and on a detached HEAD, since removing a task discards the changes and detaches the branches.
 enum RemoveTaskDecision: Equatable {
 	case removeNow
 	/// The repos that need cleanup; empty when the status isn't known (still loading, or unreadable).

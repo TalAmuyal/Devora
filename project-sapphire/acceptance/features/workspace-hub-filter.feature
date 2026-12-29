@@ -1,6 +1,5 @@
 Feature: The Workspace Hub's filter across the pages over it
   The hub stays alive beneath the Settings Hub, so its filter survives a round-trip.
-  Ember's scenario isn't shared: its key steps leave the filter field before pressing a key, and Sapphire's keep the focus where it is, so here the user leaves the field first.
 
   Background:
     Given Devora is running with no sessions open

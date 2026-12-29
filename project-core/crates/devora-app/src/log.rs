@@ -6,7 +6,6 @@ use std::ffi::CStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::sync::{Mutex, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,20 +25,7 @@ impl Level {
     }
 }
 
-impl FromStr for Level {
-    type Err = String;
-
-    fn from_str(level: &str) -> Result<Self, String> {
-        match level {
-            "INFO" => Ok(Self::Info),
-            "ERROR" => Ok(Self::Error),
-            "WARN" => Ok(Self::Warn),
-            _ => Err(format!("unknown log level: {level}")),
-        }
-    }
-}
-
-/// How the UI surfaces a reported error (Ember shows a banner).
+/// How the UI surfaces a reported error.
 pub type ErrorListener = Box<dyn Fn(&str) + Send + Sync>;
 
 pub struct Log {
@@ -84,7 +70,7 @@ impl Log {
     }
 }
 
-/// A fresh log path for one run of `app` (e.g. `devora-ember`): `/tmp/<app>-<timestamp>.log`.
+/// A fresh log path for one run of `app` (e.g. `devora-sapphire`): `/tmp/<app>-<timestamp>.log`.
 pub fn session_log_path(app: &str) -> PathBuf {
     let timestamp = timestamp(c"%Y%m%d-%H%M%S").unwrap_or_else(|| "unknown".to_string());
     PathBuf::from(format!("/tmp/{app}-{timestamp}.log"))
@@ -219,16 +205,13 @@ mod tests {
     }
 
     #[test]
-    fn each_app_gets_its_own_log() {
-        let ember = session_log_path("devora-ember");
-        let name = ember.file_name().unwrap().to_string_lossy();
-        assert!(ember.starts_with("/tmp"), "{ember:?}");
+    fn the_log_is_named_after_the_app() {
+        let sapphire = session_log_path("devora-sapphire");
+        let name = sapphire.file_name().unwrap().to_string_lossy();
+        assert!(sapphire.starts_with("/tmp"), "{sapphire:?}");
         assert!(
-            name.starts_with("devora-ember-") && name.ends_with(".log"),
+            name.starts_with("devora-sapphire-") && name.ends_with(".log"),
             "{name}"
         );
-        assert!(!session_log_path("devora-sapphire")
-            .to_string_lossy()
-            .contains("ember"));
     }
 }

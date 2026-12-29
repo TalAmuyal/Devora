@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import type { SettingState, SettingsSectionName, SettingsState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 
-// The phrases are Ember's (`project-ember/tests/steps/profile-management.steps.ts`, `claude-config.steps.ts`), with Sapphire's own for the settings cards; a click is the bridge's `settings` or `dialog` route, which runs what the control runs.
+// A click is the bridge's `settings` or `dialog` route, which runs what the control runs.
 
 async function waitForSettings(world: SapphireWorld, what: string, done: (settings: SettingsState) => boolean): Promise<SettingsState> {
   const state = await world.bridge.waitFor(what, () => world.bridge.state(), (s) => s.settings !== null && done(s.settings));
@@ -52,7 +52,7 @@ When('the user opens the New Profile form', async function (this: SapphireWorld)
   await this.bridge.waitFor('the New Profile form', () => this.bridge.state(), (s) => s.profileForm !== null);
 });
 
-// Each button is in a section of its own in Sapphire.
+// Each button is in a section of its own.
 When("the user clicks the profile's {string} button", async function (this: SapphireWorld, label: 'Clone Repo' | 'Delete') {
   await this.bridge.settings({ action: 'selectSection', label: label === 'Delete' ? 'Delete profile' : 'Repos' });
   await this.bridge.settings({ action: 'profileButton', label });

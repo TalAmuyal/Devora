@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a command holding the host-wide UI-test lock, so that runs which launch an app or drive the real pointer and keyboard
-# (XCUITests, acceptance and e2e runs) queue instead of breaking each other when several agents share one Mac.
+# (XCUITests and acceptance runs) queue instead of breaking each other when several agents share one Mac.
 # Usage: with-ui-lock.sh <command> [args...]
 # A run that finds the lock held says once what holds it, then waits; it never fails for it.
 # The lock is a kernel flock (macOS has no flock command, so perl takes it), held by this wrapper's process while it runs

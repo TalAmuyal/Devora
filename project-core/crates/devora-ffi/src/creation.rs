@@ -71,7 +71,7 @@ impl DevoraCore {
     /// Opens a tab named `task_name` creating a workspace for it, and starts the creation on a worker thread: it reuses an inactive workspace with exactly these repos, or makes a fresh one.
     ///
     /// With `source_workspace_path` (duplicating a task), the repos the source has are pinned to its commits and its `CLAUDE.md` is copied.
-    /// Warnings and a failure are reported to the log, as Ember reports them.
+    /// Warnings and a failure are reported to the log.
     pub fn create_workspace(
         self: Arc<Self>,
         profile_path: String,

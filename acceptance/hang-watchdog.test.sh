@@ -2,12 +2,10 @@
 # Checks the acceptance hang watchdog (hang-watchdog.ts) on real hangs, with a 3-second limit and no app: a step blocked
 # in a synchronous spawn, and a run that doesn't exit after its last scenario, are named and stopped, also when its
 # evidence commands never answer (as during a WindowServer freeze); a run that ends exits as it did without the watchdog.
-# Usage: hang-watchdog.test.sh <project directory>, run with that project's Cucumber and tsx (Ember's and Sapphire's
-# differ, and how tsx loads the watchdog's module is part of what's checked). The fixture is copied into the project's
-# test-results/, where its steps import that project's Cucumber.
+# Usage: run from project-sapphire, with its node modules installed (`mise run test-hang-watchdog`). The fixture is copied
+# into its test-results/, where the fixture's steps import its Cucumber.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-cd "$1" || exit 1
 fixtures=test-results/hang-watchdog-fixture
 rm -rf "$fixtures"
 mkdir -p "$(dirname "$fixtures")"

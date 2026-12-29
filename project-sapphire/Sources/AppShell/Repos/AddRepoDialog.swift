@@ -3,7 +3,7 @@ import Layers
 import Store
 import SwiftUI
 
-/// One open Add Repo dialog, Ember's `AddRepoDialog`: a filterable single-select list of the profile's repos and an optional name postfix, then the add's progress in its place (`RepoOperationPhase`), as a modal layer over the window (`Surfaces.openAddRepoDialog`).
+/// One open Add Repo dialog: a filterable single-select list of the profile's repos and an optional name postfix, then the add's progress in its place (`RepoOperationPhase`), as a modal layer over the window (`Surfaces.openAddRepoDialog`).
 ///
 /// Its keys: Escape cancels, Enter adds the selected repo from a field and presses a focused button (`DialogKeys`), ↑ and ↓ move the selection while the filter has the focus, and `q` goes on to the stack's dismissal, which types in a field and cancels on a button.
 /// Tab and Shift+Tab move the focus around its fields and buttons without ever leaving it, and Space presses the focused button, whose focus it draws itself.
@@ -50,7 +50,7 @@ final class AddRepoDialogModel {
 		self.onAdded = onAdded
 	}
 
-	/// The repo to add, as Ember's single-select list has it: the active row; none while the filter matches no repo.
+	/// The repo to add: the active row; none while the filter matches no repo.
 	var selectedRepo: RepoInfo? { picker.active }
 
 	/// Adds the selected repo as `<repo>` or `<repo>-<postfix>`; the core rejects a name the workspace has, or one that leaves it, as the add's failure.

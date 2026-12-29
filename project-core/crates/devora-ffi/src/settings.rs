@@ -102,9 +102,7 @@ impl DevoraCore {
         {
             response.resolved.insert(
                 "repo-update.enabled".into(),
-                Value::Bool(
-                    devora_core::repo_update_config::AppKind::Sapphire.enabled_by_default(),
-                ),
+                Value::Bool(devora_core::repo_update_config::ENABLED_BY_DEFAULT),
             );
         }
         Ok(ConfigSettings {
@@ -141,10 +139,7 @@ impl DevoraCore {
             self.artifact_watch_woke()?;
         }
         if devora_core::repo_update_config::is_key(&key) {
-            let settings = devora_core::repo_update_config::Settings::read(
-                &self.config_path,
-                devora_core::repo_update_config::AppKind::Sapphire,
-            )?;
+            let settings = devora_core::repo_update_config::Settings::read(&self.config_path)?;
             if let Some(updater) = &*self.updater.lock().unwrap_or_else(|e| e.into_inner()) {
                 updater.configure(settings);
             }

@@ -1,6 +1,6 @@
-//! Sapphire's owner of the shared updater. Ember binds it in its Rust adapter.
+//! Sapphire's owner of the shared updater.
 use crate::{CoreError, DevoraCore};
-use devora_core::repo_update_config::{AppKind, Settings};
+use devora_core::repo_update_config::Settings;
 use devora_core::repo_updater::{AfterRound, RepoUpdater};
 use devora_core::state::Store;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ impl DevoraCore {
     pub fn start_repo_updates(self: Arc<Self>) -> Result<(), CoreError> {
         let mut updater = self.updater.lock().unwrap_or_else(|e| e.into_inner());
         if updater.is_none() {
-            let settings = Settings::read(&self.config_path, AppKind::Sapphire)?;
+            let settings = Settings::read(&self.config_path)?;
             let pause: Arc<Store> = self.state.clone();
             let core = Arc::downgrade(&self);
             let after_round: AfterRound = Arc::new(move || {
@@ -26,7 +26,7 @@ impl DevoraCore {
                 settings,
                 pause,
                 self.log.shared(),
-                Some(after_round),
+                after_round,
             )?);
         }
         Ok(())

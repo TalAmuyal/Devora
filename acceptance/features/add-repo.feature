@@ -1,7 +1,7 @@
 @add-repo
 Feature: Add a repo to a workspace
   The user can add another repo (git worktree) to the workspace of the active session — the
-  Devora equivalent of `debi add`. Both apps open Add Repo from the Command Palette, and Sapphire also from
+  Devora equivalent of `debi add`. Add Repo opens from the Command Palette and from
   the Workspace Hub's detail panel on that workspace. Progress streams in
   the dialog, the new worktree appears under the workspace, and a cancel removes it again.
 

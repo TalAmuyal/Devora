@@ -45,8 +45,7 @@ struct WebPaletteTests {
 		#expect(WebPalette.hex(half, over: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)) == "#808080")
 	}
 
-	/// A color the renderer reads that the palette doesn't set falls back to Ember's dark theme: a dark patch on a light
-	/// page. Every `var(--…)` in its stylesheets and every `cssVar('--…')` in its script is the palette's, or defined by
+	/// Every `var(--…)` in its stylesheets and every `cssVar('--…')` in its script is the palette's, or defined by
 	/// the renderer itself (`:root` in its stylesheet: fonts, sizes, spacing).
 	@Test func everyVariableTheRendererReadsIsProvided() throws {
 		let source = URL(filePath: #filePath).deletingLastPathComponent()
@@ -62,6 +61,7 @@ struct WebPaletteTests {
 		}
 		let provided = Set(WebPalette.variables(for: NSAppearance(named: .aqua)!, page: .textBackgroundColor).keys)
 		#expect(!read.isEmpty)
+		#expect(read.contains("--color-surface0"), "only the script reads it, so its `cssVar` calls are matched")
 		#expect(read.subtracting(defined).subtracting(provided).sorted() == [], "read by the renderer, set by no one")
 	}
 }

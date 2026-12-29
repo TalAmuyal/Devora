@@ -11,7 +11,7 @@ import type { ProfileFormState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 import { clickMenuItem } from './workspace-hub.steps';
 
-// The phrases are Ember's (`project-ember/tests/steps/profile-management.steps.ts`); the form's fields are filled in through the bridge, as Ember's steps set the inputs' values, and its typing is the XCUITests'.
+// The form's fields are filled in through the bridge; its typing is the XCUITests'.
 
 Given('no profiles are configured', function (this: SapphireWorld) {
   this.fixtureRoot ??= createTestFixtureRoot();
@@ -91,7 +91,7 @@ Then('the directory {string} should exist under the fixture root', function (thi
   assert.ok(fs.existsSync(dir), `${dir} should exist`);
 });
 
-/** Fills in the name, if given, then the path, and waits for the path's validation, as Ember's `fillProfileForm` does. */
+/** Fills in the name, if given, then the path, and waits for the path's validation. */
 async function fillProfileForm(world: SapphireWorld, fields: { name?: string; path: string }): Promise<void> {
   await waitForForm(world, 'the profile form', () => true);
   if (fields.name !== undefined) await world.bridge.profileForm({ action: 'setName', value: fields.name });

@@ -3,7 +3,7 @@ import { Given, When, Then } from '@cucumber/cucumber';
 import type { AppState, HubMenu, HubState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 
-// The phrases are Ember's (`project-ember/tests/steps/workspace-hub.steps.ts`); the hub is opened and driven with keys, as a user would, and clicked through the bridge's `hub` route.
+// The hub is opened and driven with keys, as a user would, and clicked through the bridge's `hub` route.
 
 const HUB = 'workspace-hub';
 const CHEATSHEET = 'cheatsheet';
@@ -19,7 +19,7 @@ async function waitForHub(world: SapphireWorld, what: string, done: (hub: HubSta
   return hubOf(state);
 }
 
-/** Closes every window surface (the hub the launch opened, among others), as Ember's teardown does; the first-run welcome, which a scenario starts on, refuses Escape. */
+/** Closes every window surface (the hub the launch opened, among others); the first-run welcome, which a scenario starts on, refuses Escape. */
 export async function closeWindowSurfaces(world: SapphireWorld): Promise<void> {
   await world.bridge.clearWindowSurfaces();
   await world.bridge.waitFor('the window surfaces to close', () => world.bridge.state(), (s) => s.windowLayers.length === 0);
@@ -28,7 +28,7 @@ export async function closeWindowSurfaces(world: SapphireWorld): Promise<void> {
 /**
  * Opens the hub with Ctrl+S, which opens it on the agents (ADR-012), then shows the active workspaces with `1`, as a user does, and waits for them to load.
  * The first-run welcome takes every key for its form, so it is left as it opens.
- * A hub already open (the launch's) is closed first, so that it loads the profiles the scenario has made since, as Ember's step reloads it.
+ * A hub already open (the launch's) is closed first, so that it loads the profiles the scenario has made since.
  */
 export async function openWorkspaceHub(world: SapphireWorld): Promise<HubState> {
   if ((await world.bridge.state()).windowLayers.length > 0) await closeWindowSurfaces(world);
@@ -154,7 +154,7 @@ async function openMenu(world: SapphireWorld, menu: HubMenu): Promise<void> {
   await waitForHub(world, `the ${menu} dropdown to open`, (hub) => hub.menu?.kind === menu);
 }
 
-/** Opens a header dropdown and clicks one of its rows, as Ember's `switchProfile` does. */
+/** Opens a header dropdown and clicks one of its rows. */
 export async function clickMenuItem(world: SapphireWorld, menu: HubMenu, label: string): Promise<void> {
   await openMenu(world, menu);
   await world.bridge.hub({ action: 'menuItem', label });

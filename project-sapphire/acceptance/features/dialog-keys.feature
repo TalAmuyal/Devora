@@ -1,6 +1,5 @@
 Feature: Dialog keys
   In a dialog, Enter presses the focused button, so that a user who tabbed to Cancel before a destructive action doesn't confirm it.
-  Ember's dialogs submit on Enter whatever has the focus, so this feature isn't shared.
 
   Scenario: Enter on the focused Cancel of a delete confirmation cancels it
     Given a profile "Work" with 1 active workspace with worktrees

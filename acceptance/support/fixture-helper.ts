@@ -6,7 +6,7 @@ import * as path from 'node:path';
 
 import { GIT_TEST_IDENTITY } from './git-test-env';
 
-export interface WorkspaceFixture {
+interface WorkspaceFixture {
   id: string;
   path: string;
   active: boolean;
@@ -14,7 +14,7 @@ export interface WorkspaceFixture {
 }
 
 export function createTestFixtureRoot(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'ember-fixture-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'devora-acceptance-fixture-'));
 }
 
 export function createTestProfile(fixtureRoot: string, name: string): string {

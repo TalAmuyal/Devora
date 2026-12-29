@@ -33,7 +33,7 @@ unmapped=$(git -C "$root" ls-files | jq -r -R -s --slurpfile lock "$lock" '
 $unmapped"
 
 # `nothing` matches any file named CLAUDE.md, so each one is pinned here: a new one that the product or a test reads
-# (an agent's instructions template, a fixture) must not skip both apps unnoticed.
+# (an agent's instructions template, a fixture) must not skip the app unnoticed.
 agent_docs="CLAUDE.md
 acceptance/CLAUDE.md
 bundler/CLAUDE.md
@@ -46,9 +46,6 @@ project-core/crates/devora-core/src/agents/CLAUDE.md
 project-core/crates/devora-nvim/CLAUDE.md
 project-debi/CLAUDE.md
 project-detached-flow/CLAUDE.md
-project-ember/CLAUDE.md
-project-ember/src/ui/layers/CLAUDE.md
-project-ember/tests/CLAUDE.md
 project-judgess/CLAUDE.md
 project-sapphire/CLAUDE.md
 project-sapphire/Packages/TranscriptKit/CLAUDE.md
@@ -116,32 +113,25 @@ rm -rf "$fixture"
 # What an app bundles must always run its jobs, so a file that starts being bundled can't skip them silently.
 # One exception, in `nothing`: a file named exactly CLAUDE.md, inside a directory the bundler builds from (project-core/, project-debi/, ...), is
 # agent documentation: no build, test or app reads it, and no built bundle contains one.
-for app in sapphire ember; do
-	while IFS= read -r source; do
-		while IFS= read -r file; do
-			[ "$(basename "$file")" = CLAUDE.md ] && continue
-			[ "$(printf '%s\n' "$file" | "$here/affected.sh" "$lock" | sed -n "s/^$app=//p")" = true ] ||
-				fail "$file is bundled into $app (under $source) but doesn't run its jobs"
-		done < <(git -C "$root" ls-files -- "$source")
-	done < <(bash "$root/bundler/macos-sapphire/populate-app-resources.sh" --app "$app" --list-sources)
-done
+while IFS= read -r source; do
+	while IFS= read -r file; do
+		[ "$(basename "$file")" = CLAUDE.md ] && continue
+		[ "$(printf '%s\n' "$file" | "$here/affected.sh" "$lock" | sed -n "s/^sapphire=//p")" = true ] ||
+			fail "$file is bundled (under $source) but doesn't run Sapphire's jobs"
+	done < <(git -C "$root" ls-files -- "$source")
+done < <(bash "$root/bundler/macos-sapphire/populate-app-resources.sh" --list-sources)
 
-# A build manifest runs every app, since it may change the graph the lock was derived from (and the sapphire-rest job,
+# A build manifest runs every module, since it may change the graph the lock was derived from (and the sapphire-rest job,
 # which runs then, checks the lock); so does a path no module holds.
-check sapphire true project-ember/package.json
-check ember true project-sapphire/Package.swift
-check ember true project-core/crates/devora-ffi/Cargo.toml
+check sapphire true project-core/crates/devora-ffi/Cargo.toml
 check sapphire true a-new-top-level-dir/file.txt
-check ember true a-new-top-level-file.md
+check sapphire true a-new-top-level-file.md
 
-# The checks only the Linux jobs run (checks.toml) run neither app; the root mise.toml, which pins the tools, runs both.
-check ember false checks.toml
+# The checks only the Linux jobs run (checks.toml) don't run the app; the root mise.toml, which pins the tools, does.
 check sapphire false checks.toml
-check ember true mise.toml
 
 # The installer is tested only on Linux (scripts/test-install.sh).
 check sapphire false install.sh
-check ember false install.sh
 
 # Today's cases, from the classifiers this replaced.
 check sapphire true web-renderer/src/index.ts
@@ -154,56 +144,22 @@ check sapphire true acceptance/features/workspace-hub.feature
 check sapphire true acceptance/support/fixture-helper.ts
 check sapphire true mise.toml
 check sapphire true .github/workflows/ci.yml
-check sapphire true themes/default.json
 check sapphire true VERSION
 check sapphire true USER_GUIDE.md
 check sapphire true scripts/ci/affected.sh
 check sapphire true some-new-dir/file.txt
-check sapphire true project-ember/src/main.ts project-sapphire/App/project.yml
+check sapphire true docs/adrs/ADR-010-sapphire-ui-stack.md project-sapphire/App/project.yml
 check sapphire true
-check sapphire false project-ember/src/main.ts
-check sapphire false project-ember/src-tauri/src/lib.rs project-ember/tests/steps/session.steps.ts
 check sapphire true project-judgess/src/lib.rs
 check sapphire false changelog/unreleased/x.md
+# A CLAUDE.md is agent documentation, wherever it is: it runs nothing.
 check sapphire false AGENTS.md docs/adrs/ADR-010-sapphire-ui-stack.md project-core/CLAUDE.md
-check sapphire true bundler/macos-sapphire/bundle-fingerprint.sh
 check sapphire true bundler/macos-sapphire/bundle-sapphire.sh
 check sapphire true project-status-line/main.go
 check sapphire true project-code-cleanup/cc-plugin/plugin.json
 check sapphire true base-icon-sapphire.png
 check sapphire true scripts/ci/tools/package.json scripts/ci/tools/package-lock.json
-check sapphire false base-icon-ember.png
 check sapphire false .github/workflows/cd.yml
-check ember true project-ember/src/main.ts
-check ember true project-ember/src-tauri/src/lib.rs
-check ember true project-core/crates/devora-state/src/store.rs
-check ember true project-core/crates/devora-ffi/src/lib.rs
-check ember true project-core/Cargo.lock
-check ember true web-renderer/src/index.ts
-check ember true acceptance/features/workspace-hub.feature
-check ember true bundler/macos-ember/bundle-ember.sh
-check ember true project-debi/go.mod
-check ember true project-judgess/src/lib.rs
-check ember true project-status-line/main.go
-check ember true project-code-cleanup/cc-plugin/plugin.json
-check ember true themes/catppuccin-macchiato.conf
-check ember true USER_GUIDE.md
-check ember true base-icon-ember.png
-check ember true mise.toml
-check ember true .github/workflows/ci.yml
-check ember true scripts/ci/tools/package.json scripts/ci/tools/package-lock.json
-check ember true scripts/ci/affected.sh
-# A CLAUDE.md is agent documentation, wherever it is: it runs neither app.
-check ember false project-core/CLAUDE.md
-check sapphire false project-core/CLAUDE.md
-check ember true some-new-dir/file.txt
-check ember true project-sapphire/Sources/Store/Store.swift project-ember/src/main.ts
-check ember true
-check ember false project-sapphire/Sources/Store/Store.swift
-check ember false project-sapphire/App/project.yml
-check ember false docs/adrs/ADR-014-native-agent-transcript.md CLAUDE.md AGENTS.md README.md
-check ember false base-icon-sapphire.png
-check ember false .github/workflows/cd.yml
 
 if [ "$failures" -gt 0 ]; then
 	echo "modules: $failures check(s) failed" >&2

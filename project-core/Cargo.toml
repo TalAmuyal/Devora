@@ -18,12 +18,10 @@ devora-health = { path = "crates/devora-health" }
 devora-ipc = { path = "crates/devora-ipc" }
 devora-nvim = { path = "crates/devora-nvim" }
 devora-platform = { path = "crates/devora-platform" }
-devora-pty = { path = "crates/devora-pty" }
 devora-sqlite = { path = "crates/devora-sqlite" }
 devora-state = { path = "crates/devora-state" }
 devora-terminal = { path = "crates/devora-terminal" }
 devora-test-programs = { path = "crates/devora-test-programs" }
-devora-theme = { path = "crates/devora-theme" }
 devora-user-inbox = { path = "crates/devora-user-inbox" }
 devora-workspace = { path = "crates/devora-workspace" }
 base64 = "0.22"
@@ -36,7 +34,6 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
 notify = "9"
 nucleo-matcher = "0.3"
-portable-pty = "0.8"
 rsa = { version = "0.9", features = ["sha2", "pem"] }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }

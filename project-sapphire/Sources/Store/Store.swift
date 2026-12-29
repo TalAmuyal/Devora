@@ -59,12 +59,12 @@ public enum StartupProblem: Equatable, Sendable {
 @MainActor
 @Observable
 public final class Store {
-	/// The window title, from the app bundle: Ember's format, with the install suffix of a side-by-side install.
+	/// The window title, from the app bundle, with the install suffix of a side-by-side install.
 	public private(set) var windowTitle = "Devora Sapphire"
 	/// Core-owned minimum widths and resize bounds, available before tab events fold.
 	public private(set) var previewLayoutRules: PreviewLayoutRules?
 	public private(set) var profiles: [Profile] = []
-	/// Whether the profiles have been listed once: with none, Ember's first-run welcome shows only after a listing that succeeded.
+	/// Whether the profiles have been listed once: with none, the first-run welcome shows only after a listing that succeeded.
 	public private(set) var profilesListed = false
 	/// The core-owned active profile, which a launch restores: it decides what the hub lists and where new tasks go, not which profile a workspace opens with.
 	public var selectedProfilePath: String? { app.activeProfile }
@@ -146,7 +146,7 @@ public final class Store {
 	/// Bumped whenever the statuses are dropped, so that the loads started before can't store theirs.
 	@ObservationIgnored private var statusGeneration = 0
 	@ObservationIgnored private var statusesLoading: Set<String> = []
-	/// Every error shown since the last `scrapeErrors()`, for the acceptance tests, as Ember records them.
+	/// Every error shown since the last `scrapeErrors()`, for the acceptance tests.
 	@ObservationIgnored private var recordedErrors: [String] = []
 
 	/// `configPath` overrides the global config file (`nil`: `DEVORA_CONFIG_PATH`, then `~/.config/devora/config.json`).
@@ -308,7 +308,7 @@ public final class Store {
 		return try? await call("get_registered_repos") { try core.getRegisteredRepos(profilePath: profile) }
 	}
 
-	/// What Add Repo adds to from the active tab: its session's workspace, with the session's profile; nil, with a banner, when the active tab has no workspace, as Ember's palette command refuses.
+	/// What Add Repo adds to from the active tab: its session's workspace, with the session's profile; nil, with a banner, when the active tab has no workspace.
 	public func addRepoTargetOfActiveTab() -> AddRepoTarget? {
 		let window = app.window
 		guard let tab = window.tabs.first(where: { $0.id == window.activeTab }),
@@ -389,7 +389,7 @@ public final class Store {
 	}
 
 	/// Removes a profile from the registry (`unregister_profile`), leaving its directory on disk, then loads again, which selects the first profile if it was the selected one; returns whether it was removed.
-	/// Ember refuses while tabs use the profile (`tabs(usingProfile:)`), which is the caller's to check.
+	/// Refusing while tabs use the profile (`tabs(usingProfile:)`) is the caller's to check.
 	@discardableResult
 	public func unregisterProfile(path: String) async -> Bool {
 		guard let core, (try? await call("unregister_profile", { try core.unregisterProfile(path: path) })) != nil else { return false }
@@ -536,7 +536,7 @@ public final class Store {
 		return (try? await call("clear_asana_token") { try core.clearAsanaToken() }) != nil
 	}
 
-	/// THE way to surface an error, as Ember's `showError`: recorded for the tests, written to the log, and shown on a banner.
+	/// THE way to surface an error: recorded for the tests, written to the log, and shown on a banner.
 	public func showError(_ message: String) {
 		try? log.write(level: .error, message: message)
 		banner(message)
@@ -791,7 +791,7 @@ public final class Store {
 
 	private nonisolated static let concurrentStatusLoads = 4
 
-	/// Each workspace's repos are read in parallel, so taking a few workspaces at a time bounds the processes, as Ember's single batch does.
+	/// Each workspace's repos are read in parallel, so taking a few workspaces at a time bounds the processes.
 	private func loadWorkspaceStatuses(fresh: Bool) {
 		guard let core else { return }
 		if fresh { dropWorkspaceStatuses() }
@@ -839,8 +839,8 @@ public final class Store {
 		return true
 	}
 
-	/// A core call, whose failure is shown as `<name> failed: <error>` (by the core call's Rust name, as Ember's `invoke` does), then rethrown for the caller's flow.
-	/// There is no log-only variant, as Ember's `invokeLogOnly` is for its frequent calls: a call that mustn't banner calls the core directly and handles its failure itself.
+	/// A core call, whose failure is shown as `<name> failed: <error>` (by the core call's Rust name), then rethrown for the caller's flow.
+	/// There is no log-only variant: a call that mustn't banner calls the core directly and handles its failure itself.
 	func call<T>(_ name: String, _ body: () throws -> T) throws -> T {
 		do {
 			return try body()

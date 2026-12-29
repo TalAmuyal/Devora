@@ -3,13 +3,13 @@ import type { AppState } from '../support/bridge';
 import { SapphireWorld } from '../support/world';
 import { closeWindowSurfaces } from './workspace-hub.steps';
 
-// The phrases are Ember's, so that the scenarios in `acceptance/features/` run on both apps; a session is a tab.
+// A session is a tab.
 
 Given('Sapphire is running', async function (this: SapphireWorld) {
   // The launch hook only returns once the app has finished launching.
 });
 
-// A fresh app state restores no tabs, so the launch opened the Workspace Hub; Ember's scenarios start after its teardown, with no surface open, so it is closed.
+// A fresh app state restores no tabs, so the launch opened the Workspace Hub, which this step closes.
 Given('Devora is running with no sessions open', async function (this: SapphireWorld) {
   await waitForSessionCount(this, 0);
   await closeWindowSurfaces(this);

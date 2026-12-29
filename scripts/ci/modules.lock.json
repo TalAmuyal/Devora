@@ -44,32 +44,6 @@
     ]
   },
   "modules": {
-    "ember": {
-      "jobs": [
-        "check-ember",
-        "test-ember-unit"
-      ],
-      "inputs": [
-        "USER_GUIDE.md",
-        "VERSION",
-        "acceptance/",
-        "base-icon-ember.png",
-        "bundler/",
-        "project-code-cleanup/",
-        "project-core/",
-        "project-debi/",
-        "project-detached-flow/",
-        "project-ember/",
-        "project-judgess/",
-        "project-status-line/",
-        "project-team-work/",
-        "prompt-sections/",
-        "prompt-templates/",
-        "scripts/",
-        "themes/",
-        "web-renderer/"
-      ]
-    },
     "sapphire": {
       "jobs": [
         "sapphire-build",
@@ -96,7 +70,6 @@
         "prompt-sections/",
         "prompt-templates/",
         "scripts/",
-        "themes/",
         "web-renderer/"
       ]
     }

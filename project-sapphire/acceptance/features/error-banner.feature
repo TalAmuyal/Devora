@@ -1,6 +1,6 @@
 Feature: Global error banners
   Failed core calls and the errors the core reports surface as dismissible error banners stacked above all UI, are written to the log file, and are recorded for test scraping.
-  The scenarios shared with Ember are in `acceptance/features/error-banner.feature`; these fail the Workspace Hub's listing, to check the log file and the count on a repeated banner.
+  The other scenarios are in `acceptance/features/error-banner.feature`; these fail the Workspace Hub's listing, to check the log file and the count on a repeated banner.
 
   Scenario: A failing core call shows a global error banner
     Given a profile "Work" with 1 active workspaces

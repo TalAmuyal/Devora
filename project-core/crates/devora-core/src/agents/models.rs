@@ -89,10 +89,9 @@ struct Probes {
     closed: bool,
 }
 
-/// The models each profile is offered, as lookups find them, cached per profile. The agent registry keeps one; a host
-/// without agents (Ember's settings) keeps its own. It runs one lookup at a time per profile and launch
-/// (callers asking meanwhile share it), each as a task of its own that `shutdown` ends, so that a quitting app leaves no
-/// CLI behind.
+/// The models each profile is offered, as lookups find them, cached per profile. It runs one lookup at a time per
+/// profile and launch (callers asking meanwhile share it), each as a task of its own that `shutdown` ends, so that a
+/// quitting app leaves no CLI behind.
 pub struct ModelOptions {
     /// By profile and the file the command runs.
     cache: Mutex<BTreeMap<(PathBuf, PathBuf), Cached>>,

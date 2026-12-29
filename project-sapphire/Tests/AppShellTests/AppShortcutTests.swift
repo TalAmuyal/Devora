@@ -2,7 +2,7 @@
 import Layers
 import Testing
 
-/// Which key-downs are app-wide shortcuts: the keys are Ember's, matched on the physical key.
+/// Which key-downs are app-wide shortcuts, matched on the physical key.
 struct AppShortcutTests {
 	@Test func f1IsAvailableEvenWhenASurfaceIsOpen() {
 		#expect(AppShortcut(KeyPress(keyCode: KeyCode.f1)) == .openUserGuide)

@@ -3,7 +3,7 @@ import CoreBindings
 import Layers
 import Testing
 
-/// The repo list's selection that Add Repo, New Task and New Agent share, as Ember's `RepoList` behaves.
+/// The repo list's selection that Add Repo, New Task and New Agent share.
 struct RepoPickerTests {
 	let enter = KeyPress(keyCode: KeyCode.returnKey, characters: "\r")
 	let up = KeyPress(keyCode: KeyCode.upArrow, characters: "\u{F700}")

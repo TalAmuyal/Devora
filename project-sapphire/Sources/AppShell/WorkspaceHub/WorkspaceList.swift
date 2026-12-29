@@ -16,7 +16,7 @@ enum HubCategory: CaseIterable {
 	}
 }
 
-/// A workspace row's status dot, as Ember's `StatusDot` variants.
+/// A workspace row's status dot.
 enum StatusDot: String {
 	case clean
 	case modified
@@ -25,7 +25,7 @@ enum StatusDot: String {
 }
 
 extension Workspace {
-	/// An inactive workspace has no task title; so does an active one whose `task.json` is corrupt, which Ember shows the same way.
+	/// An inactive workspace has no task title; so does an active one whose `task.json` is corrupt.
 	var hasTask: Bool { !title.isEmpty }
 
 	func matches(category: HubCategory) -> Bool {
@@ -82,7 +82,7 @@ struct ListCursor: Equatable {
 		self.index = index
 	}
 
-	/// After the filter changed: a selection past the end goes back to the first row, as Ember's does.
+	/// After the filter changed: a selection past the end goes back to the first row.
 	mutating func filterChanged(count: Int) {
 		if index >= count { index = 0 }
 	}

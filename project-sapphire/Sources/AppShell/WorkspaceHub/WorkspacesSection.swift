@@ -91,7 +91,7 @@ final class WorkspacesSection: HubSection {
 		store.dispatch(.loadWorkspaceStatuses(fresh: false))
 	}
 
-	/// Deletes an inactive or invalid workspace, with no confirmation, as Ember does.
+	/// Deletes an inactive or invalid workspace, with no confirmation.
 	func deleteWorkspace(_ workspace: Workspace) {
 		guard deleting.insert(workspace.path).inserted else { return }
 		Task {

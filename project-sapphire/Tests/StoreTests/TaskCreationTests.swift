@@ -198,7 +198,7 @@ struct TaskCreationTests {
 	}
 }
 
-/// The progress page's fold of the creation events, as Ember's `TaskCreationProgress` shows them.
+/// The progress page's fold of the creation events.
 @Suite(.timeLimit(.minutes(2)))
 struct CreationProgressTests {
 	@Test func eachStepFinishesTheOneBeforeAndDoneFinishesTheLast() {

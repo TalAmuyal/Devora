@@ -3,7 +3,7 @@ import Layers
 import Store
 import SwiftUI
 
-/// One open Clone Repo dialog, Ember's `CloneRepoDialog`: a repository URL with a live "Clones to:" hint, then the clone's progress in its place (`RepoOperationPhase`), as a modal layer over the window (`Surfaces.openCloneRepoDialog`).
+/// One open Clone Repo dialog: a repository URL with a live "Clones to:" hint, then the clone's progress in its place (`RepoOperationPhase`), as a modal layer over the window (`Surfaces.openCloneRepoDialog`).
 ///
 /// Its keys: Escape cancels, Enter clones from the field and presses a focused button (`DialogKeys`), and `q` goes on to the stack's dismissal, which types in the field and cancels on a button.
 /// Tab and Shift+Tab move the focus around its field and buttons without ever leaving it, and Space presses the focused button, whose focus it draws itself.

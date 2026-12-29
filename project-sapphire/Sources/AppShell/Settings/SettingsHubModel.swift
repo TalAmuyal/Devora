@@ -45,7 +45,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 	}
 }
 
-/// One opening of the Settings Hub, Ember's `SettingsHub`: the profiles beside the focused row's detail, on a page layer over the Workspace Hub (`Surfaces.openSettingsHub`).
+/// One opening of the Settings Hub: the profiles beside the focused row's detail, on a page layer over the Workspace Hub (`Surfaces.openSettingsHub`).
 ///
 /// The profiles are the store's; it lists them again on opening and after a change it makes (a clone, a deletion).
 /// The detail of the User Defaults and of a profile has the settings cards at that scope (`ConfigSettingsModel`); the New Profile row's is the profile form.
@@ -315,7 +315,7 @@ final class SettingsHubModel {
 		loadPromptSectionsIfShown()
 	}
 
-	/// The form's Cancel goes back to the active profile's row, as Ember's does.
+	/// The form's Cancel goes back to the active profile's row.
 	private func cancelForm() {
 		cursor.select(activeRowIndex)
 		focusChanged()
@@ -331,7 +331,7 @@ final class SettingsHubModel {
 		repoLoads.insert(path)
 		Task {
 			defer { repoLoads.remove(path) }
-			// A failed call has its banner; the card stays loading, as Ember's does.
+			// A failed call has its banner; the card stays loading.
 			guard let loaded = await store.registeredRepos(inProfile: path) else { return }
 			repos[path] = loaded
 		}

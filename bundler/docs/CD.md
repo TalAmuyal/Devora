@@ -21,7 +21,7 @@ There are two release types: **nightly** builds that run daily, and **stable** r
 `check-changes` gates unchanged scheduled nightlies.
 `test` runs the shared suites on Linux.
 `build-sapphire` runs after it on `xcode-27`, with the same pinned Xcode 27.1 and GhosttyKit/Rust caches as CI.
-It bundles through the shared resource script, smoke-tests the signed bundle via the acceptance bridge, creates a DMG with `hdiutil-create-retry.sh`, then uploads it.
+It bundles through the resource script, smoke-tests the signed bundle via the acceptance bridge, creates a DMG with `hdiutil-create-retry.sh`, then uploads it.
 `publish` runs only when `build-sapphire` succeeded, downloads its DMG and attaches it to the release.
 Do not dispatch CD to test changes without coordinating with the maintainers; it publishes real releases unless its `publish` input is off, which builds and checks the app (e.g. on a PR branch) and skips the `publish` job.
 
@@ -111,7 +111,7 @@ If the auto-tag workflow fails, run `./cut-release.sh --tag-only` to manually cr
 
 ## Installer transition and tests
 
-`install.sh` installs `Devora Sapphire.app`: the latest stable release, or with `--nightly` the rolling `nightly-latest` one. `--app sapphire` is accepted for existing scripts; `--app ember` and `--ember` fail, since Ember is no longer published.
+`install.sh` installs `Devora Sapphire.app`: the latest stable release, or with `--nightly` the rolling `nightly-latest` one. `--app sapphire` is accepted for existing scripts.
 Until a stable release carries `Devora-Sapphire.dmg`, the stable download answers 404 and the installer says so and points to `--nightly`.
 Completion generation uses the installed app's bundled `debi`.
 `bash scripts/test-install.sh` runs in the root test command, with stubbed downloads/mounts and `DEVORA_APPLICATIONS_DIR` pointing at a temporary directory; it needs neither the network nor access to real installed apps.

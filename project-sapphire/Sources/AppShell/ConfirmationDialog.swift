@@ -1,7 +1,7 @@
 import Layers
 import SwiftUI
 
-/// What a confirmation dialog asks, as Ember's `showConfirmationDialog` options.
+/// What a confirmation dialog asks.
 struct Confirmation: Equatable {
 	struct Item: Equatable {
 		var name: String
@@ -14,7 +14,7 @@ struct Confirmation: Equatable {
 	var items: [Item] = []
 	var warning: String = ""
 	var confirmLabel: String
-	/// Nil for a notice, which only has its confirm button, as Ember's `hideCancel`.
+	/// Nil for a notice, which only has its confirm button.
 	var cancelLabel: String? = "Cancel"
 	/// A destructive confirm button is red.
 	var isDestructive = true
@@ -35,7 +35,7 @@ final class ConfirmationDialogModel {
 	}
 
 	let confirmation: Confirmation
-	/// The confirm button has the focus first, as in Ember.
+	/// The confirm button has the focus first.
 	private(set) var focused = Button.confirm
 
 	@ObservationIgnored private let onConfirm: () -> Void

@@ -9,7 +9,7 @@ import TranscriptKit
 import Store
 import TerminalKit
 
-/// The acceptance tests' way into the app, as Ember's test harness is: a loopback HTTP server, started only when `DEVORA_TEST_MODE=1`.
+/// The acceptance tests' way into the app: a loopback HTTP server, started only when `DEVORA_TEST_MODE=1`.
 ///
 /// It dispatches the store's commands and reads back the store's state and the terminals' text; its routes are `respond`'s cases.
 /// A 409 means what a route acts on isn't there, is disabled, or isn't ready yet, so that callers poll.
@@ -28,7 +28,7 @@ final class TestBridge {
 	private let appearance: AppAppearance
 	private let listener: NWListener
 
-	/// Starts the bridge, unless it is running, and prints its port to stderr, where the harness reads it, as Ember does.
+	/// Starts the bridge, unless it is running, and prints its port to stderr, where the harness reads it.
 	static func start(store: Store, terminals: Terminals, surfaces: Surfaces, appearance: AppAppearance) {
 		guard running == nil else { return }
 		do {
@@ -390,7 +390,7 @@ final class TestBridge {
 				}
 				return .init(status: 200, body: [:])
 			case ("POST", "/test/layers/clear"):
-				// Teardown, as Ember's `__test.layers.clear()`: it closes even the first-run welcome, which refuses `q` and Escape.
+				// Teardown: it closes even the first-run welcome, which refuses `q` and Escape.
 				surfaces.windowStack.clear()
 				surfaces.littleDev.closeAll()
 				surfaces.router.focusActiveTab()

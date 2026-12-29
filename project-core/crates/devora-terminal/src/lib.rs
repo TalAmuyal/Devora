@@ -1,10 +1,9 @@
-//! What a terminal session runs, built once for every PTY owner: Ember's `devora-pty`, and Sapphire's libghostty, which owns its own PTY.
+//! What a terminal session runs, for a UI to spawn on its own PTY.
 //!
 //! [`terminal_spec`] resolves a [`TerminalRequest`] (what the user opened) on a [`TerminalHost`] (the app around it) into a [`TerminalSpec`]: the program, its arguments, the cwd, and the environment to set and to remove.
 //! The spec is plain owned data, so a UI can spawn it without calling back into the core.
 
 use devora_config::config;
-use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -25,8 +24,7 @@ pub struct TerminalSpec {
 }
 
 /// What a terminal is opened on.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalTarget {
     /// A login shell in `cwd`, or in `$HOME` when it has none.
     Shell { cwd: Option<String> },
@@ -41,26 +39,8 @@ pub struct TerminalRequest {
     pub profile_path: Option<String>,
 }
 
-/// The app that runs the terminal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HostApp {
-    Ember,
-    Sapphire,
-}
-
-impl HostApp {
-    /// The variable that tells tools inside the terminal which app they run in.
-    pub fn marker_env(self) -> &'static str {
-        match self {
-            Self::Ember => "DEVORA_EMBER",
-            Self::Sapphire => "DEVORA_SAPPHIRE",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalHost {
-    pub app: HostApp,
     /// The app bundle's `Resources` directory, whose `git-shortcuts`, `bundled-apps` and `cc-plugins/*/bin` go first on `PATH`; `None` outside a bundle.
     pub resources_dir: Option<String>,
     /// The port of the app's IPC server, exposed as `DEVORA_IPC_PORT` (`debi preview` posts to it).
@@ -114,12 +94,6 @@ pub fn terminal_spec(
     })
 }
 
-/// The `Resources` directory of the app bundle the current executable runs from (`<app>/Contents/MacOS/<exe>` → `<app>/Contents/Resources`).
-pub fn bundle_resources_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.parent()?.join("Resources"))
-}
-
 /// The pure part of [`terminal_spec`]: `inherited` looks up the app's own environment.
 pub fn build(
     request: &TerminalRequest,
@@ -154,7 +128,7 @@ pub fn build(
     };
     set("TERM", "xterm-256color".into());
     set("COLORTERM", "truecolor".into());
-    set(host.app.marker_env(), "1".into());
+    set("DEVORA_SAPPHIRE", "1".into());
     set("DEVORA_IPC_PORT", host.ipc_port.to_string());
     set("DEVORA_PTY_ID", terminal_id.to_string());
     if let Some(resources) = &host.resources_dir {
@@ -219,7 +193,6 @@ mod tests {
 
     fn host(resources_dir: Option<&Path>) -> TerminalHost {
         TerminalHost {
-            app: HostApp::Ember,
             resources_dir: resources_dir.map(|dir| dir.to_string_lossy().into_owned()),
             ipc_port: 4242,
         }
@@ -338,7 +311,7 @@ mod tests {
             s.env.get("COLORTERM").map(String::as_str),
             Some("truecolor")
         );
-        assert_eq!(s.env.get("DEVORA_EMBER").map(String::as_str), Some("1"));
+        assert_eq!(s.env.get("DEVORA_SAPPHIRE").map(String::as_str), Some("1"));
         assert_eq!(
             s.env.get("DEVORA_IPC_PORT").map(String::as_str),
             Some("4242")
@@ -350,21 +323,6 @@ mod tests {
         );
         assert!(!s.env.contains_key("DEBI_PROFILE_PATH"));
         assert_eq!(s.env_remove, ["NVIM", "NVIM_LISTEN_ADDRESS"]);
-    }
-
-    #[test]
-    fn sapphire_marks_its_terminals_as_its_own() {
-        let request = TerminalRequest {
-            target: TerminalTarget::Shell { cwd: None },
-            profile_path: None,
-        };
-        let host = TerminalHost {
-            app: HostApp::Sapphire,
-            ..host(None)
-        };
-        let s = build(&request, &host, &TerminalSettings::default(), 1, &inherited);
-        assert_eq!(s.env.get("DEVORA_SAPPHIRE").map(String::as_str), Some("1"));
-        assert!(!s.env.contains_key("DEVORA_EMBER"));
     }
 
     #[test]
@@ -502,14 +460,5 @@ mod tests {
         assert_eq!(settings.default_app, None);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("failed to parse"), "{warnings:?}");
-    }
-
-    #[test]
-    fn targets_deserialize_from_the_ui_shape() {
-        let shell: TerminalTarget = serde_json::from_str(r#"{"kind":"shell","cwd":null}"#).unwrap();
-        assert_eq!(shell, TerminalTarget::Shell { cwd: None });
-        let ws: TerminalTarget =
-            serde_json::from_str(r#"{"kind":"workspace","path":"/ws/1","repos":["api"]}"#).unwrap();
-        assert_eq!(ws, workspace(&["api"]));
     }
 }

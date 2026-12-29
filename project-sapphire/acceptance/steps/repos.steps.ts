@@ -9,8 +9,7 @@ import type { AddRepoState, AppState, CloneRepoState, NewTaskState } from '../su
 import { SapphireWorld } from '../support/world';
 import { openWorkspaceHub, typeText } from './workspace-hub.steps';
 
-// The phrases are Ember's (`project-ember/tests/steps/add-repo.steps.ts` and `clone-repo.steps.ts`).
-// Add Repo opens from the Workspace Hub's detail panel on the active tab's workspace, where Ember runs its palette command; the dialogs' fields are typed into with keys (the URL through the bridge, since it has characters the bridge's keys lack), and clicked through the bridge's `add-repo` and `clone-repo` routes.
+// Add Repo opens from the Workspace Hub's detail panel on the active tab's workspace; the dialogs' fields are typed into with keys (the URL through the bridge, since it has characters the bridge's keys lack), and clicked through the bridge's `add-repo` and `clone-repo` routes.
 
 const GIT_ENV = { ...process.env, ...GIT_TEST_IDENTITY };
 

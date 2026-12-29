@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A titled card of the detail panel, as Ember's `SettingsCard`.
+/// A titled card of the detail panel.
 struct SettingsCard<Content: View>: View {
 	let title: String
 	@ViewBuilder let content: Content

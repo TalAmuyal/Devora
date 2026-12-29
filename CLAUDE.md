@@ -6,9 +6,6 @@ You can read `./USER_GUIDE.md` for high-level understanding of the project.
 
 **Devora**: The name of the application we develop; it is published as the Sapphire build (see below).
 **Devora Sapphire** / **Sapphire**: The native macOS build (SwiftUI + libghostty over the shared Rust core, `project-sapphire/`).
-**Devora-Ember** / **Ember**: The Tauri + xterm.js build; deprecated: not built or published, kept in the codebase until Devora has a native Linux build (no ETA).
-	- It keeps the "Ember" name internally (the `project-ember/` directory, the `devora-ember` binary, some `ember-*` mise tasks), and its local mise tasks and tests still work.
-	- CI runs only its frontend unit tests and compiles its Tauri crate.
 
 Below are terms that have a specific meaning in the context of Devora:
 - **Workspace**: A directory that houses one or more git worktrees; it is the root directory from which work is being done in Devora (could be active or inactive) and is where Claude Code is invoked. Workspaces that failed initialization appear as Invalid in the Workspace Hub
@@ -19,12 +16,10 @@ Below are terms that have a specific meaning in the context of Devora:
 - **Profile**: A named, isolated configuration scope with its own root directory, registered repos, and workspaces
 - **Worktree**: A git worktree checkout inside a workspace; each registered repo gets its own worktree directory
 - **Prepare Command**: A user-configured shell command that runs after worktree creation (config key: `prepare-command`)
-- **Agent Space**: A directory under a profile's `agent-spaces/` owned by one persistent agent (with a name, a role and one Claude session), holding its worktrees, its `memory/` and its own database (ADR-012). Not a Workspace: it has no task. A Sapphire feature
+- **Agent Space**: A directory under a profile's `agent-spaces/` owned by one persistent agent (with a name, a role and one Claude session), holding its worktrees, its `memory/` and its own database (ADR-012). Not a Workspace: it has no task
 - **Knowledge base**: A repo of a profile or a folder, marked in a profile's Settings as where shared knowledge is kept; new agents' instructions list the ones they have.
-- **Workspace Hub**: The UI for listing, filtering, creating, and managing workspaces, and in Sapphire Agent Spaces too; a tab-covering overlay
-- **Settings Hub**: The Devora-Ember tab-covering overlay for managing profiles and editing settings
-- **Terminal Pane** (Ember): An xterm.js terminal instance within a session
-- **Tab Bar** (Ember): The strip at the bottom of the window showing open sessions
+- **Workspace Hub**: The UI for listing, filtering, creating, and managing workspaces, and Agent Spaces too; a tab-covering overlay
+- **Settings Hub**: The tab-covering overlay for managing profiles and editing settings
 - **Judgess**: A Claude Code plugin that auto-manages permission requests to reduce permission fatigue (`./project-judgess/`)
 - **Code-Cleanup**: A Claude Code plugin that defines and directs the post-task cleanup process (`./project-code-cleanup/`)
 - **Debi**: Devora's CLI for workspace management and utilities. Being ported from Go (`./project-debi/`, bundled as `debi-go`) to Rust (`./project-core/crates/debi`, bundled as `debi`), which hands every not-yet-ported command to `debi-go`
@@ -73,7 +68,6 @@ A change touches an ADR only when it changes a decision; work built under an exi
 Knowledge that describes *current* behavior belongs where it is implemented (see "CLAUDE.md files" above).
 Reference those homes rather than restating them.
 
-- [ADR-001: Ember Acceptance Testing Framework](docs/adrs/ADR-001-ember-bdd-testing-framework.md) — Gherkin acceptance tests over an eval bridge, with a fake Claude API
 - [ADR-002: Ember Centralized Error Reporting](docs/adrs/ADR-002-ember-centralized-error-reporting.md) — one error-reporting path, with errors surfaced by default
 - [ADR-003: Ember Layer System (Stacked Surfaces)](docs/adrs/ADR-003-ember-layer-system.md) — surfaces routed and focused by stack position; Sapphire borrows only its key routing
 - [ADR-004: Ember Vim-Inspired Navigation](docs/adrs/ADR-004-ember-vim-inspired-navigation.md) — Vim as the keyboard-navigation model

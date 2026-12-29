@@ -517,7 +517,7 @@ func runCompletion(args []string) error {
 const gitShortcutShimsUsage = `usage: debi git-shortcut-shims <dir>
 
 Write a command shim into <dir> for each git shortcut alias, so the bare alias (e.g. gcl) runs "debi git checkout-latest" when <dir> is on PATH.
-Used by the bundler to populate the Devora-Ember session-shell shims.`
+Used by the bundler to populate the session-shell shims.`
 
 func runGitShortcutShims(args []string) error {
 	dir := args[0]

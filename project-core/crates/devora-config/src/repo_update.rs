@@ -3,18 +3,7 @@ use crate::config;
 use std::path::Path;
 
 pub const INTERVAL_MINUTES: u32 = 60;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AppKind {
-    Sapphire,
-    Ember,
-}
-
-impl AppKind {
-    pub fn enabled_by_default(self) -> bool {
-        self == Self::Sapphire
-    }
-}
+pub const ENABLED_BY_DEFAULT: bool = true;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -27,14 +16,14 @@ pub fn is_key(key: &str) -> bool {
 }
 
 impl Settings {
-    pub fn read(config_path: &Path, app: AppKind) -> Result<Self, String> {
+    pub fn read(config_path: &Path) -> Result<Self, String> {
         let settings = config::read_config_settings_in(config_path, None)?;
         Ok(Self {
             enabled: settings
                 .resolved
                 .get("repo-update.enabled")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(app.enabled_by_default()),
+                .unwrap_or(ENABLED_BY_DEFAULT),
             interval_minutes: settings
                 .resolved
                 .get("repo-update.interval-minutes")
@@ -52,11 +41,10 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn defaults_are_app_specific_and_global_values_are_validated() {
+    fn global_values_are_validated_and_override_the_defaults() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("config.json");
-        assert!(Settings::read(&path, AppKind::Sapphire).unwrap().enabled);
-        assert!(!Settings::read(&path, AppKind::Ember).unwrap().enabled);
+        assert!(Settings::read(&path).unwrap().enabled);
         for value in ["0", "-1", "1.5", "bad", "4294967296"] {
             assert!(config::write_config_setting_in(
                 &path,
@@ -77,7 +65,7 @@ mod tests {
         .unwrap();
         config::write_config_setting_in(&path, None, "repo-update.enabled", "value", Some("false"))
             .unwrap();
-        let settings = Settings::read(&path, AppKind::Sapphire).unwrap();
+        let settings = Settings::read(&path).unwrap();
         assert_eq!(
             settings,
             Settings {

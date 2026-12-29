@@ -22,8 +22,6 @@ pub const LAUNCH_DELAY: Duration = Duration::from_secs(10);
 /// and cooperative lock until it finishes. It is never signalled or killed.
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(30);
 
-/// Hosts own persistence. The queue type is shared transport, independent of
-/// Store ownership, so a host can publish its own persisted flag through feed().
 pub trait PauseSource: Send + Sync {
     fn paused(&self) -> bool;
     /// Register atomically with publication, yielding the current bool followed
@@ -94,7 +92,7 @@ struct Work {
     pause: Arc<dyn PauseSource>,
     log: Arc<Log>,
     update: Update,
-    after_round: Option<AfterRound>,
+    after_round: AfterRound,
     clock: Arc<dyn MonotonicClock>,
     requested: AtomicBool,
     stop: AtomicBool,
@@ -143,7 +141,7 @@ impl RepoUpdater {
         settings: Settings,
         pause: Arc<dyn PauseSource>,
         log: Arc<Log>,
-        after_round: Option<AfterRound>,
+        after_round: AfterRound,
     ) -> Result<Self, String> {
         Self::with_update(
             config_path,
@@ -162,7 +160,7 @@ impl RepoUpdater {
         pause: Arc<dyn PauseSource>,
         log: Arc<Log>,
         update: Update,
-        after_round: Option<AfterRound>,
+        after_round: AfterRound,
         clock: Arc<dyn MonotonicClock>,
     ) -> Result<Self, String> {
         let work = Arc::new(Work {
@@ -449,10 +447,8 @@ async fn run_round(work: Arc<Work>, changes: &Subscription<bool>, requested: boo
             repos.len()
         ),
     );
-    if let Some(after_round) = &work.after_round {
-        if released(&work, changes).await {
-            after_round().await;
-        }
+    if released(&work, changes).await {
+        (work.after_round)().await;
     }
 }
 
@@ -461,6 +457,10 @@ mod tests {
     use super::*;
     use devora_state::Command;
     use std::sync::mpsc;
+
+    fn no_after_round() -> AfterRound {
+        Arc::new(|| Box::pin(async {}))
+    }
 
     /// How long a test waits for the worker to do what it expects. Generous: a periodic update runs at background
     /// priority, which macOS starves while the normal-priority cores are busy, and a deadline costs time only when the
@@ -581,7 +581,7 @@ mod tests {
             pause.clone(),
             log,
             update,
-            None,
+            no_after_round(),
             Arc::new(ContinuousClock),
         )
         .unwrap();
@@ -656,7 +656,7 @@ mod tests {
             Arc::new(Store::new()),
             Arc::new(Log::open(&root.path().join("wake.log")).unwrap()),
             update,
-            None,
+            no_after_round(),
             clock.clone(),
         )
         .unwrap();
@@ -701,7 +701,7 @@ mod tests {
                 updated.send(repo.to_owned()).unwrap();
                 Ok(repo_update::Outcome::Updated("test".into()))
             }),
-            after_round: None,
+            after_round: no_after_round(),
             clock: clock.clone(),
             requested: AtomicBool::new(true),
             stop: AtomicBool::new(false),
@@ -783,7 +783,7 @@ mod tests {
             Arc::new(Store::new()),
             Arc::new(Log::open(&root.path().join("idle.log")).unwrap()),
             Arc::new(|_, _, _| panic!("no round was asked for")),
-            None,
+            no_after_round(),
             clock.clone(),
         )
         .unwrap();
@@ -821,7 +821,7 @@ mod tests {
                 Arc::new(Store::new()),
                 Arc::new(Log::open(&root.path().join("busy.log")).unwrap()),
                 update,
-                None,
+                no_after_round(),
                 Arc::new(ContinuousClock),
             )
             .unwrap(),
@@ -903,7 +903,7 @@ mod tests {
             Arc::new(Store::new()),
             Arc::new(Log::open(&root.path().join("priority.log")).unwrap()),
             update,
-            None,
+            no_after_round(),
             Arc::new(Clock(Mutex::new(Duration::ZERO))),
         )
         .unwrap();
@@ -978,7 +978,7 @@ mod tests {
             Arc::new(Store::new()),
             Arc::new(Log::open(&root.path().join("app.log")).unwrap()),
             update,
-            Some(after_round),
+            after_round,
             Arc::new(ContinuousClock),
         )
         .unwrap();

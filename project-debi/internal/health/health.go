@@ -54,7 +54,7 @@ const (
 	CredentialInfo
 )
 
-// JSON status strings for CredentialReport.Status, consumed by the Ember UI
+// JSON status strings for CredentialReport.Status
 const (
 	credStatusOK        = "ok"
 	credStatusFailed    = "failed"
@@ -71,7 +71,7 @@ type CredentialResult struct {
 	FixHint string
 }
 
-// --- Structured report (the JSON shape Ember's Health Hub renders) ---
+// --- Structured report (the JSON shape the Health Hub renders) ---
 
 // DependencyStatus is one dependency row
 type DependencyStatus struct {
@@ -429,7 +429,7 @@ func credStatusString(s CredentialStatus) string {
 }
 
 // Gather runs every health check and returns the structured result.
-// It is the single source of truth for both the text renderer (Run) and the JSON output (RunJSON / the Ember Health Hub).
+// It is the single source of truth for both the text renderer (Run) and the JSON output (RunJSON / the Health Hub).
 func Gather() Report {
 	// The slowest check, as it starts Claude Code: run beside the others rather than after them.
 	artifacts := make(chan *CredentialResult, 1)

@@ -32,7 +32,7 @@ app="$output/Devora Sapphire.app"
 mkdir -p "$output"
 rm -rf "$app"
 ditto "$repo_root/project-sapphire/build/DerivedData/Build/Products/Release/Devora Sapphire.app" "$app"
-bundler/macos-sapphire/populate-app-resources.sh "$app" --app sapphire --version "$version"
+bundler/macos-sapphire/populate-app-resources.sh "$app" --version "$version"
 name="Devora Sapphire"
 if [[ -n "$suffix" ]]; then
 	name="$name-$suffix"
@@ -42,5 +42,5 @@ elif [[ "$version" == *-dev.* ]]; then
 fi
 plutil -replace CFBundleName -string "$name" "$app/Contents/Info.plist"
 plutil -replace CFBundleDisplayName -string "$name" "$app/Contents/Info.plist"
-bundler/sign-macos-app.sh "$app" --runtime
+bundler/sign-macos-app.sh "$app"
 echo "Bundled $app ($version)"

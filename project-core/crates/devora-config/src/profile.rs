@@ -8,21 +8,18 @@
 use std::fs;
 use std::path::Path;
 
-use serde::Serialize;
 use serde_json::Value;
 
 use crate::config;
 use crate::doc::ConfigDoc;
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct RegisteredProfile {
     pub name: String,
     pub path: String,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct ProfilePathValidation {
     pub kind: String, // "new" | "existing_profile" | "invalid"
     pub name: Option<String>,

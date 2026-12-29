@@ -284,20 +284,20 @@ impl DevoraCore {
                     Err(error) => Err(error.to_string()),
                 }
             }),
-            on_agent_github: Some(Box::new(move |request| {
+            on_agent_github: Box::new(move |request| {
                 let core = agents_core.upgrade();
                 Box::pin(async move {
                     let core = core.ok_or("the core has closed")?;
                     core.agents.agent_github(request).await
                 })
-            })),
-            on_agent_memory_core: Some(Box::new(move |request| {
+            }),
+            on_agent_memory_core: Box::new(move |request| {
                 let core = memory_core.upgrade();
                 Box::pin(async move {
                     let core = core.ok_or("the core has closed")?;
                     core.agents.agent_memory_core(request).await
                 })
-            })),
+            }),
             on_error: Box::new(move |error| error_log.report(error)),
         })
         .map_err(|error| CoreError::from(format!("could not start IPC server: {error}")))?;
@@ -315,7 +315,7 @@ impl DevoraCore {
     ///
     /// `state_path` is the app state's database (`sapphire_state_path`), which this process then holds alone; without it, the state lives in memory.
     ///
-    /// `log` is where the core reports the problems that don't fail a call, as Ember's commands do.
+    /// `log` is where the core reports the problems that don't fail a call.
     #[uniffi::constructor]
     pub fn new(
         config_path: Option<String>,
@@ -359,7 +359,7 @@ impl DevoraCore {
         Ok(workspaces?.into_iter().map(Workspace::from).collect())
     }
 
-    /// Runs `git status` in each of the workspace's repos, at most five at once, as Ember's `get_all_workspace_statuses` does.
+    /// Runs `git status` in each of the workspace's repos, at most five at once.
     /// It takes one workspace, so that a UI can show each workspace's status as it arrives.
     pub fn workspace_status(
         &self,
@@ -367,18 +367,10 @@ impl DevoraCore {
         repo_names: Vec<String>,
     ) -> Result<WorkspaceStatus, CoreError> {
         let mut warnings = Vec::new();
-        let input = workspace::WorkspaceStatusInput {
-            workspace_path,
-            repo_names,
-        };
-        let result = workspace::get_all_workspace_statuses(vec![input], &mut warnings);
+        let status = workspace::get_workspace_status(&workspace_path, repo_names, &mut warnings);
         for warning in &warnings {
             self.log.report(warning);
         }
-        let status = result?
-            .workspace_statuses
-            .pop()
-            .ok_or_else(|| "no status for the workspace".to_string())?;
         Ok(WorkspaceStatus {
             repos: status.statuses.into_iter().map(RepoStatus::from).collect(),
             error: status.error,

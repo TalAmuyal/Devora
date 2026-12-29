@@ -30,40 +30,35 @@ export async function markdownToHtml(markdown: string): Promise<string> {
   return DOMPurify.sanitize(await previewMarked.parse(markdown), { USE_PROFILES: { html: true } });
 }
 
-/** Read a CSS custom property off the document root, falling back when it is unset. */
-function cssVar(name: string, fallback: string): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
+/** Read a CSS custom property off the document root. */
+function cssVar(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
 let mermaidInitialized = false;
 
-/**
- * Mermaid's configuration, with diagram colors from the app's theme CSS variables.
- * `--color-scheme: light` draws for a light page; without it (Ember's themes) diagrams are drawn for a dark one.
- */
-export function mermaidConfig() {
+/** Mermaid's configuration, with diagram colors from the app's theme CSS variables. */
+function mermaidConfig() {
   return {
     startOnLoad: false,
     securityLevel: 'strict' as const,
     theme: 'base' as const,
-    fontFamily: cssVar('--font-ui', 'sans-serif'),
+    fontFamily: cssVar('--font-ui'),
     themeVariables: {
-      darkMode: cssVar('--color-scheme', 'dark') !== 'light',
-      background: cssVar('--color-bg', '#24273A'),
-      primaryColor: cssVar('--color-surface0', '#363A4F'),
-      primaryTextColor: cssVar('--color-text', '#CAD3F5'),
-      primaryBorderColor: cssVar('--color-accent', '#C6A0F6'),
-      secondaryColor: cssVar('--color-surface1', '#494D64'),
-      tertiaryColor: cssVar('--color-surface2', '#5B6078'),
-      lineColor: cssVar('--color-subtext0', '#A5ADCB'),
-      textColor: cssVar('--color-text', '#CAD3F5'),
-      noteBkgColor: cssVar('--color-surface1', '#494D64'),
-      noteTextColor: cssVar('--color-text', '#CAD3F5'),
-      noteBorderColor: cssVar('--color-accent', '#C6A0F6'),
-      // A page that names its scheme (Sapphire's transcript) gets edge labels on its own color, not Mermaid's boxes;
-      // Ember's themes name none, so their labels are unchanged.
-      ...(cssVar('--color-scheme', '') ? { edgeLabelBackground: cssVar('--color-bg', '#24273A') } : {}),
+      darkMode: cssVar('--color-scheme') !== 'light',
+      background: cssVar('--color-bg'),
+      primaryColor: cssVar('--color-surface0'),
+      primaryTextColor: cssVar('--color-text'),
+      primaryBorderColor: cssVar('--color-accent'),
+      secondaryColor: cssVar('--color-surface1'),
+      tertiaryColor: cssVar('--color-surface2'),
+      lineColor: cssVar('--color-subtext0'),
+      textColor: cssVar('--color-text'),
+      noteBkgColor: cssVar('--color-surface1'),
+      noteTextColor: cssVar('--color-text'),
+      noteBorderColor: cssVar('--color-accent'),
+      // Edge labels on the page's own color, not Mermaid's boxes.
+      edgeLabelBackground: cssVar('--color-bg'),
     },
   };
 }
@@ -82,13 +77,10 @@ let diagramCounter = 0;
  * Each diagram renders independently: a parse failure leaves that block's source visible
  * (flagged via the `mermaid-error` class) without affecting sibling diagrams.
  */
-export async function renderMermaidDiagrams(
-  container: HTMLElement,
-  loadMermaid = async () => (await import('mermaid')).default,
-): Promise<void> {
+export async function renderMermaidDiagrams(container: HTMLElement): Promise<void> {
   const blocks = container.querySelectorAll<HTMLPreElement>('pre.mermaid');
   if (blocks.length === 0) return;
-  const mermaid = await loadMermaid();
+  const mermaid = (await import('mermaid')).default;
   initMermaid(mermaid);
   for (const block of blocks) {
     const source = block.textContent ?? '';

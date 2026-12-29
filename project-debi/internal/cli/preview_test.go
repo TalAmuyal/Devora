@@ -20,8 +20,8 @@ func stubPreviewPost(t *testing.T, fn func(port string, ptyID int, path string, 
 	t.Cleanup(func() { previewPost = orig })
 }
 
-// withinEmber sets the env vars Ember injects into a PTY shell.
-func withinEmber(t *testing.T) {
+// withinDevora sets the env vars Devora injects into a PTY shell.
+func withinDevora(t *testing.T) {
 	t.Helper()
 	t.Setenv("DEVORA_IPC_PORT", "9999")
 	t.Setenv("DEVORA_PTY_ID", "7")
@@ -36,12 +36,12 @@ func expectUsageError(t *testing.T, err error) {
 }
 
 func TestRunPreview_NoArgs_ReturnsUsageError(t *testing.T) {
-	withinEmber(t)
+	withinDevora(t)
 	expectUsageError(t, runPreview([]string{}))
 }
 
 func TestRunPreview_UnknownFlag_ReturnsUsageError(t *testing.T) {
-	withinEmber(t)
+	withinDevora(t)
 	expectUsageError(t, runPreview([]string{"--nope", "x.md"}))
 }
 
@@ -57,7 +57,7 @@ func TestRunPreview_Help_PrintsUsage(t *testing.T) {
 	}
 }
 
-func TestRunPreview_OutsideEmber_ReturnsUsageError(t *testing.T) {
+func TestRunPreview_OutsideDevora_ReturnsUsageError(t *testing.T) {
 	t.Setenv("DEVORA_IPC_PORT", "")
 	t.Setenv("DEVORA_PTY_ID", "")
 	err := runPreview([]string{"x.md"})
@@ -68,7 +68,7 @@ func TestRunPreview_OutsideEmber_ReturnsUsageError(t *testing.T) {
 }
 
 func TestRunPreview_MissingFile_ReturnsUsageError(t *testing.T) {
-	withinEmber(t)
+	withinDevora(t)
 	stubPreviewPost(t, func(string, int, string, bool) error {
 		t.Fatal("previewPost should not be called for an invalid file")
 		return nil
@@ -77,7 +77,7 @@ func TestRunPreview_MissingFile_ReturnsUsageError(t *testing.T) {
 }
 
 func TestRunPreview_Directory_ReturnsUsageError(t *testing.T) {
-	withinEmber(t)
+	withinDevora(t)
 	stubPreviewPost(t, func(string, int, string, bool) error {
 		t.Fatal("previewPost should not be called for a directory")
 		return nil
@@ -86,7 +86,7 @@ func TestRunPreview_Directory_ReturnsUsageError(t *testing.T) {
 }
 
 func TestRunPreview_UnsupportedExtension_ReturnsUsageError(t *testing.T) {
-	withinEmber(t)
+	withinDevora(t)
 	path := filepath.Join(t.TempDir(), "notes.txt")
 	if err := os.WriteFile(path, []byte("hi"), 0o644); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestRunPreview_UnsupportedExtension_ReturnsUsageError(t *testing.T) {
 }
 
 func TestRunPreview_TooLarge_ReturnsUsageError(t *testing.T) {
-	withinEmber(t)
+	withinDevora(t)
 	path := filepath.Join(t.TempDir(), "big.md")
 	if err := os.WriteFile(path, make([]byte, previewMaxFileSize+1), 0o644); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestRunPreview_TooLarge_ReturnsUsageError(t *testing.T) {
 }
 
 func TestRunPreview_Stack_SendsAbsolutePathPortAndStack(t *testing.T) {
-	withinEmber(t)
+	withinDevora(t)
 	path := filepath.Join(t.TempDir(), "doc.md")
 	if err := os.WriteFile(path, []byte("# hi"), 0o644); err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestRunPreview_Stack_SendsAbsolutePathPortAndStack(t *testing.T) {
 }
 
 func TestRunPreview_RelativePath_ResolvedAgainstCWD(t *testing.T) {
-	withinEmber(t)
+	withinDevora(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "readme.md"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)

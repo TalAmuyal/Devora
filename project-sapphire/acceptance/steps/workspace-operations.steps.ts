@@ -11,7 +11,7 @@ import {
 import { TEST_REPO_NAME, addProfile } from './workspace.steps';
 import { SapphireWorld } from '../support/world';
 
-// The phrases are Ember's (`project-ember/tests/steps/workspace-hub.steps.ts`); a click is the bridge's `hub` or `dialog` route, which runs what the button runs.
+// A click is the bridge's `hub` or `dialog` route, which runs what the button runs.
 
 function workspaceDir(world: SapphireWorld, id = 'ws-1'): string {
   return path.join(world.fixtureRoot!, 'Work', 'workspaces', id);
@@ -68,7 +68,7 @@ When('the user clicks the {string} button', async function (this: SapphireWorld,
   const actions: Record<string, 'removeTask' | 'delete'> = { 'Remove Task': 'removeTask', Delete: 'delete' };
   const action = actions[label];
   if (!action) throw new Error(`No "${label}" button in the hub`);
-  // As Ember's step does: the decision to confirm needs the focused workspace's status.
+  // The decision to confirm needs the focused workspace's status.
   if (action === 'removeTask') {
     await this.bridge.waitFor('the focused workspace\'s status', () => this.bridge.state(), (s) => s.hub?.detail?.repos != null);
   }
@@ -80,7 +80,7 @@ Then('a confirmation dialog should be visible', async function (this: SapphireWo
 });
 
 Then('no confirmation dialog should appear', async function (this: SapphireWorld) {
-  // Long enough for a dialog that was going to open, as Ember's step waits.
+  // Long enough for a dialog that was going to open.
   await new Promise((r) => setTimeout(r, 500));
   const { dialog, windowLayers } = await this.bridge.state();
   assert.strictEqual(dialog, null, `a dialog is open; window layers: ${JSON.stringify(windowLayers)}`);

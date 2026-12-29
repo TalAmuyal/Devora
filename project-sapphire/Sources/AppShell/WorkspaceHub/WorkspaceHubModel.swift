@@ -5,7 +5,7 @@ import SwiftUI
 
 /// One opening of the Workspace Hub: the kind it shows, its filter, its toast and its menus, over its two sections, the agents and the workspaces.
 ///
-/// It lives as long as the hub's layer, so closing the hub forgets the filters, as Ember's `unload` does.
+/// It lives as long as the hub's layer, so closing the hub forgets the filters.
 /// Each kind is listed the first time it is shown in an opening, so the agents alone never list the workspaces or load their statuses.
 @MainActor
 @Observable
@@ -120,7 +120,7 @@ final class WorkspaceHubModel {
 		}
 	}
 
-	/// The answer to `q` and Escape: the first-run welcome refuses them, as Ember's zero-profile lock does.
+	/// The answer to `q` and Escape: the first-run welcome refuses them.
 	func dismissDecision() -> DismissDecision {
 		welcome == nil ? .close : .veto
 	}

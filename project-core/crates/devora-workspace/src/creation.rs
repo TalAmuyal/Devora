@@ -1,6 +1,6 @@
 //! Non-blocking, cancellable, progress-streaming task creation.
 //!
-//! A UI starts an [`Operation`](crate::operation::Operation) in its [`Operations`](crate::operation::Operations) and runs [`create`], [`add_repo`] or [`clone_repo`] on a worker thread with its handle.
+//! A UI starts an [`Operation`](crate::operation::Operation) in its [`Operations`](crate::operation::Operations) and runs [`create_with_claim`], [`add_repo`] or [`clone_repo`] on a worker thread with its handle.
 //! Creation reuses an inactive workspace when one matches (refreshing it to the latest default branch and re-running the prepare-command), or builds a fresh one otherwise.
 //! Every phase is reported through an [`EventSink`] (high-level steps plus streamed subprocess output), and the work can be cancelled mid-flight, even during a long prepare-command, through the handle.
 //! Each ends by [`operation::run`]'s rule, and returns its [`Ending`]; sending the terminal event from it ([`CreationEvent::ending`]) is left to the caller, which also reports warnings and errors its own way.
@@ -13,8 +13,6 @@ use std::sync::{Arc, Mutex};
 
 use devora_platform::child::{ChildRun, How, ProcessGroup, Stream};
 
-use serde::Serialize;
-
 use devora_config::config;
 
 use crate::operation::{self, Ending, OnFailure};
@@ -23,9 +21,8 @@ use crate::workspace::{self, CreatedWorkspace};
 /// Where progress events go; cloned into the threads that stream subprocess output.
 pub type EventSink = Arc<dyn Fn(CreationEvent) + Send + Sync>;
 
-/// A progress event streamed to the frontend over the creation channel.
-#[derive(Debug, PartialEq, Serialize, Clone)]
-#[serde(tag = "type", rename_all = "camelCase")]
+/// A progress event of an operation.
+#[derive(Debug, PartialEq, Clone)]
 pub enum CreationEvent {
     /// A new high-level phase has started (shown as a step in the progress overlay).
     Step { label: String },
@@ -105,27 +102,6 @@ struct RepoSpec {
     target_ref: String,
     /// Whether to `git fetch origin` before checking out. True only for the latest case — a pinned SHA is already present in the shared object store.
     fetch_first: bool,
-}
-
-pub fn create(
-    handle: &CreationHandle,
-    profile_path: &str,
-    repo_paths: &[String],
-    task_name: &str,
-    source_workspace_path: Option<&str>,
-    on_event: &EventSink,
-    warnings: &mut Vec<String>,
-) -> Ending<CreatedWorkspace> {
-    create_with_claim(
-        handle,
-        profile_path,
-        repo_paths,
-        task_name,
-        source_workspace_path,
-        on_event,
-        warnings,
-        &|_| Ok(()),
-    )
 }
 
 /// Records recovery intent while selection is locked and before claiming the workspace.
@@ -651,7 +627,7 @@ fn run_body(
 /// `fetch_first` controls whether `origin` is fetched before the single checkout — needed only for the latest case (a pinned commit is already in the shared object store).
 /// `label` drives the streamed step labels.
 /// Returns `Ok(true)` on completion, `Ok(false)` if cancelled mid-flight, `Err` on hard failure.
-#[allow(clippy::too_many_arguments)] // Moved as-is from Ember; regroup once creation gets a spec type.
+#[allow(clippy::too_many_arguments)] // Regroup once creation gets a spec type.
 fn create_worktree_for_repo(
     source_repo: &Path,
     label: &str,
@@ -985,15 +961,34 @@ mod tests {
         Arc::new(|_| {})
     }
 
-    type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
+    fn create(
+        handle: &CreationHandle,
+        profile_path: &str,
+        repo_paths: &[String],
+        task_name: &str,
+        source_workspace_path: Option<&str>,
+        on_event: &EventSink,
+        warnings: &mut Vec<String>,
+    ) -> Ending<CreatedWorkspace> {
+        create_with_claim(
+            handle,
+            profile_path,
+            repo_paths,
+            task_name,
+            source_workspace_path,
+            on_event,
+            warnings,
+            &|_| Ok(()),
+        )
+    }
+
+    type Collected = Arc<Mutex<Vec<CreationEvent>>>;
 
     fn collecting_channel() -> (EventSink, Collected) {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = events.clone();
         let channel: EventSink = Arc::new(move |event| {
-            if let Ok(value) = serde_json::to_value(&event) {
-                sink.lock().unwrap().push(value);
-            }
+            sink.lock().unwrap().push(event);
         });
         (channel, events)
     }
@@ -1433,12 +1428,10 @@ mod tests {
         .unwrap();
         assert!(ok);
         let events = events.lock().unwrap();
-        let found = events.iter().any(|v| {
-            v.get("type").and_then(|t| t.as_str()) == Some("log")
-                && v.get("line").and_then(|l| l.as_str()) == Some("hello-stream")
-        });
         assert!(
-            found,
+            events.contains(&CreationEvent::Log {
+                line: "hello-stream".into()
+            }),
             "expected a log event with 'hello-stream', got {events:?}"
         );
     }

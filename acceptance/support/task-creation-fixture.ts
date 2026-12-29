@@ -1,5 +1,5 @@
 /**
- * The task-creation scenarios' fixtures and file-system checks, shared by Ember's and Sapphire's steps (`acceptance/features/task-creation.feature`).
+ * The task-creation scenarios' fixtures and file-system checks, for the steps of `acceptance/features/task-creation.feature`.
  */
 
 import assert from 'node:assert';
