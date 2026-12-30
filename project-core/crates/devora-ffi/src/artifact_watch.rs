@@ -1,4 +1,4 @@
-//! Sapphire's owner of the artifact watch (`devora_core::artifact_watch`): started by the app as the repo updater is,
+//! The host app's owner of the artifact watch (`devora_core::artifact_watch`): started by the app as the repo updater is,
 //! its store beside the app state (`artifact-watch.db`), delivering to this core's agents and user inbox.
 use crate::{CoreError, DevoraCore};
 use devora_core::agents::Notification;

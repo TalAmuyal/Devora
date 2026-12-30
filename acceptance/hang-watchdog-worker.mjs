@@ -191,14 +191,14 @@ async function gather(reason, activity, harnessVerdict) {
 
   const screenshot = report.replace(/\.txt$/, '') + '.png';
   const capture = await bounded('screencapture', ['-x', screenshot], SCREENSHOT_SECONDS);
-  // As the UI test watchdog says it (project-sapphire/scripts/ui-test-watchdog.sh).
+  // As the UI test watchdog says it (project-macos-app/scripts/ui-test-watchdog.sh).
   const unanswered = !capture.finished && !capture.error ? `WindowServer didn't answer within ${SCREENSHOT_SECONDS}s` : '';
   append(`## Screenshot\n${capture.finished ? screenshot : unanswered ? `no screenshot: ${unanswered}` : missing('screencapture', SCREENSHOT_SECONDS, capture)}`);
 
   // Beside the fences' query, so it adds no deadline of its own to the stop.
   const windowServerLog = bounded('log', ['show', '--last', `${WINDOWSERVER_LOG_MINUTES}m`, '--style', 'compact',
     '--predicate', 'process == "WindowServer"'], LOG_SECONDS);
-  // The UI test watchdog's rule (`project-sapphire/scripts/ui-test-watchdog.sh`): the runner, not the test, when WindowServer logged
+  // The UI test watchdog's rule (`project-macos-app/scripts/ui-test-watchdog.sh`): the runner, not the test, when WindowServer logged
   // GPU fence timeouts since the run started and didn't answer when the watchdog fired.
   const fences = await bounded('log', ['show', '--start', logTime(startedAt), '--style', 'compact',
     '--predicate', 'process == "WindowServer" AND eventMessage CONTAINS "timed out fence"'], LOG_SECONDS);

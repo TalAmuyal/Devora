@@ -206,9 +206,9 @@ mod tests {
 
     #[test]
     fn the_log_is_named_after_the_app() {
-        let sapphire = session_log_path("devora");
-        let name = sapphire.file_name().unwrap().to_string_lossy();
-        assert!(sapphire.starts_with("/tmp"), "{sapphire:?}");
+        let path = session_log_path("devora");
+        let name = path.file_name().unwrap().to_string_lossy();
+        assert!(path.starts_with("/tmp"), "{path:?}");
         assert!(
             name.starts_with("devora-") && name.ends_with(".log"),
             "{name}"

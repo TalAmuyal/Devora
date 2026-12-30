@@ -5,8 +5,8 @@ Today that's the Claude Code CLI (`@anthropic-ai/claude-code`), exact, which the
 
 Every reader takes the version from here:
 
-- `.github/workflows/ci.yml`'s "Install Claude Code CLI" step (`sapphire-acceptance`), which installs it globally, where the app's terminals find `claude`.
-- `project-sapphire/scripts/test-agent-cli.ts`, which installs it into `project-sapphire/build/agent-cli/<version>` for the agent CLI tests.
+- `.github/workflows/ci.yml`'s "Install Claude Code CLI" step (`macos-app-acceptance`), which installs it globally, where the app's terminals find `claude`.
+- `project-macos-app/scripts/test-agent-cli.ts`, which installs it into `project-macos-app/build/agent-cli/<version>` for the agent CLI tests.
 - `project-core/crates/devora-agent/tests/session_cli.rs`'s `check_pin`, which checks that the CLI under test is this version.
 
 ## Changing the pin

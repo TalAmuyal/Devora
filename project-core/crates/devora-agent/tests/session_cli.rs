@@ -1,4 +1,4 @@
-//! Explicit integration coverage invoked by Sapphire's standard test command.
+//! Explicit integration coverage invoked by the macOS app's standard test command.
 //! Default cargo test compiles this target but does not require Node or Claude.
 //!
 //! The offline launch here (an API key, no network) may be offered other tools than a real account, and it delivers no
@@ -29,7 +29,7 @@ impl Backend {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let mut child = Command::new("node")
             .args(["--import"])
-            .arg(repo.join("project-sapphire/node_modules/tsx/dist/loader.mjs"))
+            .arg(repo.join("project-macos-app/node_modules/tsx/dist/loader.mjs"))
             .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/support/claude_backend.mts"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -38,7 +38,7 @@ impl Backend {
             ))
             .kill_on_drop(true)
             .spawn()
-            .expect("Node and Sapphire npm dependencies are required");
+            .expect("Node and the macOS app's npm dependencies are required");
         let input = child.stdin.take().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
         let log = root.join("backend.log");
@@ -203,7 +203,7 @@ async fn result_with_status(session: &mut Session, allow_error: bool) -> Value {
 fn pinned_cli() -> PathBuf {
     std::env::var_os("DEVORA_TEST_CLAUDE_PROGRAM")
         .map(PathBuf::from)
-        .expect("run through Sapphire test-agent-cli to provision the pinned CLI")
+        .expect("run through the macOS app's test-agent-cli to provision the pinned CLI")
 }
 
 async fn check_pin() {
@@ -233,7 +233,7 @@ async fn check_pin() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_preserves_user_sources_and_explicit_configuration_for_all_prompt_forms() {
     check_pin().await;
     let server_root = tempfile::tempdir().unwrap();
@@ -320,7 +320,7 @@ async fn pinned_cli_preserves_user_sources_and_explicit_configuration_for_all_pr
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_exposes_usage_and_suppresses_reactive_automatic_compaction() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -374,7 +374,7 @@ async fn pinned_cli_exposes_usage_and_suppresses_reactive_automatic_compaction()
 // Devora compacts an agent with `/compact <instructions>` naming what the summary keeps (`devora-agent-space`'s
 // compaction): the text after `/compact` reaches the request that asks the model for the summary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_sends_the_compact_instructions_with_the_summary_request() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -460,7 +460,7 @@ async fn pinned_cli_sends_the_compact_instructions_with_the_summary_request() {
 // set `autoMemoryEnabled`) puts a memory directory under `~/.claude/projects/` in the system prompt and creates it, so
 // the check can't pass vacuously; with it, neither happens.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_auto_memory_is_off_with_the_switch_agent_spaces_pass() {
     check_pin().await;
     let server_root = tempfile::tempdir().unwrap();
@@ -511,7 +511,7 @@ async fn pinned_cli_auto_memory_is_off_with_the_switch_agent_spaces_pass() {
 // worktree, the first with a refusal that names the setting, and `EnterWorktree` isn't offered; on, each gets one, which
 // its change (a file it writes there) keeps.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_gives_helpers_worktrees_only_with_the_worktree_tools_on() {
     check_pin().await;
     for worktree_tools in [false, true] {
@@ -623,7 +623,7 @@ fn offered_tools(snapshot: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
 // (The offline launch isn't offered `RemoteTrigger`, `DesignSync`, `mcp__visualize__show_widget` or any task tool but
 // `TaskStop`, whatever is on: only some accounts get them, so their rules' effect isn't seen here.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_offers_exactly_the_built_in_tools_devora_turns_on() {
     check_pin().await;
     let names = |names: &[&str]| {
@@ -696,7 +696,7 @@ async fn pinned_cli_offers_exactly_the_built_in_tools_devora_turns_on() {
 
 // Claude Code lists a denied skill to the agent all the same, so what turns it off is that using it is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_runs_the_fewer_permission_prompts_skill_only_with_its_group_on() {
     check_pin().await;
     for on in [false, true] {
@@ -736,7 +736,7 @@ async fn pinned_cli_runs_the_fewer_permission_prompts_skill_only_with_its_group_
 // of exactly that size, beside the fixture's own (the user's, the project's and the inline one, which still run),
 // reaches the model in full at a session's start, after a compaction and on a resume, each with the hook's `source`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_gives_the_model_a_session_start_hooks_output_of_the_cap_in_full_at_start_compaction_and_resume(
 ) {
     const CAP: usize = 8 * 1024;
@@ -848,7 +848,7 @@ async fn pinned_cli_gives_the_model_a_session_start_hooks_output_of_the_cap_in_f
 // also after a compaction in it; a resume sends the one its conversation has, not the one it was launched with; and
 // the first request after a compaction in a process launched with new instructions sends those.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_applies_new_instructions_only_at_a_compaction_in_a_process_launched_with_them()
 {
     check_pin().await;
@@ -1053,7 +1053,7 @@ async fn automatic_compaction_control(options: &SessionOptions, root: &std::path
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_executes_the_in_process_judgess_callback_before_permission_flow() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -1182,7 +1182,7 @@ async fn pinned_cli_executes_the_in_process_judgess_callback_before_permission_f
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_pause_and_resume_retains_the_conversation() {
     async fn collect_turn(session: &mut Session) -> Vec<Value> {
         tokio::time::timeout(Duration::from_secs(45), async {
@@ -1316,7 +1316,7 @@ async fn pinned_cli_pause_and_resume_retains_the_conversation() {
 
 // The user may intentionally override transport credentials in settings.env.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_user_settings_can_override_transport_auth() {
     check_pin().await;
     for oauth in [false, true] {
@@ -1368,7 +1368,7 @@ async fn pinned_cli_user_settings_can_override_transport_auth() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_can_reopen_an_unused_session() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -1406,7 +1406,7 @@ async fn pinned_cli_can_reopen_an_unused_session() {
 // This controlled command hook supplies that same ask payload to the real CLI,
 // while the runtime's real Judgess callback abstains on the rm command.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_hook_ask_forces_a_question_in_auto_mode() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -1486,7 +1486,7 @@ async fn pinned_cli_hook_ask_forces_a_question_in_auto_mode() {
 // A pause during a turn (the path a closed tab, a quit or a hold takes) interrupts it, and Claude Code answers with
 // the turn's error result, naming the turn, before it exits: the result the transcript words "Turn stopped", since Devora asked for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_answers_a_pause_mid_turn_with_the_turns_error_result_before_it_exits() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -1545,7 +1545,7 @@ async fn pinned_cli_answers_a_pause_mid_turn_with_the_turns_error_result_before_
 // turn, and Devora's own interrupt reads as a request that doesn't say who sent it: the transcript tells who stopped a
 // turn from it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_reports_who_interrupted_a_turn_before_its_result() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -1594,7 +1594,7 @@ async fn pinned_cli_reports_who_interrupted_a_turn_before_its_result() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_reopens_after_a_forced_stop_in_the_first_turn() {
     check_pin().await;
     first_turn_stop_roundtrip(false).await;
@@ -1750,7 +1750,7 @@ fn turn_id() -> String {
 // produces by itself (here, the zero-turn one on resuming after background work
 // was cut short) name no user message.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_results_name_the_turn_they_answer() {
     async fn next_result(session: &mut Session) -> devora_agent::protocol::TurnResult {
         tokio::time::timeout(Duration::from_secs(45), async {
@@ -1833,7 +1833,7 @@ async fn pinned_cli_results_name_the_turn_they_answer() {
 // stopping the CLI's whole process tree ends it. A forced stop (the command
 // outlives the stop's grace) must leave nothing of it running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_forced_stop_leaves_no_background_shell_running() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -1878,7 +1878,7 @@ async fn pinned_cli_forced_stop_leaves_no_background_shell_running() {
 // interrupts as it starts. With Judgess's hook registered, as in production,
 // the tool the model answers that turn with (here 1.5 s later) never runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_stops_background_work_and_its_interrupted_turn_runs_no_tool() {
     use devora_agent::protocol::{BackgroundTask, System};
     check_pin().await;
@@ -2089,7 +2089,7 @@ async fn plain_initialize(fixture: &Fixture, options: &SessionOptions) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn listing_the_models_starts_none_of_the_users_hooks_mcp_servers_or_plugins_and_saves_no_session(
 ) {
     check_pin().await;
@@ -2149,7 +2149,7 @@ async fn listing_the_models_starts_none_of_the_users_hooks_mcp_servers_or_plugin
 // - one under which Claude Code keeps its sessions elsewhere can't find it: Claude Code says so on stderr and exits
 //   before it answers `initialize`, which is all Devora can tell of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_resumes_through_another_command_only_where_its_saved_session_is() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -2228,7 +2228,7 @@ async fn pinned_cli_resumes_through_another_command_only_where_its_saved_session
 // subscription login (the unit tests of `models.rs`). The day an entry here carries a suffix, assert that shape against
 // the pinned CLI, and the recorded listings can go.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_lists_a_variant_only_in_what_an_alias_resolves_to_for_an_api_key_login() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -2280,7 +2280,7 @@ async fn pinned_cli_lists_a_variant_only_in_what_an_alias_resolves_to_for_an_api
 // usage the session passes on comes from the main thread alone. The CLI streams no events for a subagent, only its
 // whole messages, which name it (`parent_tool_use_id`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_usage_is_the_main_threads_while_a_subagent_runs() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -2402,7 +2402,7 @@ async fn turn_models(session: &mut Session, prompt: &str) -> (Vec<String>, Vec<S
 // overloaded model doesn't change the model replying: the CLI retries, then ends the turn with a reply it made up
 // itself, named `<synthetic>`, which the transcript and the saved-session reader don't count as a model.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_ends_an_overloaded_turn_with_a_reply_that_names_no_model() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -2441,7 +2441,7 @@ async fn pinned_cli_ends_an_overloaded_turn_with_a_reply_that_names_no_model() {
 // For a conversation from before replies kept their model, Devora reads the model from Claude's saved session: the
 // latest reply there names the model that answered, and a subagent's replies are saved apart, not in that file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_saves_each_reply_with_its_model_and_a_subagents_apart() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -2637,7 +2637,7 @@ async fn pinned_cli_brackets_its_own_turns_and_folds_overlapping_ones() {
 // and `max`, the ends of the CLI's scale, so a level a model lacks lies between two it takes: the one case of the rule
 // there is, pinned here on two models.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_changes_the_effort_between_turns_and_runs_an_unsupported_level_at_the_one_below(
 ) {
     check_pin().await;
@@ -2957,7 +2957,7 @@ async fn turn_with_devoras_tool(
 // description, where it would otherwise show only the tool's name; and a call Judgess allows (a timer, which runs no
 // command) goes to Devora's server in auto mode, the mode agents launch in, with nothing asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_describes_devoras_tools_to_the_agent_and_sends_a_call_judgess_allowed_to_devora(
 ) {
     check_pin().await;
@@ -3003,7 +3003,7 @@ async fn pinned_cli_describes_devoras_tools_to_the_agent_and_sends_a_call_judges
 // The rule the CLI suggests for always allowing it is the whole tool, every later subscription whatever its command,
 // so the question reaches the user without one; once allowed, the call goes to Devora's server.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_asks_about_a_subscription_judgess_left_alone_with_no_rule_to_always_allow_it() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -3037,7 +3037,7 @@ async fn pinned_cli_asks_about_a_subscription_judgess_left_alone_with_no_rule_to
 // The CLI offers the tools to the agent's subagents too, and marks a subagent's call for the hook (`agent_id`), which
 // is what lets Devora refuse it: the call never reaches Devora's server, and the subagent is told why.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_marks_a_subagents_call_of_devoras_tools_which_the_hook_refuses() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -3082,7 +3082,7 @@ async fn pinned_cli_marks_a_subagents_call_of_devoras_tools_which_the_hook_refus
 // for the agent's Bash commands. Claude Code runs them in a snapshot of the user's shell profile; every zsh startup
 // file here puts a decoy `gh` first, and the snapshot still keeps the CLI's own PATH, so nothing more is needed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_runs_bash_with_the_launchs_path_first_whatever_the_profile_does() {
     check_pin().await;
     let fixture = Fixture::new();
@@ -3141,7 +3141,7 @@ async fn pinned_cli_runs_bash_with_the_launchs_path_first_whatever_the_profile_d
 /// directory's skills and commands, with their descriptions and hints, and none of Claude Code's own, whose `/clear`
 /// would end the session; and the lookup runs none of the SessionStart hooks a session would.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_lists_the_directorys_commands_and_not_its_own() {
     check_pin().await;
     let server_root = tempfile::tempdir().unwrap();
@@ -3208,7 +3208,7 @@ async fn pinned_cli_lists_the_directorys_commands_and_not_its_own() {
 // A permission check that ends the turn (here a `PermissionRequest` hook that denies with `interrupt`) is reported by
 // the `Interrupt` hook as the system's stop, and the transcript words its result as that stop, not as an error.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CI-pinned Claude CLI, Node and Sapphire npm dependencies"]
+#[ignore = "requires CI-pinned Claude CLI, Node and the macOS app's npm dependencies"]
 async fn pinned_cli_reports_a_permission_check_that_ended_the_turn() {
     use devora_agent::transcript::{SystemKind, Transcript, TranscriptContent};
     check_pin().await;

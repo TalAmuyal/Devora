@@ -1,4 +1,4 @@
-{"devices":[],"testNodes":[{"name":"DevoraSapphire","nodeType":"Test Plan","result":"Failed","children":[{"name":"DevoraSapphireUITests","nodeType":"UI test bundle","result":"Failed","children":[
+{"devices":[],"testNodes":[{"name":"DevoraMacApp","nodeType":"Test Plan","result":"Failed","children":[{"name":"DevoraMacAppUITests","nodeType":"UI test bundle","result":"Failed","children":[
 {"name":"GlobalPauseUITests","nodeType":"Test Suite","result":"Failed","children":[
 {"duration":"17s","durationInSeconds":17.18,"name":"testToolbarHoldSurvivesRelaunchAndThePaletteResumesIt()","nodeIdentifier":"GlobalPauseUITests/testToolbarHoldSurvivesRelaunchAndThePaletteResumesIt()","nodeType":"Test Case","result":"Failed"}]},
 {"name":"PreviewUITests","nodeType":"Test Suite","result":"Passed","children":[

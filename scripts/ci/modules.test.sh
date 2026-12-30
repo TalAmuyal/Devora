@@ -47,12 +47,12 @@ project-core/crates/devora-nvim/CLAUDE.md
 project-debi/CLAUDE.md
 project-detached-flow/CLAUDE.md
 project-judgess/CLAUDE.md
-project-sapphire/CLAUDE.md
-project-sapphire/Packages/TranscriptKit/CLAUDE.md
-project-sapphire/Sources/Layers/CLAUDE.md
-project-sapphire/Tests/CLAUDE.md
-project-sapphire/UITests/CLAUDE.md
-project-sapphire/acceptance/CLAUDE.md
+project-macos-app/CLAUDE.md
+project-macos-app/Packages/TranscriptKit/CLAUDE.md
+project-macos-app/Sources/Layers/CLAUDE.md
+project-macos-app/Tests/CLAUDE.md
+project-macos-app/UITests/CLAUDE.md
+project-macos-app/acceptance/CLAUDE.md
 project-team-work/CLAUDE.md
 web-renderer/CLAUDE.md"
 unpinned=$(git -C "$root" ls-files -- 'CLAUDE.md' '*/CLAUDE.md' | grep -vxF "$agent_docs")
@@ -116,50 +116,50 @@ rm -rf "$fixture"
 while IFS= read -r source; do
 	while IFS= read -r file; do
 		[ "$(basename "$file")" = CLAUDE.md ] && continue
-		[ "$(printf '%s\n' "$file" | "$here/affected.sh" "$lock" | sed -n "s/^sapphire=//p")" = true ] ||
-			fail "$file is bundled (under $source) but doesn't run Sapphire's jobs"
+		[ "$(printf '%s\n' "$file" | "$here/affected.sh" "$lock" | sed -n "s/^macos-app=//p")" = true ] ||
+			fail "$file is bundled (under $source) but doesn't run the macOS app's jobs"
 	done < <(git -C "$root" ls-files -- "$source")
-done < <(bash "$root/bundler/macos-sapphire/populate-app-resources.sh" --list-sources)
+done < <(bash "$root/bundler/macos-app/populate-app-resources.sh" --list-sources)
 
-# A build manifest runs every module, since it may change the graph the lock was derived from (and the sapphire-rest job,
+# A build manifest runs every module, since it may change the graph the lock was derived from (and the macos-app-rest job,
 # which runs then, checks the lock); so does a path no module holds.
-check sapphire true project-core/crates/devora-ffi/Cargo.toml
-check sapphire true a-new-top-level-dir/file.txt
-check sapphire true a-new-top-level-file.md
+check macos-app true project-core/crates/devora-ffi/Cargo.toml
+check macos-app true a-new-top-level-dir/file.txt
+check macos-app true a-new-top-level-file.md
 
 # The checks only the Linux jobs run (checks.toml) don't run the app; the root mise.toml, which pins the tools, does.
-check sapphire false checks.toml
+check macos-app false checks.toml
 
 # The installer is tested only on Linux (scripts/test-install.sh).
-check sapphire false install.sh
+check macos-app false install.sh
 
 # Today's cases, from the classifiers this replaced.
-check sapphire true web-renderer/src/index.ts
-check sapphire true project-sapphire/Sources/Store/Store.swift
-check sapphire true project-core/crates/devora-state/src/store.rs
-check sapphire true project-core/Cargo.lock
-check sapphire true project-debi/internal/cli/preview.go
-check sapphire true project-debi/go.mod
-check sapphire true acceptance/features/workspace-hub.feature
-check sapphire true acceptance/support/fixture-helper.ts
-check sapphire true mise.toml
-check sapphire true .github/workflows/ci.yml
-check sapphire true VERSION
-check sapphire true USER_GUIDE.md
-check sapphire true scripts/ci/affected.sh
-check sapphire true some-new-dir/file.txt
-check sapphire true docs/adrs/ADR-010-sapphire-ui-stack.md project-sapphire/App/project.yml
-check sapphire true
-check sapphire true project-judgess/src/lib.rs
-check sapphire false changelog/unreleased/x.md
+check macos-app true web-renderer/src/index.ts
+check macos-app true project-macos-app/Sources/Store/Store.swift
+check macos-app true project-core/crates/devora-state/src/store.rs
+check macos-app true project-core/Cargo.lock
+check macos-app true project-debi/internal/cli/preview.go
+check macos-app true project-debi/go.mod
+check macos-app true acceptance/features/workspace-hub.feature
+check macos-app true acceptance/support/fixture-helper.ts
+check macos-app true mise.toml
+check macos-app true .github/workflows/ci.yml
+check macos-app true VERSION
+check macos-app true USER_GUIDE.md
+check macos-app true scripts/ci/affected.sh
+check macos-app true some-new-dir/file.txt
+check macos-app true docs/adrs/ADR-010-sapphire-ui-stack.md project-macos-app/App/project.yml
+check macos-app true
+check macos-app true project-judgess/src/lib.rs
+check macos-app false changelog/unreleased/x.md
 # A CLAUDE.md is agent documentation, wherever it is: it runs nothing.
-check sapphire false AGENTS.md docs/adrs/ADR-010-sapphire-ui-stack.md project-core/CLAUDE.md
-check sapphire true bundler/macos-sapphire/bundle-sapphire.sh
-check sapphire true project-status-line/main.go
-check sapphire true project-code-cleanup/cc-plugin/plugin.json
-check sapphire true base-icon-sapphire.png
-check sapphire true scripts/ci/tools/package.json scripts/ci/tools/package-lock.json
-check sapphire false .github/workflows/cd.yml
+check macos-app false AGENTS.md docs/adrs/ADR-010-sapphire-ui-stack.md project-core/CLAUDE.md
+check macos-app true bundler/macos-app/bundle-app.sh
+check macos-app true project-status-line/main.go
+check macos-app true project-code-cleanup/cc-plugin/plugin.json
+check macos-app true base-icon.png
+check macos-app true scripts/ci/tools/package.json scripts/ci/tools/package-lock.json
+check macos-app false .github/workflows/cd.yml
 
 if [ "$failures" -gt 0 ]; then
 	echo "modules: $failures check(s) failed" >&2

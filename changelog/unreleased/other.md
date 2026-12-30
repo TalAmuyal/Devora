@@ -52,21 +52,21 @@
 - Devora's Settings Hub has an Agent card for compaction, template paths, multiline instructions and named template inputs at global and profile scopes, with a preview of saved instructions on each profile
 - Devora agent tabs have a streaming chat panel with durable drafts and scroll position, inline permission cards, multi-line input, Stop and pause-after-turn controls
 - Devora lists Agent Spaces in the Workspace Hub, as a kind of their own beside the workspace categories, for creating, opening and deleting them from a template-driven form, with status shown on each agent tab: `Ctrl+S` opens the hub on the agents (and shows them inside it, which it never closes), and `a` shows them from a workspace category
-- Devora can be built and installed from source with bundled tools, plugins and User Guide through `mise run sapphire-install`, including separate suffixed installs
+- Devora can be built and installed from source with bundled tools, plugins and User Guide through `mise run macos-app-install`, including separate suffixed installs
 - Devora supports stacked file previews and draggable dividers, with sizes restored after restart and minimum widths preserved in narrow windows
 - Devora previews static HTML in isolated panes, with scripts, external resources and navigation blocked
 - Devora opens durable Markdown/Mermaid preview panes through `debi preview`, with refresh, close and restore after restart
 - Devora opens a searchable Command Palette with Shift-Shift, including session, workspace, profile and Repurpose actions
 - Devora opens the themed User Guide with `F1`, even above dialogs, with Vim scrolling and Mermaid diagrams
 - Devora has a Health Hub, opened with `H`, with dependency and configuration checks, copyable fixes and `r` to re-run
-- The start of the native macOS app (`project-sapphire/`): one window listing profiles and workspaces from the shared core and a libghostty login shell, built with `mise run -C project-sapphire build` over `devora-ffi`, the core's new UniFFI facade
+- The start of the native macOS app (`project-macos-app/`): one window listing profiles and workspaces from the shared core and a libghostty login shell, built with `mise run -C project-macos-app build` over `devora-ffi`, the core's new UniFFI facade
 - Architecture decision records ADR-006 to ADR-010 for the planned native macOS app and the shared Rust core
 - `devora-state`, a core crate holding the tab and session model and the active profile as core-owned state, changed by named commands that emit typed events; nothing uses it yet, and the macOS app will render from it
 - `devora-state` can persist to SQLite (`Store::open`), committing every command before its events go out so the tabs survive a restart or a crash, with a workspace creation left in progress restored as interrupted; nothing opens a persistent store yet
 - CI builds and tests Devora on GitHub's hosted macOS 27 runner (`xcode-27`), caching the GhosttyKit build
 - A configurable PR title prefix (`pr.title-prefix`, per-profile with a global fallback) that `debi pr submit` prepends verbatim to the PR title, editable in the Settings Hub's Pull Requests card
 - Devora has tabs: its tab bar renders the core-owned tabs from `devora-state`, and each tab's terminal runs the core's terminal spec, a login shell for a new shell tab and the profile's `terminal.default-app` (such as `ccc`) for a workspace opened from the sidebar
-- Acceptance tests for Devora, run by `mise run -C project-sapphire test` and in CI: Gherkin scenarios that drive the app through a test-mode bridge (`acceptance/features/`), and XCUITests for real keyboard input and focus
+- Acceptance tests for Devora, run by `mise run -C project-macos-app test` and in CI: Gherkin scenarios that drive the app through a test-mode bridge (`acceptance/features/`), and XCUITests for real keyboard input and focus
 - Devora restores its tabs and the active tab after a quit, a crash or a `kill -9`, starting a fresh terminal in each; it keeps them in `~/Library/Application Support/Devora/state.db` (per install suffix), tells a second instance that the state is in use, and offers to quit or start fresh (keeping the old state aside) when the state can't be opened; closing its window now quits it
 - Devora routes keys through a layer system (ADR-003) and has tab and font-size shortcuts: `Ctrl+←/→` switch tabs, `Ctrl+Shift+←/→` move the active tab, `Ctrl+Shift+S` opens a shell, and `Ctrl+1/2/3`, `Ctrl+=` and `Ctrl+Shift+=`/`-` set the terminals' font size (15 by default)
 - Devora reports errors (ADR-002): dismissible error banners above everything, with identical messages merged (×N), for every failing core call and every error the core reports, and a log file at `/tmp/devora-<timestamp>.log` (its path printed to stderr) that also gets Rust panics
@@ -140,7 +140,7 @@
 ### Removed
 
 - The Workspace Hub's `P` and `H` keys, the profile dropdown's "Manage Profiles…" and the burger menu's "Health", and `Ctrl+=` as the font size reset: the Settings Hub opens from the burger menu's "Settings" or the Command Palette, the Health Hub from the Command Palette, and `Ctrl+2` resets the font size
-- `mise mac-install`: build and install from source with `mise run sapphire-install` (`--suffix dev` in place of `--dev`)
+- `mise mac-install`: build and install from source with `mise run macos-app-install` (`--suffix dev` in place of `--dev`)
 - `uv` is no longer bundled with Devora or required by `debi health`
 - Removed the remnants of Devora OG (Kitty + Glimpse-TTY), including the `debi workspace-ui` command
 - Removed the Crit integration (the plan-review overlay opened when Claude Code exits plan mode)

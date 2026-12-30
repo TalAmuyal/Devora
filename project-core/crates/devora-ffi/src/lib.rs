@@ -1,4 +1,4 @@
-//! The UniFFI side of the facade (ADR-010): the `DevoraCore` object Sapphire binds, over `devora-core`.
+//! The UniFFI side of the facade (ADR-010): the `DevoraCore` object a host app binds, over `devora-core`.
 //!
 //! Every export returns `Result`, since a panic in an infallible export is an uncatchable crash on the Swift side.
 //! The records here are the FFI shapes of the core's data; the crates behind `devora-core` stay UniFFI-free.

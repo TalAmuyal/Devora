@@ -27,7 +27,7 @@
       ".editorconfig",
       ".github/",
       ".gitignore",
-      "bundler/macos-sapphire/populate-app-resources.sh",
+      "bundler/macos-app/populate-app-resources.sh",
       "mise.toml",
       "scripts/ci/"
     ],
@@ -44,19 +44,19 @@
     ]
   },
   "modules": {
-    "sapphire": {
+    "macos-app": {
       "jobs": [
-        "sapphire-build",
-        "sapphire-ui",
-        "sapphire-acceptance",
-        "sapphire-rest",
-        "sapphire"
+        "macos-app-build",
+        "macos-app-ui",
+        "macos-app-acceptance",
+        "macos-app-rest",
+        "macos-app"
       ],
       "inputs": [
         "USER_GUIDE.md",
         "VERSION",
         "acceptance/",
-        "base-icon-sapphire.png",
+        "base-icon.png",
         "bundler/",
         "mise.toml",
         "project-code-cleanup/",
@@ -64,7 +64,7 @@
         "project-debi/",
         "project-detached-flow/",
         "project-judgess/",
-        "project-sapphire/",
+        "project-macos-app/",
         "project-status-line/",
         "project-team-work/",
         "prompt-sections/",

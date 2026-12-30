@@ -24,7 +24,7 @@
                       "durationInSeconds": 0.10732603073120117,
                       "name": "Repetition 1",
                       "nodeIdentifier": "1",
-                      "nodeIdentifierURL": "test://com.apple.xcode/DevoraSapphire/DevoraSapphireUITests/ScratchRetryShapeTests/testAttachesARetry",
+                      "nodeIdentifierURL": "test://com.apple.xcode/DevoraMacApp/DevoraMacAppUITests/ScratchRetryShapeTests/testAttachesARetry",
                       "nodeType": "Repetition",
                       "result": "Passed"
                     },
@@ -33,7 +33,7 @@
                       "durationInSeconds": 0.3978400230407715,
                       "name": "Repetition 2",
                       "nodeIdentifier": "2",
-                      "nodeIdentifierURL": "test://com.apple.xcode/DevoraSapphire/DevoraSapphireUITests/ScratchRetryShapeTests/testAttachesARetry",
+                      "nodeIdentifierURL": "test://com.apple.xcode/DevoraMacApp/DevoraMacAppUITests/ScratchRetryShapeTests/testAttachesARetry",
                       "nodeType": "Repetition",
                       "result": "Passed"
                     }
@@ -42,24 +42,24 @@
                   "durationInSeconds": 0.25258302688598633,
                   "name": "testAttachesARetry()",
                   "nodeIdentifier": "ScratchRetryShapeTests/testAttachesARetry()",
-                  "nodeIdentifierURL": "test://com.apple.xcode/DevoraSapphire/DevoraSapphireUITests/ScratchRetryShapeTests/testAttachesARetry",
+                  "nodeIdentifierURL": "test://com.apple.xcode/DevoraMacApp/DevoraMacAppUITests/ScratchRetryShapeTests/testAttachesARetry",
                   "nodeType": "Test Case",
                   "result": "Passed"
                 }
               ],
               "name": "ScratchRetryShapeTests",
-              "nodeIdentifierURL": "test://com.apple.xcode/DevoraSapphire/DevoraSapphireUITests/ScratchRetryShapeTests",
+              "nodeIdentifierURL": "test://com.apple.xcode/DevoraMacApp/DevoraMacAppUITests/ScratchRetryShapeTests",
               "nodeType": "Test Suite",
               "result": "Passed"
             }
           ],
-          "name": "DevoraSapphireUITests",
-          "nodeIdentifierURL": "test://com.apple.xcode/DevoraSapphire/DevoraSapphireUITests",
+          "name": "DevoraMacAppUITests",
+          "nodeIdentifierURL": "test://com.apple.xcode/DevoraMacApp/DevoraMacAppUITests",
           "nodeType": "UI test bundle",
           "result": "Passed"
         }
       ],
-      "name": "DevoraSapphire",
+      "name": "DevoraMacApp",
       "nodeType": "Test Plan",
       "result": "Passed"
     }

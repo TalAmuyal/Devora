@@ -8,5 +8,5 @@ while IFS= read -r -d '' file; do
 		echo "ERROR: $file: use tabs for Swift indentation" >&2
 		failed=1
 	fi
-done < <(git ls-files -z --cached --others --exclude-standard -- 'project-sapphire/**/*.swift' 'project-sapphire/*.swift')
+done < <(git ls-files -z --cached --others --exclude-standard -- 'project-macos-app/**/*.swift' 'project-macos-app/*.swift')
 exit "$failed"

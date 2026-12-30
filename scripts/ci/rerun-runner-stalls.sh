@@ -22,11 +22,11 @@
 set -euo pipefail
 
 # The jobs whose watchdog records a verdict.
-WATCHED='["sapphire-acceptance", "sapphire-ui"]'
+WATCHED='["macos-app-acceptance", "macos-app-ui"]'
 # A job that fails only because one of them did; re-run with them, never a reason not to.
-FOLLOWERS='["sapphire"]'
+FOLLOWERS='["macos-app"]'
 # The job the other macOS jobs need: re-run first, since they wait for it.
-FIRST=sapphire-build
+FIRST=macos-app-build
 # How many times a job left without a runner is re-run. Not fewer: over 460 runs a third re-run got a machine about half
 # the time, and the few fourth and fifth ones tried did no worse; a futile one costs only time in the queue.
 RETRIES=6

@@ -20,19 +20,19 @@ There are two release types: **nightly** builds that run daily, and **stable** r
 
 `check-changes` gates unchanged scheduled nightlies.
 `test` runs the shared suites on Linux.
-`build-sapphire` runs after it on `xcode-27`, with the same pinned Xcode 27.1 and GhosttyKit/Rust caches as CI.
+`build-macos-app` runs after it on `xcode-27`, with the same pinned Xcode 27.1 and GhosttyKit/Rust caches as CI.
 It bundles through the resource script, smoke-tests the signed bundle via the acceptance bridge, creates a DMG with `hdiutil-create-retry.sh`, then uploads it.
-`publish` runs only when `build-sapphire` succeeded, downloads its DMG and attaches it to the release.
+`publish` runs only when `build-macos-app` succeeded, downloads its DMG and attaches it to the release.
 Do not dispatch CD to test changes without coordinating with the maintainers; it publishes real releases unless its `publish` input is off, which builds and checks the app (e.g. on a PR branch) and skips the `publish` job.
 
-### Build steps (build-sapphire)
+### Build steps (build-macos-app)
 
 1. **Checkout** with `fetch-depth: 0` (full history, needed for version computation).
 2. **Set up mise** for Go, Python, and other tool versions.
 3. **Restore build caches** for GhosttyKit, the Rust build artifacts and the Swift packages; GhosttyKit is built only on a cache miss.
-4. **Build the app bundle** via `mise run sapphire-bundle`, signed with the identity from a throwaway keychain (see [Signing](#signing)).
-5. **Smoke test the signed bundle** with `project-sapphire/scripts/bundle-smoke.ts`.
-6. **Create the DMG** via `mise run sapphire-create-dmg`; the app inside it is then checked to be signed with the certificate.
+4. **Build the app bundle** via `mise run macos-app-bundle`, signed with the identity from a throwaway keychain (see [Signing](#signing)).
+5. **Smoke test the signed bundle** with `project-macos-app/scripts/bundle-smoke.ts`.
+6. **Create the DMG** via `mise run macos-app-create-dmg`; the app inside it is then checked to be signed with the certificate.
 7. **Upload the artifact for the publish job** (see [Release types](#release-types)).
 
 ## Signing
@@ -60,7 +60,7 @@ Release notes include the short commit SHA and date, with a note that the build 
 #### Skip logic
 
 Scheduled nightly runs are skipped when `master` has not advanced since the previous successful nightly.
-A dedicated `check-changes` job compares `${{ github.sha }}` against the `nightly-last-built` git tag (force-pushed at the end of every successful nightly publish) using `git ls-remote`, and gates the `test` and `build-sapphire` jobs on the result.
+A dedicated `check-changes` job compares `${{ github.sha }}` against the `nightly-last-built` git tag (force-pushed at the end of every successful nightly publish) using `git ls-remote`, and gates the `test` and `build-macos-app` jobs on the result.
 `workflow_dispatch` runs, tag pushes, and re-runs of scheduled runs always build.
 If the marker tag is absent (cold start) or the lookup fails, the pipeline fails open and builds.
 
@@ -123,7 +123,7 @@ It checks channel selection, completion source, the refused arguments, a missing
 
 The **test** job runs on `ubuntu-latest`, which is free for public repos and cheap for private ones.
 
-The **build-sapphire** job runs on macOS because the build process requires macOS-specific tools (`hdiutil`, `plutil`, Xcode toolchain): on `xcode-27`, the image Sapphire's CI jobs use, with the same pinned Xcode, so what CI tests is built on the image that ships it.
+The **build-macos-app** job runs on macOS because the build process requires macOS-specific tools (`hdiutil`, `plutil`, Xcode toolchain): on `xcode-27`, the image the macOS app's CI jobs use, with the same pinned Xcode, so what CI tests is built on the image that ships it.
 Standard GitHub-hosted runners, these macOS ones included, are free for a public repository; what the plan limits is how many macOS jobs run at once, so the build job still runs only after the tests pass.
 
 ## Troubleshooting

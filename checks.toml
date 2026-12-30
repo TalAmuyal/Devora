@@ -13,10 +13,10 @@ bash scripts/ci/flake-report.test.sh
 bash scripts/ci/lint-ui-assert-messages.test.sh
 bash scripts/ci/rerun-runner-stalls.test.sh
 bash scripts/with-ui-lock.test.sh
-bash project-sapphire/scripts/check-ui-scrolls.test.sh
-bash project-sapphire/scripts/explain-ui-test-kill.test.sh
-bash project-sapphire/scripts/ui-test-watchdog.test.sh
-bash project-sapphire/scripts/waits-on-windowserver.test.sh
+bash project-macos-app/scripts/check-ui-scrolls.test.sh
+bash project-macos-app/scripts/explain-ui-test-kill.test.sh
+bash project-macos-app/scripts/ui-test-watchdog.test.sh
+bash project-macos-app/scripts/waits-on-windowserver.test.sh
 bash acceptance/no-ssh.test.sh
 bash scripts/ci/modules.test.sh
 bash scripts/changelog/entries.test.sh

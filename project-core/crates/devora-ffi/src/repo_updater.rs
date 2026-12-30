@@ -1,4 +1,4 @@
-//! Sapphire's owner of the shared updater.
+//! The host app's owner of the shared updater.
 use crate::{CoreError, DevoraCore};
 use devora_core::repo_update_config::Settings;
 use devora_core::repo_updater::{AfterRound, RepoUpdater};
