@@ -404,9 +404,15 @@ final class UserInboxModel {
 		return true
 	}
 
+	/// Whether the right pane is the empty one, with its New Message… button.
+	private var offersNewMessage: Bool {
+		if case .unavailable = store.userInboxStatus { return false }
+		return !composing && selected == nil
+	}
+
 	func handle(_ key: KeyPress) -> Bool {
 		if key.keyCode == KeyCode.escape, key.modifiers.isEmpty { return escape() }
-		if !composing, selected == nil, key.characters == "n", key.modifiers.isEmpty {
+		if offersNewMessage, key.characters == "n", key.modifiers.isEmpty {
 			Task { await compose() }
 			return true
 		}
