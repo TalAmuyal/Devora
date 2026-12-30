@@ -404,13 +404,12 @@ Run it from within a workspace to start a Claude Code session with all Devora in
 
 What it does:
 
-- **Default model**: Sets the default model to `opusplan` by default (Opus while planning, Sonnet during execution) -- toggle it off to let Claude Code pick its own model
 - **Model tiers**: Claude Code picks the model behind each tier (Opus, Sonnet, Haiku) unless you set one
 	- Set a tier's model in Settings, globally or per profile, to pin it (for example, Fable as Opus, and Opus as Sonnet)
 	- A tier's Custom field suggests every model Claude Code offers your login by its version, newest major version first, then by tier, and narrows them as you type ("opus", "5-5"); any other model ID still works
 	- To list them, Devora starts Claude Code briefly in the background (no session, none of your hooks or MCP servers) and keeps the list for a day
 	- A model you already set there stays as it is
-	- The default model, and the effort level and permission mode below, are configurable too (globally and per profile)
+	- The effort level and permission mode below are configurable too (globally and per profile)
 - **Effort level**: Sets the effort level to `medium` by default; a value in `config.json` that isn't an effort level is ignored, as if it weren't set
 - **Plan mode**: Claude Code starts in plan permission mode by default, which requires explicit approval before making changes -- the permission mode is configurable
 - **Plugins**: Auto-loads Devora plugins (including Judgess -- see below)

@@ -87,8 +87,8 @@ impl Agents {
         let offered = self
             .offered_through(&key.profile, &command, &context)
             .await?;
-        // What no model field offers (`opusplan`, from a profile's default) is Claude Code's own to run: an agent set to
-        // it passes, and never gets the list to switch from.
+        // What no model field offers (`opusplan`, typed when the agent was created) is Claude Code's own to run: an
+        // agent set to it passes, and never gets the list to switch from.
         if !offered.offers(&model) && !models::IGNORED.contains(&model.as_str()) {
             return Err(CommandRefusal::ModelNotOffered {
                 model,

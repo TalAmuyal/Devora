@@ -252,6 +252,10 @@ async fn pinned_cli_preserves_user_sources_and_explicit_configuration_for_all_pr
         backend.command(json!({"action":"configure"})).await;
         let fixture = Fixture::new();
         let mut options = fixture.options(backend.port, instructions);
+        // The agent's own model wins over one from the user's shell.
+        options
+            .environment
+            .insert("ANTHROPIC_MODEL".into(), "opus".into());
         if index == 2 {
             options.environment.remove("ANTHROPIC_API_KEY");
             options.environment.insert(

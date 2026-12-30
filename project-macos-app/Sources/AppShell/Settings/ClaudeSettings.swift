@@ -122,13 +122,6 @@ final class ClaudeSettingsModel {
 		persist("effort", choice == "Default" ? nil : choice == "None" ? .some(.none) : .text(value: choice))
 	}
 
-	var defaultModelOn: Bool {
-		if case .text? = settings?.resolved["default-model"] { return true }
-		return false
-	}
-
-	func setDefaultModel(_ on: Bool) { persist("default-model", on ? .text(value: "opusplan") : .some(.none)) }
-
 	func inheritedHint(_ key: String) -> String {
 		switch settings?.resolved[key] {
 		case .text(let value)?: "→ \(value)"

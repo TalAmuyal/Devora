@@ -25,7 +25,7 @@ const ENV_KEYS: [&str; 10] = [
     "DISABLE_TELEMETRY",
 ];
 
-/// The variables a launch's model settings reach Claude Code as.
+/// The variables Claude Code reads its models from
 const MODEL_KEYS: [&str; 4] = [
     "ANTHROPIC_MODEL",
     "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -270,11 +270,10 @@ fn ccc_runs_the_configured_claude_code_command() {
 fn a_settings_change_reaches_the_next_ccc_in_an_open_terminal() {
     let bundle = Bundle::new(true);
     bundle.set_user_config(
-        r#"{"claude":{"effort":"high","permission-mode":"acceptEdits","default-model":"opus","opus-model":"claude-opus-5-5"}}"#,
+        r#"{"claude":{"effort":"high","permission-mode":"acceptEdits","opus-model":"claude-opus-5-5"}}"#,
     );
     // What the terminal exported when it opened, and variables from before `ccc` read the config itself.
     let exported = [
-        ("ANTHROPIC_MODEL", "opusplan"),
         ("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-5"),
         ("ANTHROPIC_DEFAULT_SONNET_MODEL", "stale-sonnet"),
         ("DEVORA_CCC_EFFORT", "max"),
@@ -288,7 +287,7 @@ fn a_settings_change_reaches_the_next_ccc_in_an_open_terminal() {
     assert_eq!(
         models(&first),
         json!({
-            "ANTHROPIC_MODEL": "opus",
+            "ANTHROPIC_MODEL": null,
             "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
             "ANTHROPIC_DEFAULT_SONNET_MODEL": null,
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": null,
@@ -299,9 +298,8 @@ fn a_settings_change_reaches_the_next_ccc_in_an_open_terminal() {
     );
 
     // The user changes the settings while the terminal is open: none of the stale exports survive.
-    bundle.set_user_config(
-        r#"{"claude":{"effort":"low","permission-mode":null,"default-model":null,"opus-model":null}}"#,
-    );
+    bundle
+        .set_user_config(r#"{"claude":{"effort":"low","permission-mode":null,"opus-model":null}}"#);
     let (second, error, _) = bundle.ccc(&[], &exported);
     assert_eq!(error, "");
     assert_eq!(printed(&second)["args"], json!(["--effort", "low"]));

@@ -84,9 +84,7 @@ pub struct CreationForm {
     /// keeping its coding instructions, rather than replacing it.
     #[serde(default = "keep_by_default")]
     pub keep_coding_instructions: bool,
-    /// The model and effort chosen at creation, used for every launch. Agents
-    /// created before the choice existed have none and follow the profile's
-    /// Claude settings.
+    /// The model and effort chosen at creation, used for every launch.
     #[serde(default)]
     pub model: Option<ModelChoice>,
     /// The Claude Code command the agent runs, as its profile had it configured when the agent was created (a name or a
@@ -148,7 +146,7 @@ fn validate_model(choice: &ModelChoice) -> Result<(), String> {
 /// Host-owned selected plugins, behavioral settings and scrubbed transport
 /// environment, whose `PATH` and `HOME` are where a Claude Code command is looked
 /// up ([`claude_program`]). Configured tool env belongs in settings.env. Credentials
-/// stay in environment. The containing profile supplies alias values, and the model and
+/// stay in environment. The containing profile supplies alias values, and the
 /// effort of agents created without a [`ModelChoice`].
 #[derive(Clone)]
 pub struct LaunchContext {
@@ -896,38 +894,29 @@ impl Space {
         self.db.memory_budget()
     }
 
-    /// The model and effort the agent launches with: the ones stored with it, or its profile's for an agent created
-    /// before they were chosen at creation. It needs no Claude Code command, so it holds for an agent whose command
-    /// can't be run.
+    /// The model and effort the agent launches with: the ones stored with it, or [`DEFAULT_MODEL`] and its
+    /// profile's effort. It needs no Claude Code command, so it holds for an agent whose command can't be run.
     pub fn launch_model(
         &self,
         context: &LaunchContext,
     ) -> Result<(String, Option<String>), String> {
         match &self.form.model {
             Some(choice) => Ok((choice.model.clone(), choice.effort.clone())),
-            None => self.launch_model_of(&self.claude_launch(context)?),
+            None => Ok(self.launch_model_of(&self.claude_launch(context)?)),
         }
     }
 
-    fn launch_model_of(
-        &self,
-        launch: &config::ClaudeLaunchSettings,
-    ) -> Result<(String, Option<String>), String> {
+    fn launch_model_of(&self, launch: &config::ClaudeLaunchSettings) -> (String, Option<String>) {
         if let Some(choice) = &self.form.model {
-            return Ok((choice.model.clone(), choice.effort.clone()));
+            return (choice.model.clone(), choice.effort.clone());
         }
-        let required = |value: &Option<String>, key: &str| {
-            value
-                .clone()
-                .ok_or_else(|| format!("agent session requires explicit {key}"))
-        };
         // A profile whose effort is "none" leaves `ccc` to Claude Code's default, but an agent from before efforts were chosen at creation launches with one: Devora's default.
         let effort = launch
             .effort
             .value
             .clone()
             .unwrap_or_else(|| config::DEFAULT_CLAUDE_EFFORT.to_owned());
-        Ok((required(&launch.model, "default-model")?, Some(effort)))
+        (DEFAULT_MODEL.to_owned(), Some(effort))
     }
 
     fn claude_launch(
@@ -942,7 +931,7 @@ impl Space {
 
     pub fn session_options(&self, context: &LaunchContext) -> Result<SessionOptions, String> {
         let launch = self.claude_launch(context)?;
-        let (model, effort) = self.launch_model_of(&launch)?;
+        let (model, effort) = self.launch_model_of(&launch);
         let mut behavior = launch_settings(context, &launch)?;
         // Only a launch the app can answer the hook for: one with the app's IPC port and the agent's key.
         if context.environment.contains_key(AGENT_KEY)

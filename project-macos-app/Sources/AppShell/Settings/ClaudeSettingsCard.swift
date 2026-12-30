@@ -29,12 +29,6 @@ struct ClaudeSettingsCards: View {
 				}
 				combo("permission-mode", "Permission mode", "--permission-mode", modes: ClaudeMode.allCases)
 				if let agent { AgentSettingsFields(model: agent, part: .compactThreshold) }
-				SettingRow("Default model", hint: "ANTHROPIC_MODEL") {
-					segments("default-model", ["On", "Off"], selected: model.defaultModelOn ? "On" : "Off") {
-						model.setDefaultModel($0 == "On")
-					}
-					Text(model.defaultModelOn ? "→ opusplan" : "→ not set").foregroundStyle(.secondary)
-				}
 			}
 		}
 		.syncedFocus(Bindable(model).focusedKey, $focus)

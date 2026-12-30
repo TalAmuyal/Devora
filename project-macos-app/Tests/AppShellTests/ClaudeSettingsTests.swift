@@ -7,7 +7,7 @@ import Testing
 @MainActor
 private final class ClaudeScope {
 	var stored: [String: ClaudeValue] = [:]
-	var inherited: [String: ClaudeValue] = ["default-model": .text(value: "opusplan"), "effort": .text(value: "medium")]
+	var inherited: [String: ClaudeValue] = ["effort": .text(value: "medium")]
 	var writes: [(String, ClaudeValue?)] = []
 	var fail = false
 
@@ -28,16 +28,14 @@ private final class ClaudeScope {
 
 @MainActor
 struct ClaudeSettingsTests {
-	@Test func customStartsWithTheInheritedValueAndAnyResolvedDefaultModelIsOn() async {
+	@Test func customStartsWithTheInheritedValue() async {
 		let scope = ClaudeScope()
 		scope.inherited["opus-model"] = .text(value: "inherited-id")
-		scope.inherited["default-model"] = .text(value: "hand-edited-model")
 		let model = scope.model()
 		await model.reload()
 		model.select(.custom, key: "opus-model")
 		#expect(model.input("opus-model") == "inherited-id")
 		#expect(scope.writes.isEmpty)
-		#expect(model.defaultModelOn)
 	}
 
 	@Test func noneAndDefaultAreDistinctAndCustomDraftsSurviveOtherWrites() async {
@@ -83,13 +81,6 @@ struct ClaudeSettingsTests {
 		#expect(scope.stored["permission-mode"] == nil)
 		#expect(model.mode("permission-mode") == .default)
 		#expect(model.drafts["permission-mode"] == nil)
-		model.setDefaultModel(false)
-		await model.settled()
-		#expect(!model.defaultModelOn)
-		#expect(scope.stored["default-model"] == .some(.none))
-		model.setDefaultModel(true)
-		await model.settled()
-		#expect(scope.stored["default-model"] == .text(value: "opusplan"))
 	}
 
 	@Test func failedWritesKeepDraftAndStoredValue() async {
