@@ -516,6 +516,8 @@ export interface UserInboxView {
   tab: {
     active: boolean;
     filter: 'inbox' | 'all' | 'archived';
+    /** Whether the right pane holds a new message. */
+    composing: boolean;
     rows: { thread: number; subject: string; unread: boolean; archived: boolean; tag: 'Question' | 'Suggestion' | null }[];
     selected: number | null;
     messages: { sender: string; fromUser: boolean; body: string; new: boolean }[];
