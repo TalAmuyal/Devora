@@ -3,7 +3,7 @@
 # Identity (README.md): the class and the method, from the test's node identifier (`Class/testMethod()`).
 # A test run with -test-iterations has one Repetition per iteration, and each is an outcome of its own.
 # `retries` counts the test's own retries in that run: its attachments named `<Something> retry: …`
-# (project-sapphire/UITests/CLAUDE.md). XCTest mangles an attachment's stored name, so they're counted by the activity
+# (project-macos-app/UITests/CLAUDE.md). XCTest mangles an attachment's stored name, so they're counted by the activity
 # that added each, which keeps the name ("Added attachment named '…'"). A test whose activities can't be read has no `retries`.
 # Usage: xcresult.sh <bundle.xcresult>, or xcresult.sh --json <tests.json> [<activities.jsonl>] (the `xcresulttool get
 # test-results tests` output, and the `xcresulttool get test-results activities` output of each test, one per line).

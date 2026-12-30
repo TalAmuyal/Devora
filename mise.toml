@@ -3,11 +3,11 @@ experimental = true # Required for the 'deps' feature in sub-project tasks (mise
 
 [tools]
 shellcheck = "0.11.0"
-# Debi's and the status line's, and so Sapphire's build, which bundles them: here, with the tools CI installs and caches
+# Debi's and the status line's, and so the macOS app's build, which bundles them: here, with the tools CI installs and caches
 # in every job, rather than in their own mise.toml, where each run installed it anew.
 go = "1.25"
 rust = { version = "1.99.1", components = "rustfmt,clippy" }
-# The embedded prompt editor's Neovim: bundled with Sapphire, and what the tests run, so both meet the one version the
+# The embedded prompt editor's Neovim: bundled with Devora, and what the tests run, so both meet the one version the
 # vendored config is written for.
 "aqua:neovim/neovim" = "0.12.7"
 
@@ -48,25 +48,25 @@ echo "Installed pre-commit hook: $HOOKS_DIR/pre-commit -> $REPO_ROOT/scripts/hoo
 """
 description = "Install local git hooks (pre-commit changelog check)"
 
-[tasks.sapphire-bundle]
+[tasks.macos-app-bundle]
 description = "Build and sign Devora.app with its bundled tools and resources"
-run = "./bundler/macos-sapphire/bundle-sapphire.sh"
+run = "./bundler/macos-app/bundle-app.sh"
 
-[tasks.sapphire-create-dmg]
-description = "Create a DMG from the signed Sapphire bundle"
-run = "./bundler/macos-sapphire/create-dmg.sh"
+[tasks.macos-app-create-dmg]
+description = "Create a DMG from the signed app bundle"
+run = "./bundler/macos-app/create-dmg.sh"
 
-[tasks.sapphire-install]
-description = "Build and install Sapphire (--path directory, --suffix name); untagged builds include the dev version in the app name"
+[tasks.macos-app-install]
+description = "Build and install the macOS app (--path directory, --suffix name); untagged builds include the dev version in the app name"
 usage = '''
-flag "-p --path <path>" default="/Applications" help="Directory to install Sapphire into"
+flag "-p --path <path>" default="/Applications" help="Directory to install the app into"
 flag "-s --suffix <suffix>" help="Side-by-side install suffix, including separate app state"
 '''
 run = '''
 if [[ -n "${usage_suffix:-}" ]]; then
-	exec ./bundler/macos-sapphire/install-sapphire.sh --path "${usage_path:-/Applications}" --suffix "$usage_suffix"
+	exec ./bundler/macos-app/install-app.sh --path "${usage_path:-/Applications}" --suffix "$usage_suffix"
 else
-	exec ./bundler/macos-sapphire/install-sapphire.sh --path "${usage_path:-/Applications}"
+	exec ./bundler/macos-app/install-app.sh --path "${usage_path:-/Applications}"
 fi
 '''
 

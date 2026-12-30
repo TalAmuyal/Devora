@@ -1,4 +1,4 @@
-//! What a tab's terminal runs (`devora-terminal`), resolved from the app state so Sapphire's libghostty can spawn it.
+//! What a tab's terminal runs (`devora-terminal`), resolved from the app state so the host app's terminal can spawn it.
 
 use std::collections::HashMap;
 use std::path::Path;

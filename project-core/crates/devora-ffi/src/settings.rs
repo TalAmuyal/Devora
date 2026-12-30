@@ -274,7 +274,7 @@ mod tests {
         );
     }
     #[test]
-    fn updater_settings_keep_sapphire_defaults_global_scope_and_numeric_storage() {
+    fn updater_settings_keep_defaults_global_scope_and_numeric_storage() {
         let root = tempfile::tempdir().unwrap();
         let (core, profile) = core(root.path());
         let settings = core.get_config_settings(None).unwrap();

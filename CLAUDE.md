@@ -5,7 +5,7 @@ You can read `./USER_GUIDE.md` for high-level understanding of the project.
 ## Language
 
 **Devora**: The name of the application we develop.
-**Sapphire**: The former name of its macOS app (SwiftUI + libghostty over the shared Rust core, `project-sapphire/`), which the code still uses; users see only "Devora".
+**The macOS app**: Devora's native app for macOS (SwiftUI + libghostty over the shared Rust core, `project-macos-app/`), its only one so far. Write "Devora" for what holds on any platform, "the macOS app" only for what is specific to it, and "the host app" in the core, so that a text stays true when Devora gets another app. The ADRs still call it "Sapphire", its former name.
 
 Below are terms that have a specific meaning in the context of Devora:
 - **Workspace**: A directory that houses one or more git worktrees; it is the root directory from which work is being done in Devora (could be active or inactive) and is where Claude Code is invoked. Workspaces that failed initialization appear as Invalid in the Workspace Hub

@@ -22,21 +22,21 @@ check() {
 }
 
 cat >"$fixtures/evidence.json" <<'JSON'
-{"tree": "aaa", "pr": 7, "head": "f00", "results": {"test": "success", "sapphire-ui": "failure", "sapphire": "skipped", "sapphire-rest": "cancelled"}}
+{"tree": "aaa", "pr": 7, "head": "f00", "results": {"test": "success", "macos-app-ui": "failure", "macos-app": "skipped", "macos-app-rest": "cancelled"}}
 JSON
 
 check "the same tree: green jobs are reused, the others run" \
 	"test: would be reused (the same tree, green on the pull request)
-sapphire-ui: must run (not green on the pull request (failure))
-sapphire: must run (not green on the pull request (skipped))
-sapphire-rest: must run (not green on the pull request (cancelled))" \
+macos-app-ui: must run (not green on the pull request (failure))
+macos-app: must run (not green on the pull request (skipped))
+macos-app-rest: must run (not green on the pull request (cancelled))" \
 	aaa 7 found "$fixtures/evidence.json"
 
 check "a different tree: every job runs, green or not" \
 	"test: must run (a different tree (master moved after the pull request's last run))
-sapphire-ui: must run (a different tree (master moved after the pull request's last run))
-sapphire: must run (a different tree (master moved after the pull request's last run))
-sapphire-rest: must run (a different tree (master moved after the pull request's last run))" \
+macos-app-ui: must run (a different tree (master moved after the pull request's last run))
+macos-app: must run (a different tree (master moved after the pull request's last run))
+macos-app-rest: must run (a different tree (master moved after the pull request's last run))" \
 	bbb 7 found "$fixtures/evidence.json"
 
 check "a direct push" \

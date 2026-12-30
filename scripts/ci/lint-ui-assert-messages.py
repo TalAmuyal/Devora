@@ -7,7 +7,7 @@ strings of their own), so this masks strings and comments first and then counts 
 Known limit: a generic type's comma at the top level of a condition (`x is Dictionary<String, Int>`) counts as a second
 argument, so such a call passes without a message; `<` and `>` aren't counted as brackets since they are also comparisons.
 
-Usage: lint-ui-assert-messages.py [file.swift ...]; by default, every Swift file in project-sapphire/UITests.
+Usage: lint-ui-assert-messages.py [file.swift ...]; by default, every Swift file in project-macos-app/UITests.
 """
 
 import re
@@ -126,7 +126,7 @@ def missing(path: Path) -> list[int]:
 
 
 def main() -> int:
-    paths = [Path(p) for p in sys.argv[1:]] or sorted((ROOT / "project-sapphire/UITests").glob("*.swift"))
+    paths = [Path(p) for p in sys.argv[1:]] or sorted((ROOT / "project-macos-app/UITests").glob("*.swift"))
     shown = lambda p: p.resolve().relative_to(ROOT) if p.resolve().is_relative_to(ROOT) else p
     found = [f"{shown(p)}:{line}" for p in paths for line in missing(p)]
     for where in found:

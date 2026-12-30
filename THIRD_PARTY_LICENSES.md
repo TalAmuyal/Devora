@@ -28,7 +28,7 @@ Devora bundles and depends on the following third-party software and assets.
 
 - **License:** MIT
 - **Source:** https://github.com/ghostty-org/ghostty
-- **Note:** libghostty is built from source at a pinned commit and linked into Devora; `project-sapphire/Sources/TerminalKit/TerminalView.swift` adapts the keyboard and IME handling of Ghostty's macOS app.
+- **Note:** libghostty is built from source at a pinned commit and linked into Devora; `project-macos-app/Sources/TerminalKit/TerminalView.swift` adapts the keyboard and IME handling of Ghostty's macOS app.
 
 ### Neovim
 
@@ -49,7 +49,7 @@ Devora bundles and depends on the following third-party software and assets.
 ### swift-markdown
 
 - **License:** Apache 2.0
-- **Source:** https://github.com/swiftlang/swift-markdown (version 0.9.0, pinned in `project-sapphire/Package.resolved`)
+- **Source:** https://github.com/swiftlang/swift-markdown (version 0.9.0, pinned in `project-macos-app/Package.resolved`)
 - **Note:** linked into Devora to parse the agent transcript's Markdown (ADR-014). Its NOTICE file reads:
 
 > The Swift Markdown Project
@@ -75,7 +75,7 @@ Swift Argument Parser is used only by swift-markdown's command-line tool, which 
 ### swift-cmark
 
 - **License:** BSD 2-clause (Copyright (c) 2014, John MacFarlane), with MIT-licensed parts derived from houdini (Copyright (C) 2012 Vicent Martí), Git (Copyright 2012 GitHub, Inc.) and utf8proc (Copyright 2009 Public Software Group e. V.)
-- **Source:** https://github.com/swiftlang/swift-cmark (version 0.9.0, pinned in `project-sapphire/Package.resolved`)
+- **Source:** https://github.com/swiftlang/swift-cmark (version 0.9.0, pinned in `project-macos-app/Package.resolved`)
 - **Note:** linked into Devora through swift-markdown; its `COPYING` file has the full texts.
 
 ### highlight.js

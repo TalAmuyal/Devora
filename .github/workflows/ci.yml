@@ -47,12 +47,12 @@ jobs:
           job: test
           results: rust=${{ runner.temp }}/test.log
 
-  # Decides which jobs a pull request can skip, from the module map (ADR-015, scripts/ci/modules.toml and its lock): Sapphire's (macOS) when no changed file can affect Sapphire; a push to master always runs them.
+  # Decides which jobs a pull request can skip, from the module map (ADR-015, scripts/ci/modules.toml and its lock): the macOS app's when no changed file can affect it; a push to master always runs them.
   # A job skipped by its condition counts as passing for required checks.
   changes:
     runs-on: ubuntu-latest
     outputs:
-      sapphire: ${{ steps.affected.outputs.sapphire }}
+      macos-app: ${{ steps.affected.outputs.macos-app }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -72,24 +72,24 @@ jobs:
           if [ "$EVENT" = pull_request ] && changed=$(git diff --no-renames --name-only "$BASE...$HEAD"); then
             affected=$(printf '%s\n' "$changed" | scripts/ci/affected.sh)
           else
-            affected=$(printf '%s\n' sapphire=true)
+            affected=$(printf '%s\n' macos-app=true)
           fi
           echo "$affected" >> "$GITHUB_OUTPUT"
           echo "Affected: $(echo $affected)"
 
-  # Sapphire's suites run in four jobs, so that the UI tests and acceptance, the two long ones, run side by side:
-  # sapphire-build builds the app and its UI test runner once and passes them on to sapphire-ui and sapphire-acceptance,
-  # while sapphire-rest, whose suites never use the app (they build their own debug targets), starts beside it.
-  # sapphire, the last, is the one check to look at: it fails when any of the four didn't pass.
-  sapphire-build:
+  # The macOS app's suites run in four jobs, so that the UI tests and acceptance, the two long ones, run side by side:
+  # macos-app-build builds the app and its UI test runner once and passes them on to macos-app-ui and macos-app-acceptance,
+  # while macos-app-rest, whose suites never use the app (they build their own debug targets), starts beside it.
+  # macos-app, the last, is the one check to look at: it fails when any of the four didn't pass.
+  macos-app-build:
     needs: changes
-    if: needs.changes.outputs.sapphire == 'true'
+    if: needs.changes.outputs.macos-app == 'true'
     # macOS 27 with Xcode 27; GitHub names this generation's images after the Xcode major, so there is no macos-27 label.
     runs-on: xcode-27
     # About 11 minutes warm; a GhosttyKit cache miss (a Ghostty or Xcode bump) adds a 7-10 minute build, still within the limit.
     timeout-minutes: 40
     env:
-      # The image's default Xcode moves with patch releases; pin the one Sapphire builds with.
+      # The image's default Xcode moves with patch releases; pin the one the app builds with.
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@v6
@@ -101,35 +101,35 @@ jobs:
           # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
           # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
           # were fetched from the network on every run.
-          working_directory: project-sapphire
-          cache_key: '{{default}}-sapphire'
+          working_directory: project-macos-app
+          cache_key: '{{default}}-macos-app'
 
       - id: core
-        uses: ./.github/actions/sapphire-core
+        uses: ./.github/actions/macos-app-core
         with:
-          rust-cache: sapphire-rust-v2  # cd.yml restores this entry too, under the same key
+          rust-cache: macos-app-rust-v2  # cd.yml restores this entry too, under the same key
 
-      # The app, and the UI tests' runner and .xctestrun, which test-without-building runs in sapphire-ui.
+      # The app, and the UI tests' runner and .xctestrun, which test-without-building runs in macos-app-ui.
       - name: Build the app and its UI tests
-        run: mise run -C project-sapphire build-for-testing
+        run: mise run -C project-macos-app build-for-testing
 
       - name: Build the test tools
-        run: mise run -C project-sapphire test-tools
+        run: mise run -C project-macos-app test-tools
 
       # A tar, so that the bundles' symlinks, modes and signatures survive; the .xctestrun's paths are __TESTROOT__-relative,
       # so it runs from another runner's checkout. About 75 MB.
       - name: Pack what the test jobs need
         run: |
-          products=project-sapphire/build/DerivedData/Build/Products
-          tar -cf "$RUNNER_TEMP/sapphire-build.tar" \
-            "$products"/*.xctestrun "$products/Release/Devora.app" "$products/Release/DevoraSapphireUITests-Runner.app" \
-            project-sapphire/build/test-tools project-core/target/release/debi
-          ls -lh "$RUNNER_TEMP/sapphire-build.tar"
+          products=project-macos-app/build/DerivedData/Build/Products
+          tar -cf "$RUNNER_TEMP/macos-app-build.tar" \
+            "$products"/*.xctestrun "$products/Release/Devora.app" "$products/Release/DevoraMacAppUITests-Runner.app" \
+            project-macos-app/build/test-tools project-core/target/release/debi
+          ls -lh "$RUNNER_TEMP/macos-app-build.tar"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: sapphire-build
-          path: ${{ runner.temp }}/sapphire-build.tar
+          name: macos-app-build
+          path: ${{ runner.temp }}/macos-app-build.tar
           # Kept for a day at least, so that re-running a failed test job alone still finds it.
           retention-days: 2
 
@@ -142,11 +142,11 @@ jobs:
 
       - name: Disk usage
         if: always()
-        run: df -h . && du -sh project-sapphire/build project-sapphire/vendor project-core/target project-core/target/* 2>/dev/null || true
+        run: df -h . && du -sh project-macos-app/build project-macos-app/vendor project-core/target project-core/target/* 2>/dev/null || true
 
-  sapphire-ui:
-    needs: [changes, sapphire-build]
-    if: needs.changes.outputs.sapphire == 'true'
+  macos-app-ui:
+    needs: [changes, macos-app-build]
+    if: needs.changes.outputs.macos-app == 'true'
     runs-on: xcode-27
     timeout-minutes: 40
     env:
@@ -161,52 +161,52 @@ jobs:
           # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
           # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
           # were fetched from the network on every run.
-          working_directory: project-sapphire
-          cache_key: '{{default}}-sapphire'
+          working_directory: project-macos-app
+          cache_key: '{{default}}-macos-app'
 
-      - uses: ./.github/actions/sapphire-unpack
+      - uses: ./.github/actions/macos-app-unpack
 
       # Its own limit, under the job's, so that a hang outside any one test (xcodebuild or the runner stuck between tests)
       # still ends early and leaves time for the uploads.
       - name: UI tests
         timeout-minutes: 30
         run: |
-          xctestrun=(project-sapphire/build/DerivedData/Build/Products/*.xctestrun)
-          SAPPHIRE_UI_XCTESTRUN="$PWD/${xctestrun[0]}" mise run --skip-deps -C project-sapphire test-ui
+          xctestrun=(project-macos-app/build/DerivedData/Build/Products/*.xctestrun)
+          MACOS_APP_UI_XCTESTRUN="$PWD/${xctestrun[0]}" mise run --skip-deps -C project-macos-app test-ui
 
       - name: Record test outcomes
         if: always()
         continue-on-error: true
         uses: ./.github/actions/record-test-outcomes
         with:
-          job: sapphire-ui
+          job: macos-app-ui
           results: |
-            xcresult=project-sapphire/build/ui-tests.xcresult
-            watchdog=project-sapphire/build/ui-test-hang/verdict.json
+            xcresult=project-macos-app/build/ui-tests.xcresult
+            watchdog=project-macos-app/build/ui-test-hang/verdict.json
 
       - name: Upload native UI failure results
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: sapphire-ui-failure-results
-          path: project-sapphire/build/ui-tests.xcresult/
+          name: macos-app-ui-failure-results
+          path: project-macos-app/build/ui-tests.xcresult/
           if-no-files-found: ignore
           retention-days: 14
 
-      # What the XCUITest watchdog saw when it stopped a hung run (project-sapphire/scripts/ui-test-watchdog.sh): the test, a
+      # What the XCUITest watchdog saw when it stopped a hung run (project-macos-app/scripts/ui-test-watchdog.sh): the test, a
       # screenshot, samples of the app and the runner, and XCTest's live logs.
       - name: Upload native UI hang evidence
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: sapphire-ui-hang-evidence
-          path: project-sapphire/build/ui-test-hang/
+          name: macos-app-ui-hang-evidence
+          path: project-macos-app/build/ui-test-hang/
           if-no-files-found: ignore
           retention-days: 14
 
-  sapphire-acceptance:
-    needs: [changes, sapphire-build]
-    if: needs.changes.outputs.sapphire == 'true'
+  macos-app-acceptance:
+    needs: [changes, macos-app-build]
+    if: needs.changes.outputs.macos-app == 'true'
     runs-on: xcode-27
     timeout-minutes: 40
     env:
@@ -221,40 +221,40 @@ jobs:
           # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
           # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
           # were fetched from the network on every run.
-          working_directory: project-sapphire
-          cache_key: '{{default}}-sapphire'
+          working_directory: project-macos-app
+          cache_key: '{{default}}-macos-app'
 
-      - uses: ./.github/actions/sapphire-unpack
+      - uses: ./.github/actions/macos-app-unpack
 
       # The version is pinned in scripts/ci/tools/package.json, see its README.md.
       - name: Install Claude Code CLI
         run: |
-          version=$(mise exec -C project-sapphire -- node -p "require(process.env.GITHUB_WORKSPACE + '/scripts/ci/tools/package.json').dependencies['@anthropic-ai/claude-code']")
-          mise exec -C project-sapphire -- npm install -g "@anthropic-ai/claude-code@$version"
-          mise exec -C project-sapphire -- claude --version
+          version=$(mise exec -C project-macos-app -- node -p "require(process.env.GITHUB_WORKSPACE + '/scripts/ci/tools/package.json').dependencies['@anthropic-ai/claude-code']")
+          mise exec -C project-macos-app -- npm install -g "@anthropic-ai/claude-code@$version"
+          mise exec -C project-macos-app -- claude --version
 
       - name: Install the npm modules
-        run: mise run -C project-sapphire npm-install
+        run: mise run -C project-macos-app npm-install
 
       - name: Acceptance
         timeout-minutes: 25
-        run: mise run --skip-deps -C project-sapphire test-acceptance
+        run: mise run --skip-deps -C project-macos-app test-acceptance
 
-      # Packaging and its smoke test, from the built app and test tools; this job has the time for it while sapphire-ui runs.
+      # Packaging and its smoke test, from the built app and test tools; this job has the time for it while macos-app-ui runs.
       - name: Bundle
         timeout-minutes: 10
-        run: mise run --skip-deps -C project-sapphire test-bundle
+        run: mise run --skip-deps -C project-macos-app test-bundle
 
       - name: Record test outcomes
         if: always()
         continue-on-error: true
         uses: ./.github/actions/record-test-outcomes
         with:
-          job: sapphire-acceptance
+          job: macos-app-acceptance
           results: |
-            cucumber=project-sapphire/build/test-outcomes/acceptance.json
-            acceptance-watchdog=project-sapphire/test-results/failures/hang.json
-            cucumber=project-sapphire/build/test-outcomes/bundle.json
+            cucumber=project-macos-app/build/test-outcomes/acceptance.json
+            acceptance-watchdog=project-macos-app/test-results/failures/hang.json
+            cucumber=project-macos-app/build/test-outcomes/bundle.json
 
       # With each acceptance run's progress (the scenarios as they started), which names the one running even when the job
       # was stopped at the step's time limit.
@@ -262,16 +262,16 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: sapphire-failure-captures
+          name: macos-app-failure-captures
           path: |
-            project-sapphire/test-results/failures/
-            project-sapphire/build/test-outcomes/*-progress.txt
+            project-macos-app/test-results/failures/
+            project-macos-app/build/test-outcomes/*-progress.txt
           if-no-files-found: ignore
           retention-days: 14
 
-  sapphire-rest:
+  macos-app-rest:
     needs: changes
-    if: needs.changes.outputs.sapphire == 'true'
+    if: needs.changes.outputs.macos-app == 'true'
     runs-on: xcode-27
     # About 14 minutes warm; a GhosttyKit cache miss (a Ghostty or Xcode bump) adds a 7-10 minute build, still within the limit.
     timeout-minutes: 40
@@ -287,8 +287,8 @@ jobs:
           # Installs the tools of the project its tasks run in, not only the root's, and caches them under a key of
           # their own: the default key's entry, saved only on a miss, holds the root's tools alone, so the project's
           # were fetched from the network on every run.
-          working_directory: project-sapphire
-          cache_key: '{{default}}-sapphire'
+          working_directory: project-macos-app
+          cache_key: '{{default}}-macos-app'
 
       # The changes job selects from the committed lock, and can't derive it (no Swift on Linux); this job runs whenever
       # a change could make it stale (a manifest, scripts/ci/, or a push to master), so it checks it here.
@@ -296,22 +296,22 @@ jobs:
         run: mise run ci-modules --check
 
       - id: core
-        uses: ./.github/actions/sapphire-core
+        uses: ./.github/actions/macos-app-core
         with:
-          rust-cache: sapphire-rest-rust-v2
+          rust-cache: macos-app-rest-rust-v2
 
       - name: Unit tests
         timeout-minutes: 15
-        run: mise run -C project-sapphire test-unit
+        run: mise run -C project-macos-app test-unit
 
       # The output is kept for the agent CLI's Rust tests' outcomes.
       - name: Pinned Claude Code contracts
         timeout-minutes: 10
         run: |
-          mise run -C project-sapphire test-agent-cli 2>&1 | tee "$RUNNER_TEMP/sapphire-tests.log"
+          mise run -C project-macos-app test-agent-cli 2>&1 | tee "$RUNNER_TEMP/macos-app-tests.log"
 
       - name: The acceptance hang watchdog's own test
-        run: mise run -C project-sapphire test-hang-watchdog
+        run: mise run -C project-macos-app test-hang-watchdog
 
       - name: Core tests (macOS)
         run: |
@@ -329,25 +329,25 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/record-test-outcomes
         with:
-          job: sapphire-rest
+          job: macos-app-rest
           results: |
-            swift-testing=project-sapphire/build/test-outcomes/unit.jsonl
-            swift-testing=project-sapphire/build/test-outcomes/transcript.jsonl
-            swift-testing=project-sapphire/build/test-outcomes/neovim.jsonl
-            rust=${{ runner.temp }}/sapphire-tests.log
+            swift-testing=project-macos-app/build/test-outcomes/unit.jsonl
+            swift-testing=project-macos-app/build/test-outcomes/transcript.jsonl
+            swift-testing=project-macos-app/build/test-outcomes/neovim.jsonl
+            rust=${{ runner.temp }}/macos-app-tests.log
             rust=${{ runner.temp }}/core-tests.log
 
       - name: Disk usage
         if: always()
-        run: df -h . && du -sh project-sapphire/build project-sapphire/.build project-core/target project-core/target/* 2>/dev/null || true
+        run: df -h . && du -sh project-macos-app/build project-macos-app/.build project-core/target project-core/target/* 2>/dev/null || true
 
   # Keeps master's newest entry of each Rust cache and deletes the rest. A change to Cargo.lock or the root mise.toml
-  # starts a new key, and the superseded entries (about 3.5 GB for Sapphire's two) would otherwise stay until GitHub
+  # starts a new key, and the superseded entries (about 3.5 GB for the macOS app's two) would otherwise stay until GitHub
   # evicts them a week unread, so two such changes in a week put master alone past the repository's 10 GB. A job of its
   # own, so that the token that can delete caches never sits beside a pull request's code: it checks out nothing, and runs
   # only on a push to master, after the jobs that save.
   prune-caches:
-    needs: [sapphire-build, sapphire-rest]
+    needs: [macos-app-build, macos-app-rest]
     if: always() && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -360,8 +360,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -u
-          # `--key` matches by prefix: sapphire-rust- matches every generation of its keys (sapphire-rust-v2-…), and not sapphire-rest-rust-….
-          for prefix in sapphire-rust- sapphire-rest-rust-; do
+          # `--key` matches by prefix: macos-app-rust- matches every generation of its keys (macos-app-rust-v2-…), and not macos-app-rest-rust-….
+          for prefix in macos-app-rust- macos-app-rest-rust-; do
             gh cache list --ref refs/heads/master --key "$prefix" --sort created_at --order desc --limit 100 \
               --json id,key,sizeInBytes --jq '.[1:][] | "\(.id) \(.key) \(.sizeInBytes / 1048576 | floor) MB"' |
               while read -r id key size; do
@@ -370,10 +370,10 @@ jobs:
               done
           done
 
-  # The one check that says whether Sapphire's suites passed: the reuse jobs read it, and so can a reviewer.
-  sapphire:
-    needs: [changes, sapphire-build, sapphire-ui, sapphire-acceptance, sapphire-rest]
-    if: always() && needs.changes.outputs.sapphire == 'true'
+  # The one check that says whether the macOS app's suites passed: the reuse jobs read it, and so can a reviewer.
+  macos-app:
+    needs: [changes, macos-app-build, macos-app-ui, macos-app-acceptance, macos-app-rest]
+    if: always() && needs.changes.outputs.macos-app == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: All four passed
@@ -389,7 +389,7 @@ jobs:
   # On a pull request: what the run tested (the merge commit's tree) and each job's result.
   reuse-evidence:
     if: always() && github.event_name == 'pull_request'
-    needs: [test, changes, sapphire]
+    needs: [test, changes, macos-app]
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

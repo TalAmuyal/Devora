@@ -6,13 +6,13 @@ Each CI job that runs tests records every test's outcome and duration, so a flak
 
 | Field | |
 |---|---|
-| `job` | The CI job (`sapphire`, …) |
+| `job` | The CI job (`macos-app`, …) |
 | `format` | The results it came from: `swift-testing`, `xcresult`, `watchdog`, `cucumber`, `acceptance-watchdog` or `rust` |
 | `suite`, `name` | The test's identity (below) |
 | `outcome` | `passed`, `failed` or `skipped`, or `stopped` for the test a hang watchdog stopped a run at (`watchdog`, `acceptance-watchdog`) |
 | `duration` | Seconds, or `null` where the runner doesn't report it |
-| `retries` | XCUITests only: how many times the test retried a step itself, its attachments named `<Something> retry: …` (`xcresult.sh`; the convention is in `project-sapphire/UITests/CLAUDE.md`). Other formats have no such field |
-| `watchdog` | `watchdog` and `acceptance-watchdog` records only: the watchdog's verdict, `runner` when the runner's WindowServer had frozen, else `test` (`watchdog.sh`, from the UI test watchdog's `verdict.json`, and `acceptance-watchdog.sh`, from the acceptance hang watchdog's `hang.json`; the rule is in `project-sapphire/UITests/CLAUDE.md`) |
+| `retries` | XCUITests only: how many times the test retried a step itself, its attachments named `<Something> retry: …` (`xcresult.sh`; the convention is in `project-macos-app/UITests/CLAUDE.md`). Other formats have no such field |
+| `watchdog` | `watchdog` and `acceptance-watchdog` records only: the watchdog's verdict, `runner` when the runner's WindowServer had frozen, else `test` (`watchdog.sh`, from the UI test watchdog's `verdict.json`, and `acceptance-watchdog.sh`, from the acceptance hang watchdog's `hang.json`; the rule is in `project-macos-app/UITests/CLAUDE.md`) |
 | `run_id`, `run_attempt`, `sha`, `event`, `ref` | The run, from GitHub's environment |
 
 The job then uploads the file as the artifact `test-outcomes-<job>-attempt-<n>`, kept 90 days, on every run, pass or fail. Nothing else stores it.

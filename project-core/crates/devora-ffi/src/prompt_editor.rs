@@ -1,4 +1,4 @@
-//! What the embedded Neovim prompt editor runs (`devora-nvim`), for Sapphire's NeovimKit to start.
+//! What the embedded Neovim prompt editor runs (`devora-nvim`), for the host app to start.
 
 use std::collections::HashMap;
 use std::path::Path;

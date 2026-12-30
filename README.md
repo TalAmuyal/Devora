@@ -65,7 +65,7 @@ xattr -dr com.apple.quarantine "/Applications/Devora.app"
 With mise installed:
 
 ```
-mise run sapphire-install
+mise run macos-app-install
 ```
 
 This builds `Devora.app` and installs it to `/Applications`.
@@ -77,7 +77,7 @@ The install signs with the "Devora Local Signing" certificate when your login ke
 
 Devora builds upon the following tools:
 - Claude Code, as the agentic coding tool
-- Sapphire (`./project-sapphire/`), the native macOS app (SwiftUI + libghostty over the shared Rust core)
+- The macOS app (`./project-macos-app/`), native (SwiftUI + libghostty over the shared Rust core)
 - Core (`./project-core/`), the shared Rust core that holds Devora's non-UI logic
 - Debi (`./project-debi/`), Devora's CLI for workspace management and utilities
 - Judgess (`./project-judgess/`), a Claude Code plugin for auto-approving/rejecting permission requests aiming to reduce permission fatigue and speed up the development process

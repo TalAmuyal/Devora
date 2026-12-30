@@ -1,4 +1,4 @@
-`macos-sapphire/populate-app-resources.sh` is the single resource manifest for the app.
+`macos-app/populate-app-resources.sh` is the single resource manifest for the app.
 Do not add a separate resource list: CI's module map is derived from this script's `--list-sources`, so a second list would leave bundled files out of it.
 
 Signing is the last step of a bundle script, and installers only move or copy the sealed app.

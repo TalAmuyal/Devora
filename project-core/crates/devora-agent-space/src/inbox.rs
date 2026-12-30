@@ -12,7 +12,7 @@
 //!   The marks are in memory: after a relaunch the time counts again from the next failed run, and a paused agent's
 //!   failing subscriptions, which run no more until it does, are Failing.
 //!
-//! Where the system's state comes from is the host's to say (`set_system_state`): Sapphire reads it from macOS. A host
+//! Where the system's state comes from is the host's to say (`set_system_state`): the macOS app reads it from the system. A host
 //! that never says has it online and attended, so nothing is left out of the count.
 
 use crate::subscriptions::{Source, Subscription};

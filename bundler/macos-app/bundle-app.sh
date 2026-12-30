@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Build the signed app used by source installs and release DMGs.
+set -euo pipefail
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+suffix=""
+prebuilt=false
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--suffix) suffix="${2:?--suffix requires a value}"; shift 2 ;;
+		--prebuilt) prebuilt=true; shift ;;
+		--help|-h) echo "Usage: $0 [--suffix <suffix>] [--prebuilt (reuse the app's build/test-tools)]"; exit 0 ;;
+		*) echo "Unknown argument: $1" >&2; exit 1 ;;
+	esac
+done
+case "$suffix" in */*|*\\*|.|..) echo "Invalid install suffix" >&2; exit 1 ;; esac
+cd "$repo_root"
+version="$(bundler/macos-app/effective-version.sh)"
+if [[ "$prebuilt" == true ]]; then
+	# The CI job already built these through the app's test-tools task.
+	test -x project-macos-app/build/test-tools/debi
+	test -x project-core/target/release/debi
+	cp project-macos-app/build/test-tools/debi project-debi/debi
+	# These helpers are not otherwise built by the app's tests.
+	mise run -C project-status-line build
+	mise run -C project-judgess build
+else
+	mise run build
+	mise run -C project-macos-app build
+fi
+output="$repo_root/project-macos-app/build/bundle"
+app="$output/Devora.app"
+mkdir -p "$output"
+rm -rf "$app"
+ditto "$repo_root/project-macos-app/build/DerivedData/Build/Products/Release/Devora.app" "$app"
+bundler/macos-app/populate-app-resources.sh "$app" --version "$version"
+name="Devora"
+if [[ -n "$suffix" ]]; then
+	name="$name-$suffix"
+	printf '%s' "$suffix" > "$app/Contents/Resources/INSTALL_SUFFIX"
+elif [[ "$version" == *-dev.* ]]; then
+	name="$name-$version"
+fi
+plutil -replace CFBundleName -string "$name" "$app/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string "$name" "$app/Contents/Info.plist"
+bundler/sign-macos-app.sh "$app"
+echo "Bundled $app ($version)"

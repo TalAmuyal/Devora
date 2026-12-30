@@ -48,7 +48,7 @@ def run(*command, cwd=ROOT):
 
 
 def bundle():
-    script = os.path.join(ROOT, "bundler", "macos-sapphire", "populate-app-resources.sh")
+    script = os.path.join(ROOT, "bundler", "macos-app", "populate-app-resources.sh")
     return [widen(line, ROOT) for line in run("bash", script, "--list-sources").split()]
 
 
