@@ -2271,8 +2271,7 @@ fn an_agents_effort_is_one_its_model_takes_shown_with_those_levels_and_a_paused_
     block_on(f.core.shutdown_agents()).unwrap();
 }
 
-// An agent with no model chosen at creation (as every agent from before that choice) takes its profile's effort at each
-// launch; where the profile sets no effort, it launches with Devora's default rather than failing to launch.
+// An agent with no stored model takes its profile's effort, or Devora's default where the profile sets none.
 #[test]
 fn an_agent_with_no_model_of_its_own_launches_at_the_default_effort_where_its_profile_sets_none() {
     let f = Fixture::new(false);

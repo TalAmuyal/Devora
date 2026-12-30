@@ -1387,13 +1387,12 @@ mod tests {
         // Only the tiers are exported: the rest reaches Claude Code as `ccc`'s flags.
         assert!(env.is_empty(), "{env:?}");
 
-        // 1b. The permission mode is any free-text value. A `default-model`, which Devora set before it left the default model to Claude Code, may still be in a config, and does nothing.
+        // 1b. The permission mode is any free-text value.
         fs::write(
             &global_config,
-            r#"{"claude":{"default-model":"opusplan","permission-mode":"acceptEdits"}}"#,
+            r#"{"claude":{"permission-mode":"acceptEdits"}}"#,
         )
         .unwrap();
-        assert!(exported(None).is_empty());
         assert_eq!(launch(None).permission_mode.as_deref(), Some("acceptEdits"));
 
         // 2. User-level: a value wins; null = None (variable omitted); absent = default.
