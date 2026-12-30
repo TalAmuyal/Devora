@@ -84,9 +84,7 @@ pub struct CreationForm {
     /// keeping its coding instructions, rather than replacing it.
     #[serde(default = "keep_by_default")]
     pub keep_coding_instructions: bool,
-    /// The model and effort chosen at creation, used for every launch. Agents
-    /// created before the choice existed have none: they run [`DEFAULT_MODEL`]
-    /// at their profile's effort.
+    /// The model and effort chosen at creation, used for every launch.
     #[serde(default)]
     pub model: Option<ModelChoice>,
     /// The Claude Code command the agent runs, as its profile had it configured when the agent was created (a name or a
@@ -115,7 +113,7 @@ pub struct ModelChoice {
     pub effort: Option<String>,
 }
 
-/// The model the New Agent form starts with, and the one of an agent created before the model was chosen at creation.
+/// The model the New Agent form starts with.
 pub const DEFAULT_MODEL: &str = "opus";
 
 /// What the New Agent form starts with: [`DEFAULT_MODEL`], and the effort the
@@ -897,8 +895,7 @@ impl Space {
     }
 
     /// The model and effort the agent launches with: the ones stored with it, or [`DEFAULT_MODEL`] and its
-    /// profile's effort for an agent created before they were chosen at creation. It needs no Claude Code command, so
-    /// it holds for an agent whose command can't be run.
+    /// profile's effort. It needs no Claude Code command, so it holds for an agent whose command can't be run.
     pub fn launch_model(
         &self,
         context: &LaunchContext,

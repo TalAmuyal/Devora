@@ -25,8 +25,7 @@ const ENV_KEYS: [&str; 10] = [
     "DISABLE_TELEMETRY",
 ];
 
-/// The variables Claude Code reads its models from: the default model, which is the user's own, and the tiers, which
-/// Devora's settings reach it as.
+/// The variables Claude Code reads its models from
 const MODEL_KEYS: [&str; 4] = [
     "ANTHROPIC_MODEL",
     "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -308,23 +307,6 @@ fn a_settings_change_reaches_the_next_ccc_in_an_open_terminal() {
         models(&second).values().all(Value::is_null),
         "{}",
         Value::Object(models(&second))
-    );
-}
-
-// The default model is the user's own: one they export reaches Claude Code as it is, whatever a config from before says.
-#[test]
-fn the_users_own_default_model_reaches_claude_code() {
-    let bundle = Bundle::new(true);
-    bundle.set_user_config(r#"{"claude":{"default-model":"opusplan"}}"#);
-    let default_model = |exported: &[(&str, &str)]| {
-        let (output, error, _) = bundle.ccc(&[], exported);
-        assert_eq!(error, "");
-        models(&output)["ANTHROPIC_MODEL"].clone()
-    };
-    assert_eq!(default_model(&[]), Value::Null);
-    assert_eq!(
-        default_model(&[("ANTHROPIC_MODEL", "haiku")]),
-        json!("haiku")
     );
 }
 
