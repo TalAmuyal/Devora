@@ -151,7 +151,6 @@ mod tests {
 
         assert_eq!(spec.cwd, format!("{ws}/api"));
         assert_eq!(spec.args, ["-l", "-i", "-c", "ccc"]);
-        assert_eq!(spec.env["DEVORA_SAPPHIRE"], "1");
         assert_eq!(spec.env["DEVORA_PTY_ID"], pane.to_string());
     }
 

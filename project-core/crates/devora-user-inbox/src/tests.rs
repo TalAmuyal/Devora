@@ -71,7 +71,7 @@ fn invalid(result: Result<i64, Error>) -> String {
 #[test]
 fn a_new_file_gets_the_schema_and_a_reopen_keeps_every_message() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("Devora Sapphire").join("user-inbox.db");
+    let path = dir.path().join("Devora").join("user-inbox.db");
     let thread = {
         let inbox = UserInbox::open(&path).unwrap();
         let thread = inbox

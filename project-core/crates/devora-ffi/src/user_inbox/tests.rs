@@ -105,7 +105,7 @@ fn a_subscriber_hears_the_counts_then_every_change() {
 #[test]
 fn with_a_state_file_the_inbox_is_its_neighbour() {
     let dir = tempfile::tempdir().unwrap();
-    let state = dir.path().join("Devora Sapphire").join("state.db");
+    let state = dir.path().join("Devora").join("state.db");
     let core = DevoraCore::new(
         Some("/nonexistent/config.json".into()),
         Some(state.to_string_lossy().into_owned()),
@@ -115,8 +115,7 @@ fn with_a_state_file_the_inbox_is_its_neighbour() {
 
     let thread = post(&core, "Kept", MessageKind::Fyi);
 
-    let beside =
-        UserInbox::open(&dir.path().join("Devora Sapphire").join("user-inbox.db")).unwrap();
+    let beside = UserInbox::open(&dir.path().join("Devora").join("user-inbox.db")).unwrap();
     assert_eq!(beside.thread(thread).unwrap()[0].subject, "Kept");
 }
 

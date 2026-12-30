@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { launch, quit, stop, waitUntilReady } from '../acceptance/support/app';
 import { writeTestConfig } from '../../acceptance/support/fixture-helper';
 
-const source = path.resolve(process.argv[2] ?? 'build/bundle/Devora Sapphire.app');
+const source = path.resolve(process.argv[2] ?? 'build/bundle/Devora.app');
 execFileSync('codesign', ['--verify', '--deep', '--strict', source]);
 // Canonical, since the app reports its bundle's resolved path (macOS's temporary directory is under the /var symlink).
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'Sapphire bundle smoke ')));
@@ -45,18 +45,47 @@ try {
   fs.mkdirSync(home);
   const config = path.join(scratch, 'config.json');
   writeTestConfig(config, []);
-  const launched = await launch(config, undefined, { binary: path.join(app, 'Contents/MacOS/Devora Sapphire'), home });
+  const binary = path.join(app, 'Contents/MacOS/Devora');
+  const suffixFile = path.join(resources, 'INSTALL_SUFFIX');
+  const suffix = fs.existsSync(suffixFile) ? fs.readFileSync(suffixFile, 'utf8').trim() : '';
+  const dataDir = (home: string, name: string) => path.join(home, 'Library/Application Support', `${name}${suffix ? ` ${suffix}` : ''}`);
+  /** With a directory already in the new place but no state in it, the app stops and says so, and starting fresh leaves the old data. */
+  async function checkDataInTheWay(): Promise<void> {
+    const home = path.join(scratch, 'home in the way');
+    const [old, taken] = [dataDir(home, 'Devora Sapphire'), dataDir(home, 'Devora')];
+    for (const dir of [old, taken]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'marker'), dir);
+    }
+    const launched = await launch(config, undefined, { binary, home });
+    try {
+      const { startupProblem } = await launched.bridge.waitFor('the startup problem', () => launched.bridge.state(), (state) => state.startupProblem !== null);
+      assert.deepEqual(startupProblem, { kind: 'sapphireDataInTheWay', old, new: taken });
+      assert.deepEqual(fs.readdirSync(taken), ['marker'], 'Nothing is created before the user decides');
+      await launched.bridge.dispatch({ command: 'startFresh' });
+      await waitUntilReady(launched.bridge);
+      assert.ok(fs.existsSync(path.join(taken, 'state.db')));
+      for (const dir of [old, taken]) assert.equal(fs.readFileSync(path.join(dir, 'marker'), 'utf8'), dir);
+      await quit(launched);
+    } finally { await stop(launched.app, 'SIGTERM'); }
+  }
+  // The old name's data, which the first launch moves; the marker stands for everything beside the state.
+  const oldData = dataDir(home, 'Devora Sapphire');
+  fs.mkdirSync(oldData, { recursive: true });
+  fs.writeFileSync(path.join(oldData, 'marker'), 'kept');
+  await checkDataInTheWay();
+  const launched = await launch(config, undefined, { binary, home });
   try {
     await waitUntilReady(launched.bridge);
-    const suffixFile = path.join(resources, 'INSTALL_SUFFIX');
-    const suffix = fs.existsSync(suffixFile) ? fs.readFileSync(suffixFile, 'utf8').trim() : '';
-    assert.ok(fs.existsSync(path.join(home, 'Library/Application Support', `Devora Sapphire${suffix ? ` ${suffix}` : ''}`, 'state.db')), 'Install suffix must reach the real state directory');
+    assert.ok(fs.existsSync(path.join(dataDir(home, 'Devora'), 'state.db')), 'Install suffix must reach the real state directory');
+    assert.equal(fs.readFileSync(path.join(dataDir(home, 'Devora'), 'marker'), 'utf8'), 'kept', "Devora Sapphire's data moves at the first launch");
+    assert.ok(!fs.existsSync(oldData), "Devora Sapphire's directory moves as a whole");
     const plistValue = (key: string) => execFileSync('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, path.join(app, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
-    assert.equal(plistValue('CFBundleIdentifier'), 'dev.devora.sapphire', 'The distribution keeps the published bundle id, not the development build\'s');
+    assert.equal(plistValue('CFBundleIdentifier'), 'dev.devora.app', 'The distribution keeps the published bundle id, not the development build\'s');
     const displayName = plistValue('CFBundleDisplayName');
-    assert.equal(displayName, `Devora Sapphire${suffix ? `-${suffix}` : version.includes('-dev.') ? `-${version}` : ''}`);
+    assert.equal(displayName, `Devora${suffix ? `-${suffix}` : version.includes('-dev.') ? `-${version}` : ''}`);
     // The title comes from the bundle's VERSION and INSTALL_SUFFIX.
-    assert.equal((await launched.bridge.state()).windowTitle, `Devora Sapphire ${version}${suffix ? ` [${suffix}]` : ''}`);
+    assert.equal((await launched.bridge.state()).windowTitle, `Devora ${version}${suffix ? ` [${suffix}]` : ''}`);
     await launched.bridge.clearWindowSurfaces();
     await launched.bridge.dispatch({ command: 'openShell' });
     const state = await launched.bridge.waitFor('the bundled shell', () => launched.bridge.state(), state => state.tabs.length === 1 && state.tabs[0].terminal === 'running');

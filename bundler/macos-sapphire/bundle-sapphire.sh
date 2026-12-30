@@ -28,12 +28,12 @@ else
 	mise run -C project-sapphire build
 fi
 output="$repo_root/project-sapphire/build/bundle"
-app="$output/Devora Sapphire.app"
+app="$output/Devora.app"
 mkdir -p "$output"
 rm -rf "$app"
-ditto "$repo_root/project-sapphire/build/DerivedData/Build/Products/Release/Devora Sapphire.app" "$app"
+ditto "$repo_root/project-sapphire/build/DerivedData/Build/Products/Release/Devora.app" "$app"
 bundler/macos-sapphire/populate-app-resources.sh "$app" --version "$version"
-name="Devora Sapphire"
+name="Devora"
 if [[ -n "$suffix" ]]; then
 	name="$name-$suffix"
 	printf '%s' "$suffix" > "$app/Contents/Resources/INSTALL_SUFFIX"

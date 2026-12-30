@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# One-line installer for Devora (the Sapphire app).
+# One-line installer for Devora.
 # Downloads the latest release DMG from GitHub, mounts it, copies the .app to /Applications, clears the quarantine attribute (the bundles are not notarized), and installs the zsh completion for `debi`.
 
 set -euo pipefail
@@ -8,10 +8,13 @@ set -euo pipefail
 REPO="TalAmuyal/Devora"
 # Override only for isolated installer tests or an explicitly chosen destination.
 APPLICATIONS_DIR="${DEVORA_APPLICATIONS_DIR:-/Applications}"
-DISPLAY_NAME="Devora Sapphire"
+DISPLAY_NAME="Devora"
 APP_NAME="$DISPLAY_NAME.app"
-DMG_NAME="Devora-Sapphire.dmg"
+DMG_NAME="Devora-macOS.dmg"
+BUNDLE_ID="dev.devora.app"
 APP_PATH="$APPLICATIONS_DIR/$APP_NAME"
+# What Devora was called before: an install replaces it.
+OLD_APP_PATH="$APPLICATIONS_DIR/Devora Sapphire.app"
 STAGING_DIR=""
 
 # Populated by main / mount_dmg
@@ -24,7 +27,7 @@ Usage: install.sh [--nightly]
 
   --nightly       Install the latest nightly build (rolling alias 'nightly-latest').
                   Without this flag, the latest stable release is installed.
-  --app sapphire  Accepted for existing scripts; Sapphire is the only app.
+  --app sapphire  Accepted for existing scripts; it changes nothing.
   --help, -h      Show this help message and exit.
 EOF
 }
@@ -65,7 +68,7 @@ detect_platform() {
 
 require_tools() {
 	local missing=()
-	for tool in curl hdiutil xattr mktemp; do
+	for tool in curl hdiutil plutil xattr mktemp; do
 		if ! command -v "$tool" >/dev/null 2>&1; then
 			missing+=("$tool")
 		fi
@@ -92,11 +95,24 @@ require_applications_writable() {
 # Refuse to overwrite a running install -- macOS will let us delete the bundle
 # while it's running, but the user ends up with a half-replaced app.
 require_devora_not_running() {
-	# pgrep returns 1 when nothing matches; only treat 0 as "running".
-	if pgrep -f "$APP_PATH" >/dev/null 2>&1; then
-		err "$DISPLAY_NAME appears to be running. Quit it and re-run the installer."
-		exit 1
-	fi
+	local path name
+	for path in "$APP_PATH" "$OLD_APP_PATH"; do
+		# pgrep returns 1 when nothing matches; only treat 0 as "running".
+		if pgrep -f "$path" >/dev/null 2>&1; then
+			name="$(basename "$path" .app)"
+			err "$name appears to be running. Quit it and re-run the installer."
+			exit 1
+		fi
+	done
+}
+
+# Install a build under its old name, as its own release's installer did: until a nightly has the new download, the latest one is such a build.
+use_old_name() {
+	DISPLAY_NAME="Devora Sapphire"
+	APP_NAME="$DISPLAY_NAME.app"
+	DMG_NAME="Devora-Sapphire.dmg"
+	BUNDLE_ID="dev.devora.sapphire"
+	APP_PATH="$OLD_APP_PATH"
 }
 
 download_dmg() {
@@ -120,11 +136,15 @@ download_dmg() {
 		200) ;;
 		404)
 			if [ "$channel" = stable ]; then
-				err "There is no stable Sapphire release yet. Install the nightly build instead: re-run with --nightly."
-			else
-				err "There is no nightly Sapphire release yet."
+				err "There is no stable release of this Devora yet. Install the nightly build instead: re-run with --nightly."
+				exit 1
 			fi
-			exit 1
+			if [ "$APP_PATH" = "$OLD_APP_PATH" ]; then
+				err "There is no nightly release yet."
+				exit 1
+			fi
+			use_old_name
+			download_dmg "$channel" "$dest"
 			;;
 		*)
 			err "Failed to download $DMG_NAME ($channel): HTTP $status."
@@ -147,6 +167,13 @@ install_app() {
 		err "Expected app inside DMG at $src but it was not found"
 		exit 1
 	fi
+	# Another app of that name must not replace this one: the releases before Devora Sapphire hold one.
+	local bundle_id
+	bundle_id="$(plutil -extract CFBundleIdentifier raw -o - "$src/Contents/Info.plist")" || bundle_id="unknown"
+	if [ "$bundle_id" != "$BUNDLE_ID" ]; then
+		err "The downloaded $APP_NAME isn't the expected app (its identifier is $bundle_id, not $BUNDLE_ID). Nothing was changed."
+		exit 1
+	fi
 
 	# Finish copying and clearing quarantine before replacing any installed app.
 	STAGING_DIR="$(mktemp -d "$APPLICATIONS_DIR/.devora-install.XXXXXX")"
@@ -157,6 +184,17 @@ install_app() {
 		rm -rf "$APP_PATH"
 	fi
 	mv "$STAGING_DIR/$APP_NAME" "$APP_PATH"
+}
+
+remove_old_app() {
+	if [ "$APP_PATH" = "$OLD_APP_PATH" ] || [ ! -e "$OLD_APP_PATH" ]; then
+		return 0
+	fi
+	if ! rm -rf "$OLD_APP_PATH"; then
+		err "Could not remove $OLD_APP_PATH; delete it yourself (the install succeeded)."
+		return 0
+	fi
+	log "Devora Sapphire is now called Devora, so its old app was removed. Devora takes over its data when it first starts; macOS asks for its permissions again."
 }
 
 # Generate the zsh completion file under ~/.zsh/completions and, if the user hasn't yet wired up fpath in
@@ -283,6 +321,7 @@ main() {
 	download_dmg "$channel" "$dmg_path"
 	mount_dmg "$dmg_path"
 	install_app
+	remove_old_app
 	install_completions
 	print_success "$channel"
 }

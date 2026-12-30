@@ -33,7 +33,7 @@ pub use model::{
     Tab, TabId, Window, DEFAULT_PREVIEW_WIDTH, MAX_PREVIEW_WIDTH, MIN_PREVIEW_WIDTH,
     MIN_TERMINAL_WIDTH,
 };
-pub use persist::set_aside;
+pub use persist::{in_use, set_aside};
 pub use spend::{ChatSpend, ChatSpendAmount, SpendBasis, SpendReport};
 pub use store::Store;
 pub use usage::{day_number, Usage, WINDOWS as USAGE_WINDOWS};

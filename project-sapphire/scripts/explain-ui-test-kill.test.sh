@@ -23,7 +23,7 @@ grep -vF "Terminating with context" "$fixture" >"$scratch/no-termination.log"
 out=$("$explain" --log "$scratch/no-termination.log")
 [ -z "$out" ] || fail "a termination request that wasn't carried out is explained: $out"
 
-sed 's/dev\.devora\.sapphire\.uitests\.xctrunner/com.example.other/g' "$fixture" >"$scratch/another-app.log"
+sed 's/dev\.devora\.app\.uitests\.xctrunner/com.example.other/g' "$fixture" >"$scratch/another-app.log"
 out=$("$explain" --log "$scratch/another-app.log")
 [ -z "$out" ] || fail "another app's termination is explained as the runner's: $out"
 

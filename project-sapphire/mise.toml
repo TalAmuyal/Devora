@@ -4,7 +4,7 @@ xcodegen = "2.46.0"
 node = "22"
 
 [env]
-SAPPHIRE_APP = "build/DerivedData/Build/Products/Release/Devora Sapphire.app"
+SAPPHIRE_APP = "build/DerivedData/Build/Products/Release/Devora.app"
 # Ghostty v1.4.0; the commit is the source of truth, the tag is informational.
 GHOSTTY_TAG = "v1.4.0"
 GHOSTTY_COMMIT = "83fb95624b0439ee660c2679b43b38c8b63769cd"
@@ -84,7 +84,7 @@ cp Package.resolved App/DevoraSapphire.xcodeproj/project.xcworkspace/xcshareddat
 """
 
 [tasks.build]
-description = "Build Devora Sapphire.app (builds GhosttyKit first if it is missing)"
+description = "Build Devora.app (builds GhosttyKit first if it is missing)"
 depends = ["core", "generate"]
 run = """
 set -euo pipefail
@@ -95,7 +95,7 @@ echo "Built $SAPPHIRE_APP"
 """
 
 [tasks.build-for-testing]
-description = "Build Devora Sapphire.app and its XCUITests' runner, with the .xctestrun that runs them without building (SAPPHIRE_UI_XCTESTRUN; CI's sapphire-build job)"
+description = "Build Devora.app and its XCUITests' runner, with the .xctestrun that runs them without building (SAPPHIRE_UI_XCTESTRUN; CI's sapphire-build job)"
 depends = ["core", "generate"]
 run = """
 set -euo pipefail

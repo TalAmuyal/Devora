@@ -8,7 +8,7 @@
 set -euo pipefail
 
 # PRODUCT_BUNDLE_IDENTIFIER of the UI test target (App/project.yml), with the suffix XCTest gives its runner.
-runner=dev.devora.sapphire.uitests.xctrunner
+runner=dev.devora.app.uitests.xctrunner
 
 if [ "$1" = --log ]; then
 	log=$(cat "$2")

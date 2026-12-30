@@ -157,12 +157,12 @@ jobs:
         run: mise run sapphire-create-dmg
 
       - name: Check the DMG's signature
-        run: bundler/verify-dmg-signature.sh project-sapphire/build/bundle/Devora-Sapphire.dmg dev.devora.sapphire
+        run: bundler/verify-dmg-signature.sh project-sapphire/build/bundle/Devora-macOS.dmg dev.devora.app
 
       - uses: actions/upload-artifact@v7
         with:
           name: sapphire-dmg
-          path: project-sapphire/build/bundle/Devora-Sapphire.dmg
+          path: project-sapphire/build/bundle/Devora-macOS.dmg
           if-no-files-found: error
 
   publish:

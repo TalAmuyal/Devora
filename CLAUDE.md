@@ -4,8 +4,8 @@ You can read `./USER_GUIDE.md` for high-level understanding of the project.
 
 ## Language
 
-**Devora**: The name of the application we develop; it is published as the Sapphire build (see below).
-**Devora Sapphire** / **Sapphire**: The native macOS build (SwiftUI + libghostty over the shared Rust core, `project-sapphire/`).
+**Devora**: The name of the application we develop.
+**Sapphire**: The former name of its macOS app (SwiftUI + libghostty over the shared Rust core, `project-sapphire/`), which the code still uses; users see only "Devora".
 
 Below are terms that have a specific meaning in the context of Devora:
 - **Workspace**: A directory that houses one or more git worktrees; it is the root directory from which work is being done in Devora (could be active or inactive) and is where Claude Code is invoked. Workspaces that failed initialization appear as Invalid in the Workspace Hub

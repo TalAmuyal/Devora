@@ -69,7 +69,7 @@ Then('that session should show that its workspace creation was interrupted', asy
       kind: 'creationFailed',
       terminal: 'none',
       active: true,
-      failure: 'Interrupted: Devora Sapphire stopped before the workspace was ready.',
+      failure: 'Interrupted: Devora stopped before the workspace was ready.',
       action: 'Close',
     },
   );

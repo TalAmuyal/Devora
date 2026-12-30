@@ -5,7 +5,7 @@ set -eEo pipefail
 HELPER_TEXT="Usage: $0 <app-dir> --version <ver>
        $0 --list-sources
 
-Copies the resources into an existing Devora Sapphire .app bundle.
+Copies the resources into an existing Devora .app bundle.
 This is the single source of truth for what goes into the bundle.
 
 Arguments:
@@ -251,9 +251,9 @@ INFO_PLIST="$APP_DIR/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$INFO_PLIST"
 plutil -replace CFBundleVersion -string "$VERSION" "$INFO_PLIST"
 
-plutil -replace CFBundleName -string "Devora Sapphire" "$INFO_PLIST"
-plutil -replace CFBundleDisplayName -string "Devora Sapphire" "$INFO_PLIST"
-plutil -replace CFBundleIdentifier -string "dev.devora.sapphire" "$INFO_PLIST"
+plutil -replace CFBundleName -string "Devora" "$INFO_PLIST"
+plutil -replace CFBundleDisplayName -string "Devora" "$INFO_PLIST"
+plutil -replace CFBundleIdentifier -string "dev.devora.app" "$INFO_PLIST"
 
 # --- Finalize ---
 

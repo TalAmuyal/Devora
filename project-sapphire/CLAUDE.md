@@ -1,4 +1,4 @@
-# Devora Sapphire
+# The macOS app
 
 - `Packages/TranscriptKit` and `Packages/NeovimKit` are local packages of their own, not targets of the root one, because SwiftPM checks the binary targets (the core's and Ghostty's xcframeworks) of every target of a package: a separate package builds and tests (`mise run test-transcript`, `mise run test-neovim`) without them.
 - Ask before running `mise run ghostty-prereqs` on a developer's Mac: it installs Homebrew packages system-wide, and is meant for CI.

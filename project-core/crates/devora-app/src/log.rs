@@ -70,7 +70,7 @@ impl Log {
     }
 }
 
-/// A fresh log path for one run of `app` (e.g. `devora-sapphire`): `/tmp/<app>-<timestamp>.log`.
+/// A fresh log path for one run of `app` (e.g. `devora`): `/tmp/<app>-<timestamp>.log`.
 pub fn session_log_path(app: &str) -> PathBuf {
     let timestamp = timestamp(c"%Y%m%d-%H%M%S").unwrap_or_else(|| "unknown".to_string());
     PathBuf::from(format!("/tmp/{app}-{timestamp}.log"))
@@ -206,11 +206,11 @@ mod tests {
 
     #[test]
     fn the_log_is_named_after_the_app() {
-        let sapphire = session_log_path("devora-sapphire");
+        let sapphire = session_log_path("devora");
         let name = sapphire.file_name().unwrap().to_string_lossy();
         assert!(sapphire.starts_with("/tmp"), "{sapphire:?}");
         assert!(
-            name.starts_with("devora-sapphire-") && name.ends_with(".log"),
+            name.starts_with("devora-") && name.ends_with(".log"),
             "{name}"
         );
     }

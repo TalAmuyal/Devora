@@ -18,7 +18,7 @@ if [[ -n "$suffix" ]]; then
 else
 	"$repo_root/bundler/macos-sapphire/bundle-sapphire.sh"
 fi
-app="$repo_root/project-sapphire/build/bundle/Devora Sapphire.app"
+app="$repo_root/project-sapphire/build/bundle/Devora.app"
 name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist")"
 destination="${install_dir%/}/$name.app"
 if [[ "$destination" == "$app" ]]; then echo "Install directory must differ from the bundle output" >&2; exit 1; fi

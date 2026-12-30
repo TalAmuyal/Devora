@@ -91,9 +91,10 @@ if [ "$capture" = 1 ]; then
 	# Samples first: `sample` doesn't need WindowServer, while a screenshot waits for it, and xcodebuild may end the hung
 	# app and runner meanwhile. Only this build's app and runner: other agents' runs share the machine.
 	built="$(cd "$results/.." && pwd)/DerivedData"
-	for process in "Devora Sapphire" "DevoraSapphireUITests-Runner"; do
-		for pid in $(pgrep -f "$built/.*/$process" 2>/dev/null); do
-			sample "$pid" 3 -file "$evidence/sample-${process// /-}-$pid.txt" >/dev/null 2>>"$evidence/capture.log"
+	# The app's name begins the runner's too, so each is found by its bundle's path.
+	for process in Devora DevoraSapphireUITests-Runner; do
+		for pid in $(pgrep -f "$built/.*/$process\.app/Contents/MacOS/$process" 2>/dev/null); do
+			sample "$pid" 3 -file "$evidence/sample-$process-$pid.txt" >/dev/null 2>>"$evidence/capture.log"
 		done
 	done
 	# A screenshot waits for WindowServer.
@@ -141,7 +142,7 @@ if [ "$capture" = 1 ]; then
 		no_fence_data="no fence data: the log query didn't finish within ${log_deadline}s"
 	fi
 	rm -f "$evidence/windowserver-log.txt"
-	for file in "$evidence"/sample-Devora-Sapphire-*.txt; do
+	for file in "$evidence"/sample-Devora-*.txt; do
 		[ -f "$file" ] || continue
 		"$(dirname "$0")/waits-on-windowserver.sh" "$file" && app_waiting=1
 	done

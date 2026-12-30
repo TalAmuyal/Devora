@@ -192,7 +192,7 @@ chmod +x "$stubs"/*
 frozen() {
 	local case=$1
 	results=$(bundle "$case")
-	local app="$scratch/$case/DerivedData/Build/Products/Release/Devora Sapphire.app/Contents/MacOS/Devora Sapphire"
+	local app="$scratch/$case/DerivedData/Build/Products/Release/Devora.app/Contents/MacOS/Devora"
 	mkdir -p "$(dirname "$app")"
 	cat >"$app" <<'APP'
 #!/usr/bin/env bash

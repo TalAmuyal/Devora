@@ -1773,6 +1773,9 @@ final class TestBridge {
 		switch problem {
 		case .stateInUse(let path): ["kind": "stateInUse", "path": path]
 		case .stateUnreadable(let path, let reason): ["kind": "stateUnreadable", "path": path, "reason": reason]
+		case .sapphireRunning(let path): ["kind": "sapphireRunning", "path": path]
+		case .sapphireDataInTheWay(let old, let new): ["kind": "sapphireDataInTheWay", "old": old, "new": new]
+		case .sapphireDataNotMoved(let old, let new, let reason): ["kind": "sapphireDataNotMoved", "old": old, "new": new, "reason": reason]
 		}
 	}
 
