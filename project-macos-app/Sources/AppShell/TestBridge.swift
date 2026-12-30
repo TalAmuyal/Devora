@@ -1245,6 +1245,7 @@ final class TestBridge {
 				if case .userInbox = $0.session.kind { true } else { false }
 			} ?? false,
 			"filter": "\(model.filter)",
+			"composing": model.composing,
 			"rows": model.rows.map {
 				[
 					"thread": $0.thread, "subject": $0.subject, "unread": $0.unread, "archived": $0.archived,

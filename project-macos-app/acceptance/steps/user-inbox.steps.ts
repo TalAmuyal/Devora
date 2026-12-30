@@ -242,6 +242,14 @@ When('the user presses Escape in the inbox', async function (this: AppWorld) {
   await this.bridge.press('Escape');
 });
 
+When('the user presses n in the inbox', async function (this: AppWorld) {
+  await this.bridge.press('n');
+});
+
+Then('the inbox has a new message open', async function (this: AppWorld) {
+  await inboxTab(this, 'a new message', tab => tab.composing);
+});
+
 Then('no conversation is open in the inbox', async function (this: AppWorld) {
   await inboxTab(this, 'nothing selected', tab => tab.selected === null);
 });

@@ -55,6 +55,8 @@ Feature: User inbox
     And the inbox button says "Inbox"
     When the user presses Escape in the inbox
     Then no conversation is open in the inbox
+    When the user presses n in the inbox
+    Then the inbox has a new message open
 
   Scenario: The user marks "New" from a message, which the conversation keeps until Escape, across a relaunch too
     When the agent messages the user "The plan" asking "Part 1"

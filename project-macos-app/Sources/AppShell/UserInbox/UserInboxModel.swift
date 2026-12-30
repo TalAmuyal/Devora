@@ -404,8 +404,18 @@ final class UserInboxModel {
 		return true
 	}
 
+	/// Whether the right pane is the empty one, with its New Message… button.
+	private var offersNewMessage: Bool {
+		if case .unavailable = store.userInboxStatus { return false }
+		return !composing && selected == nil
+	}
+
 	func handle(_ key: KeyPress) -> Bool {
 		if key.keyCode == KeyCode.escape, key.modifiers.isEmpty { return escape() }
+		if offersNewMessage, key.characters == "n", key.modifiers.isEmpty {
+			Task { await compose() }
+			return true
+		}
 		guard composing else { return composer.handle(key) }
 		// Also out of Neovim, which keeps Escape: from the subject, Escape cancels the new message.
 		if key.keyCode == KeyCode.tab, key.modifiers == .shift, newMessageComposer.isFocused, !newMessageComposer.isComposing {
