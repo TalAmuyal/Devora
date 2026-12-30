@@ -769,7 +769,7 @@ final class TestBridge {
 			}
 			return
 		}
-		if let key, ["command", "opus-model", "sonnet-model", "haiku-model", "effort", "default-model", "permission-mode"].contains(key) {
+		if let key, ["command", "opus-model", "sonnet-model", "haiku-model", "effort", "permission-mode"].contains(key) {
 			guard let claude = scope.claude, claude.settings != nil, let choices = claude.choices else { throw BridgeError(status: 409, "Claude settings aren't loaded") }
 			let label = body["label"] as? String
 			switch action {
@@ -778,15 +778,12 @@ final class TestBridge {
 				if key == "effort" {
 					guard (["Default", "None"] + choices.effortLevels).contains(label) else { throw BridgeError(status: 404, "no effort segment \(label)") }
 					claude.selectEffort(label)
-				} else if key == "default-model" {
-					guard ["On", "Off"].contains(label) else { throw BridgeError(status: 404, "no default-model segment \(label)") }
-					claude.setDefaultModel(label == "On")
 				} else {
 					guard let mode = ClaudeMode.allCases.first(where: { $0.label == label }) else { throw BridgeError(status: 404, "no Claude segment \(label)") }
 					claude.select(mode, key: key)
 				}
 			case "type", "commit", "save", "suggest":
-				guard key != "effort", key != "default-model", claude.mode(key) == .custom else { throw BridgeError(status: 409, "the Claude input isn't shown") }
+				guard key != "effort", claude.mode(key) == .custom else { throw BridgeError(status: 409, "the Claude input isn't shown") }
 				if action == "type" {
 					guard let value = body["value"] as? String else { throw BridgeError(status: 400, "missing value") }
 					claude.edit(key, value)
@@ -1124,7 +1121,6 @@ final class TestBridge {
 				"loaded": claude.settings != nil && claude.choices != nil,
 				"effort": claude.effort,
 				"effortLevels": Array((claude.choices?.effortLevels ?? []).reversed()),
-				"defaultModelOn": claude.defaultModelOn,
 				"fields": ["command", "opus-model", "sonnet-model", "haiku-model", "permission-mode"].map { key -> [String: Any] in
 					let mode = claude.mode(key)
 					return [

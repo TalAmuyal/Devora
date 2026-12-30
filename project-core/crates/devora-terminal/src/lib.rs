@@ -54,7 +54,7 @@ pub struct TerminalSettings {
     /// `terminal.default-app`; `None` (or `shell`) runs a bare login shell.
     pub default_app: Option<String>,
     /// The model settings a terminal exports for the `claude` started in it (`devora_config::config::claude_model_env`):
-    /// the default model and the model tiers, as Claude Code reads them itself.
+    /// the model tiers, as Claude Code reads them itself.
     pub claude_env: HashMap<String, String>,
 }
 
@@ -326,7 +326,10 @@ mod tests {
     #[test]
     fn the_profile_and_claude_settings_reach_the_environment() {
         let settings = TerminalSettings {
-            claude_env: HashMap::from([("ANTHROPIC_MODEL".to_string(), "opusplan".to_string())]),
+            claude_env: HashMap::from([(
+                "ANTHROPIC_DEFAULT_OPUS_MODEL".to_string(),
+                "claude-opus-5-5".to_string(),
+            )]),
             ..Default::default()
         };
         let request = TerminalRequest {
@@ -335,8 +338,10 @@ mod tests {
         };
         let s = build(&request, &host(None), &settings, 1, &inherited);
         assert_eq!(
-            s.env.get("ANTHROPIC_MODEL").map(String::as_str),
-            Some("opusplan")
+            s.env
+                .get("ANTHROPIC_DEFAULT_OPUS_MODEL")
+                .map(String::as_str),
+            Some("claude-opus-5-5")
         );
         assert_eq!(
             s.env.get("DEBI_PROFILE_PATH").map(String::as_str),

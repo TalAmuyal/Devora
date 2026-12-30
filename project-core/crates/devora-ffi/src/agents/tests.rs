@@ -51,13 +51,13 @@ struct Fixture {
 impl Fixture {
     fn new(persistent: bool) -> Self {
         let profile = profile(None);
-        fs::write(profile.path.join("config.json"), r#"{"claude":{"default-model":"sonnet","effort":"high","sonnet-model":"profile-sonnet"}}"#).unwrap();
-        let config = profile.root.path().join("global.json");
         fs::write(
-            &config,
-            r#"{"claude":{"default-model":"haiku","effort":"low"}}"#,
+            profile.path.join("config.json"),
+            r#"{"claude":{"effort":"high","sonnet-model":"profile-sonnet"}}"#,
         )
         .unwrap();
+        let config = profile.root.path().join("global.json");
+        fs::write(&config, r#"{"claude":{"effort":"low"}}"#).unwrap();
         let bin = profile.root.path().join("bin");
         fs::create_dir_all(&bin).unwrap();
         let program = bin.join("claude");
@@ -625,7 +625,7 @@ fn permissions_interrupt_recovery_and_owning_profile_are_projected() {
     let args = starts[0]["args"].as_array().unwrap();
     assert_eq!(
         args[args.iter().position(|v| v == "--model").unwrap() + 1],
-        "sonnet"
+        "opus"
     );
     let settings: serde_json::Value = serde_json::from_str(
         args[args.iter().position(|v| v == "--settings").unwrap() + 1]
@@ -2183,7 +2183,7 @@ fn an_agents_effort_is_one_its_model_takes_shown_with_those_levels_and_a_paused_
         )
         .unwrap_err()
         .to_string(),
-        "The model sonnet takes low, medium, high, xhigh, max, not turbo."
+        "The model opus takes low, medium, high, xhigh, max, not turbo."
     );
     block_on(
         f.core
@@ -2271,14 +2271,14 @@ fn an_agents_effort_is_one_its_model_takes_shown_with_those_levels_and_a_paused_
     block_on(f.core.shutdown_agents()).unwrap();
 }
 
-// An agent with no model chosen at creation (as every agent from before that choice) takes its profile's model and effort
-// at each launch; where the profile sets no effort, it launches with Devora's default rather than failing to launch.
+// An agent with no model chosen at creation (as every agent from before that choice) takes its profile's effort at each
+// launch; where the profile sets no effort, it launches with Devora's default rather than failing to launch.
 #[test]
 fn an_agent_with_no_model_of_its_own_launches_at_the_default_effort_where_its_profile_sets_none() {
     let f = Fixture::new(false);
     fs::write(
         f.profile.path.join("config.json"),
-        r#"{"claude":{"default-model":"sonnet","effort":null}}"#,
+        r#"{"claude":{"effort":null}}"#,
     )
     .unwrap();
     let events = f.core.subscribe_agent_chats().unwrap();

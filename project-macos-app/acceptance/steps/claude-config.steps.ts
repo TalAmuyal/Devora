@@ -79,10 +79,6 @@ When('the user sets the effort level to {string}', async function (this: AppWorl
   await waitForClaude(this);
   await this.bridge.settings({ action: 'selectSegment', key: 'effort', label: level });
 });
-When('the user turns the default model off', async function (this: AppWorld) {
-  await waitForClaude(this);
-  await this.bridge.settings({ action: 'selectSegment', key: 'default-model', label: 'Off' });
-});
 When('the user sets the permission mode to {string}', async function (this: AppWorld, mode: string) {
   await waitForClaude(this);
   await this.bridge.settings({ action: 'selectSegment', key: 'permission-mode', label: 'Custom' });
@@ -93,10 +89,6 @@ When('the user sets the permission mode to {string}', async function (this: AppW
 Then('the global config should have the Claude {string} set to {string}', async function (this: AppWorld, key: string, value: string) {
   const config = await this.bridge.waitFor(`claude.${key} to be written`, async () => JSON.parse(fs.readFileSync(this.testConfigPath, 'utf8')), (c) => c.claude?.[key] === value);
   assert.equal(config.claude[key], value);
-});
-Then('the global config should have the Claude {string} set to None', async function (this: AppWorld, key: string) {
-  const config = await this.bridge.waitFor(`claude.${key} to be None`, async () => JSON.parse(fs.readFileSync(this.testConfigPath, 'utf8')), (c) => c.claude?.[key] === null);
-  assert.equal(config.claude[key], null);
 });
 
 When('the user switches Claude {string} to {string}', async function (this: AppWorld, key: string, label: string) {

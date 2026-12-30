@@ -330,7 +330,7 @@ fn frozen_rendering_merges_inputs_and_survives_template_removal() {
     assert!(!reopened.saved_session().has_conversation);
     assert_eq!(reopened.form().inputs["value"], "form {{literal}}");
     let options = reopened.session_options(&fixture.context()).unwrap();
-    assert_eq!(options.model, "sonnet");
+    assert_eq!(options.model, devora_agent_space::DEFAULT_MODEL);
     assert_eq!(options.effort.as_deref(), Some("low"));
     assert!(
         matches!(options.instructions,devora_agent::session::Instructions::Append(text) if text.contains("form {{literal}}"))
@@ -655,7 +655,7 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
         fixture.profile.join("config.json"),
         json!({"name": "Work", "prepare-command": "true", "claude": {
             "command": "claude-marker", "effort": "max", "permission-mode": "marker-mode",
-            "default-model": "marker-model", "opus-model": "marker-opus",
+            "opus-model": "marker-opus",
             "sonnet-model": "marker-sonnet", "haiku-model": "marker-haiku"
         }})
         .to_string(),
@@ -668,7 +668,6 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
         command,
         effort,
         permission_mode,
-        model,
         model_tiers,
     } = settings.clone();
     assert!(effort.stored);
@@ -703,7 +702,7 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
     let env_defaults = devora_agent::ENV_DEFAULTS.map(|(k, v, _)| (k.to_owned(), v.to_owned()));
     assert_eq!(ccc.env, env_defaults);
     let models = settings.model_env();
-    assert_eq!(models["ANTHROPIC_MODEL"], model.clone().unwrap());
+    assert_eq!(models.len(), model_tiers.len());
     for (variable, value) in &model_tiers {
         assert_eq!(&models[*variable], value);
     }
@@ -725,7 +724,7 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
     };
 
     // A new agent stores the command, and starts with the effort the user set (one they didn't leaves it to Claude
-    // Code: the form shows Claude Code's default), but with `opus` rather than the default model, which is `ccc`'s.
+    // Code: the form shows Claude Code's default), and with `opus`.
     let mut form = fixture.form("Delta");
     form.model = Some(model_defaults(&fixture.global, &fixture.profile).unwrap());
     let delta = fixture.create(form).unwrap();
@@ -736,7 +735,7 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
     assert_eq!(options.effort, effort.value);
     assert_eq!(options.model, devora_agent_space::DEFAULT_MODEL);
 
-    // An agent from before the model and the command were chosen at creation takes the model and effort at each
+    // An agent from before the model and the command were chosen at creation takes `opus`, and the effort at each
     // launch, and runs `claude`, the command agents ran before the setting existed.
     let mut before = fixture.form("Legacy");
     before.command = None;
@@ -745,7 +744,7 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
     let options = legacy.session_options(&context).unwrap();
     agent_takes(&options);
     assert_eq!(options.program, fixture.root.path().join("bin/claude"));
-    assert_eq!(options.model, model.unwrap());
+    assert_eq!(options.model, devora_agent_space::DEFAULT_MODEL);
     assert_eq!(options.effort, effort.value);
 
     // Where the profile sets no effort ("none"), `ccc` passes none, but that agent launches with Devora's default
@@ -753,7 +752,7 @@ fn ccc_and_an_agent_take_their_shared_launch_settings_from_one_resolution() {
     std::fs::write(
         fixture.profile.join("config.json"),
         json!({"name": "Work", "prepare-command": "true", "claude": {
-            "command": "claude-marker", "effort": null, "default-model": "marker-model"
+            "command": "claude-marker", "effort": null
         }})
         .to_string(),
     )
@@ -839,7 +838,7 @@ fn a_chosen_model_and_effort_outlive_profile_changes_and_no_effort_leaves_it_to_
     choose("Echo", None);
     std::fs::write(
         fixture.profile.join("config.json"),
-        r#"{"claude":{"default-model":"haiku","effort":"low"}}"#,
+        r#"{"claude":{"effort":"low"}}"#,
     )
     .unwrap();
     let options = |name: &str| {

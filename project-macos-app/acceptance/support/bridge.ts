@@ -187,7 +187,7 @@ export interface SettingsState {
   /** The focused row's settings, for the User Defaults (`profilePath` null) or a profile; `fields` are the ones shown. */
   scope: {
     profilePath: string | null; loaded: boolean; fields?: SettingState[];
-    claude?: { loaded: boolean; effort: string; effortLevels: string[]; defaultModelOn: boolean; fields: { key: string; segment: string; hint: string; input: string | null; showsSave: boolean; suggestions: string[]; modelSuggestions: ModelSuggestionRow[] }[] };
+    claude?: { loaded: boolean; effort: string; effortLevels: string[]; fields: { key: string; segment: string; hint: string; input: string | null; showsSave: boolean; suggestions: string[]; modelSuggestions: ModelSuggestionRow[] }[] };
     asana?: { isSet: boolean | null; canSave: boolean; hasDraft: boolean };
     models?: {
       listing: 'loading' | 'entries' | 'unreadable'; message?: string; selected: string | null; canRemove: boolean;

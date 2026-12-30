@@ -382,7 +382,7 @@ impl ModelList {
 }
 
 /// What Claude Code lists that no model field shows: its own `default`, a choice rather than a model, and `opusplan`,
-/// which Devora's agents don't offer (`ccc`'s Default model setting still stores it).
+/// which only the New Agent dialog takes, typed: an agent set to it runs it.
 pub const IGNORED: [&str; 2] = ["default", "opusplan"];
 
 /// One row of a model field.
