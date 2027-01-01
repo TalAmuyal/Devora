@@ -254,7 +254,7 @@ install_completions() {
 	echo "    fpath=(~/.zsh/completions \$fpath)"
 	echo "    autoload -U compinit; compinit"
 	echo ""
-	echo "See USER_GUIDE.md, section 'Recommended: Shell Completions', for details."
+	echo "See docs/reference.md, section 'Shell Completions', for details."
 }
 
 print_success() {

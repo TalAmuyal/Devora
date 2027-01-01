@@ -21,7 +21,7 @@ final class UserGuideUITests: XCTestCase {
 		app.typeKey(.F1, modifierFlags: [])
 		let guide = app.descendants(matching: .any)["user-guide"].firstMatch
 		XCTAssertTrue(guide.waitToExist(timeout: 5), "F1 opens the User Guide over the dialog")
-		let rendered = app.webViews.firstMatch.waitForText("Work in Devora", timeout: 15, "the actual Markdown content renders")
+		let rendered = app.webViews.firstMatch.waitForText("Devora is a place to work with coding agents", timeout: 15, "the actual Markdown content renders")
 		if !rendered {
 			let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
 			capture.lifetime = .keepAlways
