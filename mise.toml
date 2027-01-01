@@ -35,7 +35,7 @@ description = "Clean build artifacts"
 [tasks.release]
 run = "./cut-release.sh"
 raw = true
-description = "Cut a new release (interactive)"
+description = "Prepare the files of a new release"
 
 [tasks.install-hooks]
 run = """

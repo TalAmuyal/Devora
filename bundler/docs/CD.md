@@ -75,13 +75,11 @@ Stable releases are **not** marked as pre-release and use the default `latest` b
 
 ## How to cut a stable release
 
-Run the release script via mise (or directly):
+Run the release script via mise (or directly) to prepare the release files:
 
 ```bash
-mise release                        # auto-generates a date-based version (YYYY-MM-DD.N)
-mise release -- <version>           # provide an explicit version
-mise release -- --no-ai             # skip the Claude Code editorial cleanup step
-mise release -- <version> --no-ai   # both
+mise release                # auto-generates a date-based version (YYYY-MM-DD.N)
+mise release -- <version>   # provide an explicit version
 ```
 
 Or equivalently:
@@ -89,23 +87,22 @@ Or equivalently:
 ```bash
 ./cut-release.sh
 ./cut-release.sh <version>
-./cut-release.sh --no-ai
-./cut-release.sh <version> --no-ai
 ```
 
 The script:
-1. Validates the working tree (clean, on `master`, up to date with remote)
+1. Validates the working tree (clean and at `origin/master`)
 2. Computes the new version (date-based by default, with an incrementing patch number for same-day releases)
 3. Validates that `changelog/unreleased/` has entry files
 4. Merges the entry files into `changelog/<version>.md` (`scripts/changelog/entries.sh merge`) and deletes them
-5. Runs editorial cleanup on `changelog/<version>.md` via Claude Code (unless `--no-ai` is passed)
-6. Pauses for manual review -- edit `changelog/<version>.md` as needed, then press Enter to continue
-7. Creates a `release/<version>` branch, commits, pushes, and opens a PR
+5. Writes the version to `VERSION`
 
+It doesn't commit, push or open a pull request.
 After the script completes:
-1. Review and squash-merge the PR on GitHub
-2. The auto-tag workflow automatically creates the `v<version>` tag and triggers the CD pipeline
-3. The CD pipeline builds the DMG and publishes the GitHub Release
+1. Edit `changelog/<version>.md` by the rules in [`docs/changlog-edits.md`](../../docs/changlog-edits.md)
+2. Open a pull request with these changes, titled exactly `Release <version>`: the auto-tag workflow looks for a commit message that starts with `Release 20`, so a configured `pr.title-prefix` would keep it from tagging
+3. Review and squash-merge it
+4. The auto-tag workflow automatically creates the `v<version>` tag and triggers the CD pipeline
+5. The CD pipeline builds the DMG and publishes the GitHub Release
 
 If the auto-tag workflow fails, run `./cut-release.sh --tag-only` to manually create and push the tag (reads the version from the `VERSION` file).
 

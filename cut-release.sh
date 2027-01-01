@@ -20,20 +20,19 @@ usage() {
 	cat <<EOF
 Usage: $(basename "$0") [OPTIONS] [VERSION]
 
-Cut a new release of Devora.
+Prepare the files of a new Devora release: changelog/<version>.md and VERSION.
+It doesn't commit, push or open a pull request.
 
 Arguments:
   VERSION          Explicit version number (optional, auto-computed as YYYY-MM-DD.N if omitted)
 
 Options:
   --tag-only       Tag-only recovery mode: read version from VERSION file and tag the merge commit
-  --no-ai          Skip the Claude Code editorial cleanup step
   -h, --help       Show this help message
 
 Examples:
-  $(basename "$0")                  # Auto-compute version and cut release
-  $(basename "$0") 2026-04-10.2    # Cut release with explicit version
-  $(basename "$0") --no-ai         # Cut release without AI editorial cleanup
+  $(basename "$0")                  # Auto-compute version and prepare the release
+  $(basename "$0") 2026-04-10.2    # Prepare the release with an explicit version
   $(basename "$0") --tag-only      # Tag the merge commit for the version in VERSION file
 EOF
 	exit 0
@@ -42,7 +41,6 @@ EOF
 # ── Argument parsing ──────────────────────────────────────────────
 
 TAG_ONLY=false
-NO_AI=false
 EXPLICIT_VERSION=""
 
 while [ $# -gt 0 ]; do
@@ -52,10 +50,6 @@ while [ $# -gt 0 ]; do
 			;;
 		--tag-only)
 			TAG_ONLY=true
-			shift
-			;;
-		--no-ai)
-			NO_AI=true
 			shift
 			;;
 		-*)
@@ -108,10 +102,6 @@ LOCAL=$(git rev-parse HEAD)
 REMOTE=$(git rev-parse origin/master)
 [ "$LOCAL" = "$REMOTE" ] || die "Local is not up to date with origin/master."
 
-# gh CLI is available and authenticated
-command -v gh >/dev/null 2>&1 || die "gh CLI is required but not installed"
-gh auth status >/dev/null 2>&1 || die "gh CLI is not authenticated. Run 'gh auth login'"
-
 # ── Prepare ───────────────────────────────────────────────────────
 
 [ -f "$VERSION_FILE" ] || die "VERSION file not found at $VERSION_FILE"
@@ -158,65 +148,20 @@ rm -f "${ENTRY_FILES[@]}"
 # Write new version to VERSION file
 echo -n "$NEW_VERSION" > "$VERSION_FILE"
 
-# ── AI editorial cleanup ──────────────────────────────────────────
+# ── Next steps ────────────────────────────────────────────────────
 
-if [ "$NO_AI" != "true" ]; then
-	echo "Running editorial cleanup on changelog..."
-	mise -C "$REPO_ROOT/project-core" exec -- cargo run --quiet --release -p debi -- ccc \
-		-p \
-		--permission-mode acceptEdits \
-		"We are cutting release ${NEW_VERSION} now, use the rules for cutting a release (@docs/changlog-edits.md) to update \`./changelog/${NEW_VERSION}.md\`"
-fi
+cat <<EOF
 
-# ── Pause for review ─────────────────────────────────────────────
+Prepared release ${NEW_VERSION}:
+  - wrote changelog/${NEW_VERSION}.md and VERSION
+  - removed the entry files in changelog/unreleased/
 
-echo ""
-echo "════════════════════════════════════════════════════════════"
-echo "  Version: $NEW_VERSION"
-echo "  changelog/${NEW_VERSION}.md and VERSION have been updated."
-echo ""
-echo "  Please review the changes now (e.g., git diff)."
-echo "  Press ENTER to continue to PR creation."
-echo "  Press Ctrl-C to abort (revert with: git restore VERSION changelog && git clean -f changelog)"
-echo "════════════════════════════════════════════════════════════"
-read -r
+Next steps:
+  1. Edit changelog/${NEW_VERSION}.md by the rules in docs/changlog-edits.md.
+  2. Open a pull request with these changes, titled exactly "Release ${NEW_VERSION}":
+       debi pr submit -m "Release ${NEW_VERSION}"
+     The title must start with "Release 20" for the auto-tag workflow to see it: no title prefix.
+  3. Squash-merge it. The auto-tag workflow then tags it and starts the release.
 
-# ── Ship ──────────────────────────────────────────────────────────
-
-# Create branch
-BRANCH="release/${NEW_VERSION}"
-git checkout -b "$BRANCH"
-
-# Stage and commit
-git add VERSION changelog
-git commit -m "Release ${NEW_VERSION}"
-
-# Push
-git push -u origin "$BRANCH"
-
-# Release notes: the new changelog file without its title line and the blank line after it
-RELEASE_NOTES=$(tail -n +3 "$VERSION_CHANGELOG")
-
-# Create PR
-PR_URL=$(gh pr create \
-	--base master \
-	--title "Release ${NEW_VERSION}" \
-	--body "$(cat <<EOF
-## Release ${NEW_VERSION}
-
-${RELEASE_NOTES}
+To undo the preparation: git restore VERSION changelog && git clean -f changelog
 EOF
-)")
-
-# Return to master
-git checkout origin/master
-
-echo ""
-echo "════════════════════════════════════════════════════════════"
-echo "  PR created: ${PR_URL}"
-echo ""
-echo "  Next steps:"
-echo "  1. Review and approve the PR"
-echo "  2. Squash-merge the PR"
-echo "  3. The auto-tag workflow will handle tagging and release"
-echo "════════════════════════════════════════════════════════════"
