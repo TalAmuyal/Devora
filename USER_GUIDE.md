@@ -26,22 +26,21 @@ In the Workspace Hub, press `n` on the agents list to open the **New Agent** dia
 - Give the agent a **name**. It is how you, and Devora, will address it.
 - Check the **repos** it works on. It gets a git worktree of each in its own folder, so it never touches your clones or another agent's work.
 - Pick its **model** and **effort**, or keep the defaults.
-- Write an **intro** if you like: a few lines on who the agent is and what it is for.
 - The preview on the right shows the instructions the agent will start with.
 
 The agent opens in a tab of its own, with a chat.
-Write what you want and send it with `cmd + return`; Send's tooltip shows the keys, and a setting makes Return send.
+To talk with it, send it a message from [your inbox](#your-inbox): its conversations read like a chat app's threads, one per subject, and they are the better place for a back-and-forth.
+You can also write in the agent's chat, which shows everything it does: `cmd + return` sends.
 
 - **Replies** appear as they are written. Tool calls and the agent's thinking are hidden until you turn off **Messages only** under the prompt.
-- **Permission requests** show as a card in the chat when the agent wants to run something Devora doesn't approve by itself. Answer with its buttons, or with `cmd + y` (allow), `cmd + n` (deny) or `cmd + shift + y` (always allow).
 - **Stop** takes Send's place while the agent works, and ends its turn.
 - The bar under the prompt shows the agent's **context** (how full its conversation is), its **model** and its **effort**; click one to change it.
 
-`ctrl + left / right` switch between tabs, and closing a tab doesn't end the agent: open it again from the Workspace Hub and the conversation is there.
+`ctrl + left / right` switch between tabs, `ctrl + shift + left / right` reorder them, and closing a tab doesn't end the agent: open it again from the Workspace Hub and the conversation is there.
 
 ## What an agent keeps
 
-An agent's folder is its **Agent Space**, under the profile's `agent-spaces/`.
+An agent's folder is its workspace, under the profile's `agent-spaces/`.
 It holds the agent's worktrees and its `memory/` folder.
 
 - **Its conversation** survives quitting Devora, and a crash.
@@ -79,14 +78,14 @@ Subscriptions work while the agent runs; what came in while it was paused or clo
 When an agent needs you, it doesn't have to wait for you to look at its tab: it sends you a message.
 The inbox button in the toolbar shows how many are unread.
 
-- A message is a **question**, something for you to know, or a **suggestion** about what misled the agent.
+- A message is a **question**, something **for you to know**, or a **suggestion**.
 - Reply under the conversation, and the agent reads your answer.
 - **New Message…** (or `n`) starts a conversation with any of your agents.
 - The inbox takes subscriptions of your own too: a pull request, a command or a timer, each reporting into its own conversation.
 
 ## Pause, and quitting
 
-The **Pause** button in the toolbar holds every agent: each finishes the turn it is on and then waits, across a relaunch too, until you resume.
+The **Pause** button in the toolbar (top-right) holds every agent: each finishes the turn it is on and then waits, across a relaunch too, until you resume.
 An agent's own Pause, under its prompt, holds only that agent.
 
 Quitting waits for agents to finish their turn, and shows who it is waiting for; you can cut it short.
@@ -104,6 +103,7 @@ Agents run with Judgess too.
 - Shift twice: the **Command Palette**, with every command and setting
 - `ctrl + s`: the Workspace Hub
 - `ctrl + left / right`: the previous and next tab
+- `ctrl + shift + left / right`: move the tab
 - `ctrl + shift + s`: a shell in a new tab
 - `ctrl + 1 / 2 / 3`: the terminal's font size
 - `F1`: this guide
