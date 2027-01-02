@@ -7060,7 +7060,7 @@ fn a_templates_fields_come_from_its_sections_and_the_template_file_is_not_read()
         .into_iter()
         .map(|field| field.key)
         .collect();
-    for key in ["ticket.id", "agent.name", "intro"] {
+    for key in ["ticket.id", "agent.name"] {
         assert!(keys.iter().any(|found| found == key), "{key} in {keys:?}");
     }
     assert!(

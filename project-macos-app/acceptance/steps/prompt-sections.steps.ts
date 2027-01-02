@@ -59,8 +59,3 @@ When('the user picks the {word} template {string} for the new agent', async func
   await this.bridge.newAgent({ action: 'setTemplate', scope, name });
   await waitForDialog(this, `${name} picked`, (dialog) => dialog.template?.name === name && dialog.templateSections.length > 0);
 });
-
-When('the user writes the new agent\'s own intro {string}', async function (this: AppWorld, text: string) {
-  await this.bridge.newAgent({ action: 'setField', key: 'intro', value: text });
-  await waitForDialog(this, 'the own intro', (dialog) => dialog.fields.some((field) => field.key === 'intro' && field.value === text));
-});

@@ -40,20 +40,6 @@ Feature: The Workspace Hub's agents
     When the login shell answers
     Then the agent "Echo" should be idle
 
-  Scenario: The intro written in the New Agent dialog follows the agent's first line
-    Given the Workspace Hub shows the agents
-    When the user opens the New Agent dialog
-    And the user names the new agent "Echo"
-    And the user writes the new agent's own intro "You review the payments team's pull requests."
-    Then the New Agent preview should contain:
-      """
-      You are Echo.
-
-      You review the payments team's pull requests.
-
-      ## The Workspace
-      """
-
   Scenario: A template field only the form fills is required, and can be saved to the profile
     Given the profile's agent template is "{{agent.name}} works on {{team}}"
     And the Workspace Hub shows the agents

@@ -171,11 +171,7 @@ mod tests {
     // A built-in section was checked as strictly as a template while its text was the template's: still check it so.
     #[test]
     fn every_built_in_sections_placeholders_are_known_and_its_braces_are_placeholders() {
-        let known: Vec<&str> = crate::inputs::DERIVED_KEYS
-            .into_iter()
-            .chain(["intro"])
-            .collect();
-        let values = inputs(&known.iter().map(|key| (*key, "x")).collect::<Vec<_>>());
+        let values = inputs(&crate::inputs::DERIVED_KEYS.map(|key| (key, "x")));
         for (name, text) in devora_config::agent::sections::builtins() {
             if let Err(error) = render(text, &values) {
                 panic!("the built-in section {name:?}: {error}");

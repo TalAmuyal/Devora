@@ -150,6 +150,9 @@ pub(crate) fn render(
     {
         inputs.insert(key.into(), value);
     }
+    if form.sections.template.is_some() {
+        return compose(texts, inputs);
+    }
     // The intro and the sections take the agent's values under the rule for text a user wrote (`template::render_section`),
     // with every value but each other: one that quotes another tool's braces isn't a placeholder. Each is rendered
     // on its own, so that an error names it.
@@ -165,9 +168,6 @@ pub(crate) fn render(
             text: text.clone(),
         })
     };
-    if form.sections.template.is_some() {
-        return compose(texts, &inputs, &others);
-    }
     // What the links hold nothing of comes from the form: an intro written for this agent alone when it has no intro
     // entry, and, for a form from before the links, the profile's sections.
     let mut all = texts.to_vec();
@@ -203,18 +203,11 @@ pub(crate) fn render(
 
 /// A template's sections (`texts`, in order) as the instructions: each takes the agent's values on its own, under the
 /// rule for text a user wrote, so an error names it; then they're joined, each separated from the next by a blank
-/// line. The intro is a value like any other, which takes the agent's values itself first, as it did when it filled a
-/// template's text.
+/// line.
 fn compose(
     texts: &[sections::Text],
-    inputs: &BTreeMap<String, String>,
-    others: &BTreeMap<String, String>,
+    mut values: BTreeMap<String, String>,
 ) -> Result<String, String> {
-    let mut values = others.clone();
-    let intro = inputs.get("intro").map(String::as_str).unwrap_or_default();
-    let intro = template::render_section(intro, others)
-        .map_err(|error| format!("In the intro: {error}"))?;
-    values.insert("intro".into(), intro);
     // A section kept from a template file of the first version may still say where the agent's own sections went.
     values.insert("custom.sections".into(), String::new());
     let mut rendered = vec![];

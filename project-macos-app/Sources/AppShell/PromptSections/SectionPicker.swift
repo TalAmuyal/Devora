@@ -212,7 +212,7 @@ struct SectionPickerView: View {
 			}
 			problem(link)
 		case .own:
-			Text(AgentFieldLabel.introHint)
+			Text("Who the agent is, the team it works in, and its goals: a few paragraphs, as you would brief a new teammate.")
 				.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 			TextField("intro", text: Binding(get: { model.ownIntro ?? "" }, set: { model.intro = .own($0) }), axis: .vertical)
 				.textFieldStyle(.roundedBorder)
