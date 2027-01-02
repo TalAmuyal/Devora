@@ -3,7 +3,7 @@ import Observation
 import Store
 import SwiftUI
 
-/// An existing agent's template, with the instructions they render to (ADR-012). Saving stores them
+/// An existing agent's template, with the instructions it renders to (ADR-012). Saving stores them
 /// with the agent; a running agent is told its instructions changed, and its next session starts on them. Nothing here
 /// changes a template or its sections, which are made in Settings. An agent the template migration left as it was still
 /// has its intro and sections here, as before templates.
