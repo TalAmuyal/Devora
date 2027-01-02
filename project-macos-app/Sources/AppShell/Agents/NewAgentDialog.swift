@@ -626,15 +626,11 @@ private struct AgentCreationProgress: View {
 enum AgentFieldLabel {
 	static let known = [
 		"agent.name": "Name",
-		"intro": "Intro",
 		"custom.sections": "Custom sections",
 		"space.path": "Space path",
 		"memory.path": "Memory path",
 		"space.repos": "Repositories",
 	]
-
-	/// What goes in the intro, said under its label wherever it's edited.
-	static let introHint = "Who the agent is, the team it works in, and its goals: a few paragraphs, as you would brief a new teammate."
 
 	static func text(for key: String) -> String {
 		if let known = known[key] { return known }

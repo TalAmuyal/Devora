@@ -194,7 +194,7 @@ A paused agent shows its context, but its threshold and Compact Now wait until i
 ## Prompt sections
 
 An agent's instructions are its **prompt template**'s sections, in order, with the agent's values filled in.
-Devora's own template, **Devora** (built in), starts with **Introduction**, which greets the agent with its name and then its intro, and goes on with Devora's own sections.
+Devora's own template, **Devora** (built in), starts with **Introduction**, which greets the agent with its name, and goes on with Devora's own sections.
 
 **Prompt sections** come from inventories: the global one (User Defaults), each profile's, and Devora's built-in ones, which can be read but not changed.
 A section is either written in Devora, or a file you keep (a team's guidelines in a knowledge base, say), which Devora reads and never writes to.

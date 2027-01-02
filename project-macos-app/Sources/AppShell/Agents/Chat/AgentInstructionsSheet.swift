@@ -3,7 +3,7 @@ import Observation
 import Store
 import SwiftUI
 
-/// An existing agent's intro and template, with the instructions they render to (ADR-012). Saving stores them
+/// An existing agent's template, with the instructions they render to (ADR-012). Saving stores them
 /// with the agent; a running agent is told its instructions changed, and its next session starts on them. Nothing here
 /// changes a template or its sections, which are made in Settings. An agent the template migration left as it was still
 /// has its intro and sections here, as before templates.
@@ -13,8 +13,6 @@ final class AgentInstructionsSheetModel: Identifiable {
 	let id = UUID()
 	let profilePath: String
 	let name: String
-	/// The agent's own intro, which the template's "Introduction" (or any section with `{{intro}}`) shows.
-	var intro = ""
 	/// The template the agent uses; nil for an agent from before templates, which keeps its picker.
 	var template: PromptTemplateRef? {
 		didSet { if template != oldValue { refreshPreview(); loadTemplateSections() } }
@@ -43,7 +41,6 @@ final class AgentInstructionsSheetModel: Identifiable {
 	func load() async {
 		guard let stored = await store.agentSections(profilePath: profilePath, name: name) else { return }
 		self.stored = stored
-		intro = stored.intro ?? ""
 		if stored.template != nil {
 			var all = (store.builtinPromptTemplates() ?? []).map { PromptTemplateRef(scope: .builtIn, name: $0) }
 			all += (await store.promptTemplates(profilePath: nil) ?? []).map { PromptTemplateRef(scope: .global, name: $0.name) }
@@ -61,10 +58,7 @@ final class AgentInstructionsSheetModel: Identifiable {
 
 	var current: AgentSections {
 		if usesTemplate {
-			let intro = intro.trimmingCharacters(in: .whitespacesAndNewlines)
-			return AgentSections(
-				introEntry: nil, intro: intro.isEmpty ? nil : intro, sections: [],
-				template: template)
+			return AgentSections(introEntry: nil, intro: stored?.intro, sections: [], template: template)
 		}
 		return AgentSections(
 			introEntry: picker.introEntry, intro: picker.ownIntro, sections: picker.sections,
@@ -149,12 +143,6 @@ struct AgentInstructionsSheet: View {
 	}
 
 	@ViewBuilder private var templateFields: some View {
-		FieldCaption("Intro")
-		TextField("A line or two for this agent alone", text: $model.intro, axis: .vertical)
-			.textFieldStyle(.roundedBorder)
-			.lineLimit(1...4)
-			.accessibilityIdentifier("agent-instructions-intro")
-			.onChange(of: model.intro) { model.refreshPreview() }
 		FieldCaption("Template")
 		Picker("Template", selection: $model.template) {
 			ForEach(model.templates, id: \.self) { template in

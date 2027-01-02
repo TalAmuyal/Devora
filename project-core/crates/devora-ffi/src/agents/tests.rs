@@ -4832,44 +4832,32 @@ fn the_template_migration_keeps_every_agents_text_and_shares_a_template_between_
     let f = Fixture::new(false);
     f.list_profile();
     let profile = f.profile.path_string();
-    for (name, text) in [
-        ("Review", "## Review\n\nRead diffs whole.\n"),
-        ("Intro", "You work on billing.\n"),
-    ] {
-        f.core
-            .save_prompt_section(Some(profile.clone()), name.into(), text.into())
-            .unwrap();
-    }
+    f.core
+        .save_prompt_section(
+            Some(profile.clone()),
+            "Review".into(),
+            "## Review\n\nRead diffs whole.\n".into(),
+        )
+        .unwrap();
     let link = |name: &str| PromptSectionLink {
         scope: PromptSectionScope::Profile,
         name: name.into(),
     };
-    let form = |name: &str, intro: Option<&str>, intro_entry: Option<&str>, picks: &[&str]| {
-        AgentCreationForm {
-            name: name.into(),
-            repos: vec![],
-            inputs: intro
-                .map(|intro| HashMap::from([("intro".to_string(), intro.to_string())]))
-                .unwrap_or_default(),
-            keep_coding_instructions: true,
-            model: None,
-            github_identity: None,
-            intro_entry: intro_entry.map(link),
-            sections: picks.iter().map(|pick| link(pick)).collect(),
-            template: None,
-        }
+    let form = |name: &str, picks: &[&str]| AgentCreationForm {
+        name: name.into(),
+        repos: vec![],
+        inputs: HashMap::new(),
+        keep_coding_instructions: true,
+        model: None,
+        github_identity: None,
+        intro_entry: None,
+        sections: picks.iter().map(|pick| link(pick)).collect(),
+        template: None,
     };
-    f.create_form(form("Plain", None, None, &[]));
-    f.create_form(form(
-        "OwnIntro",
-        Some("You work with {{agent.name}}."),
-        None,
-        &[],
-    ));
-    f.create_form(form("Picks", None, None, &["Review"]));
-    f.create_form(form("SamePicks", None, None, &["Review"]));
-    f.create_form(form("IntroEntry", None, Some("Intro"), &["Review"]));
-    let names = ["Plain", "OwnIntro", "Picks", "SamePicks", "IntroEntry"];
+    f.create_form(form("Plain", &[]));
+    f.create_form(form("Picks", &["Review"]));
+    f.create_form(form("SamePicks", &["Review"]));
+    let names = ["Plain", "Picks", "SamePicks"];
     let before: Vec<String> = names.iter().map(|name| f.rendered(name)).collect();
 
     for run in ["first", "second"] {
@@ -4893,7 +4881,6 @@ fn the_template_migration_keeps_every_agents_text_and_shares_a_template_between_
     };
     use devora_agent_space::sections::{TemplateLink, TemplateScope};
     assert_eq!(template("Plain"), TemplateLink::default_builtin());
-    assert_eq!(template("OwnIntro"), TemplateLink::default_builtin());
     assert_eq!(
         template("Picks"),
         template("SamePicks"),
@@ -4905,17 +4892,12 @@ fn the_template_migration_keeps_every_agents_text_and_shares_a_template_between_
         devora_core::agent_config::templates::read(&folder, &template(name).name).unwrap()
     };
     assert_eq!(read("Picks"), "extends: built-in/Devora\nReview\n");
-    assert!(
-        read("IntroEntry").starts_with("built-in/Introduction\nIntro\nbuilt-in/The Workspace\n"),
-        "{}",
-        read("IntroEntry")
-    );
     assert_eq!(
         devora_core::agent_config::templates::list(&folder)
             .unwrap()
             .len(),
-        2,
-        "two templates, after two runs"
+        1,
+        "one template, after two runs"
     );
 }
 
@@ -5314,24 +5296,6 @@ fn the_template_migration_tells_what_it_ends_and_leaves_what_it_cant_keep() {
             .any(|notice| notice.contains("Entry's intro was the prompt section \"Intro\"")),
         "{notices:?}"
     );
-
-    // An entry that overrode an older intro of the agent's own, with the built-in template: the older one stays gone.
-    let f = Fixture::new(false);
-    f.list_profile();
-    let profile = Some(f.profile.path_string());
-    f.core
-        .save_prompt_section(
-            profile.clone(),
-            "Intro".into(),
-            "You work on billing.".into(),
-        )
-        .unwrap();
-    f.agent_with("Both", Some("An older intro."), Some("Intro"), &[]);
-    let before = f.rendered("Both");
-    block_on(f.core.migrate_prompt_templates()).unwrap();
-    assert!(f.has_template("Both"));
-    assert_eq!(f.rendered("Both"), before);
-    assert!(!f.rendered("Both").contains("An older intro."));
 
     // {{custom.sections}} inside a line can't keep the text: the agent and the file stay, and the user is told.
     let f = Fixture::new(false);

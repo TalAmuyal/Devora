@@ -1,0 +1,2 @@
+### Removed
+- **An agent's intro**: the Intro field is gone from the New Agent dialog and from an agent's **Instructions…**, and an intro written there no longer reaches the agent. To brief an agent, write a prompt section in Settings, under **Agent system prompt**, and list it in the agent's template: one that extends Devora's puts it after Devora's own sections, and a copy of Devora's puts it wherever you like.
