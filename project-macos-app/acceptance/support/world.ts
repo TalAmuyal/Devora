@@ -38,6 +38,8 @@ export class AppWorld extends World {
   inboxScrolls = 0;
   /** The keychain accounts the GitHub identity sheet stored pasted secrets in, in order. */
   pastedAccounts: string[] = [];
+  /** The `login` processes with no app left, before the scenario ended its own (`terminal-cleanup.steps.ts`). */
+  orphansBefore?: number[];
   /** Each tab's PTY size, in tab order, as `stty size` reported it. */
   recordedSizes?: { rows: number; cols: number }[];
   /** How many runs of the Claude Code stand-in this scenario has read (each `ccc` run in a terminal starts one). */
