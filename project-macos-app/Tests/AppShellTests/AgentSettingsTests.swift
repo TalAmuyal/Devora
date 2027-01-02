@@ -7,12 +7,13 @@ import TestSupport
 @MainActor
 @Suite(.timeLimit(.minutes(2)))
 struct AgentSettingsTests {
-	func settings(stored: AgentSettingValue? = nil, threshold: (stored: UInt8, used: UInt8)? = nil) -> AgentSettings {
-		AgentSettings(fields: [
-			AgentSettingEntry(key: "template-file", stored: stored, resolved: .text(value: "/inherited.md"), source: .global),
+	/// The compaction threshold as a config stores it (nothing: inherits the default), used as `used`.
+	func settings(stored: AgentSettingValue? = nil, used: UInt8 = 40) -> AgentSettings {
+		let percent = if case .percent? = stored { true } else { false }
+		return AgentSettings(fields: [
 			AgentSettingEntry(
-				key: "compact-threshold", stored: threshold.map { .percent(value: $0.stored) },
-				resolved: .percent(value: threshold?.used ?? 40), source: threshold == nil ? .default : .global),
+				key: "compact-threshold", stored: stored, resolved: .percent(value: used),
+				source: percent ? .global : .default),
 		], inputs: [], inputsCleared: false)
 	}
 
@@ -45,7 +46,7 @@ struct AgentSettingsTests {
 
 	@Test func aThresholdStoredBeforeTheRangeShowsAsStoredAndSaysWhatItsUsedAs() async {
 		let model = AgentSettingsModel(
-			writes: SettingsWriteQueue(), read: { settings(threshold: (stored: 100, used: 90)) },
+			writes: SettingsWriteQueue(), read: { settings(stored: .percent(value: 100), used: 90) },
 			write: { _, _ in true }, writeInput: { _, _, _ in true }, reloadScope: {})
 		await model.reload()
 		#expect(model.input("compact-threshold") == "100")
@@ -64,16 +65,16 @@ struct AgentSettingsTests {
 			write: { key, value in saved.append((key, value)); return true },
 			writeInput: { _, _, _ in true }, reloadScope: {})
 		await model.reload()
-		model.select(.set, key: "template-file")
-		#expect(model.input("template-file") == "/inherited.md")
-		model.edit("template-file", "own.md")
-		#expect(model.showsSave(.templateFile))
-		model.commit("template-file")
+		model.select(.set, key: "compact-threshold")
+		#expect(model.input("compact-threshold") == "40")
+		model.edit("compact-threshold", "65")
+		#expect(model.showsSave(.compactThreshold))
+		model.commit("compact-threshold")
 		await queue.settled()
-		#expect(saved.last?.1 == "own.md")
-		model.edit("template-file", " ")
-		#expect(!model.showsSave(.templateFile))
-		model.select(.default, key: "template-file")
+		#expect(saved.last?.1 == "65")
+		model.edit("compact-threshold", " ")
+		#expect(!model.showsSave(.compactThreshold))
+		model.select(.default, key: "compact-threshold")
 		await queue.settled()
 		#expect(saved.last?.1 == nil)
 	}
@@ -83,10 +84,10 @@ struct AgentSettingsTests {
 			writes: SettingsWriteQueue(), read: { settings(stored: .cleared) },
 			write: { _, _ in true }, writeInput: { _, _, _ in true }, reloadScope: {})
 		await model.reload()
-		#expect(model.mode("template-file") == .set)
-		#expect(model.input("template-file") == "")
-		model.edit("template-file", "own.md")
-		#expect(model.showsSave(.templateFile))
+		#expect(model.mode("compact-threshold") == .set)
+		#expect(model.input("compact-threshold") == "")
+		model.edit("compact-threshold", "65")
+		#expect(model.showsSave(.compactThreshold))
 		#expect(model.hint(model.entry("compact-threshold")!) == "40 · Devora default")
 	}
 
@@ -97,13 +98,13 @@ struct AgentSettingsTests {
 			writes: queue, read: { settings() }, write: { _, _ in false },
 			writeInput: { _, _, _ in false }, reloadScope: { reloads += 1 })
 		await model.reload()
-		model.select(.set, key: "template-file")
-		model.edit("template-file", "draft")
-		model.commit("template-file")
+		model.select(.set, key: "compact-threshold")
+		model.edit("compact-threshold", "70")
+		model.commit("compact-threshold")
 		model.newInput = .init(key: "repo.notes", value: "\n notes \n")
 		model.addInput()
 		await queue.settled()
-		#expect(model.input("template-file") == "draft")
+		#expect(model.input("compact-threshold") == "70")
 		#expect(model.newInput == .init(key: "repo.notes", value: "\n notes \n"))
 		#expect(model.savingInputs.isEmpty)
 		#expect(reloads == 0)
@@ -119,8 +120,8 @@ struct AgentSettingsTests {
 			writes: queue, read: { settings() },
 			write: { _, _ in operations.append("agent write"); return true },
 			writeInput: { _, _, _ in true }, reloadScope: { operations.append("agent read") })
-		agent.edit("template-file", "own.md")
-		agent.commit("template-file")
+		agent.edit("compact-threshold", "65")
+		agent.commit("compact-threshold")
 		generic.edit("prepare-command", to: "mise install")
 		generic.commit("prepare-command", whitespace: .trim)
 		await queue.settled()
@@ -136,11 +137,11 @@ struct AgentSettingsTests {
 			write: { _, _ in true },
 			writeInput: { old, key, value in writes.append((old, key, value)); return true }, reloadScope: {})
 		await model.reload()
-		model.select(.set, key: "template-file")
-		model.edit("template-file", "unsaved.md")
+		model.select(.set, key: "compact-threshold")
+		model.edit("compact-threshold", "75")
 		model.editInput(entry, key: "repo.other", value: "new")
 		await model.reload()
-		#expect(model.input("template-file") == "unsaved.md")
+		#expect(model.input("compact-threshold") == "75")
 		#expect(model.inputDraft(entry).key == "repo.other")
 		model.saveInput(entry)
 		await queue.settled()
@@ -152,23 +153,23 @@ struct AgentSettingsTests {
 
 	@Test func previewReadsSavedValuesOnlyAndRefreshesAfterAQueuedWrite() async {
 		let queue = SettingsWriteQueue()
-		var saved = "saved.md"
+		var saved: UInt8 = 50
 		var renders = 0
 		weak var owner: AgentSettingsModel?
 		let model = AgentSettingsModel(
-			writes: queue, read: { settings(stored: .text(value: saved)) },
-			write: { _, value in saved = value ?? "default.md"; return true },
+			writes: queue, read: { settings(stored: .percent(value: saved), used: saved) },
+			write: { _, value in saved = value.flatMap(UInt8.init) ?? 40; return true },
 			writeInput: { _, _, _ in true }, reloadScope: { await owner?.reload() },
-			readPreview: { renders += 1; return .text(saved) })
+			readPreview: { renders += 1; return .text("at \(saved)") })
 		owner = model
 		await model.reload()
-		#expect(model.preview == .text("saved.md"))
-		model.edit("template-file", "unsaved.md")
-		#expect(model.preview == .text("saved.md"))
+		#expect(model.preview == .text("at 50"))
+		model.edit("compact-threshold", "75")
+		#expect(model.preview == .text("at 50"))
 		#expect(renders == 1)
-		model.commit("template-file")
+		model.commit("compact-threshold")
 		await queue.settled()
-		#expect(model.preview == .text("unsaved.md"))
+		#expect(model.preview == .text("at 75"))
 		#expect(renders == 2)
 	}
 

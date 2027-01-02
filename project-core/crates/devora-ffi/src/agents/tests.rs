@@ -4360,8 +4360,8 @@ fn a_form_that_kept_full_copies_migrates_to_links_and_one_from_before_the_intro_
 }
 
 #[test]
-fn instructions_are_set_only_once_migrated_and_a_dropped_link_forgets_its_text() {
-    use crate::prompt_sections::{AgentSections, PromptSectionLink, PromptSectionScope};
+fn instructions_are_set_only_once_migrated() {
+    use crate::prompt_sections::AgentSections;
     let f = Fixture::new(false);
     f.sections_from_before();
     f.create_from_before("Follows", json!({}));
@@ -4389,44 +4389,61 @@ fn instructions_are_set_only_once_migrated_and_a_dropped_link_forgets_its_text()
         f.rendered("Follows"),
         "The global intro.|The profile's sections.\n"
     );
+}
 
-    block_on(f.core.migrate_prompt_sections()).unwrap();
-    f.rendered("Follows");
+impl Fixture {
+    /// Writes each section, and a template of them in order, to the profile.
+    fn save_template(&self, name: &str, sections: &[(&str, &str)]) {
+        use crate::prompt_templates::PromptTemplateScope::Profile;
+        let profile = Some(self.profile.path_string());
+        for (section, text) in sections {
+            self.core
+                .save_prompt_section(profile.clone(), (*section).into(), (*text).into())
+                .unwrap();
+        }
+        let sections = sections
+            .iter()
+            .map(|(section, _)| template_ref(Profile, section))
+            .collect();
+        self.core
+            .save_prompt_template(profile, name.into(), None, sections)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_section_the_agents_template_no_longer_lists_has_its_last_text_forgotten() {
+    use crate::prompt_templates::PromptTemplateScope::Profile;
+    let f = Fixture::new(false);
+    f.save_template("Both", &[("Style", "Be brief."), ("Review", "Read diffs.")]);
+    f.save_template("One", &[("Style", "Be brief.")]);
+    f.create_using(&f.profile.path, "Golf", Some(template_ref(Profile, "Both")));
+    f.rendered("Golf");
     let kept = || -> i64 {
-        rusqlite::Connection::open(f.profile.path.join("agent-spaces/Follows/.agent-space.db"))
+        rusqlite::Connection::open(f.profile.path.join("agent-spaces/Golf/.agent-space.db"))
             .unwrap()
             .query_row("SELECT count(*) FROM section_texts", [], |row| row.get(0))
             .unwrap()
     };
-    assert_eq!(kept(), 2, "the intro's text and the sections'");
-    block_on(f.core.set_agent_sections(
+    assert_eq!(kept(), 2);
+    block_on(f.core.set_agent_template(
         f.profile.path_string(),
-        "Follows".into(),
-        AgentSections {
-            sections: vec![PromptSectionLink {
-                scope: PromptSectionScope::Profile,
-                name: "Custom sections".into(),
-            }],
-            ..none()
-        },
+        "Golf".into(),
+        template_ref(Profile, "One"),
     ))
     .unwrap();
-    assert_eq!(kept(), 1, "the intro it no longer links to is forgotten");
-    assert_eq!(f.rendered("Follows"), "|The profile's sections.\n");
+    assert_eq!(f.rendered("Golf"), "Be brief.\n");
+    assert_eq!(kept(), 1);
 }
 
 #[test]
 fn the_instructions_sheets_preview_is_what_the_agent_is_told_once_saved() {
-    use crate::prompt_sections::{AgentSections, PromptSectionLink, PromptSectionScope};
+    use crate::prompt_sections::AgentSections;
+    use crate::prompt_templates::PromptTemplateScope::Profile;
     let f = Fixture::new(false);
-    f.sections_from_before();
     f.create("Keeper");
-    fs::write(
-        f.profile.path.join("instructions.md"),
-        "{{intro}}|{{custom.sections}}|{{space.repos}}|{{note}}",
-    )
-    .unwrap();
-    // Its repos, and an input of its own the sheet doesn't show, which setting its sections leaves alone.
+    f.save_template("Mine", &[("Style", "Be brief.|{{space.repos}}|{{note}}")]);
+    // Its repos, and an input of its own the sheet doesn't show, which setting its template leaves alone.
     rusqlite::Connection::open(
         f.profile
             .path
@@ -4438,31 +4455,18 @@ fn the_instructions_sheets_preview_is_what_the_agent_is_told_once_saved() {
         [],
     )
     .unwrap();
-    f.core
-        .save_prompt_section(
-            Some(f.profile.path_string()),
-            "Style".into(),
-            "Be brief.".into(),
-        )
-        .unwrap();
     let sections = AgentSections {
         intro_entry: None,
-        intro: Some("Its intro.".into()),
-        sections: vec![PromptSectionLink {
-            scope: PromptSectionScope::Profile,
-            name: "Style".into(),
-        }],
-        template: None,
+        intro: None,
+        sections: vec![],
+        template: Some(template_ref(Profile, "Mine")),
     };
 
     let preview = f
         .core
         .agent_sections_preview(f.profile.path_string(), "Keeper".into(), sections.clone())
         .unwrap();
-    assert_eq!(
-        preview,
-        "Its intro.|Be brief.|~/work/devora|Its own note.\n"
-    );
+    assert_eq!(preview, "Be brief.|~/work/devora|Its own note.\n");
     block_on(
         f.core
             .set_agent_sections(f.profile.path_string(), "Keeper".into(), sections),
@@ -4472,32 +4476,17 @@ fn the_instructions_sheets_preview_is_what_the_agent_is_told_once_saved() {
 }
 
 #[test]
-fn renaming_an_entry_follows_it_in_a_running_agents_links_and_keeps_its_instructions() {
+fn renaming_an_entry_keeps_the_instructions_of_a_running_agent_whose_template_lists_it() {
+    use crate::prompt_templates::PromptTemplateScope::Profile;
     let f = Fixture::new(false);
-    f.sections_from_before();
+    f.list_profile();
     let profile = Some(f.profile.path_string());
-    f.core
-        .save_prompt_section(
-            profile.clone(),
-            "Rules".into(),
-            "## Rules\n\nOne at a time.\n".into(),
-        )
-        .unwrap();
-    let link = |name: &str| crate::prompt_sections::PromptSectionLink {
-        scope: crate::prompt_sections::PromptSectionScope::Profile,
-        name: name.into(),
-    };
-    f.create_form(AgentCreationForm {
-        name: "Linked".into(),
-        repos: vec![],
-        inputs: HashMap::new(),
-        keep_coding_instructions: true,
-        model: None,
-        github_identity: None,
-        intro_entry: None,
-        sections: vec![link("rules")],
-        template: None,
-    });
+    f.save_template("Mine", &[("Rules", "## Rules\n\nOne at a time.\n")]);
+    f.create_using(
+        &f.profile.path,
+        "Linked",
+        Some(template_ref(Profile, "Mine")),
+    );
     let events = f.core.subscribe_agent_chats().unwrap();
     let tab = f.open("Linked");
     f.wait(&events, |c| {
@@ -4505,32 +4494,32 @@ fn renaming_an_entry_follows_it_in_a_running_agents_links_and_keeps_its_instruct
     });
 
     let unreached = block_on(f.core.rename_prompt_section(
-        profile.clone(),
+        profile,
         "RULES".into(),
         "House rules".into(),
     ))
     .unwrap();
     assert!(unreached.is_empty());
-    assert_eq!(
-        f.core
-            .agent_sections(f.profile.path_string(), "Linked".into())
-            .unwrap()
-            .sections,
-        [link("House rules")]
-    );
-    assert_eq!(
-        f.sections(profile.clone()),
-        [("House rules".into(), vec!["Linked".to_string()])]
-    );
+    assert_eq!(f.template_file(&f.profile.path, "Mine"), "House rules\n");
 
     // The same text under the new name: nothing changed for the agent to refresh to.
-    let chat = f.wait(&events, |c| c.tab == tab);
-    assert!(!chat.instructions.pending);
-
-    // Removed, it keeps its text, and the chat says it's missing.
-    f.core
-        .remove_prompt_section(profile.clone(), "House rules".into())
+    let turn = |text: &str| {
+        let chat = f.wait(&events, |c| c.tab == tab && !c.turn_running);
+        let before = chat.items.len();
+        block_on(
+            f.core
+                .send_agent_turn(tab, chat.generation, text.to_owned()),
+        )
         .unwrap();
+        f.wait(&events, |c| {
+            c.tab == tab && !c.turn_running && c.items.len() > before
+        })
+    };
+    assert!(!turn("after the rename").instructions.pending);
+
+    // Its file gone, it keeps its text, and the chat says it's missing.
+    fs::remove_file(f.profile.path.join("sections/House rules.md")).unwrap();
+    turn("after the removal");
     let chat = f.wait(&events, |c| {
         c.tab == tab && !c.instructions.missing.is_empty()
     });
@@ -4543,7 +4532,7 @@ fn renaming_an_entry_follows_it_in_a_running_agents_links_and_keeps_its_instruct
     assert!(!chat.instructions.pending, "its text is the same");
     block_on(f.core.shutdown_agents()).unwrap();
     events.close().unwrap();
-    assert_eq!(f.rendered("Linked"), "|## Rules\n\nOne at a time.\n");
+    assert_eq!(f.rendered("Linked"), "## Rules\n\nOne at a time.\n");
 }
 
 /// Makes the agents' `claude` the fake CLI reporting a plan's limits (`fake_cli.py`'s DEVORA_FAKE_PLAN), each agent as

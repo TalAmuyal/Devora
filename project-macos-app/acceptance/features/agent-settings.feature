@@ -81,7 +81,7 @@ Feature: Agent settings at global and profile scopes
     And Agent input "intro" should be absent
 
   Scenario: The profile preview follows saved settings
-    Given profile "Work" has a prompt template with text:
+    Given profile "Work" has the default prompt template "Mine" with the text:
       """
       The team is {{team}}.
       """
@@ -89,7 +89,6 @@ Feature: Agent settings at global and profile scopes
     Then the Agent prompt preview should not be shown
     When the user adds Agent input "team" with value "core"
     And the user opens the "Work" settings detail
-    And the user sets "agent.template-file" to "preview.md"
     Then the saved Agent prompt preview should contain "The team is core."
     When the user saves Agent input "team" as "team" with value "apps"
     Then the saved Agent prompt preview should contain "The team is apps."
@@ -97,12 +96,12 @@ Feature: Agent settings at global and profile scopes
     Then the saved Agent prompt preview should contain "The team is core."
 
   Scenario: Preview explains creation errors inline and recovers after an input save
-    Given profile "Work" has a prompt template with text:
+    Given profile "Work" has the default prompt template "Mine" with the text:
       """
       Required input is {{required.value}}.
       """
-    When the user opens the "Work" settings detail
-    And the user sets "agent.template-file" to "preview.md"
+    When the user opens the "User Defaults" settings detail
+    And the user opens the "Work" settings detail
     Then the Agent prompt preview error should include "required.value"
     When the user adds Agent input "required.value" with value "provided"
     Then the saved Agent prompt preview should contain "Required input is provided."
