@@ -12,22 +12,22 @@
 //!   the inventory links to what it followed, and is marked migrated (`sections::VERSION`), so it's never migrated
 //!   again; (c) a scope's old keys are removed only once every agent that could follow them is migrated, else the next
 //!   start tries again.
-use super::{Agents, ForAgent, SectionLink, SectionScope, SectionsChange};
+use super::{prompt_templates, Agents, ForAgent, SectionLink, SectionScope, SectionsChange};
 use devora_agent_space::sections::{keep_as_entry, VERSION};
 use devora_agent_space::Space;
 use devora_app::log::Level;
-use devora_config::agent::sections as inventory;
+use devora_config::agent::{sections as inventory, templates};
 use std::path::{Path, PathBuf};
 
 /// The names the migration gives the config's intro and custom sections.
 pub const MIGRATED_INTRO: &str = "Intro";
 pub const MIGRATED_SECTIONS: &str = "Custom sections";
 
-/// One entry of a scope's inventory, with the agents that link to it.
+/// One entry of a scope's inventory, with what uses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedSection {
     pub entry: inventory::Entry,
-    /// "<profile name>/<agent>" for a global entry, the agent's name for a profile's.
+    /// The agents that have it: "<profile name>/<agent>" for a global entry, the agent's name for a profile's.
     pub used_by: Vec<String>,
     /// The templates that list it, as `prompt_templates` names them.
     pub in_templates: Vec<String>,
@@ -76,7 +76,8 @@ fn links_to(
 }
 
 impl Agents {
-    /// A scope's entries, each with the agents that link to it.
+    /// A scope's entries, each with the agents that link to it or have it through their template, whichever template of
+    /// its bases lists it. An agent whose template can't be resolved has none.
     pub fn list_sections(
         &self,
         profile: Option<&Path>,
@@ -93,18 +94,33 @@ impl Agents {
                         Some(label) => format!("{label}/{}", space.name),
                         None => space.name,
                     };
-                    spaces.push((name, sections));
+                    let through_template = sections
+                        .template
+                        .as_ref()
+                        .and_then(|template| {
+                            self.resolve_template(Some(reached), global_config, &template.to_ref())
+                                .ok()
+                        })
+                        .map(|resolved| resolved.sections)
+                        .unwrap_or_default();
+                    spaces.push((name, sections, through_template));
                 }
             }
         }
         inventory::list(&folder(profile, global_config))?
             .into_iter()
             .map(|entry| {
+                let this = templates::Ref::new(prompt_templates::scope(profile), &entry.name);
                 Ok(ListedSection {
                     used_by: spaces
                         .iter()
-                        .filter(|(_, sections)| links_to(sections, scope, &entry.name))
-                        .map(|(name, _)| name.clone())
+                        .filter(|(_, sections, through_template)| {
+                            links_to(sections, scope, &entry.name)
+                                || through_template
+                                    .iter()
+                                    .any(|listed| prompt_templates::same(listed, &this))
+                        })
+                        .map(|(name, _, _)| name.clone())
                         .collect(),
                     in_templates: self.section_templates(
                         profile,

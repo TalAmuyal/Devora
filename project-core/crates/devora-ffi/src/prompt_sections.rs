@@ -30,7 +30,7 @@ pub struct PromptSection {
     pub size: Option<u64>,
     /// Why it can't be used, when it can't.
     pub problem: Option<String>,
-    /// The agents that link to it: by name, or "<profile>/<name>" for a global entry.
+    /// The agents that have it, through their template or a link of their own: by name, or "<profile>/<name>" for a global entry.
     pub used_by: Vec<String>,
     /// The templates that list it, which keep it from being removed.
     pub in_templates: Vec<String>,

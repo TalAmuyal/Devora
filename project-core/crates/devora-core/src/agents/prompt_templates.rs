@@ -36,7 +36,7 @@ fn root(profile: Option<&Path>, global_config: &Path) -> PathBuf {
     }
 }
 
-fn scope(profile: Option<&Path>) -> templates::Scope {
+pub(super) fn scope(profile: Option<&Path>) -> templates::Scope {
     match profile {
         Some(_) => templates::Scope::Profile,
         None => templates::Scope::Global,
@@ -507,6 +507,6 @@ impl Agents {
     }
 }
 
-fn same(a: &templates::Ref, b: &templates::Ref) -> bool {
+pub(super) fn same(a: &templates::Ref, b: &templates::Ref) -> bool {
     a.scope == b.scope && templates::key(&a.name) == templates::key(&b.name)
 }
