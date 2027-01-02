@@ -4494,13 +4494,18 @@ fn renaming_an_entry_keeps_the_instructions_of_a_running_agent_whose_template_li
     });
 
     let unreached = block_on(f.core.rename_prompt_section(
-        profile,
+        profile.clone(),
         "RULES".into(),
         "House rules".into(),
     ))
     .unwrap();
     assert!(unreached.is_empty());
-    assert_eq!(f.template_file(&f.profile.path, "Mine"), "House rules\n");
+    let listed = f.core.list_prompt_sections(profile).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].name.as_str(), &listed[0].in_templates[..]),
+        ("House rules", &["Mine".to_string()][..])
+    );
 
     // The same text under the new name: nothing changed for the agent to refresh to.
     let turn = |text: &str| {

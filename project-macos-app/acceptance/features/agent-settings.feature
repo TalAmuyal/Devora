@@ -100,6 +100,7 @@ Feature: Agent settings at global and profile scopes
       """
       Required input is {{required.value}}.
       """
+    # "Work" is open already, as it was before its template was written, and is read again only when selected anew.
     When the user opens the "User Defaults" settings detail
     And the user opens the "Work" settings detail
     Then the Agent prompt preview error should include "required.value"
