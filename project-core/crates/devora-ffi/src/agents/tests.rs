@@ -5149,13 +5149,15 @@ fn templates_are_saved_used_extended_and_renamed_and_what_uses_one_keeps_it() {
         "extended by More"
     );
     let sections = f.core.list_prompt_sections(profile.clone()).unwrap();
+    let review = sections
+        .iter()
+        .find(|section| section.name == "Review")
+        .unwrap();
+    assert_eq!(review.in_templates, ["Reviewing"]);
     assert_eq!(
-        sections
-            .iter()
-            .find(|section| section.name == "Review")
-            .unwrap()
-            .in_templates,
-        ["Reviewing"]
+        review.used_by,
+        ["Golf"],
+        "through the template More extends"
     );
     assert!(
         f.core
