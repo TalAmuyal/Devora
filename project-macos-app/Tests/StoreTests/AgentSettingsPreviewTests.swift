@@ -10,9 +10,13 @@ struct AgentSettingsPreviewTests {
 		let active = try fixture.makeProfile("Active")
 		let other = try fixture.makeProfile("Other")
 		try fixture.registerProfiles([active, other])
-		let file = URL(filePath: other).appending(path: "template.md")
+		for folder in ["sections", "templates"] {
+			try FileManager.default.createDirectory(atPath: other + "/" + folder, withIntermediateDirectories: true)
+		}
+		try "Mine\n".write(toFile: other + "/templates/Mine.template", atomically: true, encoding: .utf8)
+		let file = URL(filePath: other).appending(path: "sections/Mine.md")
 		try "Profile prompt {{team}} in {{space.path}}".write(to: file, atomically: true, encoding: .utf8)
-		try #"{"name":"Other","agent":{"template-file":"template.md","inputs":{"team":"Other team"}}}"#
+		try #"{"name":"Other","agent":{"template":"Mine","inputs":{"team":"Other team"}}}"#
 			.write(to: URL(filePath: other).appending(path: "config.json"), atomically: true, encoding: .utf8)
 		let store = Store(configPath: fixture.configPath, state: .inMemory, log: try fixture.log())
 		await store.load(selecting: active)

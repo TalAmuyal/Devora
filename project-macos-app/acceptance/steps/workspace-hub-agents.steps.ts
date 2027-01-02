@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DataTable, Given, When, Then } from '@cucumber/cucumber';
 import type { AppState, HubAgentsState, NewAgentState } from '../support/bridge';
+import { setDefaultTemplate } from '../support/prompt-template';
 import { AppWorld } from '../support/world';
 import { closeWindowSurfaces } from './workspace-hub.steps';
 import { agentLaunches } from '../support/fake-cli';
@@ -45,13 +46,8 @@ Given('the Workspace Hub shows the agents', async function (this: AppWorld) {
   await openHubAgents(this);
 });
 
-Given('the profile\'s agent template is {string}', function (this: AppWorld, template: string) {
-  const file = path.join(this.profilePath!, 'agent-template.md');
-  fs.writeFileSync(file, template);
-  const configPath = path.join(this.profilePath!, 'config.json');
-  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-  config.agent = { ...config.agent, 'template-file': 'agent-template.md' };
-  fs.writeFileSync(configPath, JSON.stringify(config));
+Given('the profile\'s default prompt template is {string}', function (this: AppWorld, text: string) {
+  setDefaultTemplate(this.profilePath!, 'Mine', text);
 });
 
 Given('an agent {string} was created', async function (this: AppWorld, name: string) {

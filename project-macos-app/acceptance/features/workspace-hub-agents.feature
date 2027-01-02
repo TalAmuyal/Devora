@@ -41,7 +41,7 @@ Feature: The Workspace Hub's agents
     Then the agent "Echo" should be idle
 
   Scenario: A template field only the form fills is required, and can be saved to the profile
-    Given the profile's agent template is "{{agent.name}} works on {{team}}"
+    Given the profile's default prompt template is "{{agent.name}} works on {{team}}"
     And the Workspace Hub shows the agents
     When the user opens the New Agent dialog
     Then the New Agent dialog should require the field "team"

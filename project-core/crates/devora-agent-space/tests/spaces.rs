@@ -2,13 +2,15 @@ use devora_agent::protocol::{KnownMessage, Message};
 use devora_agent::session::{stop_tree, CliProcess, SessionEvent, ToolGroup};
 use devora_agent::transcript::{ItemState, SystemKind, TranscriptChange, TranscriptContent};
 use devora_agent_space::inbox::{SubscriptionHealth, SubscriptionKind};
-use devora_agent_space::sections::{Link as SectionLink, Scope as SectionScope, Sections};
+use devora_agent_space::sections::{
+    Link as SectionLink, Scope as SectionScope, Sections, TemplateLink, TemplateScope,
+};
 use devora_agent_space::{
     model_defaults, template, AppRun, ChosenEffort, ChosenModel, CreationForm, LaunchContext,
     ModelChoice, Notification, RunningSpace, Space, SpaceEvent,
 };
 use devora_app::log::Log;
-use devora_config::agent::sections as inventory;
+use devora_config::agent::{sections as inventory, templates};
 use devora_platform::processes::{ProcessTable, SystemProcessTable};
 use devora_workspace::creation::{CreationHandle, EventSink};
 use devora_workspace::operation::Ending;
@@ -56,7 +58,37 @@ impl Fixture {
             model: None,
             command: None,
             github_identity: None,
-            sections: Default::default(),
+            sections: Sections {
+                template: Some(TemplateLink::default_builtin()),
+                ..Sections::new()
+            },
+        }
+    }
+    /// A form whose instructions are `text` alone: a template of the profile with one section, "Instructions".
+    fn form_instructed(&self, name: &str, text: &str) -> CreationForm {
+        self.instruct(text);
+        templates::save(
+            &templates::folder(&self.profile),
+            "Instructions",
+            "Instructions\n",
+        )
+        .unwrap();
+        self.form_with_template(name, "Instructions")
+    }
+    /// Sets the text of the section [`Self::form_instructed`] uses.
+    fn instruct(&self, text: &str) {
+        inventory::save(&inventory::folder(&self.profile), "Instructions", text).unwrap();
+    }
+    fn form_with_template(&self, name: &str, template: &str) -> CreationForm {
+        CreationForm {
+            sections: Sections {
+                template: Some(TemplateLink {
+                    scope: TemplateScope::Profile,
+                    name: template.into(),
+                }),
+                ..Sections::new()
+            },
+            ..self.form(name)
         }
     }
     /// Creates a space, uncancelled, so it ends done or failed.
@@ -304,24 +336,27 @@ fn a_cancelled_creation_whose_rollback_fails_ends_as_a_failure_that_says_so() {
 #[test]
 fn frozen_rendering_merges_inputs_and_survives_template_removal() {
     let fixture = Fixture::new();
-    let template = fixture.profile.join("instructions.md");
-    std::fs::write(&template, "{{agent.name}}|{{value}}|{{global}}|{{intro}}").unwrap();
-    std::fs::write(&fixture.global,json!({"agent":{"inputs":{"value":"global","global":"from global"},"user-details":"global user"}}).to_string()).unwrap();
-    std::fs::write(fixture.profile.join("config.json"),json!({"agent":{"template-file":"instructions.md","inputs":{"value":"profile"},"user-details":"profile user"}}).to_string()).unwrap();
-    let mut form = fixture.form("Delta");
+    std::fs::write(
+        &fixture.global,
+        json!({"agent":{"inputs":{"value":"global","global":"from global"}}}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.profile.join("config.json"),
+        json!({"agent":{"inputs":{"value":"profile"}}}).to_string(),
+    )
+    .unwrap();
+    let mut form = fixture.form_instructed("Delta", "{{agent.name}}|{{value}}|{{global}}");
     form.inputs
         .insert("value".into(), "form {{literal}}".into());
     let space = fixture.create_with(form, &CreationHandle::new()).unwrap();
-    assert_eq!(
-        space.instructions(),
-        "Delta|form {{literal}}|from global|profile user\n"
-    );
+    assert_eq!(space.instructions(), "Delta|form {{literal}}|from global\n");
     let id = space.saved_session().session_id.clone();
     drop(space);
-    std::fs::remove_file(template).unwrap();
+    templates::remove(&templates::folder(&fixture.profile), "Instructions").unwrap();
     std::fs::write(
         fixture.profile.join("config.json"),
-        r#"{"agent":{"template-file":"gone.md"},"claude":{"default-model":"sonnet","effort":"low"}}"#,
+        r#"{"claude":{"default-model":"sonnet","effort":"low"}}"#,
     )
     .unwrap();
     let reopened = Space::open(&fixture.profile, "Delta").unwrap();
@@ -338,7 +373,15 @@ fn frozen_rendering_merges_inputs_and_survives_template_removal() {
 }
 
 #[test]
-fn missing_or_malformed_placeholders_fail_before_reservation() {
+fn a_missing_value_fails_before_reservation() {
+    let fixture = Fixture::new();
+    let form = fixture.form_instructed("bad", "{{missing}}");
+    assert!(fixture.create(form).is_err());
+    assert!(!fixture.profile.join("agent-spaces/bad").exists());
+}
+
+#[test]
+fn missing_or_malformed_placeholders_of_a_template_file_fail_before_reservation() {
     let fixture = Fixture::new();
     let file = fixture.profile.join("template.md");
     std::fs::write(
@@ -354,7 +397,10 @@ fn missing_or_malformed_placeholders_fail_before_reservation() {
         "{{nested{{key}}",
     ] {
         std::fs::write(&file, text).unwrap();
-        assert!(fixture.create(fixture.form("bad")).is_err(), "{text}");
+        assert!(
+            fixture.create(from_before(&fixture, "bad")).is_err(),
+            "{text}"
+        );
         assert!(!fixture.profile.join("agent-spaces/bad").exists());
     }
     assert_eq!(
@@ -1063,17 +1109,10 @@ fn a_symlinked_agent_spaces_gives_every_path_under_it_through_its_target() {
         .join("spaces-elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, fixture.profile.join("agent-spaces")).unwrap();
-    std::fs::write(fixture.profile.join("instructions.md"), "{{space.path}}").unwrap();
-    std::fs::write(
-        fixture.profile.join("config.json"),
-        json!({"prepare-command":"true","agent":{"template-file":"instructions.md"}}).to_string(),
-    )
-    .unwrap();
-    let named =
-        devora_agent_space::preview(&fixture.profile, &fixture.global, &fixture.form("Delta"))
-            .unwrap();
+    let form = fixture.form_instructed("Delta", "{{space.path}}");
+    let named = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap();
 
-    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let space = fixture.create(form).unwrap();
     assert_eq!(space.path(), elsewhere.join("Delta"));
     assert_eq!(
         named.trim_end(),
@@ -1089,19 +1128,15 @@ fn a_symlinked_agent_spaces_gives_every_path_under_it_through_its_target() {
 #[test]
 fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources() {
     let fixture = Fixture::new();
-    std::fs::write(
-        fixture.profile.join("instructions.md"),
-        "{{agent.name}} {{team}} {{focus}} {{intro}} {{space.path}} {{ticket}} {{focus}}",
-    )
-    .unwrap();
+    let text = "{{agent.name}} {{team}} {{focus}} {{user}} {{space.path}} {{ticket}} {{focus}}";
     std::fs::write(
         &fixture.global,
-        json!({"agent":{"user-details":"Tal"}}).to_string(),
+        json!({"agent":{"inputs":{"user":"Tal"}}}).to_string(),
     )
     .unwrap();
     std::fs::write(
         fixture.profile.join("config.json"),
-        json!({"agent":{"template-file":"instructions.md","inputs":{"team":"core"}}}).to_string(),
+        json!({"agent":{"inputs":{"team":"core"}}}).to_string(),
     )
     .unwrap();
     let fields = |form: &CreationForm| {
@@ -1114,17 +1149,17 @@ fn creation_fields_list_form_only_then_prefilled_then_derived_with_their_sources
     use devora_agent_space::Source::*;
     let some = |s: &str| Some(s.to_string());
     assert_eq!(
-        fields(&fixture.form("")),
+        fields(&fixture.form_instructed("", text)),
         vec![
             ("focus".into(), None, None),
             ("ticket".into(), None, None),
             ("team".into(), some("core"), Some(Profile)),
-            ("intro".into(), some("Tal"), Some(Global)),
+            ("user".into(), some("Tal"), Some(Global)),
             ("agent.name".into(), None, Some(Derived)),
             ("space.path".into(), None, Some(Derived)),
         ]
     );
-    let named = fields(&fixture.form("Echo"));
+    let named = fields(&fixture.form_instructed("Echo", text));
     let space = std::fs::canonicalize(&fixture.profile)
         .unwrap()
         .join("agent-spaces/Echo");
@@ -1734,18 +1769,8 @@ fn the_preview_is_what_creation_renders_and_coding_instructions_can_be_replaced(
     ));
 
     // A template value only the form can fill makes the preview say why creation would fail.
-    std::fs::write(
-        fixture.profile.join("template.md"),
-        "{{agent.name}} on {{team}}",
-    )
-    .unwrap();
-    std::fs::write(
-        fixture.profile.join("config.json"),
-        json!({"prepare-command":"true","agent":{"template-file":"template.md"}}).to_string(),
-    )
-    .unwrap();
-    let error = devora_agent_space::preview(&fixture.profile, &fixture.global, &fixture.form(""))
-        .unwrap_err();
+    let form = fixture.form_instructed("", "{{agent.name}} on {{team}}");
+    let error = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap_err();
     assert!(error.contains("team"), "{error}");
 }
 
@@ -5679,16 +5704,12 @@ fn without_knowledge_bases_the_built_in_template_renders_as_it_did_before_them()
     let fixture = Fixture::new();
     let form = fixture.form("Echo");
     let now = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap();
-    let before: String = devora_agent_space::template::DEFAULT
+    let before: String = templates::compose_builtin(templates::DEFAULT)
+        .unwrap()
         .split_inclusive('\n')
         .filter(|line| !line.starts_with("{{knowledge."))
         .collect();
-    std::fs::write(fixture.profile.join("before.md"), before).unwrap();
-    std::fs::write(
-        fixture.profile.join("config.json"),
-        json!({"prepare-command":"true","agent":{"template-file":"before.md"}}).to_string(),
-    )
-    .unwrap();
+    let form = fixture.form_instructed("Echo", &before);
     let then = devora_agent_space::preview(&fixture.profile, &fixture.global, &form).unwrap();
     assert_eq!(now, then);
 }
@@ -5756,15 +5777,10 @@ fn the_instructions_list_each_folder_base_and_each_repo_base_the_agent_has_a_wor
     assert!(without_notes.contains("goes in the KB (below)."));
 }
 
-/// A profile whose template shows four inputs, with `agent` as its agent section, whose `team` is "core" unless it says.
-fn with_template(fixture: &Fixture, agent: serde_json::Value) {
-    std::fs::write(
-        fixture.profile.join("instructions.md"),
-        "{{team}}|{{value}}|{{other}}|{{intro}}",
-    )
-    .unwrap();
-    let mut agent = agent;
-    agent["template-file"] = json!("instructions.md");
+const INPUTS: &str = "{{team}}|{{value}}|{{other}}";
+
+/// A profile with `agent` as its agent section, whose `team` is "core" unless it says; [`INPUTS`] shows its inputs.
+fn with_agent(fixture: &Fixture, mut agent: serde_json::Value) {
     if agent["inputs"]["team"].is_null() {
         agent["inputs"]["team"] = json!("core");
     }
@@ -5773,6 +5789,25 @@ fn with_template(fixture: &Fixture, agent: serde_json::Value) {
         json!({"prepare-command": "true", "agent": agent}).to_string(),
     )
     .unwrap();
+}
+
+/// As [`with_agent`], with a template file that shows the inputs and the intro.
+fn with_template_file(fixture: &Fixture, mut agent: serde_json::Value) {
+    std::fs::write(
+        fixture.profile.join("instructions.md"),
+        format!("{INPUTS}|{{{{intro}}}}"),
+    )
+    .unwrap();
+    agent["template-file"] = json!("instructions.md");
+    with_agent(fixture, agent);
+}
+
+/// A form from before prompt sections and templates.
+fn from_before(fixture: &Fixture, name: &str) -> CreationForm {
+    CreationForm {
+        sections: Sections::default(),
+        ..fixture.form(name)
+    }
 }
 
 fn with_sections_template(fixture: &Fixture) {
@@ -5831,50 +5866,28 @@ fn an_agents_own_intro_takes_its_values_beside_a_linked_section() {
     }
 }
 
-// The intro and a section take the agent's values, under the rule for text a user wrote: a well-formed name Devora
-// doesn't know is an error naming it, and braces that aren't a placeholder are copied as written.
+// A section takes the agent's values, under the rule for text a user wrote: a well-formed name Devora doesn't know is an
+// error naming it, and braces that aren't a placeholder are copied as written.
 #[test]
-fn an_intros_and_a_sections_placeholders_take_the_agents_values() {
+fn a_sections_placeholders_take_the_agents_values() {
     let fixture = Fixture::new();
     let log = Log::open(&fixture.root.path().join("log")).unwrap();
-    with_sections_template(&fixture);
-    let global = inventory::global_folder(&fixture.global);
     let profile = inventory::folder(&fixture.profile);
-    inventory::save(
-        &global,
-        "Intro",
-        "You work with {{agent.name}} in {{space.path}}.\n{{knowledge.lesson}}\n",
-    )
-    .unwrap();
     inventory::save(
         &profile,
         "Quoted",
         "## Quoted\n\n- ${{ secrets.TOKEN }}\n- {{ agent.nmae }}\n- {{agent.name}} again\n",
     )
     .unwrap();
+    templates::save(&templates::folder(&fixture.profile), "Picks", "Quoted\n").unwrap();
 
-    let mut form = fixture.form("Delta");
-    form.sections = Sections {
-        intro: Some(link(SectionScope::Global, "Intro")),
-        list: vec![link(SectionScope::Profile, "Quoted")],
-        ..Sections::new()
-    };
-    let mut space = fixture.create(form).unwrap();
+    let mut space = fixture
+        .create(fixture.form_with_template("Delta", "Picks"))
+        .unwrap();
     let instructions = space.instructions().to_owned();
-    assert!(
-        instructions.starts_with("You work with Delta in "),
-        "{instructions}"
-    );
-    assert!(
-        instructions.contains(
-            "profile/agent-spaces/Delta.
-|"
-        ),
-        "{instructions}"
-    );
-    assert!(
-        instructions.contains("- ${{ secrets.TOKEN }}\n- {{ agent.nmae }}\n- Delta again"),
-        "{instructions}"
+    assert_eq!(
+        instructions,
+        "## Quoted\n\n- ${{ secrets.TOKEN }}\n- {{ agent.nmae }}\n- Delta again\n"
     );
 
     // A name Devora doesn't know is an error naming it: an edit that puts one in an entry leaves the agent on the
@@ -5884,23 +5897,15 @@ fn an_intros_and_a_sections_placeholders_take_the_agents_values() {
         space.current_instructions(&fixture.global, &log),
         Err("In the section \"Quoted\": missing template value: agent.nmae".into())
     );
-    inventory::save(&profile, "Quoted", "## Quoted\n\nRead it whole.\n").unwrap();
-    inventory::save(&global, "Intro", "{{agent.nmae}}\n").unwrap();
-    assert_eq!(
-        space.current_instructions(&fixture.global, &log),
-        Err("In the intro: missing template value: agent.nmae".into())
-    );
     assert_eq!(space.instructions(), instructions, "it keeps what it has");
 }
 
 #[test]
-fn an_agent_renders_its_linked_entries_in_order_and_never_the_profiles_intro_or_sections() {
+fn an_agent_renders_its_templates_entries_in_order_and_follows_their_edits() {
     let fixture = Fixture::new();
     let log = Log::open(&fixture.root.path().join("log")).unwrap();
-    with_sections_template(&fixture);
     let global = inventory::global_folder(&fixture.global);
     let profile = inventory::folder(&fixture.profile);
-    inventory::save(&global, "Maintainer", "I maintain the core.\n").unwrap();
     inventory::save(
         &profile,
         "Guidelines",
@@ -5908,20 +5913,19 @@ fn an_agent_renders_its_linked_entries_in_order_and_never_the_profiles_intro_or_
     )
     .unwrap();
     inventory::save(&global, "Review", "## Review\n\nRead it whole.\n").unwrap();
+    templates::save(
+        &templates::folder(&fixture.profile),
+        "Picks",
+        "Guidelines\nglobal/Review\n",
+    )
+    .unwrap();
 
-    let mut form = fixture.form("Delta");
-    form.sections = Sections {
-        intro: Some(link(SectionScope::Global, "maintainer")),
-        list: vec![
-            link(SectionScope::Profile, "Guidelines"),
-            link(SectionScope::Global, "Review"),
-        ],
-        ..Sections::new()
-    };
-    let mut space = fixture.create(form).unwrap();
+    let mut space = fixture
+        .create(fixture.form_with_template("Delta", "Picks"))
+        .unwrap();
     assert_eq!(
         space.instructions(),
-        "I maintain the core.\n|## Guidelines\n\nOne item at a time.\n\n## Review\n\nRead it whole.\n"
+        "## Guidelines\n\nOne item at a time.\n\n## Review\n\nRead it whole.\n"
     );
 
     inventory::save(
@@ -5938,42 +5942,29 @@ fn an_agent_renders_its_linked_entries_in_order_and_never_the_profiles_intro_or_
         "an edit to an entry reaches the agent"
     );
     assert!(space.section_problems().is_empty());
-
-    // Without an intro entry, the agent has its own intro, or none: never the profile's.
-    let mut own = fixture.form("Echo");
-    own.inputs = BTreeMap::from([("intro".into(), "The profile's intro.".into())]);
-    own.sections = Sections::new();
-    assert_eq!(
-        fixture.create(own).unwrap().instructions(),
-        "The profile's intro.|\n",
-        "an own intro equal to the profile's is kept"
-    );
-    let mut none = fixture.form("Foxtrot");
-    none.sections = Sections::new();
-    assert_eq!(fixture.create(none).unwrap().instructions(), "|\n");
 }
 
 #[test]
 fn an_entry_that_cant_be_read_renders_as_its_last_text_and_says_so() {
     let fixture = Fixture::new();
     let log = Log::open(&fixture.root.path().join("log")).unwrap();
-    with_sections_template(&fixture);
     let profile = inventory::folder(&fixture.profile);
     let kept = fixture.root.path().join("checklist.md");
     std::fs::write(&kept, "## Checklist\n\nTag it.\n").unwrap();
     inventory::link(&profile, "Checklist", &kept).unwrap();
 
-    let mut form = fixture.form("Delta");
-    form.sections = Sections {
-        list: vec![
-            link(SectionScope::Profile, "Checklist"),
-            link(SectionScope::Profile, "Never written"),
-        ],
-        ..Sections::new()
-    };
-    let mut space = fixture.create(form).unwrap();
+    templates::save(
+        &templates::folder(&fixture.profile),
+        "Picks",
+        "Checklist\nNever written\n",
+    )
+    .unwrap();
+
+    let mut space = fixture
+        .create(fixture.form_with_template("Delta", "Picks"))
+        .unwrap();
     let before = space.instructions().to_owned();
-    assert_eq!(before, "|## Checklist\n\nTag it.\n");
+    assert_eq!(before, "## Checklist\n\nTag it.\n");
 
     std::fs::remove_file(&kept).unwrap();
     let after = space.current_instructions(&fixture.global, &log).unwrap();
@@ -6016,27 +6007,27 @@ fn an_entry_that_cant_be_read_renders_as_its_last_text_and_says_so() {
 fn an_agent_follows_its_profile_except_for_the_values_it_was_created_with_its_own() {
     let fixture = Fixture::new();
     let log = Log::open(&fixture.root.path().join("log")).unwrap();
-    with_template(
+    with_agent(
         &fixture,
         json!({"inputs": {"team": "profile team", "value": "profile", "other": "profile other"}}),
     );
     // As the creation form sends them: every value it showed, one changed and one cleared.
-    let mut form = fixture.form("Delta");
+    let mut form = fixture.form_instructed("Delta", INPUTS);
     form.inputs = BTreeMap::from([
         ("team".into(), "profile team".into()),
         ("value".into(), "mine".into()),
         ("other".into(), String::new()),
     ]);
     let mut space = fixture.create(form).unwrap();
-    assert_eq!(space.instructions(), "profile team|mine||\n");
+    assert_eq!(space.instructions(), "profile team|mine|\n");
 
-    with_template(
+    with_agent(
         &fixture,
-        json!({"intro": "New intro.", "inputs": {"team": "new team", "value": "changed", "other": "changed other"}}),
+        json!({"inputs": {"team": "new team", "value": "changed", "other": "changed other"}}),
     );
     assert_eq!(
         space.current_instructions(&fixture.global, &log).unwrap(),
-        "new team|mine||New intro.\n",
+        "new team|mine|\n",
         "the typed and the cleared values stay; the shown ones follow the profile"
     );
 }
@@ -6046,11 +6037,11 @@ fn a_form_from_before_keeps_as_its_own_only_what_differs_from_its_profile_now() 
     let fixture = Fixture::new();
     let log_path = fixture.root.path().join("log");
     let log = Log::open(&log_path).unwrap();
-    with_template(
+    with_template_file(
         &fixture,
         json!({"inputs": {"team": "profile team", "value": "profile", "other": "edited since"}}),
     );
-    let mut form = fixture.form("Delta");
+    let mut form = from_before(&fixture, "Delta");
     form.inputs = BTreeMap::from([
         ("team".into(), "profile team".into()),
         ("value".into(), "profile".into()),
@@ -6087,7 +6078,7 @@ fn a_form_from_before_keeps_as_its_own_only_what_differs_from_its_profile_now() 
         "{logged}"
     );
 
-    with_template(
+    with_template_file(
         &fixture,
         json!({"inputs": {"team": "later team", "value": "later", "other": "later"}}),
     );
@@ -6189,12 +6180,14 @@ fn instructions_shown(
 async fn a_launch_runs_on_the_profiles_instructions_as_they_are_then() {
     let fixture = Fixture::new();
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
-    with_template(
+    with_agent(
         &fixture,
         json!({"inputs": {"value": "before", "other": "o"}}),
     );
-    let space = fixture.create(fixture.form("Delta")).unwrap();
-    with_template(
+    let space = fixture
+        .create(fixture.form_instructed("Delta", INPUTS))
+        .unwrap();
+    with_agent(
         &fixture,
         json!({"inputs": {"value": "after", "other": "o"}}),
     );
@@ -6209,7 +6202,7 @@ async fn a_launch_runs_on_the_profiles_instructions_as_they_are_then() {
     .await;
     running.pause().await.unwrap();
 
-    assert_eq!(launched_prompts(&fixture), ["core|after|o|\n"]);
+    assert_eq!(launched_prompts(&fixture), ["core|after|o\n"]);
     assert_eq!(
         instructions_shown(&updates),
         [devora_agent_space::refresh::InstructionsState::default()],
@@ -6223,11 +6216,13 @@ async fn a_launch_runs_on_the_profiles_instructions_as_they_are_then() {
 async fn changes_while_the_agent_runs_ask_it_once_to_refresh_its_session() {
     let fixture = Fixture::new();
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
-    with_template(
+    with_agent(
         &fixture,
         json!({"inputs": {"value": "first", "other": "o"}}),
     );
-    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let space = fixture
+        .create(fixture.form_instructed("Delta", INPUTS))
+        .unwrap();
     // The notice waits in the queue for the test to see.
     let context = counting_down(fixture.context(), 60_000);
     let mut running = space
@@ -6238,7 +6233,7 @@ async fn changes_while_the_agent_runs_ask_it_once_to_refresh_its_session() {
 
     let mut updates = vec![];
     for value in ["second", "third"] {
-        with_template(&fixture, json!({"inputs": {"value": value, "other": "o"}}));
+        with_agent(&fixture, json!({"inputs": {"value": value, "other": "o"}}));
         running
             .handle()
             .send_turn(format!("after {value}"))
@@ -6247,14 +6242,10 @@ async fn changes_while_the_agent_runs_ask_it_once_to_refresh_its_session() {
         updates.extend(updates_until(&mut running, turn_ended).await);
     }
     // A render that fails leaves the agent on what it has, and says why.
-    std::fs::write(
-        fixture.profile.join("instructions.md"),
-        "{{value}}|{{nobody.fills}}",
-    )
-    .unwrap();
+    fixture.instruct("{{value}}|{{nobody.fills}}");
     running
         .handle()
-        .send_turn("after a broken template".into())
+        .send_turn("after a broken section".into())
         .await
         .unwrap();
     updates.extend(
@@ -6284,7 +6275,7 @@ async fn changes_while_the_agent_runs_ask_it_once_to_refresh_its_session() {
     let space = Space::open(&fixture.profile, "Delta").unwrap();
     assert_eq!(
         space.instructions(),
-        "core|third|o|\n",
+        "core|third|o\n",
         "the last text that rendered"
     );
     assert!(space.instructions_pending().unwrap());
@@ -6300,12 +6291,14 @@ async fn devora_restarts_an_agent_on_older_instructions_before_it_compacts_it() 
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
     let agent =
         |value: &str| json!({"compact-threshold": 10, "inputs": {"value": value, "other": "o"}});
-    with_template(&fixture, agent("old"));
+    with_agent(&fixture, agent("old"));
     let mut context = fixture.context();
     context
         .environment
         .insert("DEVORA_FAKE_CONTEXT_WINDOW".into(), "100000".into());
-    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let space = fixture
+        .create(fixture.form_instructed("Delta", INPUTS))
+        .unwrap();
     let mut running = space
         .start(&context, log.clone(), &fixture.run)
         .await
@@ -6326,7 +6319,7 @@ async fn devora_restarts_an_agent_on_older_instructions_before_it_compacts_it() 
             .await,
         );
     }
-    with_template(&fixture, agent("new"));
+    with_agent(&fixture, agent("new"));
     running
         .handle()
         .send_turn("second turn".into())
@@ -6353,20 +6346,22 @@ async fn devora_restarts_an_agent_on_older_instructions_before_it_compacts_it() 
         .iter()
         .any(|update| matches!(update, SpaceEvent::Instructions(state) if !state.pending)));
     let launched = launched_prompts(&fixture);
-    assert_eq!(launched.last().unwrap(), "core|new|o|\n", "{launched:?}");
+    assert_eq!(launched.last().unwrap(), "core|new|o\n", "{launched:?}");
 }
 
 #[tokio::test]
 async fn a_compact_the_user_types_on_older_instructions_restarts_the_agent_first() {
     let fixture = Fixture::new();
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
-    with_template(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
-    let space = fixture.create(fixture.form("Delta")).unwrap();
+    with_agent(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
+    let space = fixture
+        .create(fixture.form_instructed("Delta", INPUTS))
+        .unwrap();
     let mut running = space
         .start(&fixture.context(), log, &fixture.run)
         .await
         .unwrap();
-    with_template(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
+    with_agent(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
     running.handle().send_turn("a turn".into()).await.unwrap();
     updates_until(&mut running, |update| {
         matches!(update, SpaceEvent::TurnEnded)
@@ -6399,13 +6394,15 @@ fn relaunch_announced(updates: &[SpaceEvent]) -> bool {
 async fn compact_now_on_older_instructions_restarts_the_agent_first() {
     let fixture = Fixture::new();
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
-    with_template(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
-    let space = fixture.create(fixture.form("Delta")).unwrap();
+    with_agent(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
+    let space = fixture
+        .create(fixture.form_instructed("Delta", INPUTS))
+        .unwrap();
     let mut running = space
         .start(&fixture.context(), log, &fixture.run)
         .await
         .unwrap();
-    with_template(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
+    with_agent(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
     running.handle().send_turn("a turn".into()).await.unwrap();
     updates_until(&mut running, |update| {
         matches!(update, SpaceEvent::TurnEnded)
@@ -6443,17 +6440,19 @@ async fn a_pause_the_user_asked_for_wins_over_the_restart_and_the_resume_runs_on
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
     let agent =
         |value: &str| json!({"compact-threshold": 10, "inputs": {"value": value, "other": "o"}});
-    with_template(&fixture, agent("old"));
+    with_agent(&fixture, agent("old"));
     let mut context = fixture.context();
     context
         .environment
         .insert("DEVORA_FAKE_CONTEXT_WINDOW".into(), "100000".into());
-    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let space = fixture
+        .create(fixture.form_instructed("Delta", INPUTS))
+        .unwrap();
     let mut running = space
         .start(&context, log.clone(), &fixture.run)
         .await
         .unwrap();
-    with_template(&fixture, agent("new"));
+    with_agent(&fixture, agent("new"));
     running.handle().send_turn("a turn".into()).await.unwrap();
     let paused = running.handle().pause_after_turn();
     let updates = updates_until(&mut running, |_| false).await;
@@ -6483,24 +6482,26 @@ async fn a_pause_the_user_asked_for_wins_over_the_restart_and_the_resume_runs_on
         !relaunch_announced(&updates),
         "its process runs on the new text, so it compacts there"
     );
-    assert_eq!(launched_prompts(&fixture).last().unwrap(), "core|new|o|\n");
+    assert_eq!(launched_prompts(&fixture).last().unwrap(), "core|new|o\n");
 }
 
 #[tokio::test]
 async fn a_change_taken_back_before_the_notice_went_out_withdraws_it() {
     let fixture = Fixture::new();
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
-    with_template(
+    with_agent(
         &fixture,
         json!({"inputs": {"value": "first", "other": "o"}}),
     );
-    let space = fixture.create(fixture.form("Delta")).unwrap();
+    let space = fixture
+        .create(fixture.form_instructed("Delta", INPUTS))
+        .unwrap();
     let context = counting_down(fixture.context(), 60_000);
     let mut running = space.start(&context, log, &fixture.run).await.unwrap();
     let shown = |update: &SpaceEvent| matches!(update, SpaceEvent::Instructions(_));
     let mut updates = updates_until(&mut running, shown).await;
     for value in ["edited", "first"] {
-        with_template(&fixture, json!({"inputs": {"value": value, "other": "o"}}));
+        with_agent(&fixture, json!({"inputs": {"value": value, "other": "o"}}));
         running
             .handle()
             .send_turn(format!("after {value}"))
@@ -6588,8 +6589,10 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
 {
     let fixture = Fixture::new();
     let log = Arc::new(Log::open(&fixture.root.path().join("log")).unwrap());
-    with_template(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
-    let space = fixture.create(fixture.form("Delta")).unwrap();
+    with_agent(&fixture, json!({"inputs": {"value": "old", "other": "o"}}));
+    let space = fixture
+        .create(fixture.form_instructed("Delta", INPUTS))
+        .unwrap();
     let context = fixture.context();
     let mut running = space
         .start(&context, log.clone(), &fixture.run)
@@ -6604,7 +6607,7 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
         matches!(update, SpaceEvent::TurnEnded)
     })
     .await;
-    with_template(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
+    with_agent(&fixture, json!({"inputs": {"value": "new", "other": "o"}}));
     running
         .handle()
         .send_turn(r#"devora-tool:refresh_session {"handoff":"PR 612 waits for CI."}"#.into())
@@ -6644,7 +6647,7 @@ async fn refresh_session_ends_the_session_and_the_next_starts_from_the_handoff_o
         !resumed(starts[1]),
         "a new conversation, not the old one resumed"
     );
-    assert_eq!(launched_prompts(&fixture).last().unwrap(), "core|new|o|\n");
+    assert_eq!(launched_prompts(&fixture).last().unwrap(), "core|new|o\n");
     let first = refreshed
         .iter()
         .rfind(|entry| entry["kind"] == "user")
@@ -6939,8 +6942,6 @@ async fn a_prompt_held_during_a_compaction_is_refused_by_a_pause_or_a_stop_meanw
 // values), and sections it picked, which a template extending the built-in one lists after it.
 #[test]
 fn a_templates_sections_render_the_text_the_built_in_template_and_the_agents_picks_did() {
-    use devora_agent_space::sections::{TemplateLink, TemplateScope};
-    use devora_config::agent::templates;
     let fixture = Fixture::new();
     // Knowledge bases, whose multi-line values now sit inside a section ("Memory").
     use devora_agent_space::bases::{Base, Location};
@@ -7024,11 +7025,9 @@ fn a_templates_sections_render_the_text_the_built_in_template_and_the_agents_pic
 }
 
 // Template v2: the creation form's fields are the placeholders of the chosen template's sections, braces that aren't
-// one aside, and the profile's template file isn't read for a form with a template, so a broken one doesn't stop it.
+// one aside.
 #[test]
-fn a_templates_fields_come_from_its_sections_and_the_template_file_is_not_read() {
-    use devora_agent_space::sections::{TemplateLink, TemplateScope};
-    use devora_config::agent::templates;
+fn a_templates_fields_come_from_its_sections() {
     let fixture = Fixture::new();
     inventory::save(
         &inventory::folder(&fixture.profile),
@@ -7042,19 +7041,7 @@ fn a_templates_fields_come_from_its_sections_and_the_template_file_is_not_read()
         "extends: built-in/Devora\nTicket\n",
     )
     .unwrap();
-    std::fs::write(
-        fixture.profile.join("config.json"),
-        json!({"prepare-command":"true","agent":{"template-file":"missing.md"}}).to_string(),
-    )
-    .unwrap();
-    let mut form = fixture.form("Echo");
-    form.sections = Sections {
-        template: Some(TemplateLink {
-            scope: TemplateScope::Profile,
-            name: "Tickets".into(),
-        }),
-        ..Sections::new()
-    };
+    let mut form = fixture.form_with_template("Echo", "Tickets");
     let keys: Vec<String> = devora_agent_space::fields(&fixture.profile, &fixture.global, &form)
         .unwrap()
         .into_iter()

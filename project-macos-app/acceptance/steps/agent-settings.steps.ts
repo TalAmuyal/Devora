@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Given, When, Then } from '@cucumber/cucumber';
+import { setDefaultTemplate } from '../support/prompt-template';
 import { AppWorld } from '../support/world';
 
 async function saved(file: string, description: string, select: (config: any) => unknown, expected: unknown): Promise<void> {
@@ -79,8 +80,8 @@ Then('Agent input {string} should be absent', async function (this: AppWorld, ke
     state.settings?.scope?.agent?.loaded === true && !state.settings.scope.agent.inputs.some(input => input.key === key));
 });
 
-Given('profile {string} has a prompt template with text:', function (this: AppWorld, profile: string, text: string) {
-  fs.writeFileSync(path.join(this.fixtureRoot!, profile, 'preview.md'), text);
+Given('profile {string} has the default prompt template {string} with the text:', function (this: AppWorld, profile: string, name: string, text: string) {
+  setDefaultTemplate(path.join(this.fixtureRoot!, profile), name, text);
 });
 
 Then('the saved Agent prompt preview should contain {string}', async function (this: AppWorld, text: string) {
