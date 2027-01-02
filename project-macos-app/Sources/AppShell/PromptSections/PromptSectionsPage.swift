@@ -231,6 +231,11 @@ final class PromptSectionsModel {
 	/// Removes the selected section. A built-in one is never removed, whatever the user has of the same name.
 	func removeSelected() {
 		guard let selected, !selected.builtin, let entry = entry(selected) else { return }
+		// The core refuses it, so there is nothing to confirm.
+		guard entry.inTemplates.isEmpty else {
+			refusal = "\"\(entry.name)\" is in the templates \(entry.inTemplates.joined(separator: ", "))."
+			return
+		}
 		let used = entry.usedBy.count
 		let confirmation = Confirmation(
 			title: "Remove \"\(entry.name)\"?",
