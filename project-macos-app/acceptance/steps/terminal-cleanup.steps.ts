@@ -40,7 +40,10 @@ When(/^Devora (quits|is terminated|is killed) while shells are starting$/, async
   })();
   try {
     const deadline = Date.now() + 10_000;
-    while ((await loginsUnder(this.app.pid!)).length < SHELLS_RUNNING) assert.ok(Date.now() < deadline, 'the shells did not start');
+    while ((await loginsUnder(this.app.pid!)).length < SHELLS_RUNNING) {
+      assert.ok(Date.now() < deadline, 'the shells did not start');
+      await sleep(10);
+    }
   } finally {
     ended = true;
   }
@@ -58,7 +61,6 @@ Then('none of its shells should still run', async function (this: AppWorld) {
     await sleep(50);
     remaining = await left();
   }
-  // `login` runs as root, and ends once its shell does.
-  for (const shell of (await processes()).filter(({ parent }) => remaining.includes(parent))) process.kill(shell.pid, 'SIGKILL');
-  assert.equal(remaining.length, 0, `${remaining.length} shells outlived Devora`);
+  // Named, not ended: one could be a shell of another terminal app that quit meanwhile.
+  assert.deepEqual(remaining, [], 'shells outlived Devora, under these `login` processes');
 });
